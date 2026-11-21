@@ -22,6 +22,7 @@ import io.mockk.mockk
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import org.springframework.dao.DataAccessResourceFailureException
+import org.springframework.dao.QueryTimeoutException
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
@@ -106,6 +107,21 @@ class EndOfDayMetricsHotelMissingTest {
         events.single().formattedMessage shouldContain "DataAccessResourceFailureException"
         events.single().formattedMessage shouldNotContain "password"
         events.single().formattedMessage shouldNotContain "5432"
+        events.single().throwableProxy shouldBe null
+        failedRuns().shouldBeNaN()
+        overdue().shouldBeNaN()
+    }
+
+    @Test
+    fun `hotel criado e não configurado com a leitura em timeout registra um WARN com a classe e sem a mensagem`() {
+        every { hotel.currentBusinessDate() } throws QueryTimeoutException("statement timeout on db:5432 password=x")
+        every { hotel.profile() } returns null
+
+        val events = logged { binder.refresh() }
+
+        events.map { it.level } shouldBe listOf(Level.WARN)
+        events.single().formattedMessage shouldContain "QueryTimeoutException"
+        events.single().formattedMessage shouldNotContain "password"
         events.single().throwableProxy shouldBe null
         failedRuns().shouldBeNaN()
         overdue().shouldBeNaN()
