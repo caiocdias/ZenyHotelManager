@@ -750,7 +750,8 @@ s10_fnrh() {
     ensure_tokens
     poll "REGISTER_RESERVATION:SENT,CHECK_IN:SENT,CHECK_OUT:SENT" 180 5 fnrh_submissions "$RES1_ID"
     check "[10] submissões da reserva enviadas (≤ 3 min)" "REGISTER_RESERVATION:SENT,CHECK_IN:SENT,CHECK_OUT:SENT" "$GOT"
-    check "[10] outbox: GuestCheckedOut no listener do fnrh" COMPLETED "$(await_fnrh_publication "$RES1_ID" GuestCheckedOut)"
+    await_fnrh_publication "$RES1_ID" GuestCheckedOut
+    check "[10] outbox: GuestCheckedOut no listener do fnrh" COMPLETED "$GOT"
     check "[10] fnrh-mock: nenhum pedido não casado" 0 "$(mock_unmatched)"
     # A sequência da Task 1: registro, consulta da pessoa, cadastro, inclusão do hóspede e, por último, o check-out.
     check "[10] fnrh-mock: os pedidos da estadia em ordem, o check-out por último" \

@@ -32,14 +32,15 @@ docker/gate/run-gate.sh /caminho/fora/do/repositorio 18120 zeny-gate m6   # o ro
 
 O `run-gate.sh`:
 
-1. confere o destino do env (`gate-env.sh --check-dir`: dentro do projeto ou de um repositório git, recusa com saída 2 sem criar nada);
-2. toma a trava do workdir (antes de consultar o `docker`), `<workdir>/.gate.lock` (um diretório criado por `mkdir`, atômico, com o pid dentro): **um workdir, uma execução**. Com a trava presente, sai com 2 antes de gerar o env ou chamar o `docker compose`, diz que outra execução usa o workdir e como liberá-lo, e nunca apaga nem toca a trava, o env, a saída ou o projeto da outra. Quem toma a trava a solta no `trap` do fim, também em erro e em Ctrl+C. Se uma execução caiu sem limpar (sem processo vivo), derrube o projeto dela com `down -v`, a mensagem de recusa traz o `ps -p <pid>` e o `docker compose -p <projeto> … down -v` exatos, gravados na trava (pid, projeto e roteiro); depois apague o `gate.env` do workdir e a trava (`rm -r -- <workdir>/.gate.lock`); o `gate-env.sh` também recusa (2) um `gate.env` que já existe.;
-3. recusa (saída 2) o projeto `zeny` (o do usuário), um nome de projeto inválido, um projeto que já tenha contêiner, volume ou rede (o roteiro precisa de um banco novo, e o `down -v` do fim nunca apaga o que ele não subiu) e um `docker` que não responda às consultas do projeto (cada consulta tem o código de saída conferido: uma falha nunca vira 0);
-4. gera `<workdir>/gate.env` pelo `gate-env.sh`;
-5. arma o `trap … EXIT` (também em erro e em Ctrl+C) que faz `down -v --remove-orphans`, apaga o `gate.env`, solta a trava e conta as sobras do projeto (`sobras: contêineres 0, volumes 0, redes 0`; se o `docker` não responder, diz isso e sai com 2);
-6. roda `config -q` e `up -d --build`, espera o readiness (até 300 s) e mostra os serviços;
-7. roda o roteiro escolhido, `m5-roteiro.sh` (padrão) ou `m6-roteiro.sh` (a saída fica em `<workdir>/<roteiro>-roteiro.out`), e conta os níveis do log da `api`;
-8. sai com o código do roteiro (`0` sem falhas, `1` com falhas) ou `1` se o ambiente não subiu.
+1. recusa (saída 2), antes de tudo, o projeto `zeny` (o do usuário), um nome de projeto inválido e um roteiro desconhecido;
+2. confere o destino do env (`gate-env.sh --check-dir`: dentro do projeto ou de um repositório git, recusa com saída 2 sem criar nada);
+3. toma a trava do workdir (antes de consultar o `docker`), `<workdir>/.gate.lock` (um diretório criado por `mkdir`, atômico, com o pid dentro): **um workdir, uma execução**. Com a trava presente, sai com 2 antes de gerar o env ou chamar o `docker compose`, diz que outra execução usa o workdir e como liberá-lo, e nunca apaga nem toca a trava, o env, a saída ou o projeto da outra. Quem toma a trava a solta no `trap` do fim, também em erro e em Ctrl+C. Se uma execução caiu sem limpar (sem processo vivo), derrube o projeto dela com `down -v`, a mensagem de recusa traz o `ps -p <pid>` e o `docker compose -p <projeto> --env-file <workdir>/gate.env … down -v` exatos, gravados na trava (pid, projeto e roteiro); depois apague o `gate.env` do workdir e a trava (`rm -r -- <workdir>/.gate.lock`); o `gate-env.sh` também recusa (2) um `gate.env` que já existe.
+4. recusa (saída 2) um projeto que já tenha contêiner, volume ou rede (o roteiro precisa de um banco novo, e o `down -v` do fim nunca apaga o que ele não subiu) e um `docker` que não responda às consultas do projeto (cada consulta tem o código de saída conferido: uma falha nunca vira 0);
+5. gera `<workdir>/gate.env` pelo `gate-env.sh`;
+6. arma o `trap … EXIT` (também em erro e em Ctrl+C) que faz `down -v --remove-orphans`, apaga o `gate.env`, solta a trava e conta as sobras do projeto (`sobras: contêineres 0, volumes 0, redes 0`; se o `docker` não responder, diz isso e sai com 2);
+7. roda `config -q` e `up -d --build`, espera o readiness (até 300 s) e mostra os serviços;
+8. roda o roteiro escolhido, `m5-roteiro.sh` (padrão) ou `m6-roteiro.sh` (a saída fica em `<workdir>/<roteiro>-roteiro.out`), e conta os níveis do log da `api`;
+9. sai com o código do roteiro (`0` sem falhas, `1` com falhas) ou `1` se o ambiente não subiu.
 
 Passo a passo, à mão (o `down -v` fica com você, também em falha):
 

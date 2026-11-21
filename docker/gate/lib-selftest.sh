@@ -94,4 +94,18 @@ check "ERROR cru fora do JSON conta como inesperado (o ERROR em JSON só em LOG_
 review_log 'WARNING: Use --enable-native-access=ALL-UNNAMED to avoid a warning for callers in this module'
 check "fora do JSON: o aviso de acesso nativo da JVM é aceito" "1 0" "$LOG_NON_JSON $LOG_UNEXPECTED"
 
+# --- O login nunca em subshell ----------------------------------------------------------------------------------------
+# Com o login trocado por um stub que cria um marcador e o LOGIN_AT vencido: em $(...) o ensure_tokens não loga (o
+# registro dos tokens com secret se perderia no subshell); no shell principal, loga.
+login() { : >"$work/login-marker"; }
+OPERATORS=(admin)
+LOGIN_OF[admin]=admin
+PASSWORD_OF[admin]=senha
+LOGIN_AT=-100000
+rm -f "$work/login-marker"
+: "$(ensure_tokens)"
+check "ensure_tokens em subshell não faz login" ausente "$([ -e "$work/login-marker" ] && echo presente || echo ausente)"
+ensure_tokens
+check "ensure_tokens no shell principal faz login" presente "$([ -e "$work/login-marker" ] && echo presente || echo ausente)"
+
 summary

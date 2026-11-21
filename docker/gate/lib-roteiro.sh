@@ -278,10 +278,10 @@ WHERE event_type LIKE '%.$2' AND listener_id LIKE '%fnrh%FnrhSubmissionListeners
 SQL
 }
 
-# Espera (até 30 s) a publicação do evento <tipo> da reserva <id> no listener do fnrh ficar COMPLETED.
+# Espera (até 30 s) a publicação do evento <tipo> da reserva <id> no listener do fnrh ficar COMPLETED; a última lida
+# fica em GOT (chame no nível de topo, nunca em $(...): o poll renova os tokens e o login precisa valer no shell principal).
 await_fnrh_publication() {
     poll COMPLETED 30 2 fnrh_publication "$1" "$2"
-    printf '%s' "$GOT"
 }
 
 # As submissões da FNRH da reserva <id>, por ordem de criação: "OPERAÇÃO:SITUAÇÃO,…".
@@ -292,10 +292,10 @@ fnrh_submissions() {
         "$T/body" 2>/dev/null
 }
 
-# Espera (até 3 min, teto do gate) as submissões da reserva <id> serem <esperado>; devolve as últimas lidas.
+# Espera (até 3 min, teto do gate) as submissões da reserva <id> serem <esperado>; as últimas lidas ficam em GOT (nível
+# de topo, nunca em $(...), como o await_fnrh_publication).
 await_fnrh_submissions() {
     poll "$2" 180 5 fnrh_submissions "$1"
-    printf '%s' "$GOT"
 }
 
 # Os pedidos do diário do mock: total, sem casar, e quantos casam com <método> e o regex do caminho.
@@ -357,6 +357,9 @@ change_password() {
 
 # O access token vale 15 min: depois de 10, cada operador entra de novo (sem conferência; a sessão é outra).
 ensure_tokens() {
+    # Nunca em subshell: o login registra os tokens com secret, e o registro feito num subshell se perde (a varredura e o
+    # redact do shell principal não os procurariam). Em $(...), quem chama renova no próximo ensure_tokens de topo.
+    [ "$BASH_SUBSHELL" -eq 0 ] || return 0
     [ $((SECONDS - LOGIN_AT)) -lt 600 ] && return
     local who
     for who in "${OPERATORS[@]}"; do

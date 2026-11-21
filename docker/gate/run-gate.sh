@@ -90,7 +90,8 @@ else
         echo "recusado: outra execução do gate usa o workdir $WORKDIR (trava $LOCK: pid $lock_pid, projeto $lock_project, roteiro $lock_roteiro)" >&2
         echo "se ela caiu sem limpar, confira que o processo morreu e derrube o projeto dela, na raiz do repositório:" >&2
         printf '  ps -p %q\n' "$lock_pid" >&2
-        printf '  docker compose -p %q -f docker/compose.yaml -f docker/gate/compose.gate.yaml down -v\n' "$lock_project" >&2
+        printf '  docker compose -p %q --env-file %q -f docker/compose.yaml -f docker/gate/compose.gate.yaml down -v\n' \
+            "$lock_project" "$(realpath -m -- "$WORKDIR")/gate.env" >&2
         echo "depois apague o gate.env do workdir e a trava:" >&2
         printf '  rm -r -- %q %q\n' "$LOCK" "$(realpath -m -- "$WORKDIR")/gate.env" >&2
     else

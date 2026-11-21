@@ -552,11 +552,12 @@ s4_check_in() {
 s5_fnrh() {
     section "5. FNRH: envio ao mock, outbox do listener e status"
     ensure_tokens
-    local got
-    got=$(await_fnrh_submissions "$RES_ID" "REGISTER_RESERVATION:SENT,CHECK_IN:SENT")
-    check "[5] submissões da reserva enviadas (≤ 3 min)" "REGISTER_RESERVATION:SENT,CHECK_IN:SENT" "$got"
-    check "[5] outbox: ReservationCreated no listener do fnrh" COMPLETED "$(await_fnrh_publication "$RES_ID" ReservationCreated)"
-    check "[5] outbox: GuestCheckedIn no listener do fnrh" COMPLETED "$(await_fnrh_publication "$RES_ID" GuestCheckedIn)"
+    await_fnrh_submissions "$RES_ID" "REGISTER_RESERVATION:SENT,CHECK_IN:SENT"
+    check "[5] submissões da reserva enviadas (≤ 3 min)" "REGISTER_RESERVATION:SENT,CHECK_IN:SENT" "$GOT"
+    await_fnrh_publication "$RES_ID" ReservationCreated
+    check "[5] outbox: ReservationCreated no listener do fnrh" COMPLETED "$GOT"
+    await_fnrh_publication "$RES_ID" GuestCheckedIn
+    check "[5] outbox: GuestCheckedIn no listener do fnrh" COMPLETED "$GOT"
     req GET /fnrh/status recepcao
     check_http "[5] GET /fnrh/status" 200
     check "[5] FNRH configurada, ligada, em homologação" "true true HOMOLOGATION" \
@@ -719,8 +720,10 @@ s8_check_out() {
     check "[8] UH 1202 vaga e suja (status)" "VACANT DIRTY 0" "$(room_status "$ROOM2")"
 
     local expected="REGISTER_RESERVATION:SENT,CHECK_IN:SENT,UPDATE_RESERVATION:SENT,UPDATE_RESERVATION:SENT,CHECK_OUT:SENT"
-    check "[8] submissões até o check-out enviadas (≤ 3 min)" "$expected" "$(await_fnrh_submissions "$RES_ID" "$expected")"
-    check "[8] outbox: GuestCheckedOut no listener do fnrh" COMPLETED "$(await_fnrh_publication "$RES_ID" GuestCheckedOut)"
+    await_fnrh_submissions "$RES_ID" "$expected"
+    check "[8] submissões até o check-out enviadas (≤ 3 min)" "$expected" "$GOT"
+    await_fnrh_publication "$RES_ID" GuestCheckedOut
+    check "[8] outbox: GuestCheckedOut no listener do fnrh" COMPLETED "$GOT"
     check "[8] fnrh-mock: check-out de cada hóspede" true \
         "$(bool [ "$(mock_count PATCH '^/FNRH_API/rest/v2/hospedes/[^/]+/checkout$')" -ge 2 ])"
     check "[8] fnrh-mock: nenhum pedido não casado" 0 "$(mock_unmatched)"

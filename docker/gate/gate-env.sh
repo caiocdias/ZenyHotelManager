@@ -113,7 +113,11 @@ trap 'rm -f -- "$tmp_file"' EXIT
 chmod 600 -- "$tmp_file"
 # ln falha se o destino existe: publicar é atômico e nunca sobrescreve um env de outra execução.
 if ! ln -- "$tmp_file" "$env_file" 2>/dev/null; then
-    echo "recusado: $env_file já existe (criado por outra execução durante esta)" >&2
+    if [ -e "$env_file" ] || [ -L "$env_file" ]; then
+        echo "recusado: $env_file já existe (criado por outra execução durante esta)" >&2
+    else
+        echo "recusado: não consegui publicar o env em $env_file" >&2
+    fi
     exit 2
 fi
 rm -f -- "$tmp_file"
