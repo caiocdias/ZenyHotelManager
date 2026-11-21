@@ -338,12 +338,31 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
+- **Estado em 2026-11-21 (fim do primeiro lote, interrompido a pedido do usuário):** `#em-andamento`. Plano aprovado; a Task 1 está num commit WIP e as Tasks 2 e 3 não começaram. **Retome na branch `roadmap/m7-pagamentos-fiscal`**, que tem trabalho não integrado; a `main` só recebeu até o `7239d21`.
+- Plano: `docs/superpowers/plans/2026-11-21-m7-pagamentos-fiscal-e01.md`, 3 fatias. Revisão de arquitetura **aprovada com notas** na rodada 2 (`revisor-arquitetura`, opus): a seção "Revisão de arquitetura" do plano traz as rodadas e as notas. A antiga Task 4 virou a **E14** (H9, decisão do usuário).
+- Ledger do SDD (para retomar): `.superpowers/sdd/2026-11-21-m7-pagamentos-fiscal-e01/progress.md` no worktree `.worktrees/m7-pagamentos-fiscal` (fora do git). Tem o `MERGE_BASE` `7239d21`, o BASE da Task 1 `7239d21`, o preflight e as rulings. O relatório da Task 1 (`task-1-report.md`) diz por onde retomar. Se o workspace sumir, recomece a Task 1 a partir do commit WIP e deste handoff.
+- Commits: `1601746` "WIP E01 Task 1: …" (D1, D2 e D3, eventos `PaymentFailed`/`PaymentRefunded`, migração `V2026_11_21_1000`, SPEC §8.3, testes `PaymentIntentLifecycleTest`, `PaymentConfirmationsTest`, `PaymentRefundsTest`, `PaymentsMigrationTest`; 20 arquivos).
+- Estado da Task 1: os 27 testes de `payments` estavam verdes **antes** dos ajustes de lint e do `ktlintFormat`, que não foram testados. Os testes de `billing` (`*Payment*`, `*CardPreAuthorization*`) e de `persistence` (inclusive o `DatabaseRolesTest`, do testador) ainda não rodaram com a mudança. A verificação mecânica e a revisão da fatia não foram feitas.
+- Próximos passos da Task 1: retomar um `desenvolvedor` com o brief da Task 1 e o relatório; rodar a verificação da tarefa (os comandos estão no plano); corrigir; fazer a autorrevisão; consolidar o WIP num commit final ou num commit novo; depois `check_test_integrity.py --base 7239d21` e a revisão da fatia (`revisor-seguranca`).
+- Decisões tomadas pelo desenvolvedor dentro da fatia, a julgar na revisão:
+  - variante extra `ConfirmationOutcome.Unchanged(status)`;
+  - eventos com `targetType`/`targetId` planos, como no `PaymentSucceeded`;
+  - erros de programação sem código novo;
+  - devolução de intenção não confirmada → `PAYMENT_REFUND_EXCEEDS_CONFIRMED`;
+  - `succeededAt` = `paidAt` truncado a micros;
+  - `payments.refund` fora do `AppendOnlyTables`, com só as colunas fixas imutáveis por trigger;
+  - uma linha de divergência por observação repetida, sem deduplicar.
 - Revisão final: —
 - Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- Decisões para o usuário (tomadas e revisáveis):
+  - **H9:** E01 dividida e E14 criada (decisão do usuário).
+  - **`FAKE_PSP`** na imagem com trava (decisão do usuário).
+  - Identificadores Pix sem afrouxar a regra do M3: `[a-z]{32}` gerado pelo servidor e `endToEndId` em coluna própria (ruling).
+  - Estado de devolução derivado, com `SUCCEEDED` imutável (ruling).
+- Notas para a próxima etapa:
+  - E14: o plano parte da D4 e da D5 deste plano; a revisão dela confere a tomada atômica, o `reconciling_until` e o teste concorrente.
+  - E02: o job de vencidas consulta o provedor antes de `expire`; os endpoints de `retry`/`dismiss` são dela.
+  - E03: variante de `Paid` com NSU e terminal.
 
 ---
 
