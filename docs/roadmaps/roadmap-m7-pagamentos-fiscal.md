@@ -168,7 +168,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
-| E13 | Métricas do fechamento no primeiro boot e Menores dos roteiros do gate | #em-andamento | — | Boot com banco novo sem `WARN` das métricas e roteiros do gate sem os Menores da M6 E12 |
+| E13 | Métricas do fechamento no primeiro boot e Menores dos roteiros do gate | #concluida | — | Boot com banco novo sem `WARN` das métricas e roteiros do gate sem os Menores da M6 E12 |
 
 **Pagamentos**
 
@@ -204,7 +204,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E13 — Métricas do fechamento no primeiro boot e Menores dos roteiros do gate — #em-andamento
+## E13 — Métricas do fechamento no primeiro boot e Menores dos roteiros do gate — #concluida
 
 **Objetivo:** o primeiro boot com banco novo deixa de registrar o `WARN` das métricas do fechamento do dia, e os roteiros do gate em `docker/gate/` deixam de ter os Menores apontados na M6 E12 e herdados do M5.
 
@@ -260,12 +260,27 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- Plano: `docs/superpowers/plans/2026-11-21-m7-pagamentos-fiscal-e13.md` (2 fatias). Revisão de arquitetura **dispensada**: sem ADR, contrato, persistência, fronteira de módulo nem peça nova de runtime; a revisão final conferiu a dispensa contra o diff e a manteve.
+- Commits (branch `roadmap/m7-pagamentos-fiscal`, base `1aa135f`): Task 1 `c50289b`, `7db5349`, `6f5ac4d` (correção da rodada 1); Task 2 `3c0aa00`, `51db7d1`, `a70a9ac` (rodadas 1 e 2); testador `643c83c`; correção do fim da etapa `63ecaba`.
+- Revisão final (`revisor-seguranca`, opus): **aprovado com ressalvas** no `a70a9ac` (0 Crítico; I1, lacuna de teste do ramo "ISE com perfil presente", levado ao testador); re-revisão escopada de `a70a9ac..63ecaba`: I1 resolvido, testes do testador corretos, 0 Crítico/Importante, todas as rulings aceitas, merge condicionado ao m6 verde no `63ecaba` (atendido, abaixo). Revisões de fatia: Task 1 com 1 Importante corrigido na rodada 1 (o `profile() == null` também cobria hotel criado e não configurado); Task 2 com 1 Importante corrigido na rodada 2 (login em subshell pelos `await_*` deixava refresh tokens fora da varredura).
+- Critérios verificados:
+  - Boot com banco novo sem `WARN` do `EndOfDayMetrics` e gauges `NaN` até a primeira leitura: `EndOfDayMetricsHotelMissingTest` e `EndOfDayMetricsHotelMissingEdgeTest` (verdes no gate); nos gates m5 e m6 com banco novo, 0 ocorrência do `EndOfDayMetrics` no log da `api`.
+  - Falha real continua `WARN` só com a classe, sem mensagem do banco: casos `DataAccessResourceFailureException`, `QueryTimeoutException` com hotel não configurado, ISE com perfil presente (falha com a mutação `onSuccess = { null }`, prova do testador) e falha da própria `profile()`.
+  - `WARN_ALLOWED` dos dois roteiros e tabela do `docker/gate/README.md` sem o `EndOfDayMetrics` (`grep` vazio); m5 no `a70a9ac`: 304 conferências, 0 falhas, 0 `ERROR`, nenhum `WARN` fora da lista (41: 39 do PDFBox e 2 da FNRH), 0 linhas fora do JSON, sobras 0/0/0; m6 no `a70a9ac`: 313/0, idem; m6 de novo no `63ecaba` (depois da mudança no `redact` e no `log_review`): 313 conferências, 0 falhas, 0 `ERROR`, 39 `WARN` do PDFBox aceitos, 0 linhas fora do JSON, sobras 0/0/0.
+  - Forma escapada na varredura: `secret` registra o valor cru e as formas do encoder JSON (`JsonValueWriter` do Spring Boot: `\"`, `\\`, controles em `\uXXXX` maiúsculo; `jq` com e sem `-a`); prova pelo `lib-selftest.sh` (`Rua das Acácias` acusado só com `Ac\u00e1cias` no arquivo, e o inverso) e pelo `test/lib-edge-selftest.sh` (controles, DEL, PIN como palavra, corte em 400).
+  - `m6-roteiro.sh` sem laço próprio (esperas pelo `poll`) e sem `RES_ID` global (`grep` vazio; a reserva da seção 4 virou `RES1_ID`, estado entre seções como `RES2_ID`; as funções `fnrh_*`/`await_fnrh_*` recebem o id por parâmetro).
+  - Linhas fora do JSON: `NON_JSON_ALLOWED` na lib; cada linha é redigida, agrupada e, fora da lista, reprova; a varredura lê o log inteiro (autotestes).
+  - `gate.env` no mesmo workdir: **recusa** (trava atômica `<workdir>/.gate.lock` com pid, projeto e roteiro; a segunda execução sai 2 sem tocar em nada e imprime o `ps -p` e o `down -v` exatos, com `--env-file`; o `gate-env.sh` publica por `ln` e recusa env existente); provado pelo `test/run-gate-selftest.sh` (42/0, `run-gate.sh` real com docker falso, inclusive TERM no meio).
+  - Mock da FNRH com `{{{toJson …}}}` nos três mapeamentos que copiam valor do pedido (prova com `docker run --rm` da imagem fixada, valor com `"` e `\`); `@tsv` trocado por junção com `\u001f` (sem dobrar barras e sem deslocar campo vazio).
+  - Build oficial: `./gradlew build` no `643c83c` → BUILD SUCCESSFUL in 30m 13s, 4895 testes, 0 falhas (vale para o `63ecaba`, que só muda `docker/gate/**`). Autotestes no `63ecaba`: `lib-selftest` 31/0, `test/lib-edge-selftest` 27/0, `test/run-gate-selftest` 42/0. `check_test_integrity.py --base 1aa135f`: nenhum apontamento. `osv-scanner` 2.7.0 (431 + 74 pacotes): 0 Critical, 0 High, 2 Medium e 3 Low, todos anteriores ao M7 (H8 b, M8 E17).
+- Decisões para o usuário (tomadas pela opção recomendada, revisáveis; nenhuma de arquitetura):
+  - **Padrão das métricas antes do hotel (D1, como implementado):** a leitura agendada roda normalmente; só uma `IllegalStateException` da leitura com `HotelApi.profile() == null` vira "sem dado" (sem log, leitura anterior mantida); qualquer outra classe vira `WARN` só com a classe, sem consultar o perfil. O plano previa consultar o perfil antes; a consulta no `catch` evita uma leitura a mais por ciclo e não muda o efeito. Limitação aceita: com o hotel criado e não configurado (`profile()` nulo), uma ISE de outra origem também vira "sem dado"; um predicado próprio na `HotelApi` seria mais exato, mas muda a API do `hotel`.
+  - **Trava do workdir (D3):** recusa, não separação por projeto (a saída do roteiro também ficaria em disputa).
+  - **Linhas fora do JSON (D4):** passam a reprovar o gate quando fora da `NON_JSON_ALLOWED` (antes, só contadas).
+- Notas para a próxima etapa:
+  - E01 (`payments`) e E06 (`fiscal`): métricas que dependem do hotel seguem o padrão acima; métricas que não dependem do hotel não consultam a `HotelApi`.
+  - E12 (gate do M7, `m7-roteiro.sh`): o `ensure_tokens` não faz login dentro de subshell (`BASH_SUBSHELL`): chame `poll` e `await_*` no nível de topo e leia o `GOT`; rode os três autotestes (`docker/gate/lib-selftest.sh`, `docker/gate/test/lib-edge-selftest.sh`, `docker/gate/test/run-gate-selftest.sh`) antes do `run-gate.sh`; rode os roteiros m5 e m6 de novo (o m5 não foi rodado depois da correção do `redact`/`log_review`, ruling aceita pela revisão).
+  - Menores abertos, sem efeito no produto: trava sem pid se um sinal chegar entre o `mkdir` e a gravação do pid (a execução seguinte recusa e diz como limpar); comentário "com tab" velho em `lib-roteiro.sh` perto do `log_review`; o cache da ordenação do `redact` não vale em subshell (só desempenho); `runCatching` no ramo ISE pega `Throwable`; KDoc de topo do `EndOfDayMetricsHotelMissingTest` fala só em "hotel não criado"; segredo com `\n` dá falso positivo e linha só de espaços ou `\r` conta como inesperada (os dois reprovam, nunca escondem); `m5-roteiro.sh` ainda tem laços próprios e `RES_ID` global (fora do critério); um `poll` entre obter e usar um token de aprovação pode renovar a sessão (não verificado).
 
 ---
 
