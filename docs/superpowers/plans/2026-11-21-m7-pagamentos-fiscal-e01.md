@@ -154,7 +154,27 @@
 
 ## Revisão de arquitetura
 
-(preenchida depois da revisão)
+- **Veredito:** aprovado com notas, na rodada 2 (`revisor-arquitetura`, modelo opus).
+- **Rodada 0:** bloqueado. 1 Crítico: o índice único em `(provider, provider_reference)` quebrava o `MANUAL`, que repete referência. 8 Importantes:
+  - formatos do `txid` e do `endToEndId` contra a regra do M3;
+  - a Task 2 dependia da Task 3;
+  - áreas incompletas e fatias acima do tamanho;
+  - filtros `--tests` sem casamento;
+  - envio direto e job no mesmo pedido;
+  - estado de devolução gravado na intenção;
+  - provedor falso no artefato sem trava;
+  - `Riscos:` sem migração, e decisões sem registro na ARCHITECTURE.
+  Mais 11 Menores. Tudo corrigido pela opção recomendada: índice parcial, identificadores `[a-z]{32}` e coluna própria para o `endToEndId`, estado de devolução derivado, tomada atômica e trava do falso.
+- **Rodada 1:** bloqueado, com N1 (4 fatias, acima do limite de 3; cabe ao usuário), N2 (Task 3 com 14 arquivos), N3 (`reconciling` sem prazo) e 3 Menores. N2 a N6 corrigidos.
+- **Decisão do usuário (2026-11-21, entrevista):** dividir a E01. A antiga Task 4 virou a etapa **E14** (H9 do roadmap). O usuário também confirmou o `FAKE_PSP` na imagem, com a trava. A re-revisão depois da decisão (sem contar para o limite) bloqueou por N7 (Task 1 com 13 arquivos) e trouxe 3 Menores.
+- **Rodada 2:** aprovado com notas (N7 a N10 resolvidos).
+- **Notas Menores incorporadas ou a seguir:**
+  1. A Task 2 também edita `PaymentIntentService.kt`, de onde sai o `PaymentsAudit`; são 11 arquivos.
+  2. Os formatos do `txid`, do `endToEndId` e do `rtrId` são confirmados pela matriz da Task 3, com links; se algum divergir, a migração muda antes do merge.
+  3. Nota para a E02: o job de vencidas consulta o provedor antes de `expire`; os endpoints de `retry`/`dismiss` são dela.
+  4. Nota para a E03: variante de `Paid` com NSU e terminal.
+  5. Nota para a E14: o plano parte da D4 e da D5, e a revisão dela confere a tomada atômica, o `reconciling_until` e o teste concorrente.
+  6. Sem ADRs no projeto; D6, D8 e D9 vão para a ARCHITECTURE §12.
 
 ---
 
@@ -212,14 +232,14 @@
 - novos `payments/infrastructure/PaymentProviderSettingsPersistence.kt` e `payments/infrastructure/PaymentsProperties.kt` (já com as chaves de seleção `pix-provider` e `card-provider` ao lado de `allow-fake-provider`, para a Task 3 não editar o arquivo);
 - novo `payments/web/PaymentProviderSettingsController.kt`;
 - novos `payments/PaymentsPermissions.kt` e `payments/application/PaymentsPermissionsConfiguration.kt`;
-- `payments/application/PaymentsAudit.kt`: o objeto sai de `PaymentIntentService.kt`, onde está hoje, e ganha os códigos novos;
+- `payments/application/PaymentsAudit.kt`: o objeto sai de `PaymentIntentService.kt` (que também é editado), onde está hoje, e ganha os códigos novos;
 - `payments/PaymentsErrorCodes.kt`;
 - migração nova;
 - `application.yaml`: `zeny.payments.*`, `allow-fake-provider: false`;
 - `api/openapi.yaml`, gerado;
 - testes.
 
-**Tamanho:** ~60 min; 10 arquivos de produção, mais a migração e o contrato gerado.
+**Tamanho:** ~60 min; 11 arquivos de produção, mais a migração e o contrato gerado.
 
 **Depende de:** nenhuma. Edita `PaymentsErrorCodes.kt` depois da Task 1, em série.
 
