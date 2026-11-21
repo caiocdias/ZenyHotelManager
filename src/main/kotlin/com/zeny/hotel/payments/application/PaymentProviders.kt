@@ -32,9 +32,12 @@ sealed interface ProviderOutcome {
         val reference: String?,
     ) : ProviderOutcome
 
-    /** Recusado, com o motivo (sem dado de cartão). */
+    /**
+     * Recusado, com o **código estável** da falha (`PROVIDER_REJECTED`; maiúsculas, dígitos e `_`, até 40), nunca o
+     * texto do provedor. O `MANUAL` nunca recusa.
+     */
     data class Failed(
-        val reason: String,
+        val code: String,
     ) : ProviderOutcome
 }
 

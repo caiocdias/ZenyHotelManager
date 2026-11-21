@@ -1,14 +1,17 @@
 package com.zeny.hotel.payments.application
 
 import com.zeny.hotel.payments.NewPaymentIntent
+import com.zeny.hotel.payments.PaymentFailed
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentIntentSummary
+import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentSucceeded
 import com.zeny.hotel.payments.PaymentsApi
 import com.zeny.hotel.payments.domain.PaymentIntent
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
 import com.zeny.hotel.shared.CurrentActor
+import com.zeny.hotel.shared.Money
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -19,6 +22,21 @@ import java.time.temporal.ChronoUnit
 /** As intenções de pagamento na transação corrente. */
 interface PaymentIntentStore {
     fun intent(id: PaymentIntentId): PaymentIntent?
+
+    /** A intenção com a linha travada (`SELECT … FOR UPDATE`), relida do banco; `null` se não existe. */
+    fun intentForUpdate(id: PaymentIntentId): PaymentIntent?
+
+    /**
+     * A intenção de um provedor integrado pela referência dele (a chave de confirmação, única fora do `MANUAL`), com a
+     * linha travada; `null` se não existe.
+     */
+    fun intentForConfirmation(
+        provider: PaymentProviderCode,
+        providerReference: String,
+    ): PaymentIntent?
+
+    /** A soma das devoluções confirmadas da intenção (zero se nenhuma). */
+    fun refundedAmount(id: PaymentIntentId): Money
 
     fun add(intent: PaymentIntent)
 
@@ -57,6 +75,7 @@ class PaymentIntentService(
                 intent.provider,
                 currentActor.currentOrNull()?.userId,
                 now(),
+                intent.expiresAt,
             )
         audit.created(PaymentsAudit.PAYMENT_INTENT, created.id.value) { created.auditState() }
         store.add(created)
@@ -70,20 +89,21 @@ class PaymentIntentService(
             }
 
             is ProviderOutcome.Failed -> {
-                created.markFailed(outcome.reason, now())
+                if (created.markFailed(outcome.code, now())) events.publishEvent(created.failed())
             }
         }
         store.flush()
-        return created.summary()
+        return created.summary(Money.ZERO)
     }
 
     @Transactional(readOnly = true)
-    override fun intent(id: PaymentIntentId): PaymentIntentSummary? = store.intent(id)?.summary()
+    override fun intent(id: PaymentIntentId): PaymentIntentSummary? =
+        store.intent(id)?.let { it.summary(store.refundedAmount(it.id)) }
 
     private fun now(): Instant = clock.instant().truncatedTo(ChronoUnit.MICROS)
 }
 
-internal fun PaymentIntent.summary() =
+internal fun PaymentIntent.summary(refundedAmount: Money) =
     PaymentIntentSummary(
         id,
         purpose,
@@ -94,6 +114,8 @@ internal fun PaymentIntent.summary() =
         providerReference,
         createdAt,
         succeededAt,
+        expiresAt,
+        refundedAmount,
     )
 
 internal fun PaymentIntent.succeeded() =
@@ -107,6 +129,9 @@ internal fun PaymentIntent.succeeded() =
         providerReference,
         checkNotNull(succeededAt),
     )
+
+internal fun PaymentIntent.failed() =
+    PaymentFailed(id.value, purpose.value, target.type, target.id, checkNotNull(failureCode))
 
 /** Retrato da trilha de uma intenção: ids, valor, provedor e situação (a referência, só se existe). */
 internal fun PaymentIntent.auditState(): Map<String, Any?> =

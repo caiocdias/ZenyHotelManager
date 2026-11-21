@@ -20,7 +20,8 @@ interface PaymentsApi {
      * `SUCCEEDED`, com a referência informada ([NewPaymentIntent.reference]), e [PaymentSucceeded] fica no outbox da
      * transação de quem chama (desfeita, nada fica). Chame dentro da transação de escrita do caso de uso. Provedor
      * desconhecido: `IllegalArgumentException` (erro de programação). Valor não positivo ou referência fora do formato
-     * (até 40 letras, dígitos, `.`, `_` ou `-`, com menos de 13 dígitos: nunca um número de cartão, RNF-10):
+     * (até 40 letras, dígitos, `.`, `_` ou `-`, com menos de 13 dígitos: nunca um número de cartão, RNF-10), ou
+     * validade ([NewPaymentIntent.expiresAt]) no `MANUAL` ou que não seja depois de agora:
      * `400 PAYMENT_INTENT_INVALID`.
      */
     fun start(intent: NewPaymentIntent): PaymentIntentSummary
@@ -90,16 +91,23 @@ data class PaymentTarget(
 
 private val OPAQUE_CODE = Regex("^[a-z][a-z0-9]*\\.[a-z][a-z0-9-]*$")
 
-/** Situação de uma intenção: pendente no provedor, confirmada ou recusada (as duas últimas não mudam mais). */
+/**
+ * Situação de uma intenção (D1 da E01 do M7): pendente no provedor, confirmada, recusada ou vencida sem pagamento. Só a
+ * pendente muda (`PENDING → SUCCEEDED | FAILED | EXPIRED`); as outras três são finais. A devolução não muda a situação:
+ * "devolvida parcial ou total" sai de [PaymentIntentSummary.refundedAmount].
+ */
 enum class PaymentIntentStatus {
     PENDING,
     SUCCEEDED,
     FAILED,
+    EXPIRED,
 }
 
 /**
  * Uma intenção nova: a finalidade, o destino, o valor (positivo) e o provedor. [reference] é o identificador que quem
  * opera informou no registro manual (NSU, autorização ou o identificador do Pix), opcional; nunca dado de cartão.
+ * [expiresAt] é a validade escolhida por quem cria a intenção (a de uma cobrança Pix, por exemplo), nunca a do
+ * provedor: depois dela a intenção pendente pode vencer (`EXPIRED`). Nula no `MANUAL`, que confirma na hora.
  */
 data class NewPaymentIntent(
     val purpose: PaymentPurpose,
@@ -107,9 +115,14 @@ data class NewPaymentIntent(
     val amount: Money,
     val provider: PaymentProviderCode,
     val reference: String? = null,
+    val expiresAt: Instant? = null,
 )
 
-/** Uma intenção de pagamento. [providerReference] é a referência que o provedor devolveu (no manual, a informada). */
+/**
+ * Uma intenção de pagamento. [providerReference] é a referência que o provedor devolveu (no manual, a informada).
+ * [refundedAmount] é a soma das devoluções confirmadas (zero se nenhuma): igual a [amount], a intenção está devolvida
+ * por inteiro; entre zero e [amount], em parte.
+ */
 data class PaymentIntentSummary(
     val id: PaymentIntentId,
     val purpose: PaymentPurpose,
@@ -120,4 +133,6 @@ data class PaymentIntentSummary(
     val providerReference: String?,
     val createdAt: Instant,
     val succeededAt: Instant?,
+    val expiresAt: Instant?,
+    val refundedAmount: Money,
 )

@@ -25,3 +25,32 @@ data class PaymentSucceeded(
     val providerReference: String?,
     val succeededAt: Instant,
 )
+
+/**
+ * A intenção [intentId] foi recusada pelo provedor (D2 da E01 do M7), com o [code] estável da falha (nunca o texto do
+ * provedor). Publicado pelo `payments` pelo outbox, na transação em que a intenção ficou `FAILED`. Leva a finalidade e
+ * o destino opacos, como [PaymentSucceeded]; nada de dado de cartão nem de pessoa. Sem consumidor ainda (SPEC §8.3).
+ */
+data class PaymentFailed(
+    val intentId: UUID,
+    val purpose: String,
+    val targetType: String,
+    val targetId: UUID,
+    val code: String,
+)
+
+/**
+ * A devolução [refundId] da intenção [intentId] foi confirmada pelo provedor (D3 da E01 do M7): [amount] é o valor
+ * dela e [refundedTotal], a soma das devoluções confirmadas da intenção até aqui (igual ao valor da intenção, ela
+ * está devolvida por inteiro). Publicado pelo `payments` pelo outbox, na transação em que a devolução ficou
+ * `SUCCEEDED`. Leva a finalidade e o destino opacos, como [PaymentSucceeded]. Sem consumidor ainda (SPEC §8.3).
+ */
+data class PaymentRefunded(
+    val intentId: UUID,
+    val refundId: UUID,
+    val purpose: String,
+    val targetType: String,
+    val targetId: UUID,
+    val amount: Money,
+    val refundedTotal: Money,
+)

@@ -3,6 +3,7 @@ package com.zeny.hotel.payments
 import com.zeny.hotel.payments.application.PaymentProviders
 import com.zeny.hotel.payments.application.ProviderOutcome
 import com.zeny.hotel.payments.domain.PaymentIntent
+import com.zeny.hotel.payments.domain.PaymentIntentTransitionException
 import com.zeny.hotel.payments.infrastructure.ManualPaymentProvider
 import com.zeny.hotel.shared.InvalidInputException
 import com.zeny.hotel.shared.Money
@@ -30,12 +31,12 @@ class PaymentIntentTest {
         intent.providerReference shouldBe "NSU123"
         intent.succeededAt shouldBe now
         intent.markSucceeded("NSU123", now) shouldBe false
-        shouldThrow<IllegalStateException> { intent.markFailed("Recusado", now) }
+        shouldThrow<PaymentIntentTransitionException> { intent.markFailed("PROVIDER_REJECTED", now) }
 
         val failed = intent("10.00")
-        failed.markFailed("Saldo insuficiente", now) shouldBe true
+        failed.markFailed("PROVIDER_REJECTED", now) shouldBe true
         failed.status shouldBe PaymentIntentStatus.FAILED
-        shouldThrow<IllegalStateException> { failed.markSucceeded(null, now) }
+        shouldThrow<PaymentIntentTransitionException> { failed.markSucceeded(null, now) }
     }
 
     @Test

@@ -1,0 +1,177 @@
+package com.zeny.hotel.payments.application
+
+import com.zeny.hotel.payments.PaymentIntentStatus
+import com.zeny.hotel.payments.PaymentProviderCode
+import com.zeny.hotel.payments.PaymentSucceeded
+import com.zeny.hotel.payments.domain.ConfirmationDiscrepancy
+import com.zeny.hotel.payments.domain.ConfirmationDiscrepancyKind
+import com.zeny.hotel.payments.domain.PaymentIdentifiers
+import com.zeny.hotel.payments.domain.PaymentIntent
+import com.zeny.hotel.shared.Money
+import org.springframework.context.ApplicationEventPublisher
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
+import org.springframework.transaction.annotation.Transactional
+import java.time.Clock
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+
+/**
+ * O que o provedor diz de uma cobrança, já convertido da resposta dele (a conversão é uma função única do
+ * `application`, usada pelo webhook e pela consulta).
+ */
+sealed interface ProviderObservation {
+    /** Pago: o valor (positivo), o instante do pagamento no provedor e o `endToEndId` do Pix (padrão do BCB). */
+    data class Paid(
+        val amount: Money,
+        val paidAt: Instant,
+        val endToEndId: String,
+    ) : ProviderObservation {
+        init {
+            require(amount.isPositive()) { "Valor pago não positivo" }
+            require(PaymentIdentifiers.isEndToEndId(endToEndId)) { "endToEndId fora do padrão" }
+        }
+    }
+
+    /** Recusado ou vencido no provedor, com o código estável (nunca o texto do provedor). */
+    data class Failed(
+        val code: String,
+    ) : ProviderObservation {
+        init {
+            require(PaymentIdentifiers.isFailureCode(code)) { "Código de falha fora do formato" }
+        }
+    }
+
+    /** Ainda sem pagamento. */
+    data object StillPending : ProviderObservation
+}
+
+/** O que a confirmação fez com a intenção. */
+sealed interface ConfirmationOutcome {
+    /** Passou a `SUCCEEDED` agora; [PaymentSucceeded] foi para o outbox. */
+    data object Confirmed : ConfirmationOutcome
+
+    /** Já estava confirmada com a mesma prova (o mesmo `endToEndId` e o mesmo valor): nada mudou. */
+    data object AlreadyConfirmed : ConfirmationOutcome
+
+    /** Passou a `FAILED` agora; `PaymentFailed` foi para o outbox. */
+    data object Failed : ConfirmationOutcome
+
+    /** A observação não casou com a intenção: uma divergência gravada para a conciliação, a intenção intacta. */
+    data class Discrepancy(
+        val kind: ConfirmationDiscrepancyKind,
+    ) : ConfirmationOutcome
+
+    /** Nenhuma intenção do provedor com a referência: nada gravado. */
+    data object Unknown : ConfirmationOutcome
+
+    /** Nada a fazer: a observação não muda a intenção, que segue na [status] (ainda pendente, ou já concluída). */
+    data class Unchanged(
+        val status: PaymentIntentStatus,
+    ) : ConfirmationOutcome
+}
+
+/** As divergências de confirmação, na transação corrente (*append-only*). */
+fun interface ConfirmationDiscrepancyStore {
+    fun add(discrepancy: ConfirmationDiscrepancy)
+}
+
+/**
+ * A confirmação posterior de uma intenção de provedor integrado (D2 da E01 do M7), chamada pelo webhook e pela
+ * consulta (E02). Em transação própria, trava a intenção pela chave de confirmação (o provedor e a referência dele) e
+ * aplica a observação: idempotente pelo `endToEndId`, uma intenção nunca publica dois [PaymentSucceeded], nem com duas
+ * confirmações simultâneas (a segunda espera a trava e encontra a intenção confirmada). A observação que não casa vira
+ * uma divergência gravada, nunca uma exceção ao chamador.
+ */
+@Service
+class PaymentConfirmations(
+    private val intents: PaymentIntentStore,
+    private val discrepancies: ConfirmationDiscrepancyStore,
+    private val events: ApplicationEventPublisher,
+    private val clock: Clock,
+) {
+    /**
+     * Aplica a [observation] à intenção do [provider] com a [providerReference]. O `MANUAL` não tem confirmação
+     * posterior (repete referência por desenho): `IllegalArgumentException`.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    fun confirm(
+        provider: PaymentProviderCode,
+        providerReference: String,
+        observation: ProviderObservation,
+    ): ConfirmationOutcome {
+        require(provider != PaymentProviderCode.MANUAL) { "O MANUAL não tem confirmação posterior" }
+        val intent = intents.intentForConfirmation(provider, providerReference) ?: return ConfirmationOutcome.Unknown
+        val outcome =
+            when (observation) {
+                is ProviderObservation.Paid -> paid(intent, observation)
+                is ProviderObservation.Failed -> failed(intent, observation)
+                ProviderObservation.StillPending -> ConfirmationOutcome.Unchanged(intent.status)
+            }
+        intents.flush()
+        return outcome
+    }
+
+    private fun paid(
+        intent: PaymentIntent,
+        paid: ProviderObservation.Paid,
+    ): ConfirmationOutcome {
+        val mismatch = mismatchOf(intent, paid)
+        return when {
+            mismatch != null -> {
+                discrepancies.add(ConfirmationDiscrepancy.of(intent.id, mismatch, paid.amount, paid.endToEndId, now()))
+                ConfirmationOutcome.Discrepancy(mismatch)
+            }
+
+            intent.markSucceeded(intent.providerReference, micros(paid.paidAt), paid.endToEndId) -> {
+                events.publishEvent(intent.succeeded())
+                ConfirmationOutcome.Confirmed
+            }
+
+            else -> {
+                ConfirmationOutcome.AlreadyConfirmed
+            }
+        }
+    }
+
+    /** Por que a observação paga não casa com a intenção; `null` se casa (a mesma prova, se já confirmada). */
+    private fun mismatchOf(
+        intent: PaymentIntent,
+        paid: ProviderObservation.Paid,
+    ): ConfirmationDiscrepancyKind? =
+        when {
+            intent.status == PaymentIntentStatus.EXPIRED -> {
+                ConfirmationDiscrepancyKind.PAID_AFTER_EXPIRY
+            }
+
+            intent.status == PaymentIntentStatus.FAILED -> {
+                ConfirmationDiscrepancyKind.PAID_AFTER_FAILURE
+            }
+
+            intent.status == PaymentIntentStatus.SUCCEEDED && intent.endToEndId != paid.endToEndId -> {
+                ConfirmationDiscrepancyKind.DIFFERENT_END_TO_END_ID
+            }
+
+            paid.amount != intent.amount -> {
+                ConfirmationDiscrepancyKind.AMOUNT_MISMATCH
+            }
+
+            else -> {
+                null
+            }
+        }
+
+    private fun failed(
+        intent: PaymentIntent,
+        failed: ProviderObservation.Failed,
+    ): ConfirmationOutcome {
+        if (intent.status != PaymentIntentStatus.PENDING) return ConfirmationOutcome.Unchanged(intent.status)
+        intent.markFailed(failed.code, now())
+        events.publishEvent(intent.failed())
+        return ConfirmationOutcome.Failed
+    }
+
+    private fun now(): Instant = micros(clock.instant())
+
+    private fun micros(instant: Instant): Instant = instant.truncatedTo(ChronoUnit.MICROS)
+}

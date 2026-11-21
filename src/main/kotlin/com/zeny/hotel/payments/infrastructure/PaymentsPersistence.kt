@@ -1,24 +1,137 @@
 package com.zeny.hotel.payments.infrastructure
 
 import com.zeny.hotel.payments.PaymentIntentId
+import com.zeny.hotel.payments.PaymentProviderCode
+import com.zeny.hotel.payments.application.ConfirmationDiscrepancyStore
 import com.zeny.hotel.payments.application.PaymentIntentStore
+import com.zeny.hotel.payments.application.PaymentRefundStore
+import com.zeny.hotel.payments.domain.ConfirmationDiscrepancy
 import com.zeny.hotel.payments.domain.PaymentIntent
+import com.zeny.hotel.payments.domain.PaymentRefund
+import com.zeny.hotel.shared.AppendOnlyTables
+import com.zeny.hotel.shared.Money
+import jakarta.persistence.EntityManager
+import jakarta.persistence.LockModeType
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Lock
+import org.springframework.data.jpa.repository.Query
+import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Component
+import java.math.BigDecimal
+import java.time.ZoneOffset
 import java.util.UUID
 
-interface PaymentIntentJpaRepository : JpaRepository<PaymentIntent, UUID>
+interface PaymentIntentJpaRepository : JpaRepository<PaymentIntent, UUID> {
+    /** A chave de confirmação: única fora do `MANUAL` (índice parcial `payment_intent_provider_reference_uk`). */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT i FROM PaymentIntent i WHERE i.providerValue = :provider AND i.providerReference = :reference")
+    fun findForConfirmation(
+        provider: String,
+        reference: String,
+    ): PaymentIntent?
+}
 
 /** As intenções por JPA, na transação corrente. */
 @Component
 class JpaPaymentIntentStore(
     private val intents: PaymentIntentJpaRepository,
+    private val entityManager: EntityManager,
+    private val jdbc: JdbcClient,
 ) : PaymentIntentStore {
     override fun intent(id: PaymentIntentId): PaymentIntent? = intents.findById(id.value).orElse(null)
+
+    override fun intentForUpdate(id: PaymentIntentId): PaymentIntent? =
+        entityManager.find(PaymentIntent::class.java, id.value)?.also {
+            // Relê com a linha travada: já carregada nesta transação, a entidade traria o estado lido antes da trava.
+            entityManager.refresh(it, LockModeType.PESSIMISTIC_WRITE)
+        }
+
+    override fun intentForConfirmation(
+        provider: PaymentProviderCode,
+        providerReference: String,
+    ): PaymentIntent? {
+        require(provider != PaymentProviderCode.MANUAL) { "O MANUAL repete referência e não tem confirmação posterior" }
+        return intents.findForConfirmation(provider.value, providerReference)
+    }
+
+    override fun refundedAmount(id: PaymentIntentId): Money =
+        Money.of(
+            jdbc
+                .sql(
+                    "SELECT COALESCE(sum(amount), 0) FROM payments.refund " +
+                        "WHERE intent_id = :intent AND status = 'SUCCEEDED'",
+                ).param("intent", id.value)
+                .query(BigDecimal::class.java)
+                .single(),
+        )
 
     override fun add(intent: PaymentIntent) {
         intents.save(intent)
     }
 
     override fun flush() = intents.flush()
+}
+
+interface PaymentRefundJpaRepository : JpaRepository<PaymentRefund, UUID>
+
+/** As devoluções por JPA, na transação corrente. */
+@Component
+class JpaPaymentRefundStore(
+    private val refunds: PaymentRefundJpaRepository,
+    private val entityManager: EntityManager,
+    private val jdbc: JdbcClient,
+) : PaymentRefundStore {
+    override fun add(refund: PaymentRefund) {
+        refunds.save(refund)
+    }
+
+    override fun refundForUpdate(id: UUID): PaymentRefund? =
+        entityManager.find(PaymentRefund::class.java, id)?.also {
+            entityManager.refresh(it, LockModeType.PESSIMISTIC_WRITE)
+        }
+
+    override fun committedAmount(intentId: PaymentIntentId): Money {
+        refunds.flush()
+        return Money.of(
+            jdbc
+                .sql(
+                    "SELECT COALESCE(sum(amount), 0) FROM payments.refund " +
+                        "WHERE intent_id = :intent AND status IN ('REQUESTED', 'SUCCEEDED')",
+                ).param("intent", intentId.value)
+                .query(BigDecimal::class.java)
+                .single(),
+        )
+    }
+
+    override fun flush() = refunds.flush()
+}
+
+/** As divergências de confirmação por SQL (*append-only*: só `INSERT`). */
+@Component
+class JdbcConfirmationDiscrepancyStore(
+    private val jdbc: JdbcClient,
+) : ConfirmationDiscrepancyStore {
+    override fun add(discrepancy: ConfirmationDiscrepancy) {
+        jdbc
+            .sql(
+                "INSERT INTO payments.confirmation_discrepancy " +
+                    "(id, intent_id, kind, observed_amount, observed_end_to_end_id, observed_at) " +
+                    "VALUES (:id, :intent, :kind, :amount, :endToEndId, :observedAt)",
+            ).param("id", discrepancy.id)
+            .param("intent", discrepancy.intentId.value)
+            .param("kind", discrepancy.kind.name)
+            .param("amount", discrepancy.observedAmount.amount)
+            .param("endToEndId", discrepancy.observedEndToEndId)
+            .param("observedAt", discrepancy.observedAt.atOffset(ZoneOffset.UTC))
+            .update()
+    }
+}
+
+/** As tabelas *append-only* do módulo, que a partida confere ([AppendOnlyTables]): as divergências de confirmação. */
+@Configuration(proxyBeanMethods = false)
+class PaymentsAppendOnlyTablesConfiguration {
+    @Bean
+    fun paymentsAppendOnlyTables(): AppendOnlyTables = AppendOnlyTables { setOf("payments.confirmation_discrepancy") }
 }
