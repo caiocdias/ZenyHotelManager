@@ -29,10 +29,9 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # Os seis operadores do roteiro, renovados pelo ensure_tokens.
 OPERATORS=(admin recepcao gerente governanta camareira manutencao)
 # Os WARN esperados no log da api (docker/gate/README.md, "WARN e ERROR esperados"): as fontes do PDFBox nos
-# DAY_REPORT (D-E11-4) e a leitura das métricas do fechamento antes do hotel existir, no boot de banco novo.
+# DAY_REPORT (D-E11-4).
 WARN_ALLOWED=(
     "org.apache.pdfbox.pdmodel.font.PDType1Font|Using fallback font LiberationSans for base font "
-    "com.zeny.hotel.endofday.infrastructure.EndOfDayMetrics|Não foi possível ler as métricas do fechamento do dia (IllegalStateException)"
 )
 
 # --- Dados de teste -----------------------------------------------------------------------------------------------
@@ -97,6 +96,12 @@ await_run() {
         "$(jb '[.steps | sort_by(.position)[] | "\(.name):\(.status)"] | join(",")')"
 }
 
+# O total de UHs do inventário do tipo de UH do gate na data <data> (para o poll: o inventário nasce por evento).
+inventory_total() {
+    req GET "/room-type-inventory?roomTypeId=$TYPE_ID&from=$1&to=$1" gerente
+    jb '.items[0].total'
+}
+
 # Quantas execuções do fechamento há para a data <data> (a lista inteira cabe numa página: o banco do gate é novo).
 runs_on() {
     req GET "/end-of-day/runs?limit=100" gerente
@@ -106,7 +111,7 @@ runs_on() {
 # As pendências da execução <id> que citam a reserva, a conta, o código dela ou a UH (devem ser 0).
 issues_about_stay() {
     req GET "/end-of-day/runs/$1/issues?limit=100" gerente
-    jq --arg r "$RES_ID" --arg f "$FOLIO_ID" --arg c "$RES_CODE" --arg u "$ROOM_ID" \
+    jq --arg r "$RES1_ID" --arg f "$FOLIO_ID" --arg c "$RES_CODE" --arg u "$ROOM_ID" \
         '[.items[] | select(.reference == $r or .reference == $f or .reference == $c or .reference == $u)] | length' \
         "$T/body" 2>/dev/null
 }
@@ -441,14 +446,8 @@ s3_setup() {
     req POST /rooms gerente "$T/req.json"
     check_http "[3] UH 1301 pelo Gerente" 201
     ROOM_ID=$(jb .id)
-    local deadline=$((SECONDS + 60)) total
-    while :; do
-        req GET "/room-type-inventory?roomTypeId=$TYPE_ID&from=$D0&to=$D0" gerente
-        total=$(jb '.items[0].total')
-        [ "$total" = 1 ] || [ "$SECONDS" -ge "$deadline" ] && break
-        sleep 2
-    done
-    check "[3] inventário do tipo com a UH" 1 "$total"
+    poll 1 60 2 inventory_total "$D0"
+    check "[3] inventário do tipo com a UH" 1 "$GOT"
     housekeeping "$ROOM_ID" MARK_CLEAN
     check_http "[3] UH 1301 limpa pelo Gerente" 200
     housekeeping "$ROOM_ID" MARK_INSPECTED
@@ -575,30 +574,30 @@ s4_check_in() {
             guests: [{guestId: $h, primary: true}], nightlyRates: []}]}' >"$T/req.json"
     req POST /bookings recepcao "$T/req.json"
     check_http "[4] reserva D0 a D2 pela Recepcionista" 201
-    RES_ID=$(jb '.reservations[0].id')
+    RES1_ID=$(jb '.reservations[0].id')
     FOLIO_ID=$(jb '.reservations[0].folioId')
     RES_CODE=$(jb '.reservations[0].code')
     check "[4] reserva confirmada" CONFIRMED "$(jb '.reservations[0].status')"
-    check "[4] reserva e conta com id" "true true" "$(bool is_uuid "$RES_ID") $(bool is_uuid "$FOLIO_ID")"
-    req GET "/reservations/$RES_ID" recepcao
+    check "[4] reserva e conta com id" "true true" "$(bool is_uuid "$RES1_ID") $(bool is_uuid "$FOLIO_ID")"
+    req GET "/reservations/$RES1_ID" recepcao
     check_http "[4] reserva lida" 200
     check "[4] hora prevista de chegada (E22)" "$EXPECTED_ARRIVAL" "$(jb '.reservation.expectedArrivalTime | .[0:5]')"
     check "[4] duas noites, D0 e D1, a $ONE_ADULT" "$D0:$ONE_ADULT,$D1:$ONE_ADULT" \
         "$(jb '[.reservation.nightlyRates[] | "\(.date):\(.amount)"] | join(",")')"
 
     jq -n --arg r "$ROOM_ID" '{roomId: $r}' >"$T/req.json"
-    req POST "/reservations/$RES_ID/assign-room" recepcao "$T/req.json"
+    req POST "/reservations/$RES1_ID/assign-room" recepcao "$T/req.json"
     check_http "[4] alocação da UH 1301" 200
     jq -n --arg h "$HOLDER_ID" \
         '{guests: [{guestId: $h, primary: true, travelReason: "LAZER_FERIAS", transportMode: "AUTOMOVEL",
                     minorAuthorization: null}]}' >"$T/req.json"
-    req POST "/reservations/$RES_ID/check-in" recepcao "$T/req.json"
+    req POST "/reservations/$RES1_ID/check-in" recepcao "$T/req.json"
     check_http "[4] check-in em D0 pela Recepcionista" 200
     check "[4] reserva em casa na 1301" "IN_HOUSE $ROOM_ID" "$(jb '"\(.reservation.status) \(.reservation.roomId)"')"
     check "[4] UH ocupada" OCCUPIED "$(jb .room.occupancy)"
     check "[4] nenhuma diária antes do fechamento" "" "$(room_charges)"
 
-    poll "REGISTER_RESERVATION:SENT,CHECK_IN:SENT" 180 5 fnrh_submissions
+    poll "REGISTER_RESERVATION:SENT,CHECK_IN:SENT" 180 5 fnrh_submissions "$RES1_ID"
     check "[4] FNRH: registro e check-in enviados ao mock (≤ 3 min)" "REGISTER_RESERVATION:SENT,CHECK_IN:SENT" "$GOT"
 }
 
@@ -699,7 +698,7 @@ s8_check_out() {
     pay "$FOLIO_ID" "$due"
     check_http "[8] pagamento do saldo em dinheiro" 201
 
-    req POST "/reservations/$RES_ID/check-out" recepcao
+    req POST "/reservations/$RES1_ID/check-out" recepcao
     check_http "[8] check-out em D2 com saldo zero" 200
     check "[8] reserva encerrada" CHECKED_OUT "$(jb .reservation.status)"
     check "[8] nenhuma diária lançada no check-out" 0 "$(jb '.stayCharges | length')"
@@ -749,9 +748,10 @@ s9_departure_task() {
 s10_fnrh() {
     section "10. FNRH: registro, check-in e check-out entregues ao mock"
     ensure_tokens
-    poll "REGISTER_RESERVATION:SENT,CHECK_IN:SENT,CHECK_OUT:SENT" 180 5 fnrh_submissions
+    poll "REGISTER_RESERVATION:SENT,CHECK_IN:SENT,CHECK_OUT:SENT" 180 5 fnrh_submissions "$RES1_ID"
     check "[10] submissões da reserva enviadas (≤ 3 min)" "REGISTER_RESERVATION:SENT,CHECK_IN:SENT,CHECK_OUT:SENT" "$GOT"
-    check "[10] outbox: GuestCheckedOut no listener do fnrh" COMPLETED "$(await_fnrh_publication GuestCheckedOut)"
+    await_fnrh_publication "$RES1_ID" GuestCheckedOut
+    check "[10] outbox: GuestCheckedOut no listener do fnrh" COMPLETED "$GOT"
     check "[10] fnrh-mock: nenhum pedido não casado" 0 "$(mock_unmatched)"
     # A sequência da Task 1: registro, consulta da pessoa, cadastro, inclusão do hóspede e, por último, o check-out.
     check "[10] fnrh-mock: os pedidos da estadia em ordem, o check-out por último" \
@@ -942,14 +942,8 @@ s14_lost_and_found_and_damage() {
     req POST /rooms gerente "$T/req.json"
     check_http "[14] UH 1302 pelo Gerente" 201
     ROOM2_ID=$(jb .id)
-    local total deadline=$((SECONDS + 60))
-    while :; do
-        req GET "/room-type-inventory?roomTypeId=$TYPE_ID&from=$D2&to=$D2" gerente
-        total=$(jb '.items[0].total')
-        [ "$total" = 2 ] || [ "$SECONDS" -ge "$deadline" ] && break
-        sleep 2
-    done
-    check "[14] inventário do tipo com as duas UHs" 2 "$total"
+    poll 2 60 2 inventory_total "$D2"
+    check "[14] inventário do tipo com as duas UHs" 2 "$GOT"
     housekeeping "$ROOM2_ID" MARK_CLEAN
     check_http "[14] UH 1302 limpa pelo Gerente" 200
     housekeeping "$ROOM2_ID" MARK_INSPECTED
@@ -1047,13 +1041,11 @@ s15_close_d2() {
     jq -n --arg c "$(jb .id)" '{cashPointId: $c, openingFloat: "50.00"}' >"$T/req.json"
     req POST /cashier-shifts recepcao "$T/req.json"
     check_http "[15] turno de caixa deixado aberto pela Recepcionista" 201
-    local shift first_res=$RES_ID
+    local shift
     shift=$(jb .id)
     # O envio da segunda reserva à FNRH (job de 1 min) antes do fechamento: senão, as submissões dela ainda PENDING
     # viram pendências FNRH_SUBMISSION_PENDING (referência = a reserva) e a lista depende do relógio do job.
-    RES_ID=$RES2_ID
-    poll "REGISTER_RESERVATION:SENT,CHECK_IN:SENT" 180 5 fnrh_submissions
-    RES_ID=$first_res
+    poll "REGISTER_RESERVATION:SENT,CHECK_IN:SENT" 180 5 fnrh_submissions "$RES2_ID"
     check "[15] FNRH da segunda reserva enviada antes do fechamento (≤ 3 min)" \
         "REGISTER_RESERVATION:SENT,CHECK_IN:SENT" "$GOT"
     close_day gerente "$D2"

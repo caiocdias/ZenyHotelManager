@@ -73,8 +73,11 @@ class EndOfDayRunMetrics(
  *
  * Como o [com.zeny.hotel.shared.infrastructure.events.OutboxMetrics]: os valores são lidos a cada
  * `zeny.endofday.metrics.refresh-interval` e a raspagem só lê a última leitura. Se a leitura falhar (banco fora), os
- * gauges ficam `NaN` até a próxima dar certo. Sem ShedLock, de propósito: só lê, e cada instância precisa dos próprios
- * valores. O atraso é medido no relógio da raspagem, a partir do vencimento lido.
+ * gauges ficam `NaN` até a próxima dar certo (log `WARN` só com a classe da exceção). Antes de o hotel existir (boot
+ * de banco novo: o `refresh` roda antes do `ApplicationRunner` do `hotel`), a leitura falha e `HotelApi.profile()` é
+ * nulo: é "sem dado", não falha; não loga e mantém a leitura anterior (nenhuma no boot, `NaN`). Sem ShedLock, de
+ * propósito: só lê, e cada instância precisa dos próprios valores. O atraso é medido no relógio da raspagem, a
+ * partir do vencimento lido.
  */
 @Component
 class EndOfDayMetrics(
@@ -100,18 +103,36 @@ class EndOfDayMetrics(
             .register(registry)
     }
 
-    /** Lê o banco de novo; os gauges passam a mostrar esta leitura. */
+    /**
+     * Lê o banco de novo; os gauges passam a mostrar esta leitura. É "sem dado" (sem log, leitura anterior mantida:
+     * nenhuma no boot, gauges `NaN`) só quando a leitura falha com [IllegalStateException] (o que `HotelApi` lança sem
+     * hotel) **e** `HotelApi.profile()` devolve nulo. Qualquer outra falha, de outra classe ou com perfil presente, e a
+     * da própria consulta do perfil, vira `WARN` com a classe da exceção, sem a mensagem, e os gauges ficam `NaN`.
+     * Outra classe de exceção nem consulta o perfil: `profile()` também é nulo com o hotel criado e não configurado.
+     */
     @Scheduled(fixedDelayString = "\${zeny.endofday.metrics.refresh-interval}")
     fun refresh() {
-        snapshot =
-            try {
-                read()
-            } catch (
-                @Suppress("TooGenericExceptionCaught") error: RuntimeException, // qualquer falha da leitura é NaN
-            ) {
-                log.warn("Não foi possível ler as métricas do fechamento do dia ({})", error.javaClass.simpleName)
-                null
-            }
+        try {
+            snapshot = read()
+        } catch (error: IllegalStateException) {
+            failureUnlessHotelMissing(error)?.let(::unavailable)
+        } catch (
+            @Suppress("TooGenericExceptionCaught") error: RuntimeException, // qualquer outra falha da leitura é NaN
+        ) {
+            unavailable(error)
+        }
+    }
+
+    /** Nulo se o hotel ainda não existe (`profile()` nulo); a falha da consulta, se ela falhar; senão, o [error]. */
+    private fun failureUnlessHotelMissing(error: IllegalStateException): Throwable? =
+        runCatching { hotel.profile() }.fold(
+            onSuccess = { if (it == null) null else error },
+            onFailure = { it },
+        )
+
+    private fun unavailable(failure: Throwable) {
+        log.warn("Não foi possível ler as métricas do fechamento do dia ({})", failure.javaClass.simpleName)
+        snapshot = null
     }
 
     private fun read(): Snapshot = Snapshot(runs.countByStatus(RunStatus.FAILED), overdueSince())

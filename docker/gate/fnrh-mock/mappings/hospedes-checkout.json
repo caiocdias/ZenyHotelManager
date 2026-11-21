@@ -13,6 +13,6 @@
   "response": {
     "status": 200,
     "headers": { "Content-Type": "application/json" },
-    "body": "{\"dados\":{\"hospede_id\":\"{{request.pathSegments.[4]}}\",\"situacao_id\":\"CHECKOUT_REALIZADO\"}}"
+    "body": "{\"dados\":{\"hospede_id\":{{{toJson request.pathSegments.[4]}}},\"situacao_id\":\"CHECKOUT_REALIZADO\"}}"
   }
 }

@@ -16,6 +16,6 @@
   "response": {
     "status": 200,
     "headers": { "Content-Type": "application/json" },
-    "body": "{\"dados\":[{\"reserva_id\":\"{{randomValue type='UUID'}}\",\"numero_reserva\":\"{{request.query.codigo_reserva}}\"}],\"pagination\":{\"TotalRegistros\":1}}"
+    "body": "{\"dados\":[{\"reserva_id\":\"{{randomValue type='UUID'}}\",\"numero_reserva\":{{{toJson request.query.codigo_reserva}}} }],\"pagination\":{\"TotalRegistros\":1}}"
   }
 }

@@ -67,22 +67,97 @@ exec > >(tee -- "$OUT") 2>&1
 
 N=0
 F=0
+# Tudo o que a varredura procura: o valor cru e as formas que o encoder JSON do log produz dele (D5); SECRET_KINDS
+# traz o tipo de cada entrada de SECRETS, e SECRET_VALUES, só os valores crus (a contagem de "distintos" conta valores).
 SECRETS=()
 SECRET_KINDS=()
+SECRET_VALUES=()
+# O cache do redact: SECRETS_SEEN é a cópia de SECRETS de quando SECRETS_BY_LENGTH (as mesmas formas, da mais longa para
+# a mais curta) foi montada. Quem muda SECRETS (o secret, ou um autoteste que o zera) invalida o cache sem saber dele.
+SECRETS_SEEN=()
+SECRETS_BY_LENGTH=()
+
+# secret_forms <valor>: deixa em FORMS o valor cru e, se o encoder JSON o escreve diferente, as formas dele: a do jq
+# sem -a (aspas e barra invertida escapadas, não-ASCII cru) e com -a (\uXXXX em minúsculas), mais a variante com os
+# dígitos hexadecimais em maiúsculas. O log ECS do Spring Boot (logging.structured.format.console: ecs) usa o
+# JsonValueWriter, que escapa aspas, barra invertida e controles em \uXXXX maiúsculo e não escapa não-ASCII; as outras
+# variantes cobrem outro encoder. Sem as aspas das pontas e sem repetir formas.
+secret_forms() {
+    local LC_ALL=C v=$1 enc form f dup
+    FORMS=("$v")
+    # Só caracteres que o JSON nunca escapa: a forma crua basta (e poupa o jq nos tokens e senhas, a maioria).
+    [[ $v =~ ^[A-Za-z0-9+/=_.:@,\ -]+$ ]] && return 0
+    for form in -n -an; do
+        enc=$(V=$v jq "$form" 'env.V' 2>/dev/null) || continue
+        [ "${#enc}" -ge 2 ] || continue
+        enc=${enc:1:${#enc}-2}
+        FORMS+=("$enc")
+        FORMS+=("$(printf '%s' "$enc" | sed -E 's/\\u([0-9a-f]{4})/\\u\U\1/g')")
+    done
+    local unique=()
+    for f in "${FORMS[@]}"; do
+        [ -n "$f" ] || continue
+        dup=0
+        for form in "${unique[@]}"; do
+            [ "$form" = "$f" ] && dup=1
+        done
+        [ "$dup" -eq 1 ] || unique+=("$f")
+    done
+    FORMS=("${unique[@]}")
+}
 
 # secret <valor> [tipo]: guarda um valor que nunca pode sair na tela (segredo ou dado de hóspede): o redact o troca
-# por ***, e a varredura (leak_sweep) o procura nos logs e na própria saída (e, achando, diz só o tipo).
+# por ***, e a varredura (leak_sweep) o procura nos logs e na própria saída (e, achando, diz só o tipo), na forma crua
+# e nas escapadas em JSON (secret_forms).
 secret() {
     if [ -n "$1" ]; then
-        SECRETS+=("$1")
-        SECRET_KINDS+=("${2:-segredo}")
+        local f
+        secret_forms "$1"
+        SECRET_VALUES+=("$1")
+        for f in "${FORMS[@]}"; do
+            SECRETS+=("$f")
+            SECRET_KINDS+=("${2:-segredo}")
+        done
     fi
     return 0
 }
 
+# distinct_secret_values: quantos valores (não formas) distintos foram registrados.
+distinct_secret_values() {
+    [ "${#SECRET_VALUES[@]}" -gt 0 ] || { echo 0; return; }
+    printf '%s\n' "${SECRET_VALUES[@]}" | sort -u | wc -l
+}
+
+# sort_secrets_by_length: remonta SECRETS_BY_LENGTH (insertion sort, estável) se SECRETS mudou desde a última vez.
+sort_secrets_by_length() {
+    local i f same=1 pos
+    [ "${#SECRETS[@]}" -eq "${#SECRETS_SEEN[@]}" ] || same=0
+    if [ "$same" -eq 1 ]; then
+        for i in "${!SECRETS[@]}"; do
+            [ "${SECRETS[i]}" = "${SECRETS_SEEN[i]}" ] || { same=0; break; }
+        done
+    fi
+    [ "$same" -eq 0 ] || return 0
+    SECRETS_SEEN=("${SECRETS[@]}")
+    SECRETS_BY_LENGTH=()
+    for f in "${SECRETS[@]}"; do
+        pos=${#SECRETS_BY_LENGTH[@]}
+        for i in "${!SECRETS_BY_LENGTH[@]}"; do
+            if [ "${#SECRETS_BY_LENGTH[i]}" -lt "${#f}" ]; then
+                pos=$i
+                break
+            fi
+        done
+        SECRETS_BY_LENGTH=("${SECRETS_BY_LENGTH[@]:0:pos}" "$f" "${SECRETS_BY_LENGTH[@]:pos}")
+    done
+}
+
+# redact <texto>: troca cada valor registrado por ***, do mais longo para o mais curto (um segredo que é prefixo de outro
+# nunca deixa o resto do longo à mostra).
 redact() {
     local s=$1 x
-    for x in "${SECRETS[@]}"; do
+    sort_secrets_by_length
+    for x in "${SECRETS_BY_LENGTH[@]}"; do
         s=${s//"$x"/***}
     done
     printf '%s' "$s"
@@ -223,44 +298,35 @@ mock() {
     "${DC[@]}" exec -T api wget -qO- "http://fnrh-mock:8080/__admin/$1"
 }
 
-# A situação da publicação do evento <tipo> da reserva no listener do fnrh (vazio se não há).
+# A situação da publicação do evento <tipo> da reserva <id> no listener do fnrh (vazio se não há).
 fnrh_publication() {
-    require_uuid RES_ID "$RES_ID" || return 1
+    local res_id=$1
+    require_uuid RES_ID "$res_id" || return 1
     sql <<SQL
 SELECT string_agg(status, ',' ORDER BY publication_date) FROM shared.event_publication
-WHERE event_type LIKE '%.$1' AND listener_id LIKE '%fnrh%FnrhSubmissionListeners%'
-  AND serialized_event LIKE '%$RES_ID%';
+WHERE event_type LIKE '%.$2' AND listener_id LIKE '%fnrh%FnrhSubmissionListeners%'
+  AND serialized_event LIKE '%$res_id%';
 SQL
 }
 
-# Espera (até 30 s) a publicação do evento <tipo> da reserva no listener do fnrh ficar COMPLETED.
+# Espera (até 30 s) a publicação do evento <tipo> da reserva <id> no listener do fnrh ficar COMPLETED; a última lida
+# fica em GOT (chame no nível de topo, nunca em $(...): o poll renova os tokens e o login precisa valer no shell principal).
 await_fnrh_publication() {
-    local deadline=$((SECONDS + 30)) got
-    while :; do
-        got=$(fnrh_publication "$1")
-        [ "$got" = COMPLETED ] || [ "$SECONDS" -ge "$deadline" ] && break
-        sleep 2
-    done
-    printf '%s' "$got"
+    poll COMPLETED 30 2 fnrh_publication "$1" "$2"
 }
 
-# As submissões da FNRH da reserva, por ordem de criação: "OPERAÇÃO:SITUAÇÃO,…".
+# As submissões da FNRH da reserva <id>, por ordem de criação: "OPERAÇÃO:SITUAÇÃO,…".
 fnrh_submissions() {
     req GET "/fnrh/submissions?limit=100" recepcao
-    jq -r --arg r "$RES_ID" \
+    jq -r --arg r "$1" \
         '[.items[] | select(.reservationId == $r)] | sort_by(.createdAt) | map("\(.operation):\(.status)") | join(",")' \
         "$T/body" 2>/dev/null
 }
 
-# Espera (até 3 min, teto do gate) as submissões da reserva serem <esperado>; devolve as últimas lidas.
+# Espera (até 3 min, teto do gate) as submissões da reserva <id> serem <esperado>; as últimas lidas ficam em GOT (nível
+# de topo, nunca em $(...), como o await_fnrh_publication).
 await_fnrh_submissions() {
-    local expected=$1 deadline=$((SECONDS + 180)) got
-    while :; do
-        got=$(fnrh_submissions)
-        [ "$got" = "$expected" ] || [ "$SECONDS" -ge "$deadline" ] && break
-        sleep 5
-    done
-    printf '%s' "$got"
+    poll "$2" 180 5 fnrh_submissions "$1"
 }
 
 # Os pedidos do diário do mock: total, sem casar, e quantos casam com <método> e o regex do caminho.
@@ -322,6 +388,9 @@ change_password() {
 
 # O access token vale 15 min: depois de 10, cada operador entra de novo (sem conferência; a sessão é outra).
 ensure_tokens() {
+    # Nunca em subshell: o login registra os tokens com secret, e o registro feito num subshell se perde (a varredura e o
+    # redact do shell principal não os procurariam). Em $(...), quem chama renova no próximo ensure_tokens de topo.
+    [ "$BASH_SUBSHELL" -eq 0 ] || return 0
     [ $((SECONDS - LOGIN_AT)) -lt 600 ] && return
     local who
     for who in "${OPERATORS[@]}"; do
@@ -492,6 +561,30 @@ warn_allowed() {
     return 1
 }
 
+# As linhas do log da api que não são JSON e são esperadas (D4): os avisos que a JVM escreve no stderr no boot, por
+# prefixo (a linha crua, antes da redação). Os mesmos para todos os roteiros; uma linha fora desta lista (uma
+# exceção crua, um ERROR, qualquer texto novo) conta em LOG_UNEXPECTED e reprova a varredura, como um WARN fora da lista.
+NON_JSON_ALLOWED=(
+    "WARNING: A restricted method in "
+    "WARNING: java.lang.System::"
+    "WARNING: Use --enable-native-access="
+    "WARNING: Restricted methods will be blocked in a future release"
+    "WARNING: A terminally deprecated method in sun.misc.Unsafe has been called"
+    "WARNING: sun.misc.Unsafe::"
+    "WARNING: Please consider reporting this to the maintainers of "
+    "WARNING: Sharing is only supported for boot loader classes"
+    "OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes"
+)
+
+# non_json_allowed <linha crua>: 0 se a linha que não é JSON começa com algum prefixo de NON_JSON_ALLOWED.
+non_json_allowed() {
+    local prefix
+    for prefix in "${NON_JSON_ALLOWED[@]}"; do
+        [[ $1 == "$prefix"* ]] && return 0
+    done
+    return 1
+}
+
 # normalize_groups: agrupa linhas já redigidas (UUIDs viram {uuid} e números, {n}; corte em 220 caracteres), com a
 # contagem de cada grupo, do maior para o menor.
 normalize_groups() {
@@ -499,19 +592,23 @@ normalize_groups() {
         cut -c1-220 | sort | uniq -c | sort -rn
 }
 
-# log_review <arquivo do log da api>: lê os WARN e ERROR do log JSON (ECS) da api e deixa em LOG_ERRORS a quantidade de
-# ERROR, em LOG_UNEXPECTED a de WARN fora de WARN_ALLOWED, em LOG_NON_JSON a de linhas que não são JSON (como os
-# "WARNING:" da JVM), em $T/log-groups todos os grupos e em $T/log-unexpected os ERROR e os WARN fora da lista. Cada
-# linha é redigida (os valores registrados com secret viram ***) antes de qualquer normalização e cortada em 400
-# caracteres; a pilha de exceção (error.stack_trace) fica de fora.
+# log_review <arquivo do log da api>: lê o log da api (JSON ECS, mais as linhas que não são JSON) e deixa em LOG_ERRORS
+# a quantidade de ERROR, em LOG_UNEXPECTED a de WARN fora de WARN_ALLOWED somada à das linhas que não são JSON e não
+# casam com NON_JSON_ALLOWED, em LOG_NON_JSON a de linhas que não são JSON (como os "WARNING:" da JVM; as em branco não
+# contam), em $T/log-groups todos os grupos e em $T/log-unexpected os ERROR, os WARN fora da lista e as linhas cruas
+# fora da lista. Cada linha (as cruas também) é redigida (os valores registrados com secret viram ***) antes de
+# qualquer normalização e cortada em 400 caracteres; a pilha de exceção (error.stack_trace) fica de fora.
 log_review() {
     local level logger msg line
     LOG_ERRORS=0
     LOG_UNEXPECTED=0
-    LOG_NON_JSON=$(jq -R 'try (fromjson | if type == "object" then empty else 1 end) catch 1' "$1" 2>/dev/null | wc -l)
+    LOG_NON_JSON=0
     : >"$T/log-lines"
     : >"$T/log-odd"
-    while IFS=$'\t' read -r level logger msg; do
+    # O separador é o \u001f (não é espaço em branco para o IFS: um campo vazio não desloca os outros, o que o tab faria).
+    # O @tsv dobraria a barra invertida (C:\tmp viraria C:\\tmp e nunca casaria com a WARN_ALLOWED): junta com tab
+    # à mão, depois de trocar os \r, \n e \t de cada campo por um espaço.
+    while IFS=$'\037' read -r level logger msg; do
         line=$(redact "$level $logger: $msg")
         line=${line:0:400}
         printf '%s\n' "$line" >>"$T/log-lines"
@@ -524,8 +621,20 @@ log_review() {
         fi
     done < <(jq -Rr 'try fromjson catch empty | select(type == "object")
         | {l: (.log.level? // ."log.level"? // ""), g: (.log.logger? // ."log.logger"? // "?"), m: (.message // "")}
-        | select(.l == "WARN" or .l == "ERROR") | [.l, .g, (.m | tostring | gsub("[\r\n\t]+"; " "))] | @tsv' \
-        "$1" 2>/dev/null)
+        | select(.l == "WARN" or .l == "ERROR")
+        | [.l, .g, .m] | map(tostring | gsub("[\r\n\t\u001f]+"; " ")) | join("\u001f")' "$1" 2>/dev/null)
+    # As linhas que não são JSON (ou são JSON mas não objeto), cruas e sem as em branco.
+    while IFS= read -r msg; do
+        LOG_NON_JSON=$((LOG_NON_JSON + 1))
+        line=$(redact "$msg")
+        line="não-JSON: ${line:0:400}"
+        printf '%s\n' "$line" >>"$T/log-lines"
+        if ! non_json_allowed "$msg"; then
+            LOG_UNEXPECTED=$((LOG_UNEXPECTED + 1))
+            printf '%s\n' "$line" >>"$T/log-odd"
+        fi
+    done < <(jq -Rr 'select(length > 0) | select((try (fromjson | type == "object") catch false) | not)
+        | gsub("[\r\t]+"; " ")' "$1" 2>/dev/null)
     normalize_groups <"$T/log-lines" >"$T/log-groups"
     normalize_groups <"$T/log-odd" >"$T/log-unexpected"
     rm -f -- "$T/log-lines" "$T/log-odd"
@@ -544,16 +653,16 @@ leak_sweep() {
     rm -f -- "$T/log-api-json"
     printf 'WARN e ERROR distintos no log da api (contagem, nível, logger: mensagem; redigidos e normalizados):\n'
     sed 's/^/    /' "$T/log-groups"
-    printf 'linhas do log da api que não são JSON: %d\n' "$LOG_NON_JSON"
+    printf 'linhas do log da api que não são JSON: %d (as fora da NON_JSON_ALLOWED entram na lista abaixo)\n' "$LOG_NON_JSON"
     if [ -s "$T/log-unexpected" ]; then
-        printf 'ERROR e WARN fora da lista permitida (redigidos e normalizados):\n'
+        printf 'ERROR, WARN e linhas fora do JSON fora da lista permitida (redigidos e normalizados):\n'
         sed 's/^/    /' "$T/log-unexpected"
     fi
     rm -f -- "$T/log-groups" "$T/log-unexpected"
     check "[$n] log da api: nenhum ERROR" 0 "$LOG_ERRORS"
-    check "[$n] log da api: nenhum WARN fora da lista permitida do roteiro" 0 "$LOG_UNEXPECTED"
+    check "[$n] log da api: nenhum WARN nem linha fora do JSON fora da lista permitida" 0 "$LOG_UNEXPECTED"
     check "[$n] fnrh-mock: nenhum pedido não casado até o fim" 0 "$(mock_unmatched)"
-    distinct=$(printf '%s\n' "${SECRETS[@]}" | sort -u | wc -l)
+    distinct=$(distinct_secret_values)
     printf 'valores procurados distintos: %d\n' "$distinct"
     check "[$n] valores procurados distintos (≥ $min)" true "$(bool [ "$distinct" -ge "$min" ])"
     local svc rc

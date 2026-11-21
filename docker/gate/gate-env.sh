@@ -1,22 +1,28 @@
 #!/usr/bin/env bash
 # Gera o env do compose isolado do gate (M5 E12), com segredos sorteados só para ele.
 #
-#   docker/gate/gate-env.sh <dir> <porta>
+#   docker/gate/gate-env.sh [--check-dir] <dir> <porta>
 #
 # Grava <dir>/gate.env (modo 600) a partir do docker/.env.example (achado pelo caminho deste script, sem git: funciona
 # numa cópia limpa), com as chaves de cifragem e do JWT, as senhas do banco, do MinIO e do admin sorteadas pelo
 # openssl, o proxy em 127.0.0.1:<porta>, o profile prod e o push desligado. Imprime só o caminho do arquivo, nunca
 # valores. Recusa (exit 2) um <dir> dentro da raiz do projeto ou de qualquer repositório git (um ancestral com .git,
 # o que pega o checkout principal acima de um worktree): o env do gate nunca fica num repositório, e o docker/.env do
-# usuário nunca é lido nem tocado. Requer bash, openssl e o realpath do coreutils (GNU).
+# usuário nunca é lido nem tocado. Recusa (exit 2) também um <dir> onde já existe um gate.env (de outra execução ou de
+# uma que caiu): nunca sobrescreve. Com --check-dir só confere o destino (as recusas acima) e sai 0, sem criar nada. Requer bash, openssl e o realpath do coreutils (GNU).
 set -euo pipefail
 umask 077
 
 usage() {
-    echo "uso: $0 <dir fora do repositório> <porta do proxy>" >&2
+    echo "uso: $0 [--check-dir] <dir fora do repositório> <porta do proxy>" >&2
     exit 2
 }
 
+check_only=0
+if [ "${1:-}" = --check-dir ]; then
+    check_only=1
+    shift
+fi
 [ "$#" -eq 2 ] || usage
 target_dir=$1
 port=$2
@@ -57,8 +63,16 @@ while :; do
     dir=$(dirname -- "$dir")
 done
 
+[ "$check_only" -eq 0 ] || exit 0
+
 mkdir -p -- "$target_real"
 env_file="$target_real/gate.env"
+# Nunca sobrescreve um env existente: ele é de outra execução em andamento ou de uma que caiu sem limpar.
+if [ -e "$env_file" ] || [ -L "$env_file" ]; then
+    echo "recusado: $env_file já existe (outra execução do gate usa este diretório, ou uma caiu sem limpar);" >&2
+    echo "use outro diretório ou, com certeza de que nenhuma execução o usa, apague o gate.env à mão" >&2
+    exit 2
+fi
 
 encryption_key=$(openssl rand -base64 32)
 jwt_key=$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 2>/dev/null |
@@ -97,7 +111,16 @@ trap 'rm -f -- "$tmp_file"' EXIT
     printf 'ZENY_FCM_CREDENTIALS=\n'
 } >"$tmp_file"
 chmod 600 -- "$tmp_file"
-mv -f -- "$tmp_file" "$env_file"
+# ln falha se o destino existe: publicar é atômico e nunca sobrescreve um env de outra execução.
+if ! ln -- "$tmp_file" "$env_file" 2>/dev/null; then
+    if [ -e "$env_file" ] || [ -L "$env_file" ]; then
+        echo "recusado: $env_file já existe (criado por outra execução durante esta)" >&2
+    else
+        echo "recusado: não consegui publicar o env em $env_file" >&2
+    fi
+    exit 2
+fi
+rm -f -- "$tmp_file"
 trap - EXIT
 
 echo "$env_file"

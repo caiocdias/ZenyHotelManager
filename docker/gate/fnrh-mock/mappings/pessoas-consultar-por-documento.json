@@ -12,6 +12,6 @@
   "response": {
     "status": 200,
     "headers": { "Content-Type": "application/json" },
-    "body": "{\"dados\":{\"documento\":{\"tipo_documento_id\":\"{{request.pathSegments.[5]}}\"}}}"
+    "body": "{\"dados\":{\"documento\":{\"tipo_documento_id\":{{{toJson request.pathSegments.[5]}}} }}}"
   }
 }
