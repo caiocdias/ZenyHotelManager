@@ -10,8 +10,10 @@
 #   [roteiro]  o roteiro do marco: m5 (padrão, o docker/gate/m5-roteiro.sh) ou m6 (o docker/gate/m6-roteiro.sh)
 #
 # Gera o env pelo gate-env.sh, confere a composição (config -q), sobe com up -d --build, espera o readiness, roda o
-# roteiro escolhido e, na saída (também em falha, erro ou Ctrl+C, por trap EXIT), faz down -v, apaga o env e conta as
-# sobras do projeto (contêineres, volumes e redes). Recusa (saída 2) um projeto que já tenha contêiner, volume ou rede:
+# roteiro escolhido e, na saída (também em falha, erro ou Ctrl+C, por trap EXIT), faz down -v, apaga o env, solta a
+# trava do workdir e conta as sobras do projeto (contêineres, volumes e redes). Uma trava atômica (<workdir>/.gate.lock,
+# um diretório criado por mkdir) garante uma execução por workdir: com a trava presente, sai com 2 antes de gerar o env
+# ou chamar o docker, e nunca apaga a trava de outra execução. Recusa (saída 2) um projeto que já tenha contêiner, volume ou rede:
 # o roteiro precisa de um banco novo e o down -v do fim nunca apaga o que não subiu. Sai com o código do roteiro (0 sem
 # falhas, 1 com falhas) ou 1 se o ambiente não subiu. Requer docker com o Compose v2, curl, jq, openssl e o coreutils.
 set -uo pipefail
@@ -57,6 +59,37 @@ leftovers() {
         "$(printf '%s' "$networks" | grep -c .)"
 }
 
+# O destino do env confere antes de a trava criar qualquer coisa nele (dentro do projeto ou de um repositório git, recusa).
+"$script_dir/gate-env.sh" --check-dir "$WORKDIR" "$PORT" || exit 2
+
+# A trava do workdir (D3): mkdir é atômico, então só uma execução a toma. Quem a toma a solta no fim (trap), inclusive
+# em erro e Ctrl+C; quem não a toma sai sem tocar em nada (nem no env, nem na saída, nem no projeto da outra).
+LOCK=$(realpath -m -- "$WORKDIR")/.gate.lock
+LOCK_HELD=0
+release_lock() {
+    if [ "$LOCK_HELD" -eq 1 ]; then
+        rm -rf -- "$LOCK"
+        LOCK_HELD=0
+    fi
+}
+mkdir -p -- "$WORKDIR"
+if mkdir -- "$LOCK" 2>/dev/null; then
+    LOCK_HELD=1
+    trap release_lock EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    printf '%s\n' "$$" >"$LOCK/pid"
+else
+    if [ -d "$LOCK" ]; then
+        echo "recusado: outra execução do gate usa o workdir $WORKDIR (trava $LOCK, pid $(cat -- "$LOCK/pid" 2>/dev/null || echo ?))" >&2
+        echo "se ela caiu sem limpar (sem processo vivo; confira com: docker ps -a --filter label=com.docker.compose.project), derrube o projeto dela" >&2
+        echo "com down -v, apague o gate.env do workdir e libere a trava à mão: rm -r -- '$LOCK'" >&2
+    else
+        echo "recusado: não consegui criar a trava $LOCK" >&2
+    fi
+    exit 2
+fi
+
 # Antes de gerar o env e de armar o trap: um projeto já existente fica intocado, e um docker que não responde recusa.
 existing=$(leftovers) || { echo "recusado: não consegui consultar o docker" >&2; exit 2; }
 if [ "$existing" != "contêineres 0, volumes 0, redes 0" ]; then
@@ -76,6 +109,7 @@ cleanup() {
     "${DC[@]}" down -v --remove-orphans
     echo "down exit=$?"
     rm -f -- "$ENV_FILE"
+    release_lock
     local left
     if left=$(leftovers); then
         echo "sobras: $left"
