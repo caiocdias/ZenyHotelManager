@@ -29,10 +29,9 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # Os seis operadores do roteiro, renovados pelo ensure_tokens.
 OPERATORS=(admin recepcao gerente governanta camareira manutencao)
 # Os WARN esperados no log da api (docker/gate/README.md, "WARN e ERROR esperados"): as fontes do PDFBox nos
-# DAY_REPORT (D-E11-4) e a leitura das métricas do fechamento antes do hotel existir, no boot de banco novo.
+# DAY_REPORT (D-E11-4).
 WARN_ALLOWED=(
     "org.apache.pdfbox.pdmodel.font.PDType1Font|Using fallback font LiberationSans for base font "
-    "com.zeny.hotel.endofday.infrastructure.EndOfDayMetrics|Não foi possível ler as métricas do fechamento do dia (IllegalStateException)"
 )
 
 # --- Dados de teste -----------------------------------------------------------------------------------------------
