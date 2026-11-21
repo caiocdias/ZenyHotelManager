@@ -326,8 +326,8 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 **Notas para o plano:**
 
 - Leia o handoff da M3 E08 (`docs/roadmaps/roadmap-m3-hospedes-contas.md`, "Notas para o marco M7"): a porta `PaymentProvider`, o `PaymentProviderCode` e o provedor `MANUAL` já existem no `payments` e o `PaymentIntentService.start` já trata `ProviderOutcome.Pending` e `Failed`; falta o caminho de confirmação posterior (caso de uso que trava a intenção, `markSucceeded`/`markFailed` e publica o evento) e o `PaymentSucceededListener` do `billing` hoje **falha** com intenção sem pagamento (H1).
-- H2: o padrão do M5 está em `fnrh`; leia os handoffs da M5 E07 e E08. Extrair para `shared` é decisão desta etapa, com registro.
-- A aresta `payments` → `notifications` já está na tabela da ARCHITECTURE §3.1 e entra no `PaymentsModule` e no `ModularityTest` nesta etapa.
+- H2 (decidida em 2026-11-21): o padrão do M5 está em `fnrh`; leia os handoffs da M5 E07 e E08. Nada vai para `shared` nesta etapa (regra de três; a extração é decidida na E06).
+- A aresta `payments` → `notifications` já está na tabela da ARCHITECTURE §3.1 e entra no `PaymentsModule` e no `ModularityTest` na E14 (H9), com o alerta de falha.
 - As métricas da integração seguem o padrão que a E13 registrar no handoff para a leitura agendada antes de o hotel existir (sem `WARN` no primeiro boot); se a E13 ainda não tiver rodado, siga o critério dela.
 
 **Bloqueios:** Nenhum bloqueio conhecido.

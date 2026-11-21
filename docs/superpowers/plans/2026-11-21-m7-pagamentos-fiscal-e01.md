@@ -31,7 +31,7 @@
   - Os identificadores que o servidor gera para o provedor (`txid`, id da devolução, id do pedido de terminal) usam só letras minúsculas (`[a-z]{32}`), o que cabe na regra do M3 e no padrão `[a-zA-Z0-9]{26,35}` do `txid` do BCB.
   - O `endToEndId` do BCB fica em coluna própria, com `CHECK` estrito `^E[0-9]{8}[0-9]{12}[A-Za-z0-9]{11}$`; nunca em `provider_reference`.
 - RN-03: intenções, devoluções, pedidos, divergências e registros de integração não são apagados; correção é linha nova. A intenção em estado final não volta (trigger), e as colunas fixas e as transições das linhas novas também são forçadas por trigger.
-- Grafo §3.1: `payments` depende só de `shared` e `notifications` (`PaymentsModule.allowedDependencies` e `ModularityTest` com a lista exata); `payments` não chama `billing`, `frontdesk`, `pos` nem `hotel`.
+- Grafo §3.1: nesta etapa `payments` continua dependendo só de `shared` (`PaymentsModule.allowedDependencies` e `ModularityTest` inalterados); a aresta `payments → notifications` entra na E14 (H9). `payments` não chama `billing`, `frontdesk`, `pos` nem `hotel`.
 - Idempotência:
   - a confirmação é idempotente pelo `endToEndId`: uma intenção nunca publica dois `PaymentSucceeded`;
   - todo POST com efeito financeiro ou externo exige `Idempotency-Key` (§7);
@@ -41,11 +41,11 @@
 - Credencial cifrada (`FieldCipher`/`EncryptedStringConverter`), nunca devolvida (só `secretSet`) e fora da trilha e do log; nem o `clientId` vai à trilha ou ao log.
   - O ambiente (`HOMOLOGATION`/`PRODUCTION`) fica na configuração e as URLs em propriedade; trocar de ambiente exige segredo novo.
   - `POST …/settings/clear-credentials` com `If-Match`: apaga a credencial e desliga. Repetir dá `200` com o mesmo `ETag` e sem trilha.
-- Alerta de falha: chamada direta a `NotificationsApi.notify` com `notifications.integration-failure`, sem dado pessoal, depois do commit e em transação própria. O resultado fica gravado mesmo se o alerta falhar.
+- (E14, H9) Alerta de falha: chamada direta a `NotificationsApi.notify` com `notifications.integration-failure`, sem dado pessoal, depois do commit e em transação própria. O resultado fica gravado mesmo se o alerta falhar.
 - Saúde: status por endpoint e métricas por `MeterBinder`; nenhum `HealthIndicator`; `ActuatorExposureTest` intacto. As métricas do `payments` não dependem do hotel (padrão da M7 E13 não se aplica; o `payments` não depende do `hotel`).
 - Contrato: enum de resposta que cresce sai como `x-extensible-enum` (`@ExtensibleEnum`); `pattern` em ECMA-262; sem `DELETE`. O `api/openapi.yaml` é regenerado por `./gradlew updateOpenApi`, e o `.github/scripts/check-api-breaking.sh` não pode dar `ERR`.
 - Arredondamento só pela função única de `Money`.
-- Migrações na pasta `payments`, com versão posterior a `V2026_11_20_1002`. Toda tabela *append-only* revoga `UPDATE`/`DELETE` do papel da aplicação na própria migração e entra no `PaymentsAppendOnlyTablesConfiguration`.
+- Migrações na pasta `payments`, com versão posterior a `V2026_11_20_1002`. Toda tabela *append-only* revoga `UPDATE`/`DELETE` do papel da aplicação na própria migração e entra na configuração `AppendOnlyTables` do `payments`, declarada dentro de `PaymentsPersistence.kt` (como o `FnrhAppendOnlyTablesConfiguration` em `JdbcFnrhIntegrationLog.kt` e o `billingAppendOnlyTables` em `JdbcPostingLedger.kt`).
 - Código em inglês; KDoc e commits em pt-BR; commits com `Soul:` e `Co-Authored-By` no mesmo bloco final.
 - Um Gradle por vez; `timeout` em todo comando (`LOCALDOMAIN=" " RES_OPTIONS="timeout:1 attempts:1" timeout 1800 ./gradlew … --no-daemon`); sem laço de espera; nunca `./gradlew --stop`.
 
@@ -173,7 +173,6 @@
 - `payments/application/PaymentProviders.kt`: só `ProviderOutcome.Failed(code)`;
 - `payments/application/PaymentIntentService.kt`: `expiresAt` de quem cria;
 - `payments/infrastructure/PaymentsPersistence.kt`;
-- novo `payments/infrastructure/PaymentsAppendOnlyTablesConfiguration.kt`;
 - migração nova;
 - `docs/SPEC.md` §8.3: linhas de `PaymentFailed` e `PaymentRefunded`, "sem consumidor ainda";
 - testes em `src/test/kotlin/com/zeny/hotel/payments/`.
@@ -210,7 +209,7 @@
 
 **Áreas tocadas:**
 - novos `payments/domain/PaymentProviderSettings.kt`, `payments/application/PaymentProviderSettingsService.kt` (com o inicializador do boot) e `payments/application/PaymentProviderConnectionSource.kt` (porta e implementação);
-- novos `payments/infrastructure/PaymentProviderSettingsPersistence.kt` e `payments/infrastructure/PaymentsProperties.kt`;
+- novos `payments/infrastructure/PaymentProviderSettingsPersistence.kt` e `payments/infrastructure/PaymentsProperties.kt` (já com as chaves de seleção `pix-provider` e `card-provider` ao lado de `allow-fake-provider`, para a Task 3 não editar o arquivo);
 - novo `payments/web/PaymentProviderSettingsController.kt`;
 - novos `payments/PaymentsPermissions.kt` e `payments/application/PaymentsPermissionsConfiguration.kt`;
 - `payments/application/PaymentsAudit.kt`: o objeto sai de `PaymentIntentService.kt`, onde está hoje, e ganha os códigos novos;
@@ -260,7 +259,7 @@
 - novos em `payments/application/`: `ProviderFailures.kt` (falhas e exceção), `ProviderObservations.kt` (conversão), `PaymentIntegrationLog.kt` (porta) e `PaymentProviderStatusService.kt`;
 - novos em `payments/infrastructure/`: `PaymentProviderMessageSanitizer.kt`, `JdbcPaymentIntegrationLog.kt`, `fake/FakePspPaymentProvider.kt`, `fake/FakePspWire.kt` e `PaymentsMetrics.kt`;
 - novo `payments/web/PaymentProviderStatusController.kt`;
-- `PaymentsAppendOnlyTablesConfiguration.kt`;
+- `payments/infrastructure/PaymentsPersistence.kt` (a tabela nova na configuração `AppendOnlyTables`);
 - migração nova (`integration_call`);
 - `application.yaml`;
 - `docs/payments/provider-port-matrix.md`;
@@ -297,6 +296,6 @@
 - Métricas em `/actuator/prometheus`: `zeny_payments_provider_calls_total{provider,operation,outcome,environment}`, `zeny_payments_provider_configured{provider}`, `zeny_payments_provider_last_success_seconds{provider}` e `zeny_payments_provider_last_failure_seconds{provider}`, com `NaN` sem registro. Nenhum `HealthIndicator`, e nenhum `WARN` com o banco vazio. Teste: `PaymentsMetricsTest`, com o `com.zeny.hotel.shared.web.ActuatorExposureTest` verde.
 - A matriz e a ARCHITECTURE §12 (D6, D8 e D9 com as alternativas) estão escritas, e o contrato regenerado não tem `ERR`.
 - Verificação da fatia:
-  - `timeout 1800 ./gradlew test --tests 'com.zeny.hotel.payments.*' --tests 'com.zeny.hotel.shared.web.*' --tests 'com.zeny.hotel.persistence.*' --tests 'com.zeny.hotel.billing.*Payment*' --tests 'com.zeny.hotel.billing.*CardPreAuthorization*' --no-daemon`;
+  - `timeout 1800 ./gradlew test --tests 'com.zeny.hotel.payments.*' --tests 'com.zeny.hotel.shared.web.*' --tests 'com.zeny.hotel.persistence.*' --tests 'com.zeny.hotel.billing.*Payment*' --tests 'com.zeny.hotel.billing.*CardPreAuthorization*' --tests 'com.zeny.hotel.ModularityTest' --no-daemon`;
   - `timeout 900 ./gradlew checkOpenApi lint --no-daemon`;
   - `.github/scripts/check-api-breaking.sh`.
