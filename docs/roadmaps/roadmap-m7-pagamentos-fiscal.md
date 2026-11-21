@@ -77,6 +77,7 @@ Integrar os meios de pagamento e a emissão fiscal ao servidor: cobrança Pix co
 | H6 | Q-04 segue o padrão adotado na SPEC §10: NFC-e do consumo de A&B lançado no quarto emitida no check-out, agrupada; café incluso entra na NFS-e da hospedagem. | Mudar depois troca o momento de emissão; a API de E08 aceita os dois. | E07, E08 |
 | H7 | Q-02/Q-03: regime tributário e regras municipais ficam em perfis fiscais configuráveis; o middleware resolve o layout. | Sem a decisão, a homologação real não fecha (E11). | E06, E11 |
 | H8 | **Decidida pelo usuário em 2026-11-21 (entrevista do `arquiteto` na sincronização), pelas opções recomendadas:** (a) o `WARN` do `EndOfDayMetrics` no primeiro boot com banco novo e os Menores dos roteiros do gate deixados pela M6 E12 entram numa **etapa nova do M7, antes da E01** (**E13**, bloco "Manutenção herdada do M6"), para as métricas de `payments` e `fiscal` (E01, E06) já nascerem tratando "hotel ainda não criado" como "sem dado" e o `m7-roteiro.sh` do gate nascer sobre a `lib-roteiro.sh` corrigida; (b) os advisories do `osv-scanner` anteriores ao M7 (`commons-lang3` 3.16.0 no buildscript, `logback-core` 1.3.16 na configuração do `ktlint`) entram na **M8 E17**, que já é dona do `opentelemetry-api` 1.62.0, para as dependências ficarem numa etapa só. Alternativas descartadas: (a) distribuir o `WARN` na E04 e os Menores no gate E12, que depende da Q-05 sem data, ou adiar tudo ao M8; (b) corrigir as três dependências na E13 ou aceitar as duas de build como risco sem etapa. | (a) só muda a organização; (b) até a M8 E17, o scanner segue com 2 Medium e 3 Low, nenhum High ou Critical. | E13, M8 E17 |
+| H9 | **Decidida pelo usuário em 2026-11-21** (entrevista do orquestrador no primeiro lote, opção recomendada): a E01 foi **dividida**. O envio de pedidos ao provedor (pedido idempotente, job com ShedLock, retry com backoff, resultado incerto com conciliação pela consulta, `retry`/`dismiss` de domínio e alerta por `notifications`) virou a etapa nova **E14**, entre a E01 e a E02; a E02 e a E03 passam a depender dela. Motivo: os critérios da E01 não cabiam em 3 fatias de até ~60 min e 12 arquivos (revisão de arquitetura do plano da E01). Alternativa descartada: uma exceção de 4 fatias na E01, com uma única revisão final sobre um diff bem maior. Na mesma entrevista, o usuário confirmou o adaptador falso (`FAKE_PSP`) na imagem de produção, só com `zeny.payments.allow-fake-provider=true` e recusando `PRODUCTION` (alternativa descartada: só em `src/test`, que obrigaria a E12 a simular o PSP de outro jeito). | Nenhum: só muda a organização. | E01, E14, E02, E03 |
 | D1 | Q-05: qual PSP Pix. | Sem o fornecedor não há credenciais nem documentação para o adaptador real. | E09 (bloqueada) |
 | D2 | Q-05 e Q-13: adquirente e modo de cartão (TEF com biblioteca no cliente ou Smart POS com API em nuvem). | Define qual fluxo de cartão vai para produção e o adaptador real. | E10 (bloqueada) |
 | D3 | Q-05, Q-02 e Q-03: middleware fiscal, regime tributário, município (emissor nacional ou próprio, ISS, taxa de turismo). | Sem eles não há homologação de NFS-e/NFC-e nem validação do arredondamento (RN-02). | E11 (bloqueada) |
@@ -175,8 +176,9 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
 | E01 | Porta de pagamentos e provedor falso | #em-andamento | — | `PaymentProvider` neutro, ciclo de vida do `PaymentIntent` integrado e adaptador falso testado por WireMock |
-| E02 | Pix: cobrança, confirmação e devolução | #pendente | E01 | Cobrança com QR Code, confirmação por webhook e polling, devolução com aprovação |
-| E03 | Cartão integrado e tokenização | #pendente | E01 | Fluxos TEF e Smart POS, pré-autorização, captura, cancelamento e token de garantia sem PAN |
+| E14 | Envio de pedidos ao provedor | #pendente | E01 | Pedido idempotente enviado por job, retry com backoff, resultado incerto conciliado pela consulta, alerta de falha |
+| E02 | Pix: cobrança, confirmação e devolução | #pendente | E01, E14 | Cobrança com QR Code, confirmação por webhook e polling, devolução com aprovação |
+| E03 | Cartão integrado e tokenização | #pendente | E01, E14 | Fluxos TEF e Smart POS, pré-autorização, captura, cancelamento e token de garantia sem PAN |
 | E04 | Caução, renovação e reembolso | #pendente | E02, E03 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
 | E05 | Conciliação de pagamentos | #pendente | E02, E03 | Transações do provedor × pagamentos, com divergências destacadas |
 
@@ -296,7 +298,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 - `payments/` (existente desde M3; arquivos novos a criar): porta `PaymentProvider` (criar cobrança Pix, consultar status, devolver, iniciar operação de cartão em terminal remoto, consultar transações para conciliação), seleção do provedor por configuração, credenciais cifradas.
 - `PaymentIntent`: estados (criado, pendente, sucesso, falha, expirado, reembolsado parcial/total), expiração, `markSucceeded`/`markFailed`/`refund` (SPEC §8.2.8), idempotência por identificador do provedor; publica `PaymentSucceeded` (já consumido por `billing` desde M3) e eventos de falha/reembolso.
-- Infraestrutura de integração (padrão de M5, H2): pedido idempotente e envio por job, retry com backoff, classificação de falhas com resultado incerto, log de integração redigido, status e métricas, e alerta direto por `notifications`.
+- Infraestrutura de integração (padrão de M5, H2): classificação de falhas com resultado incerto, log de integração redigido, status e métricas. O pedido idempotente com envio por job, o retry com backoff e o alerta direto por `notifications` ficam na E14 (H9).
 - Adaptador falso com cliente HTTP real apontado para WireMock nos testes.
 - Migração na pasta `payments`.
 
@@ -306,12 +308,12 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 - [ ] Testes de domínio cobrem todas as transições do `PaymentIntent`, incluindo transição inválida rejeitada com `code` estável e expiração.
 - [ ] Uma confirmação repetida com o mesmo identificador do provedor não muda o estado nem publica um segundo `PaymentSucceeded` (teste).
-- [ ] O adaptador falso, testado com WireMock, cobre sucesso, falha temporária com retry e backoff, e erro permanente que gera a notificação `notifications.integration-failure` a quem tem a permissão de gerir pagamentos.
-- [ ] Timeout de leitura numa escrita vira resultado incerto: nada é confirmado nem reenviado sem conciliar pela consulta ou repetir a mesma referência (teste).
+- [ ] O adaptador falso, testado com WireMock, cobre sucesso e a classificação de falhas (temporária, permanente e resultado incerto) nas chamadas diretas; o envio com retry, backoff e a notificação de erro permanente ficam na E14 (H9).
+- [ ] Timeout de leitura numa escrita é classificado como resultado incerto (`UNKNOWN_OUTCOME`) pelo adaptador (teste); a conciliação antes de repetir é da E14 (H9).
 - [ ] Credenciais do provedor ficam cifradas no banco, fora da trilha e removíveis por uma ação com trilha; o log de integração não contém credenciais nem dados pessoais (teste).
 - [ ] Status e métricas da integração de pagamentos seguem o padrão do M5; a readiness não depende do provedor (`ActuatorExposureTest` intacto).
 - [ ] O desenho da porta consta numa matriz em `docs/`, que cruza cada operação com a documentação pública de ao menos um PSP Pix e um adquirente.
-- [ ] `ApplicationModules.verify()` passa com `payments` dependendo só de `shared` e `notifications`, como na tabela da ARCHITECTURE §3.1.
+- [ ] `ApplicationModules.verify()` passa com `payments` dependendo só de `shared` (a aresta `notifications` entra na E14, H9), dentro da tabela da ARCHITECTURE §3.1.
 - [ ] Build, testes e verificação do contrato oficiais passam.
 
 **Validação obrigatória:**
@@ -345,13 +347,68 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
+## E14 — Envio de pedidos ao provedor — #pendente
+
+**Objetivo:** enviar ao provedor de pagamentos toda escrita (criar cobrança, devolver, iniciar operação de terminal) como um pedido idempotente, com a referência que o servidor escolhe e repete, enviado fora de transação pelo job ou logo depois do commit, com retry com backoff, resultado incerto conciliado pela consulta antes de repetir, falha parada e visível com `retry`/`dismiss`, e alerta de falha por `notifications` (padrão da ARCHITECTURE §12).
+
+**Por que agora:** nasceu da divisão da E01 (H9). A E02 (cobrança Pix e devolução) e a E03 (Smart POS) enviam pelos pedidos desta etapa.
+
+**Dependências:** E01.
+
+**Escopo:**
+
+- `payments`: `payments.provider_request` (operação, provedor, intenção, devolução, referência idempotente, situação `PENDING → SENT | FAILED | DISMISSED`, tentativas, próxima tentativa, marca de escrita em curso e de conciliação com prazo, id remoto e código da última falha), enfileirado pelo `application`.
+- Executor com tomada atômica (compare-and-set em transação própria antes da chamada), job com ShedLock e envio direto depois do commit, retry com backoff limitado, conciliação pela consulta quando a marca de escrita em curso está presente, `retry` e `dismiss` de domínio e serviço com trilha (os endpoints ficam com a E02).
+- Alerta `notifications.integration-failure` a quem gere a integração de pagamentos; aresta `payments → notifications` no `PaymentsModule` e no `ModularityTest`.
+- Contagem de pedidos por situação no status e na métrica da integração; o job na ARCHITECTURE §13.
+
+**Fora de escopo:** endpoints de `retry`/`dismiss` e o primeiro pedido real (E02); terminal (E03); adaptadores reais (E09, E10).
+
+**Critérios de aceite:**
+
+- [ ] O adaptador falso, testado com WireMock, cobre sucesso, falha temporária com retry e backoff (`1 min × 2^(n−1)` até `1 h`, `FAILED` na 8ª), e erro permanente que gera a notificação `notifications.integration-failure` a quem tem a permissão de gerir a integração de pagamentos; o resultado fica gravado mesmo se o alerta falhar.
+- [ ] Timeout de leitura numa escrita vira resultado incerto: nada é reenviado sem conciliar pela consulta ou repetir a mesma referência; a conciliação ambígua falha fechado; uma conciliação abandonada é retomada depois do prazo, sem segunda criação (teste).
+- [ ] Envio direto e job no mesmo pedido ao mesmo tempo fazem uma única chamada de criação (teste concorrente).
+- [ ] Sem configuração ou desligado, nada sai e nenhuma tentativa é gasta; `retry` e `dismiss` com transições inválidas recusadas por `code` estável, e auditados.
+- [ ] `ApplicationModules.verify()` passa com `payments` dependendo só de `shared` e `notifications`, como na tabela da ARCHITECTURE §3.1.
+- [ ] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- O plano da E01 (`docs/superpowers/plans/2026-11-21-m7-pagamentos-fiscal-e01.md`, D4 e D5 e a antiga Task 4) já passou pela revisão de arquitetura com este conteúdo; o plano desta etapa parte dele e do handoff da E01.
+- Padrão de referência: `FnrhSubmissionSender`, `FnrhSubmissionJob`, `FnrhRetryPolicy` e `FnrhSubmissionPersistence` (nota de tema `ZenyHotelManager - Módulo fnrh`, "Envio assíncrono"); diferença: aqui há dois caminhos de envio (job e envio direto), daí a tomada atômica.
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Dois caminhos de envio criando o recurso duas vezes no provedor: tomada atômica e teste concorrente.
+
+**Evidências e handoff:**
+
+- Plano: —
+- Commits: —
+- Revisão final: —
+- Critérios verificados: —
+- Decisões para o usuário: —
+- Notas para a próxima etapa: —
+
+---
+
 ## E02 — Pix: cobrança, confirmação e devolução — #pendente
 
 **Objetivo:** permitir cobrar por Pix (QR Code e copia-e-cola) para conta, sinal de reserva ou outro alvo, confirmar o pagamento automaticamente por webhook ou por consulta periódica e devolver valores com aprovação.
 
 **Por que agora:** Pix é o meio integrado mais usado e o mais simples de homologar; valida a porta de E01 ponta a ponta.
 
-**Dependências:** E01. Independente de E03 (podem rodar em branches separadas); conflito de edição na configuração do provedor em `payments` e em `api/openapi.yaml`.
+**Dependências:** E01, E14 (H9). Independente de E03 (podem rodar em branches separadas); conflito de edição na configuração do provedor em `payments` e em `api/openapi.yaml`.
 
 **Escopo:**
 
@@ -360,6 +417,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - Endpoint de webhook do PSP (H3), idempotente pelo txid/endToEndId; job de polling com ShedLock (ARCHITECTURE §13) para modo sem webhook, selecionado por configuração.
 - Turno de caixa da confirmação assíncrona (H4); integração com `billing` só via `PaymentSucceeded` (o alvo segue no evento).
 - Expiração de cobranças não pagas.
+- Endpoints de reenvio e encerramento manual dos pedidos ao provedor (`retry`/`dismiss` da E14, com `payments.integration.manage`), exigidos pela ARCHITECTURE §12.
 
 **Fora de escopo:** caução via Pix (E04); adaptador real (E09); cobrança de comanda (M8, usa este serviço).
 
@@ -413,7 +471,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** a caução (E04) e o PDV (M8) dependem desses fluxos. A decisão TEF × Smart POS ainda está aberta (D2), então os dois modos ficam prontos atrás da porta.
 
-**Dependências:** E01. Independente de E02 (podem rodar em branches separadas); conflito de edição na configuração do provedor em `payments` e em `api/openapi.yaml`.
+**Dependências:** E01, E14 (H9). Independente de E02 (podem rodar em branches separadas); conflito de edição na configuração do provedor em `payments` e em `api/openapi.yaml`.
 
 **Escopo:**
 
@@ -991,3 +1049,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-10-29 — protocolo de execução alinhado ao template atual da skill `development-roadmap`: o orquestrador passou de `orquestrador-etapa` para `orquestrador` (`claude --agent orquestrador`), entrou o papel "Revisor de plano" (`revisor-arquitetura`, pré-condição das souls e passo 1 do prompt) e o passo "Plano" diz que o plano passa pela revisão de arquitetura do orquestrador antes de executar. Só "Como usar", "Protocolo de execução" e "Prompt de execução" mudaram; etapas, handoffs e entradas anteriores do histórico seguem como estavam.
 - 2026-11-06 — revisão de arquitetura (`docs/superpowers/specs/2026-11-06-revisao-arquitetura-roadmaps-design.md`). Protocolo e prompt alinhados ao template de 2026-11-05. H2 e H3 reescritas pelo que o M5 provou: não existe mecanismo genérico de falha, e o alerta é chamada direta a `notifications`; a saúde é status e métricas, sem `HealthIndicator`; webhook não tem padrão pronto. Novas restrições: resultado incerto, credenciais, registro de integração, saúde e contrato. A tensão sobre `payments` → `notifications` foi resolvida pela tabela §3.1. E01 e E06 ganharam a matriz da porta como critério; E02 e o gate E12 passaram a ter revisão humana. Depois da revisão do `revisor-arquitetura`: E06 depende da E02, e notas rejeitadas entram nas pendências do fechamento (E08). Nenhuma etapa nova, renumerada ou com tag alterada.
 - 2026-11-21 — sincronizado com o código depois do gate do M6 (`main` em `8450920`) pelo `arquiteto` (skill `development-roadmap`, modo atualização; regra 2 de `docs/roadmaps/README.md`). Pré-requisito marcado como atendido. "Contexto confirmado" ganhou a "Base técnica herdada do M6", conferida no código: as 11 etapas do fechamento, com a `card-pre-authorizations` (600) `NOT_APPLICABLE` à espera da renovação e a exceção da 950 no KDoc do contrato de etapa; a `ReportingApi` com as três operações; `FilesApi.store` e `FilePurpose.serverOnly`; a trava da data operacional (RF-FEC-05); a entrada estrita e o `409 CONCURRENT_UPDATE`; o gate em `docker/gate/` (`lib-roteiro.sh`, `run-gate.sh … [m5|m6]`, `WARN_ALLOWED` por roteiro, `MilestoneM6EndToEndTest`); a última migração `V2026_11_20_1002`; e as arestas da §3.1 que o M7 usa e o código ainda não tem. Caminhos do `payments` corrigidos para os reais. H1 e H2 reconfirmadas. **H8 decidida pelo usuário** (entrevista desta sincronização, pelas opções recomendadas): etapa nova **E13** (métricas do fechamento no primeiro boot e Menores dos roteiros do gate), no bloco novo "Manutenção herdada do M6", antes da E01, e os advisories do `osv-scanner` anteriores ao M7 na M8 E17. A definição global de pronto ganhou o item da E13, e o gate E12 passou a depender dela. Notas novas em E01 e E06 (padrão das métricas da E13), E02 (trava da data e confirmação durante o fechamento), E04 (etapa 600 existente, `@EndOfDayIntegrationTest`, arestas `endofday → payments` e `frontdesk → payments`), E07 (`FilesApi.store` e finalidade `serverOnly` para XML e PDF), E08 (critério das notas rejeitadas reescrito pelo caminho da `ReportingApi.endOfDayPendingItems` e da etapa 950, sem ampliar a aresta) e E12 (padrão do gate do M6). O M7 passa a ter 13 etapas. Nenhuma etapa renumerada nem removida; tags existentes inalteradas.
+- 2026-11-21 — **H9 decidida pelo usuário** (entrevista do orquestrador no primeiro lote do M7): a E01 foi dividida e o envio de pedidos ao provedor virou a etapa nova **E14** (entre a E01 e a E02; a E02 e a E03 passam a depender dela). Os critérios de retry, backoff, alerta e conciliação antes de repetir saíram da E01 para a E14, e a E02 ganhou no escopo os endpoints de `retry`/`dismiss`. Confirmado também o `FAKE_PSP` na imagem de produção com trava. O M7 passa a ter 14 etapas. Feito pelo orquestrador a pedido do usuário; nenhuma tag de etapa não executada mudou.

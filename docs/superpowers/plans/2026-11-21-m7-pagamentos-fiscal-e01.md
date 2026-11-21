@@ -2,14 +2,14 @@
 
 > **Para agentes:** execução por `superpowers:subagent-driven-development` com as souls (`desenvolvedor`, `testador`, `revisor-seguranca`), uma fatia por vez. Cada `### Task` é uma fatia vertical. O plano diz o quê e onde, não o código.
 
-**Goal:** estender o `payments` do M3 com o ciclo de vida completo do `PaymentIntent` (confirmação posterior idempotente, falha, expiração, devolução como linha), a porta neutra `PaymentProvider` por capacidades, a configuração cifrada por provedor e a infraestrutura de integração do padrão do M5: pedido idempotente enviado por job, retry com backoff, resultado incerto, registro *append-only*, status, métricas e alerta. Tudo provado por um adaptador falso com cliente HTTP real contra WireMock.
+**Goal:** estender o `payments` do M3 com o ciclo de vida completo do `PaymentIntent` (confirmação posterior idempotente, falha, expiração, devolução como linha), a porta neutra `PaymentProvider` por capacidades, a configuração cifrada por provedor e a base de integração do padrão do M5: classificação de falhas com resultado incerto, registro *append-only*, status e métricas. Tudo provado por um adaptador falso com cliente HTTP real contra WireMock. O envio de pedidos ao provedor (D4: job, retry, conciliação e alerta) é da **E14**, que nasceu da divisão desta etapa (H9, decisão do usuário de 2026-11-21).
 
 **Spec:** `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md`: a seção "E01", a H1, a H2 (decidida: regra de três, nada vai para `shared` nesta etapa), a H3 (decidida: webhook como gatilho, confirmação pela consulta), "Restrições e invariantes", "Contexto confirmado" e o handoff da E13 (padrão de métricas). SPEC §5.11 (RF-PAG-01 a 06), §8.2.8 (`PaymentIntent`: `expiresAt`, `markSucceeded(result)`, `markFailed(reason)`, `refund(amount)`) e §8.3 (`PaymentSucceeded`). ARCHITECTURE §3.1 (`payments` → `shared`, `notifications`), §7, §8.2, §8.3, §11, §12, §13 e §16. Handoffs: M3 E08 ("Notas para o marco M7") e M5 E07/E08. Brain: `ZenyHotelManager - Módulo fnrh`, `ZenyHotelManager - Módulo billing (caixa, pagamentos, caução e encerramento)`, `ZenyHotelManager - Eventos e jobs`, `ZenyHotelManager - Convenções de API`, `ZenyHotelManager - Segurança, autenticação e autorização`, `ZenyHotelManager - Auditoria`, `ZenyHotelManager - Tipos do kernel`. Código-modelo: o `fnrh` (`FnrhSettings`, `FnrhSettingsService`, `FnrhConnectionSource`, `FnrhProperties`, `FnrhPermissions`/`FnrhPermissionsConfiguration`, `SerproFnrhGateway`/`SerproFnrhSupport`/`SerproFnrhWire`, `FnrhSubmissionFailures`, `FnrhRetryPolicy`, `FnrhSubmissionSender`, `FnrhSubmissionJob`/`FnrhSubmissionConfiguration`, `FnrhSubmissionPersistence`, `JdbcFnrhIntegrationLog`, `FnrhMetrics`, `FnrhMessageSanitizer`, `FnrhStatusService`/`FnrhStatusController`).
 
 **Architecture:** tudo no `payments` (H2: o `fnrh` é referência e não é tocado).
 - O domínio ganha a expiração e uma tabela de devoluções (linhas novas, RN-03). O estado "devolvida" é derivado da soma das devoluções confirmadas; a intenção `SUCCEEDED` não muda.
 - A confirmação posterior é um caso de uso único (`PaymentConfirmations`). Ele trava a intenção pela chave de confirmação do provedor integrado e é idempotente pelo `endToEndId`. A E02 vai usá-lo pelo webhook e pelo polling (H3), a partir de uma conversão única da resposta do provedor.
-- Toda escrita no provedor vira um `PaymentProviderRequest`: um pedido idempotente, com a referência que o servidor escolhe e repete em toda tentativa. Um executor o envia fora de transação. Esse executor é chamado pelo job com ShedLock e, na E02, logo depois do commit. A tomada do envio é atômica. A marca de escrita em curso leva à conciliação pela consulta antes de qualquer repetição.
+- (E14, H9) Toda escrita no provedor vira um `PaymentProviderRequest`: um pedido idempotente, com a referência que o servidor escolhe e repete em toda tentativa. Um executor o envia fora de transação. Esse executor é chamado pelo job com ShedLock e, na E02, logo depois do commit. A tomada do envio é atômica. A marca de escrita em curso leva à conciliação pela consulta antes de qualquer repetição.
 - As leituras vão direto pela porta.
 - Configuração e credencial ficam numa tabela cifrada por provedor, com a ação de limpar credencial da §12.
 - Status por endpoint e por `MeterBinder`, sem `HealthIndicator`.
@@ -18,9 +18,9 @@
 
 **Riscos:**
 - **migração ou escrita destrutiva de dados:** a Task 1 altera os `CHECK` de `payments.payment_intent`, uma tabela com dados (intenções `MANUAL` `PENDING`/`SUCCEEDED`/`FAILED`, com referências repetidas), e cria índice único parcial. A migração é testada sobre linhas preexistentes.
-- **dado pessoal ou segredo:** a credencial do provedor é cifrada e nunca aparece na trilha, no log nem na resposta (só `secretSet`). O log e o registro de integração não levam credencial nem dado pessoal, e a mensagem do provedor é saneada (Tasks 2, 3 e 4).
+- **dado pessoal ou segredo:** a credencial do provedor é cifrada e nunca aparece na trilha, no log nem na resposta (só `secretSet`). O log e o registro de integração não levam credencial nem dado pessoal, e a mensagem do provedor é saneada (Tasks 2 e 3).
 - **cálculo de valor monetário:** a soma das devoluções nunca passa do confirmado, inclusive com devoluções simultâneas; só se usa `Money` (Task 1).
-- **concorrência:** confirmação repetida ou simultânea (um só `PaymentSucceeded`), envio direto e job no mesmo pedido (uma só chamada HTTP), ShedLock (Tasks 1 e 4).
+- **concorrência:** confirmação repetida ou simultânea (um só `PaymentSucceeded`) e devoluções simultâneas (Task 1). O envio direto e o job no mesmo pedido são da E14.
 - **parsing de entrada externa não confiável:** as respostas do provedor (status, valores, ids) são lidas por um adaptador que falha fechado em ambiguidade e por padrões estritos de identificador (Tasks 1 e 3).
 - **autenticação ou autorização:** permissões novas da configuração e do status (Tasks 2 e 3).
 
@@ -54,7 +54,7 @@
 1. **Confirmação que chega duas vezes ao mesmo tempo** (webhook e polling na E02): uma só transição e um só `PaymentSucceeded`; a segunda não falha com `500`. Teste concorrente na Task 1.
 2. **Confirmação com valor ou `endToEndId` diferente, ou para intenção expirada ou recusada:** não confirma, não publica, e grava a divergência para a conciliação (E05), sem exceção ao chamador. Teste na Task 1.
 3. **Referência repetida no `MANUAL`** (duas capturas parciais da mesma caução sem NSU novo; dois recebimentos com a mesma autorização) continua funcionando depois da migração. Teste na Task 1.
-4. **Envio direto e job no mesmo pedido ao mesmo tempo, ou queda entre a resposta do provedor e a gravação do id remoto:** uma só chamada HTTP de criação. A tentativa seguinte concilia pela consulta, e a resposta ambígua falha fechado. Testes na Task 4 (WireMock com atraso, `verify` por contagem).
+4. **Resposta do provedor ambígua ou incompleta** (dois casamentos, campo ausente, `endToEndId` fora do padrão, timeout de leitura numa escrita): o adaptador falha fechado (`UNKNOWN_OUTCOME`) e nada é confirmado. Testes na Task 3. O envio, a conciliação e a concorrência entre envio direto e job são da E14.
 5. **Credencial ou corpo do provedor no log, na trilha, na resposta ou no registro de integração**, inclusive na mensagem de erro do `RestClient`: nunca. Testes nas Tasks 2 e 3.
 
 ## Decisões do plano
@@ -82,12 +82,12 @@
 - **D3 — devolução como linha, estado derivado.**
   - `payments.refund`: id, intenção, valor, referência idempotente gerada pelo servidor (`[a-z]{32}`), situação `REQUESTED → SUCCEEDED | FAILED`, código de falha e instantes.
   - Triggers: as colunas fixas são imutáveis, só essas transições são aceitas, e a soma das `REQUESTED` com as `SUCCEEDED` de uma intenção nunca passa do valor confirmado.
-  - `PaymentRefunds.request(intentId, amount)` só aceita intenção `SUCCEEDED`. Acima do disponível → `PAYMENT_REFUND_EXCEEDS_CONFIRMED`. Cria a linha `REQUESTED`. O pedido ao provedor fica com a Task 4 e com a E02.
+  - `PaymentRefunds.request(intentId, amount)` só aceita intenção `SUCCEEDED`. Acima do disponível → `PAYMENT_REFUND_EXCEEDS_CONFIRMED`. Cria a linha `REQUESTED`. O pedido ao provedor fica com a E14 e com a E02.
   - `confirm(refundId, now)` → `SUCCEEDED` e `PaymentRefunded`. `fail(refundId, code, now)` → `FAILED`.
   - O resumo da intenção (`PaymentIntentSummary`) ganha `refundedAmount` (soma das `SUCCEEDED`). "Devolvida parcial ou total" é derivado na leitura.
   - Alternativa descartada: gravar `PARTIALLY_REFUNDED`/`REFUNDED` na intenção. Isso criaria uma segunda fonte da verdade ao lado das linhas, mudaria o sentido de `SUCCEEDED` para o `billing` e para a E05 e divergiria do `MANUAL`, cujo reembolso não passa pelo `payments`.
   - A `PaymentsApi.refund` pública fica para a E02/E04, que têm o chamador.
-- **D4 — pedido ao provedor.**
+- **D4 — pedido ao provedor (executado na E14, H9; registrado aqui porque passou pela revisão de arquitetura com este plano).**
   - Tabela `payments.provider_request`:
     - operação: `CREATE_PIX_CHARGE`, `REFUND` ou `START_TERMINAL_OPERATION`; `CHECK` por padrão;
     - provedor, intenção e devolução (opcional);
@@ -99,7 +99,7 @@
     - Propriedades `zeny.payments.requests.*`, com os padrões da FNRH: `interval` `PT1M`, `initial-delay` `PT1M`, `batch-size` 50, `max-attempts` 8, `initial-backoff` `PT1M`, `max-backoff` `PT1H`.
   - **Tomada atômica:** `UPDATE … SET in_flight = true … WHERE id = :id AND status = 'PENDING' AND in_flight = false`, em transação própria, antes da chamada. Quem não toma não chama. Uma marca já presente (queda anterior) leva à conciliação pela consulta, também tomada por compare-and-set com prazo: `reconciling_until` (agora + 2 × `read-timeout`), com tomada `WHERE reconciling_until IS NULL OR reconciling_until < :now`. Uma conciliação abandonada por queda é retomada depois do prazo.
   - O id remoto e `SENT` são gravados juntos, limpando a marca.
-  - `retry(id)` e `dismiss(id)` (domínio e serviço, com trilha) ficam prontos nesta etapa. Os endpoints ficam para a E02, primeira etapa com pedido real; registrado no handoff.
+  - `retry(id)` e `dismiss(id)` (domínio e serviço, com trilha) ficam prontos na E14. Os endpoints ficam para a E02, primeira etapa com pedido real (escopo da E02 já ajustado no roadmap).
   - A ordem causal por recurso vale por construção: a devolução só nasce de intenção `SUCCEEDED`, e cada pedido age sobre o estado atual.
 - **D5 — classificação de falhas.**
   - `ProviderFailure` com `temporary`, a mesma tabela da FNRH:
@@ -125,7 +125,7 @@
 - **D7 — permissões.**
   - `payments.settings.manage`: configuração e credencial; **não sensível** (`require`, sem aprovação), sem modelo sugerido (só a role de sistema), como `fnrh.settings.manage`.
   - `payments.integration.manage`: status, destinatários do alerta e o `retry`/`dismiss` da E02; modelos Gerente e Financeiro.
-  - Trilha: `payments.provider-settings.update`, `payments.provider-settings.clear-credentials`, `payments.request.send` (ator sistema; retrato só com id, operação, situação, tentativas e falha), `payments.request.retry` e `payments.request.dismiss`.
+  - Trilha: `payments.provider-settings.update`, `payments.provider-settings.clear-credentials`, e, na E14, `payments.request.send` (ator sistema; retrato só com id, operação, situação, tentativas e falha), `payments.request.retry` e `payments.request.dismiss`.
 - **D8 — porta por capacidades.**
   - `PaymentProvider` mantém `start(intent, reference)` (o `MANUAL` não muda) e ganha interfaces de capacidade, que o adaptador implementa conforme o fornecedor:
     - `PixChargeProvider` (`createCharge`, `charge`);
@@ -150,7 +150,7 @@
   - Uma linha por chamada HTTP, em transação própria.
 - **D11 — documentação.**
   - A matriz `docs/payments/provider-port-matrix.md` cruza cada operação da porta com a API Pix do Banco Central e com a API pública de um adquirente Smart POS, com links. Ela confirma os formatos de `txid`, `e2eid` e id de devolução e lista o que entra depois: cancelar ou remover cobrança; captura, cancelamento e renovação de pré-autorização (E03, E04); cobrança sobre token (RF-PAG-04); OAuth2 com credenciais do cliente e mTLS com certificado, que a API Pix real exige (E09; a credencial da D6 ainda não guarda certificado).
-  - A ARCHITECTURE §12 registra a D6, a D8 e a D9 com as alternativas descartadas. A §13 ganha o job `payments-requests-send`. A §8.3 põe a credencial do PSP na lista de valores cifrados sem job de recifragem (pendência da M8 E15).
+  - A ARCHITECTURE §12 registra a D6, a D8 e a D9 com as alternativas descartadas. A §13 ganha o job `payments-requests-send` na E14. A §8.3 põe a credencial do PSP na lista de valores cifrados sem job de recifragem (pendência da M8 E15).
 
 ## Revisão de arquitetura
 
@@ -300,56 +300,3 @@
   - `timeout 1800 ./gradlew test --tests 'com.zeny.hotel.payments.*' --tests 'com.zeny.hotel.shared.web.*' --tests 'com.zeny.hotel.persistence.*' --tests 'com.zeny.hotel.billing.*Payment*' --tests 'com.zeny.hotel.billing.*CardPreAuthorization*' --no-daemon`;
   - `timeout 900 ./gradlew checkOpenApi lint --no-daemon`;
   - `.github/scripts/check-api-breaking.sh`.
-
-### Task 4: Pedidos ao provedor: envio, retry, resultado incerto, alerta e o job
-
-**Objetivo:** implementar D4, com a tomada atômica, a conciliação, o `retry`/`dismiss` de domínio, o alerta por `notifications` (aresta nova no módulo e no `ModularityTest`), o job com ShedLock e a contagem de pedidos no status e na métrica.
-
-**Áreas tocadas:**
-- novos `payments/domain/PaymentProviderRequest.kt`, `payments/domain/PaymentRetryPolicy.kt` e `payments/infrastructure/PaymentProviderRequestPersistence.kt`;
-- novos `payments/application/PaymentRequests.kt` (`enqueue`, `retry`, `dismiss`) e `payments/application/PaymentRequestSender.kt`;
-- novos `payments/infrastructure/PaymentRequestJob.kt` e `payments/infrastructure/PaymentRequestsConfiguration.kt`;
-- `payments/PaymentsModule.kt`;
-- `PaymentProviderStatusService.kt` e `PaymentsMetrics.kt` (contagem por situação);
-- migração nova (`provider_request`);
-- `application.yaml`;
-- `src/test/kotlin/com/zeny/hotel/ModularityTest.kt`: só o teste do `payments`;
-- `docs/ARCHITECTURE.md` §13 (job) e §8.3 (credencial do PSP sem recifragem);
-- `api/openapi.yaml`, se o status mudar;
-- testes.
-
-**Tamanho:** ~60 min; 9 arquivos de produção, mais a migração, os documentos e o teste de módulos.
-
-**Depende de:** Task 1 (`PaymentRefunds`, `PaymentConfirmations`, `PaymentIdentifiers`); Task 2 (`PaymentProviderConnectionSource`, `PaymentsPermissions`); Task 3 (`PaymentProviders`, `ProviderFailure`, `PaymentIntegrationLog`, `FAKE_PSP`, `PaymentProviderStatusService`, `PaymentsMetrics`).
-
-**Interfaces:**
-- Consome: as das Tasks 1, 2 e 3.
-- Produz:
-  - `PaymentRequests.enqueue(operation: ProviderRequestOperation, provider: PaymentProviderCode, intentId: PaymentIntentId, refundId: UUID?): UUID`, que gera a referência pelo `PaymentIdentifiers`;
-  - `PaymentRequests.retry(id: UUID)` e `PaymentRequests.dismiss(id: UUID)`;
-  - `PaymentRequestSender.send(requestId: UUID): ProviderRequestStatus` e `sendDue()`.
-  A E02 consome estas três.
-
-**Critérios de aceite:**
-- Pelo WireMock, com o `FAKE_PSP` e um `Clock` de teste:
-  - sucesso grava o id remoto e `SENT`;
-  - `503` e conexão recusada reagendam com `1 min × 2^(n−1)` até `1 h` e viram `FAILED` na 8ª tentativa;
-  - `400` e `401` viram `FAILED` na hora;
-  - cada passagem a `FAILED` chama `notify(INTEGRATION_FAILURE, …)` para `payments.integration.manage`, sem dado pessoal, depois do commit;
-  - o resultado fica gravado se o `notifications` falhar.
-  Teste: `PaymentRequestSenderTest` (`@IntegrationTest`).
-- Resultado incerto:
-  - um `fixedDelay` acima do `read-timeout` no `PUT /cob/{txid}` deixa a marca;
-  - a tentativa seguinte faz `GET /cob/{txid}` antes de repetir;
-  - com a cobrança presente, grava e não reenvia;
-  - ausente, repete com o mesmo `txid`;
-  - ambígua, dá `UNKNOWN_OUTCOME` sem envio.
-  Teste: `PaymentRequestUncertainOutcomeTest`, com `verify` por contagem.
-- Uma conciliação abandonada (`reconciling_until` no passado, `in_flight` ligado) é retomada pela tentativa seguinte, sem segunda criação. Teste: `PaymentRequestUncertainOutcomeTest`.
-- `send(id)` e `sendDue()` ao mesmo tempo no mesmo pedido fazem uma única chamada de criação (`verify(1, putRequestedFor(...))`, duas threads com barreira). Teste: `PaymentRequestConcurrencyTest`.
-- Sem configuração ou desligado, nada sai, nenhuma tentativa é gasta e o pedido fica `PENDING`. `retry` de `FAILED` volta a `PENDING` com a mesma referência. `dismiss` de `FAILED` → `DISMISSED`, com trilha. As transições inválidas têm `code` estável. Teste: `PaymentRequestSenderTest` e `PaymentProviderRequestTest`, de domínio.
-- O status ganha a contagem de pedidos por situação, e a métrica ganha `zeny_payments_requests{provider,status}`. Teste: casos nos `PaymentProviderStatusApiTest` e `PaymentsMetricsTest`.
-- `ApplicationModules.verify()` passa, com `payments` → `["shared", "notifications"]` exatos no `ModularityTest`.
-- Verificação da fatia:
-  - `timeout 1800 ./gradlew test --tests 'com.zeny.hotel.payments.*' --tests 'com.zeny.hotel.ModularityTest' --tests 'com.zeny.hotel.persistence.*' --tests 'com.zeny.hotel.billing.*Payment*' --no-daemon`;
-  - `timeout 900 ./gradlew checkOpenApi lint --no-daemon`.
