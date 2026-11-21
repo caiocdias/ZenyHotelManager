@@ -72,6 +72,10 @@ F=0
 SECRETS=()
 SECRET_KINDS=()
 SECRET_VALUES=()
+# O cache do redact: SECRETS_SEEN é a cópia de SECRETS de quando SECRETS_BY_LENGTH (as mesmas formas, da mais longa para
+# a mais curta) foi montada. Quem muda SECRETS (o secret, ou um autoteste que o zera) invalida o cache sem saber dele.
+SECRETS_SEEN=()
+SECRETS_BY_LENGTH=()
 
 # secret_forms <valor>: deixa em FORMS o valor cru e, se o encoder JSON o escreve diferente, as formas dele: a do jq
 # sem -a (aspas e barra invertida escapadas, não-ASCII cru) e com -a (\uXXXX em minúsculas), mais a variante com os
@@ -124,9 +128,36 @@ distinct_secret_values() {
     printf '%s\n' "${SECRET_VALUES[@]}" | sort -u | wc -l
 }
 
+# sort_secrets_by_length: remonta SECRETS_BY_LENGTH (insertion sort, estável) se SECRETS mudou desde a última vez.
+sort_secrets_by_length() {
+    local i f same=1 pos
+    [ "${#SECRETS[@]}" -eq "${#SECRETS_SEEN[@]}" ] || same=0
+    if [ "$same" -eq 1 ]; then
+        for i in "${!SECRETS[@]}"; do
+            [ "${SECRETS[i]}" = "${SECRETS_SEEN[i]}" ] || { same=0; break; }
+        done
+    fi
+    [ "$same" -eq 0 ] || return 0
+    SECRETS_SEEN=("${SECRETS[@]}")
+    SECRETS_BY_LENGTH=()
+    for f in "${SECRETS[@]}"; do
+        pos=${#SECRETS_BY_LENGTH[@]}
+        for i in "${!SECRETS_BY_LENGTH[@]}"; do
+            if [ "${#SECRETS_BY_LENGTH[i]}" -lt "${#f}" ]; then
+                pos=$i
+                break
+            fi
+        done
+        SECRETS_BY_LENGTH=("${SECRETS_BY_LENGTH[@]:0:pos}" "$f" "${SECRETS_BY_LENGTH[@]:pos}")
+    done
+}
+
+# redact <texto>: troca cada valor registrado por ***, do mais longo para o mais curto (um segredo que é prefixo de outro
+# nunca deixa o resto do longo à mostra).
 redact() {
     local s=$1 x
-    for x in "${SECRETS[@]}"; do
+    sort_secrets_by_length
+    for x in "${SECRETS_BY_LENGTH[@]}"; do
         s=${s//"$x"/***}
     done
     printf '%s' "$s"
@@ -574,9 +605,10 @@ log_review() {
     LOG_NON_JSON=0
     : >"$T/log-lines"
     : >"$T/log-odd"
+    # O separador é o \u001f (não é espaço em branco para o IFS: um campo vazio não desloca os outros, o que o tab faria).
     # O @tsv dobraria a barra invertida (C:\tmp viraria C:\\tmp e nunca casaria com a WARN_ALLOWED): junta com tab
     # à mão, depois de trocar os \r, \n e \t de cada campo por um espaço.
-    while IFS=$'\t' read -r level logger msg; do
+    while IFS=$'\037' read -r level logger msg; do
         line=$(redact "$level $logger: $msg")
         line=${line:0:400}
         printf '%s\n' "$line" >>"$T/log-lines"
@@ -590,7 +622,7 @@ log_review() {
     done < <(jq -Rr 'try fromjson catch empty | select(type == "object")
         | {l: (.log.level? // ."log.level"? // ""), g: (.log.logger? // ."log.logger"? // "?"), m: (.message // "")}
         | select(.l == "WARN" or .l == "ERROR")
-        | [.l, .g, .m] | map(tostring | gsub("[\r\n\t]+"; " ")) | join("\t")' "$1" 2>/dev/null)
+        | [.l, .g, .m] | map(tostring | gsub("[\r\n\t\u001f]+"; " ")) | join("\u001f")' "$1" 2>/dev/null)
     # As linhas que não são JSON (ou são JSON mas não objeto), cruas e sem as em branco.
     while IFS= read -r msg; do
         LOG_NON_JSON=$((LOG_NON_JSON + 1))

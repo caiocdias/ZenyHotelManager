@@ -47,6 +47,9 @@ check "redact troca a forma escapada por ***" "log *** fim" "$(redact 'log Rua d
 check "valores distintos contam valores, não formas (3 valores, várias formas)" 3 "$(distinct_secret_values)"
 secret tokenabc123 segredo
 check "valores distintos: o mesmo valor registrado duas vezes conta uma" 3 "$(distinct_secret_values)"
+secret abc
+secret abcdef-resto-do-longo
+check "redact: segredo que é prefixo de outro não deixa o resto do longo" "x *** y" "$(redact 'x abcdef-resto-do-longo y')"
 check "formas de um valor simples: só a crua (sem duplicar)" 1 \
     "$(
         n=${#SECRETS[@]}
@@ -66,6 +69,14 @@ check "@tsv: WARN com C:\\tmp\\x casa com a entrada escrita com uma barra" 0 "$L
 check "@tsv: a mensagem chega à lista com uma barra só" true \
     "$(bool grep -qF 'WARN selftest.Logger: Falha em C:\tmp\x (id {n})' "$T/log-groups")"
 check "@tsv: nenhuma barra dobrada na lista" 0 "$(grep -cF 'C:\\tmp' "$T/log-groups")"
+
+# Um campo vazio (logger "") não desloca a mensagem para o logger: o separador não é espaço em branco.
+WARN_ALLOWED=()
+review_log '{"log.level":"WARN","log.logger":"","message":"mensagem do campo vazio"}'
+check "campo vazio: o logger vazio não desloca a mensagem" 1 "$(grep -cF 'WARN : mensagem do campo vazio' "$T/log-groups")"
+WARN_ALLOWED=('|mensagem do campo')
+review_log '{"log.level":"WARN","log.logger":"","message":"mensagem do campo vazio"}'
+check "campo vazio: casa com a entrada de logger vazio" 0 "$LOG_UNEXPECTED"
 
 # Um log sintético: uma linha JSON válida, um WARNING da JVM permitido, uma exceção crua e uma linha crua com segredo.
 WARN_ALLOWED=()
