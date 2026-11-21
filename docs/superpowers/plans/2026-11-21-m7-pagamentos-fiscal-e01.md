@@ -65,7 +65,7 @@
   - Transição inválida: `PaymentIntentTransitionException` com `code` estável `PAYMENT_INTENT_INVALID_TRANSITION`.
   - `expiresAt` é opcional e vem de quem cria a intenção (`NewPaymentIntent.expiresAt`; nulo no `MANUAL`), nunca do provedor: a validade de uma cobrança Pix é escolhida por quem a cria.
   - `expire(now)` só vale com `now ≥ expiresAt`. Quem a dispara é a E02, que consulta o provedor antes de expirar.
-  - Falha persistida: `failure_reason` passa a guardar só código estável (`[A-Z][A-Z0-9_]{0,39}`, `CHECK`), como `PROVIDER_REJECTED` ou `EXPIRED_AT_PROVIDER`. O texto do `MANUAL` do M3 continua aceito nas linhas antigas pelo `CHECK` com `NOT VALID`, ou com o formato documentado na migração.
+  - Falha persistida: `failure_reason` passa a guardar só código estável (`[A-Z][A-Z0-9_]{0,39}`), como `PROVIDER_REJECTED` ou `EXPIRED_AT_PROVIDER`, por um `CHECK … NOT VALID`, que não reescreve nem recusa as linhas antigas. Na Task 1, `ProviderOutcome.Failed(reason)` do caminho `start` passa a `Failed(code)`; o `MANUAL` nunca devolve `Failed`.
 - **D2 — confirmação posterior.**
   - Chave de confirmação: `provider_reference` dos provedores integrados, com **índice único parcial** `WHERE provider <> 'MANUAL' AND provider_reference IS NOT NULL`. O `MANUAL` repete referência por desenho (caução capturada em partes, autorização de 6 dígitos).
   - `PaymentConfirmations.confirm(provider, providerReference, observation)`, em transação própria, com `SELECT … FOR UPDATE`.
@@ -78,6 +78,7 @@
   - Referência sem intenção → `Unknown`, sem gravar nada.
   - A conversão da resposta do provedor em `ProviderObservation` é uma função única no `application` (Task 3), usada pelo webhook e pelo polling da E02.
   - O `PaymentSucceededListener` do `billing` não muda nesta etapa.
+  - A prova `endToEndId` é a do Pix. O cartão (E03) acrescenta uma variante de `Paid` com NSU e terminal; nota para a E03.
 - **D3 — devolução como linha, estado derivado.**
   - `payments.refund`: id, intenção, valor, referência idempotente gerada pelo servidor (`[a-z]{32}`), situação `REQUESTED → SUCCEEDED | FAILED`, código de falha e instantes.
   - Triggers: as colunas fixas são imutáveis, só essas transições são aceitas, e a soma das `REQUESTED` com as `SUCCEEDED` de uma intenção nunca passa do valor confirmado.
@@ -96,7 +97,7 @@
   - Quem enfileira é o `application` (`PaymentRequests.enqueue`), nunca o adaptador.
   - `PaymentRequestSender.send(id)`, que a E02 chama logo depois do commit para devolver o QR sem esperar o job, e `sendDue()`, do job `payments-requests-send` com ShedLock.
     - Propriedades `zeny.payments.requests.*`, com os padrões da FNRH: `interval` `PT1M`, `initial-delay` `PT1M`, `batch-size` 50, `max-attempts` 8, `initial-backoff` `PT1M`, `max-backoff` `PT1H`.
-  - **Tomada atômica:** `UPDATE … SET in_flight = true … WHERE id = :id AND status = 'PENDING' AND in_flight = false`, em transação própria, antes da chamada. Quem não toma não chama. Uma marca já presente (queda anterior) leva à conciliação pela consulta, também tomada por compare-and-set de outra coluna (`reconciling`).
+  - **Tomada atômica:** `UPDATE … SET in_flight = true … WHERE id = :id AND status = 'PENDING' AND in_flight = false`, em transação própria, antes da chamada. Quem não toma não chama. Uma marca já presente (queda anterior) leva à conciliação pela consulta, também tomada por compare-and-set com prazo: `reconciling_until` (agora + 2 × `read-timeout`), com tomada `WHERE reconciling_until IS NULL OR reconciling_until < :now`. Uma conciliação abandonada por queda é retomada depois do prazo.
   - O id remoto e `SENT` são gravados juntos, limpando a marca.
   - `retry(id)` e `dismiss(id)` (domínio e serviço, com trilha) ficam prontos nesta etapa. Os endpoints ficam para a E02, primeira etapa com pedido real; registrado no handoff.
   - A ordem causal por recurso vale por construção: a devolução só nasce de intenção `SUCCEEDED`, e cada pedido age sobre o estado atual.
@@ -141,11 +142,11 @@
     - `PUT /cob/{txid}` e `GET /cob/{txid}`;
     - `PUT /pix/{e2eid}/devolucao/{id}` e `GET /pix/{e2eid}/devolucao/{id}`;
     - `Authorization: Bearer` montado com `client_id`/`client_secret`, sem fluxo OAuth.
-  - **Trava:** o bean só existe com `zeny.payments.allow-fake-provider=true`. Os perfis `local` e `prod` trazem `false`, e só o env do gate e os testes ligam. Com a trava ligada, o `PUT` da configuração do `FAKE_PSP` recusa `PRODUCTION` (`422 PAYMENT_PROVIDER_ENVIRONMENT_NOT_ALLOWED`).
+  - **Trava:** o bean só existe com `zeny.payments.allow-fake-provider=true`. Os perfis `local` e `prod` trazem `false`, e só o env do gate e os testes ligam. Com a trava ligada, o `PUT` da configuração do `FAKE_PSP` recusa `PRODUCTION` (`422 PAYMENT_PROVIDER_ENVIRONMENT_NOT_ALLOWED`). A regra é genérica e nasce na Task 2: `IntegratedPaymentProvider.allowsProduction`; o `FAKE_PSP` devolve `false`.
   - Serve aos testes e ao gate do M7 (E12), que o liga contra o WireMock do compose. Os adaptadores reais (E09, E10) seguem a mesma porta.
   - Alternativa descartada: deixar o falso só em `src/test`. O gate de ponta a ponta do M7 roda a imagem de produção.
 - **D10 — registro de integração.**
-  - Tabela `payments.integration_call`, *append-only* e sem texto livre: `provider`, `operation`, `environment`, `outcome`, `http_status`, `duration_ms`, `correlation_ref` (id do pedido ou da intenção), `remote_ref` (`CHECK` de formato) e `occurred_at`.
+  - Tabela `payments.integration_call`, *append-only* e sem texto livre: `provider`, `operation`, `environment`, `outcome`, `http_status`, `duration_ms`, `correlation_ref` (id do pedido ou da intenção), `remote_ref` e `occurred_at`. O `CHECK` do `remote_ref` aceita só os formatos que a matriz lista por operação: o `txid` (`[a-zA-Z0-9]{26,35}`), o `endToEndId`, o id de devolução do servidor (`[a-z]{32}`) e o `rtrId` do BCB (`^D[0-9]{8}[0-9]{12}[A-Za-z0-9]{11}$`, confirmado na matriz).
   - Uma linha por chamada HTTP, em transação própria.
 - **D11 — documentação.**
   - A matriz `docs/payments/provider-port-matrix.md` cruza cada operação da porta com a API Pix do Banco Central e com a API pública de um adquirente Smart POS, com links. Ela confirma os formatos de `txid`, `e2eid` e id de devolução e lista o que entra depois: cancelar ou remover cobrança; captura, cancelamento e renovação de pré-autorização (E03, E04); cobrança sobre token (RF-PAG-04); OAuth2 com credenciais do cliente e mTLS com certificado, que a API Pix real exige (E09; a credencial da D6 ainda não guarda certificado).
@@ -168,6 +169,8 @@
 - `payments/PaymentsEvents.kt`;
 - `payments/PaymentsErrorCodes.kt`;
 - novos em `payments/application/`: `PaymentConfirmations.kt` e `PaymentRefunds.kt`;
+- novo `payments/domain/PaymentIdentifiers.kt`;
+- `payments/application/PaymentProviders.kt`: só `ProviderOutcome.Failed(code)`;
 - `payments/application/PaymentIntentService.kt`: `expiresAt` de quem cria;
 - `payments/infrastructure/PaymentsPersistence.kt`;
 - novo `payments/infrastructure/PaymentsAppendOnlyTablesConfiguration.kt`;
@@ -175,7 +178,7 @@
 - `docs/SPEC.md` §8.3: linhas de `PaymentFailed` e `PaymentRefunded`, "sem consumidor ainda";
 - testes em `src/test/kotlin/com/zeny/hotel/payments/`.
 
-**Tamanho:** ~60 min; 11 arquivos de produção, mais a migração.
+**Tamanho:** ~60 min; 12 arquivos de produção, mais a migração.
 
 **Depende de:** nenhuma.
 
@@ -225,7 +228,7 @@
 - Consome: `PaymentProviderCode`, que já existe.
 - Produz:
   - `PaymentProviderConnectionSource.current(code: PaymentProviderCode): PaymentProviderConnection?`, com `environment`, `baseUrl`, `clientId`, `clientSecret`, `connectTimeout` e `readTimeout`;
-  - `IntegratedPaymentProvider`, a interface-marca que diz quais adaptadores ganham linha de configuração (`code`; o `MANUAL` não a implementa);
+  - `IntegratedPaymentProvider`, a interface-marca que diz quais adaptadores ganham linha de configuração (`code`, `allowsProduction: Boolean`; o `MANUAL` não a implementa);
   - `PaymentsPermissions.SETTINGS_MANAGE = "payments.settings.manage"` e `INTEGRATION_MANAGE = "payments.integration.manage"`;
   - `PaymentsProperties`.
 
@@ -237,6 +240,7 @@
   - `If-Match` obrigatório (`428`/`412`);
   - `clear-credentials` apaga, desliga e mantém o ambiente; repetir dá `200` com o mesmo `ETag` e sem nova entrada na trilha;
   - código desconhecido e `MANUAL` → `404 PAYMENT_PROVIDER_NOT_FOUND`; código fora do `pattern` → `400`;
+  - adaptador com `allowsProduction = false` e `PUT` com `PRODUCTION` → `422 PAYMENT_PROVIDER_ENVIRONMENT_NOT_ALLOWED` (adaptador integrado só de teste);
   - sem `payments.settings.manage` → `403 PERMISSION_DENIED`, e a permissão não é sensível.
   Teste: `PaymentProviderSettingsApiTest`.
 - O inicializador cria a linha de cada adaptador integrado registrado e é idempotente em dois boots. Teste: `PaymentProviderSettingsInitializerTest`.
@@ -288,7 +292,7 @@
   Teste: `FakePspGatewayTest`.
 - `ProviderObservations.fromCharge`: cobrança paga dá `Paid` com o `endToEndId` validado; um `endToEndId` fora do padrão falha fechado. Teste no `FakePspGatewayTest` ou num teste de unidade.
 - O log e o `payments.integration_call` não levam credencial, `Authorization`, corpo nem dado pessoal, e a mensagem do provedor sai saneada; a tabela é *append-only* e gravada mesmo com rollback do chamador. Teste: `FakePspLoggingTest`.
-- Trava do falso: sem `zeny.payments.allow-fake-provider=true` não há bean `FAKE_PSP`, e uma seleção `pix-provider=FAKE_PSP` derruba o boot. Com a trava, o `PUT` com `PRODUCTION` dá `422 PAYMENT_PROVIDER_ENVIRONMENT_NOT_ALLOWED`. A seleção vazia dá `pix()` nulo, e `refunds(code)` funciona para um código registrado mesmo fora da seleção. Teste: `PaymentProvidersSelectionTest` (`ApplicationContextRunner`) e um caso no `PaymentProviderSettingsApiTest`.
+- Trava do falso: sem `zeny.payments.allow-fake-provider=true` não há bean `FAKE_PSP`, e uma seleção `pix-provider=FAKE_PSP` derruba o boot. Com a trava, o `FAKE_PSP` tem `allowsProduction = false`. A seleção vazia dá `pix()` nulo, e `refunds(code)` funciona para um código registrado mesmo fora da seleção. Teste: `PaymentProvidersSelectionTest` (`ApplicationContextRunner`) e um caso no `PaymentProviderSettingsApiTest`.
 - `GET /api/v1/payment-providers/{code}/status` (`payments.integration.manage`) devolve `configured`, `enabled`, `environment`, `lastSuccessAt`, `lastFailureAt` e `lastFailureOutcome`, este como `x-extensible-enum`. Sem nenhuma chamada registrada, os instantes vêm `null`, sem `500`. Teste: `PaymentProviderStatusApiTest`.
 - Métricas em `/actuator/prometheus`: `zeny_payments_provider_calls_total{provider,operation,outcome,environment}`, `zeny_payments_provider_configured{provider}`, `zeny_payments_provider_last_success_seconds{provider}` e `zeny_payments_provider_last_failure_seconds{provider}`, com `NaN` sem registro. Nenhum `HealthIndicator`, e nenhum `WARN` com o banco vazio. Teste: `PaymentsMetricsTest`, com o `com.zeny.hotel.shared.web.ActuatorExposureTest` verde.
 - A matriz e a ARCHITECTURE §12 (D6, D8 e D9 com as alternativas) estão escritas, e o contrato regenerado não tem `ERR`.
@@ -341,6 +345,7 @@
   - ausente, repete com o mesmo `txid`;
   - ambígua, dá `UNKNOWN_OUTCOME` sem envio.
   Teste: `PaymentRequestUncertainOutcomeTest`, com `verify` por contagem.
+- Uma conciliação abandonada (`reconciling_until` no passado, `in_flight` ligado) é retomada pela tentativa seguinte, sem segunda criação. Teste: `PaymentRequestUncertainOutcomeTest`.
 - `send(id)` e `sendDue()` ao mesmo tempo no mesmo pedido fazem uma única chamada de criação (`verify(1, putRequestedFor(...))`, duas threads com barreira). Teste: `PaymentRequestConcurrencyTest`.
 - Sem configuração ou desligado, nada sai, nenhuma tentativa é gasta e o pedido fica `PENDING`. `retry` de `FAILED` volta a `PENDING` com a mesma referência. `dismiss` de `FAILED` → `DISMISSED`, com trilha. As transições inválidas têm `code` estável. Teste: `PaymentRequestSenderTest` e `PaymentProviderRequestTest`, de domínio.
 - O status ganha a contagem de pedidos por situação, e a métrica ganha `zeny_payments_requests{provider,status}`. Teste: casos nos `PaymentProviderStatusApiTest` e `PaymentsMetricsTest`.
