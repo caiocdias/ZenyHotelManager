@@ -67,10 +67,11 @@ leftovers() {
 LOCK=$(realpath -m -- "$WORKDIR")/.gate.lock
 LOCK_HELD=0
 release_lock() {
-    if [ "$LOCK_HELD" -eq 1 ]; then
+    # Só apaga a trava se ela ainda for desta execução (o pid gravado nela é o deste processo).
+    if [ "$LOCK_HELD" -eq 1 ] && [ "$(cat -- "$LOCK/pid" 2>/dev/null)" = "$$" ]; then
         rm -rf -- "$LOCK"
-        LOCK_HELD=0
     fi
+    LOCK_HELD=0
 }
 mkdir -p -- "$WORKDIR"
 if mkdir -- "$LOCK" 2>/dev/null; then
@@ -79,11 +80,19 @@ if mkdir -- "$LOCK" 2>/dev/null; then
     trap 'exit 130' INT
     trap 'exit 143' TERM
     printf '%s\n' "$$" >"$LOCK/pid"
+    printf '%s\n' "$PROJECT" >"$LOCK/project"
+    printf '%s\n' "$ROTEIRO" >"$LOCK/roteiro"
 else
     if [ -d "$LOCK" ]; then
-        echo "recusado: outra execução do gate usa o workdir $WORKDIR (trava $LOCK, pid $(cat -- "$LOCK/pid" 2>/dev/null || echo ?))" >&2
-        echo "se ela caiu sem limpar (sem processo vivo; confira com: docker ps -a --filter label=com.docker.compose.project), derrube o projeto dela" >&2
-        echo "com down -v, apague o gate.env do workdir e libere a trava à mão: rm -r -- '$LOCK'" >&2
+        lock_pid=$(cat -- "$LOCK/pid" 2>/dev/null || echo ?)
+        lock_project=$(cat -- "$LOCK/project" 2>/dev/null || echo ?)
+        lock_roteiro=$(cat -- "$LOCK/roteiro" 2>/dev/null || echo ?)
+        echo "recusado: outra execução do gate usa o workdir $WORKDIR (trava $LOCK: pid $lock_pid, projeto $lock_project, roteiro $lock_roteiro)" >&2
+        echo "se ela caiu sem limpar, confira que o processo morreu e derrube o projeto dela, na raiz do repositório:" >&2
+        printf '  ps -p %q\n' "$lock_pid" >&2
+        printf '  docker compose -p %q -f docker/compose.yaml -f docker/gate/compose.gate.yaml down -v\n' "$lock_project" >&2
+        echo "depois apague o gate.env do workdir e a trava:" >&2
+        printf '  rm -r -- %q %q\n' "$LOCK" "$(realpath -m -- "$WORKDIR")/gate.env" >&2
     else
         echo "recusado: não consegui criar a trava $LOCK" >&2
     fi

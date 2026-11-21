@@ -111,7 +111,12 @@ trap 'rm -f -- "$tmp_file"' EXIT
     printf 'ZENY_FCM_CREDENTIALS=\n'
 } >"$tmp_file"
 chmod 600 -- "$tmp_file"
-mv -f -- "$tmp_file" "$env_file"
+# ln falha se o destino existe: publicar é atômico e nunca sobrescreve um env de outra execução.
+if ! ln -- "$tmp_file" "$env_file" 2>/dev/null; then
+    echo "recusado: $env_file já existe (criado por outra execução durante esta)" >&2
+    exit 2
+fi
+rm -f -- "$tmp_file"
 trap - EXIT
 
 echo "$env_file"

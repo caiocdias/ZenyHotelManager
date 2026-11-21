@@ -75,7 +75,9 @@ SECRET_VALUES=()
 
 # secret_forms <valor>: deixa em FORMS o valor cru e, se o encoder JSON o escreve diferente, as formas dele: a do jq
 # sem -a (aspas e barra invertida escapadas, não-ASCII cru) e com -a (\uXXXX em minúsculas), mais a variante com os
-# dígitos hexadecimais em maiúsculas (a do Jackson, o encoder do log). Sem as aspas das pontas e sem repetir formas.
+# dígitos hexadecimais em maiúsculas. O log ECS do Spring Boot (logging.structured.format.console: ecs) usa o
+# JsonValueWriter, que escapa aspas, barra invertida e controles em \uXXXX maiúsculo e não escapa não-ASCII; as outras
+# variantes cobrem outro encoder. Sem as aspas das pontas e sem repetir formas.
 secret_forms() {
     local LC_ALL=C v=$1 enc form f dup
     FORMS=("$v")
@@ -278,13 +280,8 @@ SQL
 
 # Espera (até 30 s) a publicação do evento <tipo> da reserva <id> no listener do fnrh ficar COMPLETED.
 await_fnrh_publication() {
-    local deadline=$((SECONDS + 30)) got
-    while :; do
-        got=$(fnrh_publication "$1" "$2")
-        [ "$got" = COMPLETED ] || [ "$SECONDS" -ge "$deadline" ] && break
-        sleep 2
-    done
-    printf '%s' "$got"
+    poll COMPLETED 30 2 fnrh_publication "$1" "$2"
+    printf '%s' "$GOT"
 }
 
 # As submissões da FNRH da reserva <id>, por ordem de criação: "OPERAÇÃO:SITUAÇÃO,…".
@@ -297,13 +294,8 @@ fnrh_submissions() {
 
 # Espera (até 3 min, teto do gate) as submissões da reserva <id> serem <esperado>; devolve as últimas lidas.
 await_fnrh_submissions() {
-    local res_id=$1 expected=$2 deadline=$((SECONDS + 180)) got
-    while :; do
-        got=$(fnrh_submissions "$res_id")
-        [ "$got" = "$expected" ] || [ "$SECONDS" -ge "$deadline" ] && break
-        sleep 5
-    done
-    printf '%s' "$got"
+    poll "$2" 180 5 fnrh_submissions "$1"
+    printf '%s' "$GOT"
 }
 
 # Os pedidos do diário do mock: total, sem casar, e quantos casam com <método> e o regex do caminho.
