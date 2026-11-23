@@ -66,8 +66,8 @@ class PaymentIntentFixtures(
                         expiresAt,
                     )
                 intent.markPending(PaymentIdentifiers.newServerReference())
-                settle(intent).also {
-                    store.add(it)
+                settle(intent).also { settled ->
+                    store.add(settled)
                     store.flush()
                 }
             },
