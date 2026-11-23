@@ -176,7 +176,13 @@ class ApiSecurityTest(
     @Test
     fun `every handler under a service realm prefix belongs to that realm and no public or user route is covered`() {
         val realms = context.getBeansOfType(ServiceCredentialRealm::class.java).values
-        realms.map { it.name } shouldContain "print-agent"
+        realms.map { it.name }.sorted() shouldBe listOf("payments-webhook", "print-agent")
+        val ownersByRealm =
+            mapOf(
+                "print-agent" to
+                    setOf("PrintAgentSelfController", "PrintAgentJobsController", "PrintAgentStreamController"),
+                "payments-webhook" to setOf("PixWebhookController"),
+            )
         val parser = PathPatternParser()
 
         assertSoftly {
@@ -189,8 +195,7 @@ class ApiSecurityTest(
                 withClue("realm ${realm.name} has handlers") { covered.shouldNotBeEmpty() }
                 covered.forEach { (info, handler) ->
                     withClue("${handler.beanType.simpleName}: ${info.patterns()}") {
-                        handler.beanType.simpleName shouldBeIn
-                            setOf("PrintAgentSelfController", "PrintAgentJobsController", "PrintAgentStreamController")
+                        handler.beanType.simpleName shouldBeIn ownersByRealm.getValue(realm.name)
                     }
                 }
                 // Nenhuma rota pública nem de usuário casa com um caminho do realm (nem com o prefixo sem a barra).
