@@ -211,11 +211,17 @@ interface PaymentProviderRequestStore {
         limit: Int,
     ): List<UUID>
 
-    /** As contagens dos pedidos do [provider] por situação e com a marca de escrita em curso. */
+    /**
+     * As contagens dos pedidos do [provider] por situação e com a marca de escrita em curso (só `PENDING` e `FAILED`:
+     * um `DISMISSED` com a marca é abandono).
+     */
     fun countByStatus(provider: PaymentProviderCode): ProviderRequestCounts
 }
 
-/** Quantos pedidos de um provedor há em cada situação, e quantos com a marca de escrita em curso ([inFlight]). */
+/**
+ * Quantos pedidos de um provedor há em cada situação, e quantos `PENDING` ou `FAILED` com a marca de escrita em curso
+ * ([inFlight]).
+ */
 data class ProviderRequestCounts(
     val pending: Long,
     val sent: Long,

@@ -181,12 +181,15 @@ class JpaPaymentProviderRequestStore(
                 .toMap()
 
         fun count(status: ProviderRequestStatus) = rows[status]?.first ?: 0L
+
+        fun marked(status: ProviderRequestStatus) = rows[status]?.second ?: 0L
+        // Só a escrita em curso ou incerta: um DISMISSED com a marca é abandono, não escrita em curso.
         return ProviderRequestCounts(
             pending = count(ProviderRequestStatus.PENDING),
             sent = count(ProviderRequestStatus.SENT),
             failed = count(ProviderRequestStatus.FAILED),
             dismissed = count(ProviderRequestStatus.DISMISSED),
-            inFlight = rows.values.sumOf { it.second },
+            inFlight = marked(ProviderRequestStatus.PENDING) + marked(ProviderRequestStatus.FAILED),
         )
     }
 

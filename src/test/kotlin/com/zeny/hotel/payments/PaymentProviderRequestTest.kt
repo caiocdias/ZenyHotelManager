@@ -18,8 +18,9 @@ import java.util.UUID
 
 /**
  * O pedido ao provedor (D1 e D2 da E14 do M7): `PENDING → SENT | FAILED`, `FAILED → PENDING` (`retry`) e
- * `FAILED → DISMISSED` (`dismiss`); falha temporária reagenda pela política até a 8ª, permanente falha na 1ª; a marca
- * de escrita em curso só some com o id remoto ou com `keepMark`/`clearMark` falsos; o `retry` a preserva.
+ * `FAILED → DISMISSED` (`dismiss`); falha temporária reagenda pela política até a 8ª, permanente falha na 1ª (e
+ * conta a tentativa, como a FNRH), falha local falha sem tentativa; a marca de escrita em curso só some com o id
+ * remoto ou com `keepMark`/`clearMark` falsos; o `retry` a preserva.
  */
 class PaymentProviderRequestTest {
     private val now = Instant.parse("2026-11-23T12:00:00Z")
@@ -106,14 +107,31 @@ class PaymentProviderRequestTest {
     }
 
     @Test
-    fun `a permanent failure fails at once`() {
+    fun `a permanent failure fails at once and counts the attempt`() {
         val request = claimed()
         request.recordFailure("VALIDATION", keepMark = false, temporary = false, later(1), policy) shouldBe true
         request.status shouldBe ProviderRequestStatus.FAILED
+        request.attempts shouldBe 1
         request.lastFailure shouldBe "VALIDATION"
         request.updatedAt shouldBe later(1)
         request.claimToken shouldBe null
         request.claimedUntil shouldBe null
+    }
+
+    @Test
+    fun `a local failure fails at once without counting an attempt and drops the mark and the claim`() {
+        val request = claimed()
+        request.failLocally("REQUEST_INVALID", later(1))
+        request.status shouldBe ProviderRequestStatus.FAILED
+        request.attempts shouldBe 0
+        request.lastFailure shouldBe "REQUEST_INVALID"
+        request.updatedAt shouldBe later(1)
+        request.inFlight shouldBe false
+        request.claimedEnvironment shouldBe null
+        request.claimToken shouldBe null
+        request.claimedUntil shouldBe null
+        shouldThrow<IllegalArgumentException> { charge().failLocally("pedido inválido", now) }
+        shouldThrow<PaymentRequestTransitionException> { request.failLocally("REQUEST_INVALID", now) }
     }
 
     @Test

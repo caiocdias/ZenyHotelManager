@@ -167,6 +167,18 @@ class PaymentProviderRequestClaimTest(
         store.countByStatus(provider) shouldBe ProviderRequestCounts(2, 1, 1, 1, 2)
     }
 
+    @Test
+    fun `a dismissed request that kept the mark is not counted as in flight`() {
+        val provider = PaymentProviderCode("CNT_" + PaymentIdentifiers.newServerReference().take(SUFFIX).uppercase())
+        val abandoned = pendingRequest(provider)
+        claimWrite(abandoned.id)
+        change(abandoned.id) { r -> r.recordFailure("UNKNOWN_OUTCOME", true, false, at(0), policy) }
+        change(abandoned.id) { r -> r.dismiss(at(0)) }
+        checkNotNull(store.find(abandoned.id)).inFlight shouldBe true
+
+        store.countByStatus(provider) shouldBe ProviderRequestCounts(0, 0, 0, 1, 0)
+    }
+
     /**
      * Um pedido pendente novo, criado (e devido) um pouco antes de [t0], na ordem das chamadas: a fila desempata pela
      * criação.

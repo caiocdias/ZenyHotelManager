@@ -148,10 +148,10 @@ class PaymentProviderRequest private constructor(
     }
 
     /**
-     * Uma tentativa falhou, com o [code] estável (fora do formato, `IllegalArgumentException`). Temporária: conta a
-     * tentativa e reagenda pela [policy], até a [PaymentRetryPolicy.maxAttempts]-ésima, que vira `FAILED`; permanente:
-     * `FAILED` já. Devolve o prazo sempre; a marca só some com [keepMark] falso. `true` se o pedido falhou (o alerta é
-     * de quem chamou).
+     * Uma tentativa falhou, com o [code] estável (fora do formato, `IllegalArgumentException`), e conta como tentativa
+     * (houve chamada), como na FNRH. Temporária: reagenda pela [policy], até a [PaymentRetryPolicy.maxAttempts]-ésima,
+     * que vira `FAILED`; permanente: `FAILED` já. Devolve o prazo sempre; a marca só some com [keepMark] falso. `true`
+     * se o pedido falhou (o alerta é de quem chamou).
      */
     fun recordFailure(
         code: String,
@@ -165,14 +165,29 @@ class PaymentProviderRequest private constructor(
         requirePending(if (failed) ProviderRequestStatus.FAILED else ProviderRequestStatus.PENDING)
         lastFailure = code
         updatedAt = now
-        if (temporary) {
-            attempts++
-            nextAttemptAt = now.plus(policy.delayAfter(attempts))
-        }
+        attempts++
+        if (temporary) nextAttemptAt = now.plus(policy.delayAfter(attempts))
         if (failed) status = ProviderRequestStatus.FAILED
         if (!keepMark) dropMark()
         releaseDeadline()
         return failed
+    }
+
+    /**
+     * Falha nossa antes da chamada, com o [code] local estável (`REQUEST_INVALID`, `CAPABILITY_MISSING`): `FAILED` já,
+     * sem contar tentativa (nada saiu), sem a marca e sem o prazo.
+     */
+    fun failLocally(
+        code: String,
+        now: Instant,
+    ) {
+        require(PaymentIdentifiers.isFailureCode(code)) { "Código de falha fora do formato" }
+        requirePending(ProviderRequestStatus.FAILED)
+        lastFailure = code
+        status = ProviderRequestStatus.FAILED
+        updatedAt = now
+        dropMark()
+        releaseDeadline()
     }
 
     /**
