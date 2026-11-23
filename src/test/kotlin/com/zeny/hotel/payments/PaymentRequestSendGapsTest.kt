@@ -264,24 +264,27 @@ class PaymentRequestSendGapsTest(
     }
 
     /**
-     * Comportamento documentado, não exigido pelo plano (nota para a E02): uma devolução já recusada localmente com o
-     * pedido de envio ainda pendente continua sendo enviada ao provedor.
+     * Decisão D3 da E02: no caminho de escrita, um pedido `REFUND` cuja devolução não está mais `REQUESTED` falha com
+     * o código local `REQUEST_INVALID`, sem nenhuma chamada ao provedor e sem a marca de escrita em curso.
      */
     @Test
-    fun `a refund already failed locally while its request is still pending is still sent to the provider`() {
+    fun `a refund failed locally with its request pending fails REQUEST_INVALID and sends no PUT`() {
         val found = fixtures.refund()
         val refundId = checkNotNull(fixtures.row(found.id).refundId)
         refunds.fail(refundId, "REFUSED", fixtures.now())
-        val returnId = "D12345678202611211100failedlocal"
         FakePspTestServer.stubRefund(
             found.endToEndId,
             found.reference,
-            FakePspTestServer.refund(found.reference, returnId, AMOUNT, "EM_PROCESSAMENTO"),
+            FakePspTestServer.refund(found.reference, "D12345678202611211100failedlocal", AMOUNT, "EM_PROCESSAMENTO"),
         )
 
-        sender.send(found.id) shouldBe RequestSendOutcome.Sent(returnId)
+        sender.send(found.id) shouldBe RequestSendOutcome.Failed("REQUEST_INVALID")
 
-        FakePspServed.count("PUT", found.path) shouldBe 1
+        FakePspServed.count("PUT", found.path) shouldBe 0
+        val row = fixtures.row(found.id)
+        row.status shouldBe ProviderRequestStatus.FAILED
+        row.lastFailure shouldBe "REQUEST_INVALID"
+        row.inFlight shouldBe false
     }
 
     @Test
