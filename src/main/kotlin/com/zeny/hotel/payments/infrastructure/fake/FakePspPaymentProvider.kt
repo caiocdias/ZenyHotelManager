@@ -38,8 +38,8 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Cada chamada lê a conexão vigente ([PaymentProviderConnectionSource]; sem ela, `NOT_CONFIGURED`, sem chamar nada),
  * roda fora de transação do banco, registra uma linha no [PaymentIntegrationLog] e, em falha, lança
- * [PaymentProviderException] sem causa encadeada e sem nenhum texto do provedor (o corpo de um erro nem é lido).
- * Resposta ambígua ou incompleta é `UNKNOWN_OUTCOME`.
+ * [PaymentProviderException] sem causa encadeada e sem nenhum texto do provedor (o corpo de uma resposta de erro nunca
+ * é interpretado nem registrado). Resposta ambígua, incompleta ou acima de 1 MiB é `UNKNOWN_OUTCOME`.
  */
 @Component
 @ConditionalOnProperty(prefix = "zeny.payments", name = ["allow-fake-provider"], havingValue = "true")
@@ -157,8 +157,11 @@ class FakePspPaymentProvider(
                 log.warn("Pagamentos {} {}: falha no envio ({})", code, operation, e.javaClass.simpleName)
                 fail(sendFailure(e, write = method != HttpMethod.GET), null)
             }
-        // O corpo de um erro nunca é lido: o texto do provedor pode ecoar o `Authorization` ou dado do pagador.
+        // O corpo de um erro nunca é interpretado nem registrado: o texto do provedor pode ecoar o `Authorization` ou
+        // dado do pagador.
         if (reply.status !in HTTP_OK_RANGE) fail(failureOf(reply.status), reply.status)
+        // Acima do limite, o que foi lido é só um pedaço da resposta: nunca é interpretado como ela inteira.
+        if (!reply.complete) fail(ProviderFailure.UNKNOWN_OUTCOME, reply.status)
         val result =
             try {
                 parse(readTree(reply.body))

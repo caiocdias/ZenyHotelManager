@@ -56,10 +56,11 @@ private val PIX_AMOUNT = Regex("^[0-9]{1,10}\\.[0-9]{2}$")
 /** A nossa referência de correlação, como vai ao log; outra forma vira `?` (nunca uma quebra de linha no log). */
 private val LOGGABLE_REF = Regex("^[A-Za-z0-9._-]{1,100}$")
 
-/** O status e o corpo (limitado) da resposta. */
+/** O status e o corpo da resposta, até 1 MiB; [complete] é falso se o corpo passava disso (e foi cortado). */
 internal class Reply(
     val status: Int,
     val body: ByteArray,
+    val complete: Boolean,
 )
 
 // ---- os corpos
@@ -202,7 +203,7 @@ internal fun bearer(connection: PaymentProviderConnection): String =
             .withoutPadding()
             .encodeToString("${connection.clientId}:${connection.clientSecret}".toByteArray(Charsets.UTF_8))
 
-/** Envia a requisição e lê o status e o corpo (até 1 MiB); nunca lança por status HTTP. */
+/** Envia a requisição e lê o status e o corpo (até 1 MiB, marcando se passava disso); nunca lança por status HTTP. */
 internal fun RestClient.sendRequest(
     connection: PaymentProviderConnection,
     method: HttpMethod,
@@ -216,7 +217,15 @@ internal fun RestClient.sendRequest(
             h.set("Accept", MediaType.APPLICATION_JSON_VALUE)
             if (body != null) h.set("Content-Type", MediaType.APPLICATION_JSON_VALUE)
         }.apply { body?.let { body(it) } }
-        .exchange { _, response -> Reply(response.statusCode.value(), response.body.readNBytes(MAX_BODY_BYTES)) }
+        .exchange { _, response ->
+            // Lê um byte além do limite para saber se o corpo acabou.
+            val bytes = response.body.readNBytes(MAX_BODY_BYTES + 1)
+            Reply(
+                response.statusCode.value(),
+                bytes.copyOf(minOf(bytes.size, MAX_BODY_BYTES)),
+                bytes.size <= MAX_BODY_BYTES,
+            )
+        }
 
 /** O status HTTP de erro na falha da porta. */
 internal fun failureOf(status: Int): ProviderFailure =
