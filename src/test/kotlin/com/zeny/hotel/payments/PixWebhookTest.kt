@@ -2,6 +2,7 @@ package com.zeny.hotel.payments
 
 import com.zeny.hotel.iam.IamTestConfiguration
 import com.zeny.hotel.iam.IamTestSupport
+import com.zeny.hotel.payments.application.ConfirmationDiscrepancyStore
 import com.zeny.hotel.payments.application.NewPixCharge
 import com.zeny.hotel.payments.application.PaymentConfirmations
 import com.zeny.hotel.payments.application.PaymentIntentStore
@@ -12,6 +13,8 @@ import com.zeny.hotel.payments.application.PixChargeState
 import com.zeny.hotel.payments.application.PixChargeStatus
 import com.zeny.hotel.payments.application.PixChargeStore
 import com.zeny.hotel.payments.application.PixCheckOutcome
+import com.zeny.hotel.payments.application.PixPayment
+import com.zeny.hotel.payments.domain.ConfirmationDiscrepancyKind
 import com.zeny.hotel.shared.Money
 import com.zeny.hotel.shared.UuidV7
 import com.zeny.hotel.testsupport.IntegrationTest
@@ -34,7 +37,11 @@ import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.Callable
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * O webhook Pix (D5 da E02 do M7) como gatilho autenticado da consulta que confirma (D4): com o segredo certo, `204`,
@@ -56,6 +63,8 @@ class PixWebhookTest(
     @Autowired private val intents: PaymentIntentStore,
     @Autowired private val charges: PixChargeStore,
     @Autowired private val confirmations: PaymentConfirmations,
+    @Autowired private val discrepancies: ConfirmationDiscrepancyStore,
+    @Autowired private val checks: PixChargeChecks,
     @Autowired private val transactionManager: PlatformTransactionManager,
 ) : FakePspIntegrationTest() {
     @Suppress("VarCouldBeVal", "UnusedPrivateProperty") // o Spring troca o bean; o campo só declara a troca
@@ -95,6 +104,8 @@ class PixWebhookTest(
         val check = checkRow(charge.intentId)
         check.checks shouldBe 1
         check.requestedAt shouldBe null
+        // A verificação roda sem o contexto de segurança da requisição (como na thread do pool): ator sistema.
+        confirmTrailUsers(charge.intentId) shouldBe listOf(null)
 
         mockMvc.pixWebhook(FAKE_PSP, secret, pixWebhookBody(charge.txid)).status shouldBe NO_CONTENT
 
@@ -158,6 +169,63 @@ class PixWebhookTest(
     }
 
     @Test
+    fun `a late notice marked again after the discrepancy is cleared without a second query or row`() {
+        val charge = sentCharge(Duration.ofMinutes(1))
+        clock.advance(Duration.ofMinutes(2))
+        expire(charge.intentId)
+        stubPaid(charge.txid)
+        mockMvc.pixWebhook(FAKE_PSP, secret, pixWebhookBody(charge.txid)).status shouldBe NO_CONTENT
+        discrepancyKinds(charge.intentId) shouldBe listOf("PAID_AFTER_EXPIRY")
+        // Um segundo aviso marcado antes de a divergência existir (corrida com o primeiro), atendido depois dela.
+        markRequested(charge.intentId, now())
+
+        checks.check(charge.intentId) shouldBe PixCheckOutcome.NotApplicable
+
+        FakePspServed.count("GET", chargePath(charge.txid)) shouldBe 1
+        discrepancyKinds(charge.intentId) shouldBe listOf("PAID_AFTER_EXPIRY")
+        checkRow(charge.intentId).requestedAt shouldBe null
+    }
+
+    @Test
+    fun `two simultaneous checks of a late paid notice record one discrepancy`() {
+        val sent = sentCharge(Duration.ofMinutes(1))
+        clock.advance(Duration.ofMinutes(2))
+        expire(sent.intentId)
+        markRequested(sent.intentId, now())
+        val paid = PixPayment(PaymentIntentFixtures.endToEndId(), Money.of(AMOUNT), now() - Duration.ofSeconds(90))
+        val barrier = CyclicBarrier(2)
+        val provider =
+            object : PixChargeProvider {
+                override val code = FAKE_PSP
+
+                override fun createCharge(charge: NewPixCharge) = error("não cria")
+
+                override fun charge(
+                    txid: String,
+                    correlationRef: String,
+                ): PixChargeStatus {
+                    // As duas verificações consultam ao mesmo tempo e veem a mesma cobrança paga.
+                    barrier.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    return PixChargeStatus(txid, PixChargeState.COMPLETED, Money.of(AMOUNT), null, paid)
+                }
+            }
+        val racing = checksWith(provider)
+        val pool = Executors.newFixedThreadPool(2)
+        val outcomes =
+            try {
+                List(2) { pool.submit(Callable { racing.check(sent.intentId) }) }
+                    .map { it.get(TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+            } finally {
+                pool.shutdownNow()
+            }
+
+        outcomes shouldBe
+            List(2) { PixCheckOutcome.Discrepancy(ConfirmationDiscrepancyKind.PAID_AFTER_EXPIRY) }
+        discrepancyKinds(sent.intentId) shouldBe listOf("PAID_AFTER_EXPIRY")
+        succeededPublications(sent.intentId) shouldBe 0
+    }
+
+    @Test
     fun `a notice of a charge expired longer than the late notice window queries nothing`() {
         val charge = sentCharge(Duration.ofMinutes(1))
         clock.advance(Duration.ofMinutes(2))
@@ -194,22 +262,33 @@ class PixWebhookTest(
                     return PixChargeStatus(txid, PixChargeState.ACTIVE, Money.of(AMOUNT), null, null)
                 }
             }
-        val checks =
-            PixChargeChecks(
-                intents,
-                charges,
-                confirmations,
-                PaymentProviders(emptyList(), listOf(provider)),
-                clock,
-                transactionManager,
-            )
-
-        checks.check(sent.intentId) shouldBe PixCheckOutcome.StillPending
+        checksWith(provider).check(sent.intentId) shouldBe PixCheckOutcome.StillPending
 
         val check = checkRow(sent.intentId)
         check.checks shouldBe 1
         check.requestedAt shouldBe later
     }
+
+    /** A verificação com os beans do contexto, mas com o [provider] de teste no lugar do `FAKE_PSP`. */
+    private fun checksWith(provider: PixChargeProvider) =
+        PixChargeChecks(
+            intents,
+            charges,
+            discrepancies,
+            confirmations,
+            PaymentProviders(emptyList(), listOf(provider)),
+            clock,
+            transactionManager,
+        )
+
+    private fun confirmTrailUsers(id: PaymentIntentId): List<java.util.UUID?> =
+        jdbc
+            .sql(
+                "SELECT user_id FROM audit.audit_entry WHERE action = 'payments.payment-intent.confirm' " +
+                    "AND entity_id = :id",
+            ).param("id", id.value.toString())
+            .query { rs, _ -> rs.getObject("user_id", java.util.UUID::class.java) }
+            .list()
 
     private fun sentCharge(expiresIn: Duration = Duration.ofMinutes(30)): PixChargeView {
         val started =
@@ -298,6 +377,7 @@ class PixWebhookTest(
         const val AMOUNT = "150.00"
         const val OK = 200
         const val NO_CONTENT = 204
+        const val TIMEOUT_SECONDS = 30L
 
         fun chargePath(txid: String) = PaymentRequestSendFixtures.chargePath(txid)
     }

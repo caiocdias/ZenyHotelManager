@@ -25,7 +25,8 @@ import java.util.concurrent.RejectedExecutionException
  *
  * 1. o principal do realm `payments-webhook` precisa ser a credencial do webhook do provedor do caminho; outro
  *    provedor, credencial que já não existe ou outro realm: `403 ACCESS_DENIED`, sem marcar nada;
- * 2. os txids repetidos contam uma vez; numa transação própria, a cadência das intenções do provedor com esses txids
+ * 2. os txids fora do padrão de cobrança (1 a 25 caracteres, do Pix recebido sem cobrança) são ignorados, e os
+ *    repetidos contam uma vez; numa transação própria, a cadência das intenções do provedor com esses txids
  *    que estão `PENDING`, ou `EXPIRED` há no máximo `zeny.payments.pix.late-notice-window` e sem a divergência
  *    `PAID_AFTER_EXPIRY` (aviso tardio), ganha `requested_at` e `next_check_at` agora; as demais (desconhecidas,
  *    concluídas) são ignoradas, sem revelar se existem;
@@ -58,7 +59,8 @@ class PixWebhooks(
             "O aviso do webhook Pix não pode rodar dentro de uma transação."
         }
         requireOwner(principal, code)
-        val unique = txids.toSet()
+        // O txid do Pix recebido vai de 1 a 35 (API Pix do BCB); só o de uma cobrança (26 a 35) é nosso.
+        val unique = txids.filter(ProviderIds::isTxid).toSet()
         if (unique.isEmpty()) return
         val now = now()
         val marked =

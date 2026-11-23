@@ -140,4 +140,17 @@ class JdbcPixChargeStore(
             .param("intent", intentId.value)
             .update()
     }
+
+    override fun clearRequested(
+        intentId: PaymentIntentId,
+        before: Instant,
+    ) {
+        jdbc
+            .sql(
+                "UPDATE payments.pix_charge_check SET requested_at = NULL " +
+                    "WHERE intent_id = :intent AND requested_at <= :before",
+            ).param("intent", intentId.value)
+            .param("before", before.atOffset(ZoneOffset.UTC))
+            .update()
+    }
 }

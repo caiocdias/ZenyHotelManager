@@ -6,6 +6,7 @@ import com.zeny.hotel.payments.application.ConfirmationDiscrepancyStore
 import com.zeny.hotel.payments.application.PaymentIntentStore
 import com.zeny.hotel.payments.application.PaymentRefundStore
 import com.zeny.hotel.payments.domain.ConfirmationDiscrepancy
+import com.zeny.hotel.payments.domain.ConfirmationDiscrepancyKind
 import com.zeny.hotel.payments.domain.PaymentIntent
 import com.zeny.hotel.payments.domain.PaymentRefund
 import com.zeny.hotel.shared.AppendOnlyTables
@@ -129,6 +130,19 @@ class JdbcConfirmationDiscrepancyStore(
             .param("observedAt", discrepancy.observedAt.atOffset(ZoneOffset.UTC))
             .update()
     }
+
+    override fun observedEndToEndIds(
+        intentId: PaymentIntentId,
+        kind: ConfirmationDiscrepancyKind,
+    ): List<String> =
+        jdbc
+            .sql(
+                "SELECT observed_end_to_end_id FROM payments.confirmation_discrepancy " +
+                    "WHERE intent_id = :intent AND kind = :kind",
+            ).param("intent", intentId.value)
+            .param("kind", kind.name)
+            .query { rs, _ -> rs.getString(1) }
+            .list()
 }
 
 /**

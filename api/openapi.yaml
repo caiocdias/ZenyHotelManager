@@ -8688,10 +8688,12 @@ paths:
         \ (`paymentsWebhookToken`, gerado em `/payment-providers/{code}/settings/webhook-secret`).\
         \ Só os `txid` do corpo são lidos (o resto é ignorado): cada cobrança pendente\
         \ do provedor com eles é verificada pela consulta ao provedor, depois da resposta;\
-        \ nada é confirmado pelo corpo. A resposta é `204` com o corpo válido, exista\
-        \ ou não a cobrança. Segredo ausente, errado ou trocado: 401 `UNAUTHENTICATED`.\
-        \ Segredo de outro provedor: 403 `ACCESS_DENIED`. Corpo ilegível, mais de\
-        \ 50 itens ou `txid` fora do padrão: 400. Corpo acima de 16 KiB: 413 `PAYLOAD_TOO_LARGE`."
+        \ nada é confirmado pelo corpo. Item sem `txid`, ou com `txid` fora do padrã\
+        o de cobrança (26 a 35 letras ou dígitos), é ignorado. A resposta é `204`\
+        \ com o corpo válido, exista ou não a cobrança. Segredo ausente, errado ou\
+        \ trocado: 401 `UNAUTHENTICATED`. Segredo de outro provedor: 403 `ACCESS_DENIED`.\
+        \ Corpo ilegível, mais de 50 itens ou `txid` que não é de 1 a 35 letras ou\
+        \ dígitos: 400. Corpo acima de 16 KiB: 413 `PAYLOAD_TOO_LARGE`."
       operationId: receivePixWebhook
       parameters:
       - description: Código do provedor que avisa.
@@ -26358,10 +26360,11 @@ components:
       properties:
         txid:
           type: string
-          description: O `txid` da cobrança (26 a 35 letras ou dígitos).
-          pattern: "^[a-zA-Z0-9]{26,35}$"
-      required:
-      - txid
+          description: "O `txid` do Pix recebido (opcional; 1 a 35 letras ou dígitos,\
+            \ como na API Pix do BCB). Só o de uma cobrança (26 a 35) é verificado;\
+            \ sem ele, ou mais curto, o item é ignorado."
+          nullable: true
+          pattern: "^[a-zA-Z0-9]{1,35}$"
     PixWebhookRequest:
       type: object
       description: "O aviso de Pix recebido, no formato da API Pix do BCB. Só o `txid`\

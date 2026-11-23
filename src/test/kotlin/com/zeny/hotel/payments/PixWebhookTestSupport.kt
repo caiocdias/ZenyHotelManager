@@ -12,20 +12,31 @@ import org.springframework.http.HttpMethod
 import org.springframework.http.MediaType
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.mock.web.MockHttpServletResponse
+import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.post
 import java.util.concurrent.Executor
 
 /**
  * O executor das verificações disparadas pelo webhook, síncrono nos testes (`@TestBean` do
- * `paymentsPixChecksExecutor`): a verificação termina antes de a resposta `204` voltar.
+ * `paymentsPixChecksExecutor`): a verificação termina antes de a resposta `204` voltar. Como na thread do pool de
+ * produção, ela roda **sem** o contexto de segurança da requisição (o principal do realm), que volta depois.
  */
 object SynchronousPixChecks {
     const val BEAN = "paymentsPixChecksExecutor"
     const val FACTORY = "com.zeny.hotel.payments.SynchronousPixChecks#executor"
 
     @JvmStatic
-    fun executor(): Executor = Executor { it.run() }
+    fun executor(): Executor =
+        Executor { task ->
+            val request = SecurityContextHolder.getContext()
+            SecurityContextHolder.clearContext()
+            try {
+                task.run()
+            } finally {
+                SecurityContextHolder.setContext(request)
+            }
+        }
 }
 
 /** O caminho do webhook Pix do provedor [code]. */

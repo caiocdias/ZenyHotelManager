@@ -101,6 +101,36 @@ class PixChargeMigrationTest(
         }
     }
 
+    @Test
+    fun `one PAID_AFTER_EXPIRY per intent and payment, while other kinds and payments still repeat`() {
+        val intent = insertIntent()
+        val paid = PaymentIntentFixtures.endToEndId()
+        insertDiscrepancy(intent, "PAID_AFTER_EXPIRY", paid) shouldBe 1
+        // Outro pagamento na mesma intenção, e outros tipos com o mesmo pagamento, continuam gravando.
+        insertDiscrepancy(intent, "PAID_AFTER_EXPIRY", PaymentIntentFixtures.endToEndId()) shouldBe 1
+        insertDiscrepancy(intent, "AMOUNT_MISMATCH", paid) shouldBe 1
+        insertDiscrepancy(intent, "AMOUNT_MISMATCH", paid) shouldBe 1
+        insertDiscrepancy(insertIntent(), "PAID_AFTER_EXPIRY", paid) shouldBe 1
+
+        sqlStateOf { insertDiscrepancy(intent, "PAID_AFTER_EXPIRY", paid) } shouldBe UNIQUE_VIOLATION
+    }
+
+    private fun insertDiscrepancy(
+        intent: UUID,
+        kind: String,
+        endToEndId: String,
+    ): Int =
+        jdbc
+            .sql(
+                "INSERT INTO payments.confirmation_discrepancy " +
+                    "(id, intent_id, kind, observed_amount, observed_end_to_end_id, observed_at) " +
+                    "VALUES (:id, :intent, :kind, 10.00, :endToEndId, now())",
+            ).param("id", UuidV7.generate())
+            .param("intent", intent)
+            .param("kind", kind)
+            .param("endToEndId", endToEndId)
+            .update()
+
     private fun insertIntent(): UUID {
         val id = UuidV7.generate()
         owner

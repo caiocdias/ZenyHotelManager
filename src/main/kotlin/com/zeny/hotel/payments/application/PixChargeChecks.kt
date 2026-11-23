@@ -55,7 +55,7 @@ sealed interface PixCheckOutcome {
  *
  * - Intenção `PENDING` com o pedido da cobrança `SENT`: consulta; paga, recusada ou removida, confirma; ativa, nada.
  * - Intenção `EXPIRED` com aviso pendente (aviso tardio, que o webhook só marca dentro da janela): consulta; paga vira
- *   a divergência `PAID_AFTER_EXPIRY`; senão, nada.
+ *   a divergência `PAID_AFTER_EXPIRY`; senão, nada. Com a divergência já gravada, não consulta: só limpa o aviso.
  * - Qualquer outra (inexistente, concluída, pedido ainda não `SENT`): nada consultado
  *   ([PixCheckOutcome.NotApplicable]).
  *
@@ -64,9 +64,11 @@ sealed interface PixCheckOutcome {
  * com a falha estável, sem corpo.
  */
 @Service
+@Suppress("LongParameterList") // as portas da verificação, o relógio e as transações
 class PixChargeChecks(
     private val intents: PaymentIntentStore,
     private val charges: PixChargeStore,
+    private val discrepancies: ConfirmationDiscrepancyStore,
     private val confirmations: PaymentConfirmations,
     private val providers: PaymentProviders,
     private val clock: Clock,
@@ -84,7 +86,21 @@ class PixChargeChecks(
         val startedAt = now()
         val target = reads.execute { targetOf(intentId) }
         val pix = target?.let { providers.pixCharges(it.provider) }
-        return if (target == null || pix == null) PixCheckOutcome.NotApplicable else consult(target, pix, startedAt)
+        return when {
+            target == null || pix == null -> {
+                PixCheckOutcome.NotApplicable
+            }
+
+            target.discrepancyRecorded -> {
+                // Aviso tardio de uma cobrança cuja divergência já está gravada: nada a consultar; o aviso é atendido.
+                writes.executeWithoutResult { charges.clearRequested(intentId, startedAt) }
+                PixCheckOutcome.NotApplicable
+            }
+
+            else -> {
+                consult(target, pix, startedAt)
+            }
+        }
     }
 
     /** Consulta o provedor, aplica o que ele diz e faz a cadência andar; a falha da consulta só vai ao log. */
@@ -116,6 +132,7 @@ class PixChargeChecks(
         val txid: String,
         val status: PaymentIntentStatus,
         val createdAt: Instant,
+        val discrepancyRecorded: Boolean,
     )
 
     private fun targetOf(intentId: PaymentIntentId): Target? {
@@ -128,7 +145,17 @@ class PixChargeChecks(
                 PaymentIntentStatus.EXPIRED -> charges.checkOf(intentId)?.requestedAt != null
                 else -> false
             }
-        return if (consult) Target(intentId, intent.provider, charge.txid, intent.status, intent.createdAt) else null
+        // Vencida: a divergência PAID_AFTER_EXPIRY já gravada encerra o aviso tardio (I1 da revisão da Task 2).
+        val recorded =
+            intent.status == PaymentIntentStatus.EXPIRED &&
+                discrepancies
+                    .observedEndToEndIds(intentId, ConfirmationDiscrepancyKind.PAID_AFTER_EXPIRY)
+                    .isNotEmpty()
+        return if (consult) {
+            Target(intentId, intent.provider, charge.txid, intent.status, intent.createdAt, recorded)
+        } else {
+            null
+        }
     }
 
     private fun apply(

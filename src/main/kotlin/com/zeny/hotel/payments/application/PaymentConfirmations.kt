@@ -1,5 +1,6 @@
 package com.zeny.hotel.payments.application
 
+import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentSucceeded
@@ -74,8 +75,14 @@ sealed interface ConfirmationOutcome {
 }
 
 /** As divergências de confirmação, na transação corrente (*append-only*). */
-fun interface ConfirmationDiscrepancyStore {
+interface ConfirmationDiscrepancyStore {
     fun add(discrepancy: ConfirmationDiscrepancy)
+
+    /** Os `endToEndId` observados nas divergências do [kind] já gravadas para a intenção [intentId]. */
+    fun observedEndToEndIds(
+        intentId: PaymentIntentId,
+        kind: ConfirmationDiscrepancyKind,
+    ): List<String>
 }
 
 /**
@@ -127,6 +134,12 @@ class PaymentConfirmations(
     ): ConfirmationOutcome {
         val mismatch = mismatchOf(intent, paid)
         return when {
+            mismatch == ConfirmationDiscrepancyKind.PAID_AFTER_EXPIRY && alreadyRecorded(intent, paid) -> {
+                // O mesmo pagamento depois do vencimento, visto de novo (dois avisos, ou o aviso e o job): uma
+                // linha só.
+                ConfirmationOutcome.Discrepancy(mismatch)
+            }
+
             mismatch != null -> {
                 val discrepancy = ConfirmationDiscrepancy.of(intent.id, mismatch, paid.amount, paid.endToEndId, now())
                 audit.created(PaymentsAudit.CONFIRMATION_DISCREPANCY, discrepancy.id) { discrepancy.auditState() }
@@ -144,6 +157,14 @@ class PaymentConfirmations(
             }
         }
     }
+
+    /** Se a divergência `PAID_AFTER_EXPIRY` deste pagamento já está gravada (lida sob a trava da intenção). */
+    private fun alreadyRecorded(
+        intent: PaymentIntent,
+        paid: ProviderObservation.Paid,
+    ): Boolean =
+        paid.endToEndId in
+            discrepancies.observedEndToEndIds(intent.id, ConfirmationDiscrepancyKind.PAID_AFTER_EXPIRY)
 
     /** Por que a observação paga não casa com a intenção; `null` se casa (a mesma prova, se já confirmada). */
     private fun mismatchOf(

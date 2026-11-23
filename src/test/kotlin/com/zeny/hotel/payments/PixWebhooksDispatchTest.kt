@@ -76,6 +76,17 @@ class PixWebhooksDispatchTest {
     }
 
     @Test
+    fun `txids outside the charge pattern are ignored, and a lot with none of them marks nothing`() {
+        webhooks(Executor { it.run() }).receive(principal, FAKE, listOf("a", "curto123", TXID, "b".repeat(25)))
+
+        verify(exactly = 1) { charges.markRequested(FAKE, setOf(TXID), now, any()) }
+
+        webhooks(Executor { it.run() }).receive(principal, FAKE, listOf("a", "b".repeat(25)))
+
+        confirmVerified(charges)
+    }
+
+    @Test
     fun `a failing check does not fail the notice nor the other checks`() {
         every { checks.check(ids[0]) } throws IllegalStateException("falha de teste")
 

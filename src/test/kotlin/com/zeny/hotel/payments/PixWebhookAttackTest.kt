@@ -150,9 +150,10 @@ class PixWebhookAttackTest(
             listOf(
                 Triple("malformado", """{"pix":[{"txid":"$marker""", "MALFORMED_REQUEST"),
                 Triple("51 itens", pixWebhookBody(*Array(MAX_ITEMS + 1) { charge.txid }), "VALIDATION_FAILED"),
-                Triple("txid curto", pixWebhookBody(marker), "VALIDATION_FAILED"),
-                Triple("txid longo", pixWebhookBody(marker + "a".repeat(SECRET_LENGTH)), "VALIDATION_FAILED"),
+                Triple("txid acima de 35", pixWebhookBody(marker + "a".repeat(SECRET_LENGTH)), "VALIDATION_FAILED"),
                 Triple("txid com símbolo", pixWebhookBody("${marker}abcdefghij<script>"), "VALIDATION_FAILED"),
+                Triple("txid com hífen", pixWebhookBody("$marker-1"), "VALIDATION_FAILED"),
+                Triple("txid vazio", pixWebhookBody(""), "VALIDATION_FAILED"),
                 Triple("sem pix", """{"outro":"$marker"}""", "VALIDATION_FAILED"),
             )
 
@@ -192,15 +193,33 @@ class PixWebhookAttackTest(
     }
 
     @Test
-    fun `an unknown txid, or a body without items, is 204 with no query`() {
+    fun `an unknown txid, a body without items, an item without txid or a short txid is 204 with no query`() {
         val trailBefore = trailSize()
 
         mockMvc.pixWebhook(FAKE_PSP, secret, pixWebhookBody("a".repeat(TXID_LENGTH))).status shouldBe NO_CONTENT
         mockMvc.pixWebhook(FAKE_PSP, secret, """{"pix":[]}""").status shouldBe NO_CONTENT
+        // A API Pix do BCB: o txid do Pix recebido é opcional e vai de 1 a 35; fora do padrão de cobrança, é ignorado.
+        mockMvc.pixWebhook(FAKE_PSP, secret, """{"pix":[{"endToEndId":"x"}]}""").status shouldBe NO_CONTENT
+        mockMvc.pixWebhook(FAKE_PSP, secret, """{"pix":[{"txid":null}]}""").status shouldBe NO_CONTENT
+        mockMvc.pixWebhook(FAKE_PSP, secret, pixWebhookBody("a")).status shouldBe NO_CONTENT
+        mockMvc.pixWebhook(FAKE_PSP, secret, pixWebhookBody("a".repeat(TXID_MIN - 1))).status shouldBe NO_CONTENT
 
         FakePspServed.total() shouldBe 0
         trailSize() shouldBe trailBefore
         payments.pixCharge(charge.intentId).shouldNotBeNull().status shouldBe PaymentIntentStatus.PENDING
+    }
+
+    @Test
+    fun `items that are not charges are ignored and the charge in the same lot is still checked`() {
+        val body =
+            """{"pix":[{"endToEndId":"x"},{"txid":"curto123"},{"txid":"${charge.txid}"},""" +
+                """{"txid":"${"b".repeat(TXID_MIN - 1)}"}]}"""
+
+        mockMvc.pixWebhook(FAKE_PSP, secret, body).status shouldBe NO_CONTENT
+
+        FakePspServed.total() shouldBe 1
+        FakePspServed.count("GET", chargePath(charge.txid)) shouldBe 1
+        payments.pixCharge(charge.intentId).shouldNotBeNull().status shouldBe PaymentIntentStatus.SUCCEEDED
     }
 
     @Test
@@ -316,6 +335,7 @@ class PixWebhookAttackTest(
         const val MAX_BODY_BYTES = 16 * 1024
         const val SECRET_LENGTH = 43
         const val TXID_LENGTH = 32
+        const val TXID_MIN = 26
 
         fun chargePath(txid: String) = PaymentRequestSendFixtures.chargePath(txid)
     }

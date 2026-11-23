@@ -30,7 +30,7 @@ import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.lang.reflect.Type
 
-private const val TXID_PATTERN = "^[a-zA-Z0-9]{26,35}$"
+private const val TXID_PATTERN = "^[a-zA-Z0-9]{1,35}$"
 private const val MAX_ITEMS = 50
 
 /**
@@ -53,10 +53,11 @@ class PixWebhookController(
             "Chamado pelo provedor de pagamento, com o segredo do webhook dele (`paymentsWebhookToken`, gerado em " +
                 "`/payment-providers/{code}/settings/webhook-secret`). Só os `txid` do corpo são lidos (o resto é " +
                 "ignorado): cada cobrança pendente do provedor com eles é verificada pela consulta ao provedor, " +
-                "depois da resposta; nada é confirmado pelo corpo. A resposta é `204` com o corpo válido, exista ou " +
+                "depois da resposta; nada é confirmado pelo corpo. Item sem `txid`, ou com `txid` fora do padrão de " +
+                "cobrança (26 a 35 letras ou dígitos), é ignorado. A resposta é `204` com o corpo válido, exista ou " +
                 "não a cobrança. Segredo ausente, errado ou trocado: 401 `UNAUTHENTICATED`. Segredo de outro " +
-                "provedor: 403 `ACCESS_DENIED`. Corpo ilegível, mais de 50 itens ou `txid` fora do padrão: 400. " +
-                "Corpo acima de 16 KiB: 413 `PAYLOAD_TOO_LARGE`.",
+                "provedor: 403 `ACCESS_DENIED`. Corpo ilegível, mais de 50 itens ou `txid` que não é de 1 a 35 " +
+                "letras ou dígitos: 400. Corpo acima de 16 KiB: 413 `PAYLOAD_TOO_LARGE`.",
         responses = [ApiResponse(responseCode = "204", description = "Aviso recebido.")],
     )
     fun receive(
@@ -67,7 +68,7 @@ class PixWebhookController(
         @AuthenticationPrincipal principal: ServicePrincipal,
         @Valid @RequestBody request: PixWebhookRequest,
     ) {
-        webhooks.receive(principal, PaymentProviderCode(code), request.pix.map { it.txid })
+        webhooks.receive(principal, PaymentProviderCode(code), request.pix.mapNotNull { it.txid })
     }
 }
 
@@ -81,8 +82,14 @@ data class PixWebhookRequest(
 @Schema(description = "Um Pix recebido. Os demais campos do provedor são ignorados.")
 data class PixWebhookItem(
     @field:Pattern(regexp = TXID_PATTERN)
-    @field:Schema(description = "O `txid` da cobrança (26 a 35 letras ou dígitos).", pattern = TXID_PATTERN)
-    val txid: String,
+    @field:Schema(
+        description =
+            "O `txid` do Pix recebido (opcional; 1 a 35 letras ou dígitos, como na API Pix do BCB). Só o de uma " +
+                "cobrança (26 a 35) é verificado; sem ele, ou mais curto, o item é ignorado.",
+        pattern = TXID_PATTERN,
+        nullable = true,
+    )
+    val txid: String? = null,
 )
 
 /**

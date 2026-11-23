@@ -96,6 +96,12 @@ interface PixChargeStore {
         nextCheckAt: Instant,
         served: Boolean,
     )
+
+    /** Limpa o aviso pendente da intenção, se ele é de até [before]; um aviso posterior fica. */
+    fun clearRequested(
+        intentId: PaymentIntentId,
+        before: Instant,
+    )
 }
 
 /**
