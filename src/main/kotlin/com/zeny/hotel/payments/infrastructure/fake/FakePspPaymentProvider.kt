@@ -36,10 +36,11 @@ import java.util.concurrent.ConcurrentHashMap
  * e ele recusa o ambiente de produção ([allowsProduction] falso). Implementa só a cobrança Pix e a devolução; o
  * terminal e as transações entram na E03 e na E05.
  *
- * Cada chamada lê a conexão vigente ([PaymentProviderConnectionSource]; sem ela, `NOT_CONFIGURED`, sem chamar nada),
- * roda fora de transação do banco, registra uma linha no [PaymentIntegrationLog] e, em falha, lança
- * [PaymentProviderException] sem causa encadeada e sem nenhum texto do provedor (o corpo de uma resposta de erro nunca
- * é interpretado nem registrado). Resposta ambígua, incompleta ou acima de 1 MiB é `UNKNOWN_OUTCOME`.
+ * Cada chamada lê a conexão vigente ([PaymentProviderConnectionSource]; sem ela, `NOT_CONFIGURED`, e se a leitura
+ * falha, `INTERNAL_ERROR`, sem chamar nada), roda fora de transação do banco, registra uma linha no
+ * [PaymentIntegrationLog] e, em falha, lança [PaymentProviderException] sem causa encadeada e sem nenhum texto do
+ * provedor (o corpo de uma resposta de erro nunca é interpretado nem registrado). Resposta ambígua, incompleta ou acima
+ * de 1 MiB é `UNKNOWN_OUTCOME`.
  */
 @Component
 @ConditionalOnProperty(prefix = "zeny.payments", name = ["allow-fake-provider"], havingValue = "true")
@@ -123,9 +124,14 @@ class FakePspPaymentProvider(
         remoteRefOf: (T) -> String? = { null },
         parse: (JsonNode?) -> T?,
     ): T {
+        // Ler a conexão é antes do envio: se falhar, nada saiu. Só a classe vai ao log, e a exceção não é encadeada.
         val connection =
-            connections.current(code)
-                ?: throw PaymentProviderException(ProviderFailure.NOT_CONFIGURED, null, operation)
+            try {
+                connections.current(code)
+            } catch (e: RuntimeException) {
+                log.warn("Pagamentos {} {}: leitura da conexão falhou ({})", code, operation, e.javaClass.simpleName)
+                throw PaymentProviderException(ProviderFailure.INTERNAL_ERROR, null, operation)
+            } ?: throw PaymentProviderException(ProviderFailure.NOT_CONFIGURED, null, operation)
         val recorder = CallRecorder(log, integrationLog, code, connection, operation, correlationRef)
 
         fun fail(

@@ -55,6 +55,19 @@ class PaymentProvidersSelectionTest {
     }
 
     @Test
+    fun `pix charges go by the code of any registered adapter, outside the selection`() {
+        runner.run { context ->
+            context.getBean(PaymentProviders::class.java).pixCharges(fake).shouldBeNull()
+        }
+        runner.withPropertyValues("zeny.payments.allow-fake-provider=true").run { context ->
+            val providers = context.getBean(PaymentProviders::class.java)
+            providers.pix().shouldBeNull()
+            providers.pixCharges(fake).shouldNotBeNull().code shouldBe fake
+            providers.pixCharges(PaymentProviderCode.MANUAL).shouldBeNull()
+        }
+    }
+
+    @Test
     fun `choosing FAKE_PSP without the lock stops the boot`() {
         runner.withPropertyValues("zeny.payments.pix-provider=FAKE_PSP").run { context ->
             val failure = context.startupFailure.shouldNotBeNull()

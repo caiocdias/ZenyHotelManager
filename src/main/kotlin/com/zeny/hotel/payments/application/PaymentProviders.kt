@@ -301,6 +301,12 @@ class PaymentProviders(
     /** O provedor escolhido para as operações novas de cartão no terminal; `null` se nenhum. */
     fun card(): TerminalProvider? = card
 
+    /**
+     * A cobrança Pix pelo provedor de [code] (o da intenção), escolhido ou não; `null` se ele não cobra. É por onde o
+     * pedido de uma intenção já criada vai, para trocar de provedor não abandoná-lo (RF-PAG-06).
+     */
+    fun pixCharges(code: PaymentProviderCode): PixChargeProvider? = pixByCode[code]
+
     /** A devolução pelo provedor de [code] (o da intenção), escolhido ou não; `null` se ele não devolve. */
     fun refunds(code: PaymentProviderCode): RefundProvider? = refundsByCode[code]
 
