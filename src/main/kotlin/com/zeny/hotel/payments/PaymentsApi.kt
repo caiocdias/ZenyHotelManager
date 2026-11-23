@@ -3,6 +3,7 @@ package com.zeny.hotel.payments
 import com.zeny.hotel.shared.Money
 import com.zeny.hotel.shared.TypedId
 import com.zeny.hotel.shared.UuidV7
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
@@ -28,6 +29,66 @@ interface PaymentsApi {
 
     /** A intenção; `null` se não existe. */
     fun intent(id: PaymentIntentId): PaymentIntentSummary?
+
+    /**
+     * Inicia uma cobrança Pix (D1 da E02 do M7): cria a intenção pendente no provedor Pix escolhido
+     * (`zeny.payments.pix-provider`), com o `txid` gerado pelo servidor e a validade de agora mais
+     * [PixChargeRequest.expiresIn], e enfileira a criação da cobrança no provedor. Nada sai para o provedor aqui: chame
+     * dentro da transação de escrita do caso de uso e, depois que ela retorna (nunca num `afterCommit`),
+     * [sendPixCharge]. Devolve a cobrança pendente, sem copia-e-cola. Sem provedor Pix escolhido, ou ele sem conexão
+     * (desligado ou sem credencial): `422 PAYMENT_PIX_NOT_CONFIGURED`. Validade fora de 1 minuto a 7 dias, ou valor não
+     * positivo: `400 PAYMENT_INTENT_INVALID`.
+     */
+    fun startPixCharge(request: PixChargeRequest): PixChargeView
+
+    /**
+     * Envia ao provedor a cobrança Pix da intenção [intentId] iniciada por [startPixCharge] e a devolve relida:
+     * enviada, com o copia-e-cola; ainda pendente (o envio é repetido depois pelo job, com conciliação), ou com o
+     * pedido recusado. **Fora de transação** (dentro de uma: `IllegalStateException`). Intenção sem cobrança Pix:
+     * `IllegalArgumentException` (erro de programação).
+     */
+    fun sendPixCharge(intentId: PaymentIntentId): PixChargeView
+
+    /** A cobrança Pix da intenção [intentId]; `null` se ela não existe ou não é uma cobrança Pix. */
+    fun pixCharge(intentId: PaymentIntentId): PixChargeView?
+}
+
+/**
+ * Uma cobrança Pix nova: a finalidade e o destino opacos (como em [NewPaymentIntent]), o valor (positivo) e a validade
+ * contada de agora, de 1 minuto a 7 dias.
+ */
+data class PixChargeRequest(
+    val purpose: PaymentPurpose,
+    val target: PaymentTarget,
+    val amount: Money,
+    val expiresIn: Duration,
+)
+
+/** A situação do envio da cobrança ao provedor: pendente (ou repetindo), enviada, recusada ou encerrada à mão. */
+enum class PixChargeRequestStatus {
+    PENDING,
+    SENT,
+    FAILED,
+    DISMISSED,
+}
+
+/**
+ * Uma cobrança Pix: a intenção, o `txid`, o valor, a validade, o "copia e cola" (o conteúdo do QR, depois que o
+ * provedor criou a cobrança), a situação da intenção ([status]) e a do envio ao provedor ([requestStatus]). Só mostre
+ * o QR com a intenção ainda `PENDING`. O `toString` não mostra o copia-e-cola.
+ */
+data class PixChargeView(
+    val intentId: PaymentIntentId,
+    val txid: String,
+    val amount: Money,
+    val expiresAt: Instant,
+    val copyAndPaste: String?,
+    val status: PaymentIntentStatus,
+    val requestStatus: PixChargeRequestStatus,
+) {
+    override fun toString(): String =
+        "PixChargeView(intentId=$intentId, status=$status, requestStatus=$requestStatus, " +
+            "hasCopyAndPaste=${copyAndPaste != null})"
 }
 
 /** Id de uma intenção de pagamento. */

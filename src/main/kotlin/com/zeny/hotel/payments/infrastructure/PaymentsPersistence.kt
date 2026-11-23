@@ -132,12 +132,14 @@ class JdbcConfirmationDiscrepancyStore(
 }
 
 /**
- * As tabelas *append-only* do módulo, que a partida confere ([AppendOnlyTables]): as divergências de confirmação e o
- * registro das chamadas aos provedores.
+ * As tabelas *append-only* do módulo, que a partida confere ([AppendOnlyTables]): as divergências de confirmação, o
+ * registro das chamadas aos provedores e o copia-e-cola das cobranças Pix.
  */
 @Configuration(proxyBeanMethods = false)
 class PaymentsAppendOnlyTablesConfiguration {
     @Bean
     fun paymentsAppendOnlyTables(): AppendOnlyTables =
-        AppendOnlyTables { setOf("payments.confirmation_discrepancy", "payments.integration_call") }
+        AppendOnlyTables {
+            setOf("payments.confirmation_discrepancy", "payments.integration_call", "payments.pix_charge")
+        }
 }

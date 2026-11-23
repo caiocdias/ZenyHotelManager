@@ -127,6 +127,7 @@ object ProviderIds {
     private val TXID = Regex("^[a-zA-Z0-9]{26,35}$")
     private val SERVER_REFERENCE = Regex("^[a-z]{${PaymentIdentifiers.SERVER_REFERENCE_LENGTH}}$")
     private val RETURN_ID = Regex("^D[0-9]{8}[0-9]{12}[A-Za-z0-9]{11}$")
+    private val COPY_AND_PASTE = Regex("^[\\x20-\\x7E]{1,512}$")
 
     /** O `txid` de uma cobrança imediata da API Pix do BCB: 26 a 35 letras ou dígitos. */
     fun isTxid(value: String): Boolean = TXID.matches(value)
@@ -136,6 +137,9 @@ object ProviderIds {
 
     /** O `rtrId` de uma devolução Pix: `D` + ISPB (8 dígitos) + data e hora (12 dígitos) + 11 letras ou dígitos. */
     fun isReturnId(value: String): Boolean = RETURN_ID.matches(value)
+
+    /** O "copia e cola" de uma cobrança Pix: 1 a 512 caracteres ASCII imprimíveis (de espaço a `~`). */
+    fun isCopyAndPaste(value: String): Boolean = COPY_AND_PASTE.matches(value)
 }
 
 /** Uma cobrança Pix nova: o `txid` gerado pelo servidor, o valor (positivo) e a validade contada da criação. */
@@ -169,8 +173,9 @@ enum class PixChargeState {
 
 /**
  * Uma cobrança como o provedor a devolve: o `txid`, a situação, o valor original, o "copia e cola" (o conteúdo do QR,
- * quando o provedor o dá) e, só quando paga, o pagamento único dela. Uma cobrança paga sem pagamento, ou com
- * pagamento sem estar paga, não existe (`IllegalArgumentException`): o adaptador a trata como resposta ambígua.
+ * quando o provedor o dá, até 512 caracteres ASCII imprimíveis) e, só quando paga, o pagamento único dela. Uma cobrança
+ * paga sem pagamento, com pagamento sem estar paga, ou com o "copia e cola" fora do formato, não existe
+ * (`IllegalArgumentException`): o adaptador a trata como resposta ambígua.
  */
 data class PixChargeStatus(
     val txid: String,
@@ -182,6 +187,7 @@ data class PixChargeStatus(
     init {
         require(ProviderIds.isTxid(txid)) { "txid fora do padrão do BCB" }
         require((state == PixChargeState.COMPLETED) == (payment != null)) { "Pagamento incoerente com a situação" }
+        require(copyAndPaste == null || ProviderIds.isCopyAndPaste(copyAndPaste)) { "Copia e cola fora do formato" }
     }
 
     /** Sem o "copia e cola" (traz a chave do recebedor). */

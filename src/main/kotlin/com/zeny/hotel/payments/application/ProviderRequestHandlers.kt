@@ -1,6 +1,8 @@
 package com.zeny.hotel.payments.application
 
+import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.domain.PaymentProviderRequest
+import com.zeny.hotel.payments.domain.PaymentRefundStatus
 import com.zeny.hotel.payments.domain.ProviderRequestOperation
 import com.zeny.hotel.shared.Money
 import org.slf4j.Logger
@@ -49,7 +51,10 @@ class LocalRequestFailure(
     val code: String,
 ) : RuntimeException("Pedido ao provedor recusado localmente: $code") {
     companion object {
-        /** O pedido não pode sair: intenção sem validade ou vencida, sem `endToEndId`, ou recurso inexistente. */
+        /**
+         * O pedido não pode sair: intenção que não está pendente, sem validade ou vencida, sem `endToEndId`, devolução
+         * que não está pedida, ou recurso inexistente.
+         */
         const val REQUEST_INVALID = "REQUEST_INVALID"
 
         /** O provedor do pedido não tem a capacidade da operação. */
@@ -73,8 +78,10 @@ class ProviderRequestHandlers(
 
 /**
  * A criação da cobrança Pix da intenção (`CREATE_PIX_CHARGE`): pelo provedor da intenção ([PaymentProviders.pixCharges],
- * nunca a seleção, RF-PAG-06), com o `txid` do pedido, o valor da intenção e a validade que ainda resta dela. A
- * consulta acha a cobrança pelo `txid` e só a aceita se o `txid` e o valor casam.
+ * nunca a seleção, RF-PAG-06), com o `txid` do pedido, o valor da intenção e a validade que ainda resta dela. Só sai
+ * com a intenção ainda `PENDING` (D3 da E02 do M7: uma intenção vencida, recusada ou paga não ganha cobrança viva). A
+ * consulta acha a cobrança pelo `txid` e só a aceita se o `txid` e o valor casam. A criação e a consulta devolvem o
+ * copia-e-cola da cobrança, quando o provedor o dá.
  */
 @Component
 class PixChargeRequestHandler(
@@ -86,14 +93,16 @@ class PixChargeRequestHandler(
 
     override fun send(request: PaymentProviderRequest): ProviderWriteResult {
         val intent = intentOf(request)
-        val expiresAt = intent.expiresAt ?: throw LocalRequestFailure(LocalRequestFailure.REQUEST_INVALID)
+        val expiresAt =
+            intent.expiresAt?.takeIf { intent.status == PaymentIntentStatus.PENDING }
+                ?: throw LocalRequestFailure(LocalRequestFailure.REQUEST_INVALID)
         val expiresIn = Duration.between(clock.instant(), expiresAt)
         if (expiresIn.seconds <= 0) throw LocalRequestFailure(LocalRequestFailure.REQUEST_INVALID)
         val created =
             capability(request).createCharge(
                 NewPixCharge(request.idempotencyReference, intent.amount, expiresIn, request.id.toString()),
             )
-        return ProviderWriteResult(created.txid)
+        return ProviderWriteResult(created.txid, created.copyAndPaste)
     }
 
     override fun reconcile(request: PaymentProviderRequest): Reconciliation {
@@ -102,7 +111,7 @@ class PixChargeRequestHandler(
         return reconciling(request) {
             val found = pix.charge(request.idempotencyReference, request.id.toString())
             if (found.txid == request.idempotencyReference && found.amount == intent.amount) {
-                Reconciliation.Found(ProviderWriteResult(found.txid))
+                Reconciliation.Found(ProviderWriteResult(found.txid, found.copyAndPaste))
             } else {
                 Reconciliation.Ambiguous
             }
@@ -118,8 +127,9 @@ class PixChargeRequestHandler(
 
 /**
  * A devolução de um Pix recebido (`REFUND`): pelo provedor da intenção ([PaymentProviders.refunds]), com o
- * `endToEndId` da intenção, a referência do pedido (a da devolução) e o valor da devolução. A consulta acha a devolução
- * pelo par e só a aceita se o id e o valor casam; o id remoto é o `rtrId`.
+ * `endToEndId` da intenção, a referência do pedido (a da devolução) e o valor da devolução. Só sai com a devolução
+ * ainda `REQUESTED` (D3 da E02 do M7). A consulta acha a devolução pelo par e só a aceita se o id e o valor casam; o id
+ * remoto é o `rtrId`.
  */
 @Component
 class RefundRequestHandler(
@@ -131,6 +141,9 @@ class RefundRequestHandler(
 
     override fun send(request: PaymentProviderRequest): ProviderWriteResult {
         val target = targetOf(request)
+        if (target.status != PaymentRefundStatus.REQUESTED) {
+            throw LocalRequestFailure(LocalRequestFailure.REQUEST_INVALID)
+        }
         val created =
             capability(request).refund(
                 NewProviderRefund(
@@ -156,17 +169,18 @@ class RefundRequestHandler(
         }
     }
 
-    /** O Pix a devolver: o `endToEndId` da intenção e o valor da devolução. */
+    /** O Pix a devolver: o `endToEndId` da intenção, o valor e a situação local da devolução. */
     private data class Target(
         val endToEndId: String,
         val amount: Money,
+        val status: PaymentRefundStatus,
     )
 
     private fun targetOf(request: PaymentProviderRequest): Target {
         val refund = request.refundId?.let(refunds::refund)
         val endToEndId = intents.intent(request.paymentIntentId)?.endToEndId
         if (refund == null || endToEndId == null) throw LocalRequestFailure(LocalRequestFailure.REQUEST_INVALID)
-        return Target(endToEndId, refund.amount)
+        return Target(endToEndId, refund.amount, refund.status)
     }
 
     private fun capability(request: PaymentProviderRequest): RefundProvider =

@@ -13,6 +13,12 @@ object PaymentsAudit {
     /** A confirmação posterior de uma intenção pelo provedor (ator: o sistema; D2 da E01 do M7). */
     const val CONFIRM_INTENT = "payments.payment-intent.confirm"
 
+    /** A intenção pendente que venceu sem pagamento (ator: o sistema; D4 da E02 do M7). */
+    const val EXPIRE_INTENT = "payments.payment-intent.expire"
+
+    /** O início de uma cobrança Pix: a intenção pendente e o pedido da cobrança (D1 da E02 do M7). */
+    const val START_PIX_CHARGE = "payments.pix-charge.start"
+
     /** Uma observação do provedor que não casou com a intenção, gravada na confirmação. */
     const val CONFIRMATION_DISCREPANCY = "payments.confirmation-discrepancy"
 

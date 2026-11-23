@@ -7,6 +7,8 @@ import com.zeny.hotel.payments.PaymentIntentSummary
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentSucceeded
 import com.zeny.hotel.payments.PaymentsApi
+import com.zeny.hotel.payments.PixChargeRequest
+import com.zeny.hotel.payments.PixChargeView
 import com.zeny.hotel.payments.domain.PaymentIntent
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
@@ -45,9 +47,11 @@ interface PaymentIntentStore {
 
 /**
  * A [PaymentsApi] (H1 do M3): grava a intenção pendente, submete-a ao provedor e aplica o resultado; confirmada,
- * publica [PaymentSucceeded] na transação (o outbox o entrega depois do commit). Sem conferir permissão; auditada.
+ * publica [PaymentSucceeded] na transação (o outbox o entrega depois do commit). A cobrança Pix é delegada ao
+ * [PaymentPixCharges] (E02 do M7). Sem conferir permissão; auditada.
  */
 @Service
+@Suppress("LongParameterList") // as portas da intenção e a cobrança Pix delegada
 class PaymentIntentService(
     private val store: PaymentIntentStore,
     private val providers: PaymentProviders,
@@ -55,6 +59,7 @@ class PaymentIntentService(
     private val audit: AuditContext,
     private val currentActor: CurrentActor,
     private val clock: Clock,
+    private val pixCharges: PaymentPixCharges,
 ) : PaymentsApi {
     @Audited(PaymentsAudit.START_INTENT)
     @Transactional
@@ -93,6 +98,12 @@ class PaymentIntentService(
     @Transactional(readOnly = true)
     override fun intent(id: PaymentIntentId): PaymentIntentSummary? =
         store.intent(id)?.let { it.summary(store.refundedAmount(it.id)) }
+
+    override fun startPixCharge(request: PixChargeRequest): PixChargeView = pixCharges.start(request)
+
+    override fun sendPixCharge(intentId: PaymentIntentId): PixChargeView = pixCharges.send(intentId)
+
+    override fun pixCharge(intentId: PaymentIntentId): PixChargeView? = pixCharges.pixCharge(intentId)
 
     private fun now(): Instant = clock.instant().truncatedTo(ChronoUnit.MICROS)
 }

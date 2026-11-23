@@ -77,9 +77,9 @@ data class RequestSendRun(
  *   `UNKNOWN_OUTCOME` com a marca.
  * - Provedor desligado no meio (`NOT_CONFIGURED`): o prazo é devolvido sem gastar tentativa.
  *
- * Cada pedido é isolado: exceção que não é do provedor conta como `INTERNAL_ERROR` temporária, com a marca; falha ao
- * gravar só vai ao log. O log leva o id, a operação, o provedor e a falha, nunca credencial, corpo ou texto do
- * provedor.
+ * Cada pedido é isolado: exceção que não é do provedor conta como `INTERNAL_ERROR` temporária, com a marca, e a
+ * gravação do `SENT` que lança também (D3 da E02 do M7); outra falha ao gravar só vai ao log. O log leva o id, a
+ * operação, o provedor e a falha, nunca credencial, corpo ou texto do provedor.
  */
 @Component
 @Suppress("TooManyFunctions", "LongParameterList") // um passo por caminho do envio; as portas do envio
@@ -188,7 +188,7 @@ class PaymentRequestSender(
                 Result.failure(e)
             }
         return call.fold(
-            onSuccess = { recorded(request.id, recorder.sent(request.id, token, it)) },
+            onSuccess = { recordSent(request, token, it) },
             onFailure = { writeFailed(request, token, it) },
         )
     }
@@ -299,7 +299,7 @@ class PaymentRequestSender(
     ): RequestSendOutcome =
         when (val found = query(claimed, handler)) {
             is Reconciliation.Found -> {
-                recorded(claimed.id, recorder.sent(claimed.id, token, found.result))
+                recordSent(claimed, token, found.result)
             }
 
             Reconciliation.NotFound -> {
@@ -343,6 +343,32 @@ class PaymentRequestSender(
             )
             Reconciliation.Ambiguous
         }
+
+    /**
+     * Grava o `SENT` com o [result]. Se a gravação lança (D3 da E02 do M7), conta `INTERNAL_ERROR` temporária, com a
+     * marca, numa transação própria: gasta uma tentativa, e o pedido chega a `FAILED` (com alerta) em vez de consultar
+     * para sempre. Se essa gravação também lança, o [sendOne] só registra no log.
+     */
+    @Suppress("TooGenericExceptionCaught") // qualquer falha da gravação conta como INTERNAL_ERROR
+    private fun recordSent(
+        request: PaymentProviderRequest,
+        token: UUID,
+        result: ProviderWriteResult,
+    ): RequestSendOutcome {
+        val applied =
+            try {
+                recorder.sent(request.id, token, result)
+            } catch (e: RuntimeException) {
+                log.warn(
+                    "Pagamentos: gravação do envio do pedido {} ({}) falhou com {}",
+                    request.id,
+                    request.operation,
+                    e.javaClass.name,
+                )
+                return failed(request, token, ProviderFailure.INTERNAL_ERROR.name, temporary = true, keepMark = true)
+            }
+        return recorded(request.id, applied)
+    }
 
     /** Nada foi provado: `UNKNOWN_OUTCOME` temporária, com a marca. */
     private fun unproven(

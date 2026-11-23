@@ -44,4 +44,7 @@ object PaymentsErrorCodes {
 
     /** 404: o pedido ao provedor não existe. */
     val PAYMENT_REQUEST_NOT_FOUND = ErrorCode("PAYMENT_REQUEST_NOT_FOUND")
+
+    /** 422: cobrança Pix sem provedor Pix escolhido, ou com ele sem conexão (desligado ou sem credencial). */
+    val PAYMENT_PIX_NOT_CONFIGURED = ErrorCode("PAYMENT_PIX_NOT_CONFIGURED")
 }

@@ -2,6 +2,7 @@ package com.zeny.hotel.payments.application
 
 import com.zeny.hotel.payments.domain.PaymentProviderRequest
 import com.zeny.hotel.payments.domain.PaymentRetryPolicy
+import com.zeny.hotel.payments.domain.ProviderRequestOperation
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
@@ -14,10 +15,18 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 
-/** O que a escrita no provedor devolveu e o pedido grava no `SENT` (a E02 o estende com o que a operação devolve). */
+/**
+ * O que a escrita no provedor devolveu e o pedido grava no `SENT`: o id remoto e, na criação da cobrança Pix, o
+ * "copia e cola" (D2 da E02 do M7), que vai a `payments.pix_charge` na mesma transação. O `toString` não mostra o
+ * copia-e-cola.
+ */
 data class ProviderWriteResult(
     val remoteRef: String,
-)
+    val copyAndPaste: String? = null,
+) {
+    override fun toString(): String =
+        "ProviderWriteResult(remoteRef=$remoteRef, hasCopyAndPaste=${copyAndPaste != null})"
+}
 
 /**
  * Grava o resultado do envio de um pedido ao provedor (D6 da E14 do M7), cada método na sua transação e com uma
@@ -32,19 +41,31 @@ data class ProviderWriteResult(
 @Component
 class PaymentRequestRecorder(
     private val store: PaymentProviderRequestStore,
+    private val pixCharges: PixChargeStore,
     private val audit: AuditContext,
     private val policy: PaymentRetryPolicy,
     private val alerts: PaymentRequestAlerts,
     private val clock: Clock,
 ) {
-    /** O provedor criou o recurso: `SENT` com o id remoto, sem a marca. */
+    /**
+     * O provedor criou o recurso: `SENT` com o id remoto, sem a marca. Na cobrança Pix, o copia-e-cola do [result], se
+     * veio, é gravado em `payments.pix_charge` na mesma transação (um por intenção: um segundo lança e desfaz o
+     * `SENT`).
+     */
     @Audited(PaymentsAudit.SEND_REQUEST)
     @Transactional
     fun sent(
         id: UUID,
         token: UUID,
         result: ProviderWriteResult,
-    ): Boolean = change(id, token) { markSent(result.remoteRef, it) }
+    ): Boolean =
+        change(id, token) { now ->
+            markSent(result.remoteRef, now)
+            val copyAndPaste = result.copyAndPaste
+            if (operation == ProviderRequestOperation.CREATE_PIX_CHARGE && copyAndPaste != null) {
+                pixCharges.add(PixCharge(paymentIntentId, copyAndPaste, now))
+            }
+        }
 
     /**
      * A escrita (ou a conciliação) falhou com o [code] estável: conta a tentativa; a temporária reagenda pela política
