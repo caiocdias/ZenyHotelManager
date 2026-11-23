@@ -34,6 +34,9 @@ object PaymentsAudit {
     const val ENQUEUE_REQUEST = "payments.request.enqueue"
     const val RETRY_REQUEST = "payments.request.retry"
     const val DISMISS_REQUEST = "payments.request.dismiss"
+
+    /** O resultado de um envio gravado pelo `PaymentRequestRecorder` (ator: o sistema). */
+    const val SEND_REQUEST = "payments.request.send"
 }
 
 /**

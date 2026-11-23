@@ -342,20 +342,21 @@ class ModularityTest {
     }
 
     @Test
-    fun `payments depends only on shared, never on billing`() {
+    fun `payments depends only on shared and notifications, never on billing`() {
         val payments = modules.getModuleByName("payments").orElseThrow()
 
-        // ARCHITECTURE §3.1 (camada Financeiro), M3 E08 (H1): a intenção de pagamento neutra e os provedores; o
-        // notifications entra no M7. Nunca billing: quem é dono do destino escuta PaymentSucceeded.
+        // ARCHITECTURE §3.1 (camada Financeiro), M3 E08 (H1): a intenção de pagamento neutra e os provedores. M7 E14:
+        // notifications (o alerta de falha no envio ao provedor, pela NotificationsApi). Nunca billing: quem é dono do
+        // destino escuta PaymentSucceeded.
         payments
             .getDirectDependencies(modules)
             .uniqueModules()
             .map { it.identifier.toString() }
-            .toList() shouldBe listOf("shared")
+            .toList() shouldContainExactlyInAnyOrder listOf("shared", "notifications")
         PaymentsModule::class.java
             .getAnnotation(ApplicationModule::class.java)
             .allowedDependencies
-            .toList() shouldBe listOf("shared")
+            .toSet() shouldBe setOf("shared", "notifications")
     }
 
     @Test
