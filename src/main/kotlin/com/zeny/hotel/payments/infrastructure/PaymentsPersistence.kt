@@ -87,6 +87,8 @@ class JpaPaymentRefundStore(
         refunds.save(refund)
     }
 
+    override fun refund(id: UUID): PaymentRefund? = refunds.findById(id).orElse(null)
+
     override fun refundForUpdate(id: UUID): PaymentRefund? =
         entityManager.find(PaymentRefund::class.java, id)?.also {
             entityManager.refresh(it, LockModeType.PESSIMISTIC_WRITE)

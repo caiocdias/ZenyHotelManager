@@ -8,7 +8,9 @@ import com.zeny.hotel.shared.BusinessRuleException
 import com.zeny.hotel.shared.Money
 import com.zeny.hotel.testsupport.IntegrationTest
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldMatch
@@ -133,6 +135,39 @@ class PaymentRefundsTest(
             .single() shouldBe BigDecimal("60.00")
     }
 
+    @Test
+    fun `two simultaneous confirmations of refunds of one intent end with a PaymentRefunded for the whole amount`() {
+        repeat(CONCURRENT_ROUNDS) { _ ->
+            val intent = fixtures.succeeded("100.00")
+            val partial = refunds.request(intent.id, Money.of("30.00"))
+            val rest = refunds.request(intent.id, Money.of("70.00"))
+            val barrier = CyclicBarrier(2)
+            val pool = Executors.newFixedThreadPool(2)
+            try {
+                listOf(partial.id, rest.id)
+                    .map { refundId ->
+                        pool.submit(
+                            Callable {
+                                barrier.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                                refunds.confirm(refundId, fixtures.now())
+                            },
+                        )
+                    }.forEach { it.get(TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+            } finally {
+                pool.shutdownNow()
+            }
+
+            val published =
+                events
+                    .stream(PaymentRefunded::class.java)
+                    .filter { it.intentId == intent.id.value }
+                    .toList()
+            published.map { it.refundId } shouldContainExactlyInAnyOrder listOf(partial.id, rest.id)
+            published.map { it.refundedTotal } shouldContain Money.of("100.00")
+            refundedOf(intent.id) shouldBe Money.of("100.00")
+        }
+    }
+
     private fun refundedOf(id: PaymentIntentId): Money = checkNotNull(payments.intent(id)).refundedAmount
 
     private fun refunded(
@@ -152,5 +187,6 @@ class PaymentRefundsTest(
 
     private companion object {
         const val TIMEOUT_SECONDS = 30L
+        const val CONCURRENT_ROUNDS = 5
     }
 }

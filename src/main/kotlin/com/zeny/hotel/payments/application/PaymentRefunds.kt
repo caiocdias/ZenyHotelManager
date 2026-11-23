@@ -3,6 +3,7 @@ package com.zeny.hotel.payments.application
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.PaymentRefunded
+import com.zeny.hotel.payments.domain.PaymentIntent
 import com.zeny.hotel.payments.domain.PaymentRefund
 import com.zeny.hotel.shared.Money
 import org.springframework.context.ApplicationEventPublisher
@@ -17,6 +18,9 @@ import java.util.UUID
 interface PaymentRefundStore {
     fun add(refund: PaymentRefund)
 
+    /** A devolução sem trava; `null` se não existe. */
+    fun refund(id: UUID): PaymentRefund?
+
     /** A devolução com a linha travada (`SELECT … FOR UPDATE`), relida do banco; `null` se não existe. */
     fun refundForUpdate(id: UUID): PaymentRefund?
 
@@ -30,7 +34,8 @@ interface PaymentRefundStore {
  * As devoluções de uma intenção confirmada (D3 da E01 do M7): o pedido, com a referência idempotente gerada pelo
  * servidor, e o resultado do provedor. O envio do pedido ao provedor é da E14 e da E02; a API pública, da E02/E04.
  * Duas devoluções simultâneas da mesma intenção se enfileiram pela trava da intenção e nunca passam do confirmado (o
- * banco confere de novo).
+ * banco confere de novo). Pedido, confirmação e recusa travam sempre a intenção antes da devolução (a mesma ordem, sem
+ * impasse): duas confirmações simultâneas da mesma intenção se enfileiram, e a segunda já soma a primeira no total.
  */
 @Service
 class PaymentRefunds(
@@ -71,10 +76,9 @@ class PaymentRefunds(
         refundId: UUID,
         now: Instant,
     ): PaymentRefund {
-        val refund = lockedRefund(refundId)
+        val (intent, refund) = locked(refundId)
         if (refund.confirm(micros(now))) {
             refunds.flush()
-            val intent = checkNotNull(intents.intent(refund.intentId))
             events.publishEvent(
                 PaymentRefunded(
                     intent.id.value,
@@ -100,13 +104,20 @@ class PaymentRefunds(
         code: String,
         now: Instant,
     ): PaymentRefund {
-        val refund = lockedRefund(refundId)
+        val (_, refund) = locked(refundId)
         if (refund.fail(code, micros(now))) refunds.flush()
         return refund
     }
 
-    private fun lockedRefund(id: UUID): PaymentRefund =
-        requireNotNull(refunds.refundForUpdate(id)) { "Devolução $id inexistente" }
+    /**
+     * A intenção e a devolução [id], travadas nessa ordem (a do [request]). A intenção da devolução nunca muda, então
+     * lê-la antes da trava é seguro; a devolução é relida depois, já travada.
+     */
+    private fun locked(id: UUID): Pair<PaymentIntent, PaymentRefund> {
+        val intentId = requireNotNull(refunds.refund(id)) { "Devolução $id inexistente" }.intentId
+        val intent = checkNotNull(intents.intentForUpdate(intentId)) { "Intenção de pagamento $intentId inexistente" }
+        return intent to checkNotNull(refunds.refundForUpdate(id)) { "Devolução $id inexistente" }
+    }
 
     private fun now(): Instant = micros(clock.instant())
 
