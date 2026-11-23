@@ -13,7 +13,9 @@ import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldMatch
+import io.kotest.matchers.string.shouldNotContain
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.jdbc.core.simple.JdbcClient
@@ -77,6 +79,17 @@ class PaymentRefundsTest(
             )
         shouldThrow<BusinessRuleException> { refunds.request(intent.id, Money.of("0.01")) }
             .code shouldBe PaymentsErrorCodes.PAYMENT_REFUND_EXCEEDS_CONFIRMED
+
+        val requestTrail = fixtures.trail("payments.refund.request", partial.id).single()
+        requestTrail.entityType shouldBe "payments.refund"
+        requestTrail.userId shouldBe null
+        requestTrail.before shouldBe null
+        checkNotNull(requestTrail.after) shouldContain "\"REQUESTED\""
+        requestTrail.after shouldNotContain partial.reference
+        val confirmTrail = fixtures.trail("payments.refund.confirm", rest.id).single()
+        checkNotNull(confirmTrail.before) shouldContain "\"REQUESTED\""
+        checkNotNull(confirmTrail.after) shouldContain "\"SUCCEEDED\""
+        fixtures.trail("payments.refund.confirm", partial.id) shouldHaveSize 1
     }
 
     @Test
@@ -90,6 +103,10 @@ class PaymentRefundsTest(
         val failed = refunds.fail(requested.id, "PROVIDER_REJECTED", fixtures.now())
         failed.status shouldBe PaymentRefundStatus.FAILED
         failed.failureCode shouldBe "PROVIDER_REJECTED"
+        refunds.fail(requested.id, "PROVIDER_REJECTED", fixtures.now()).status shouldBe PaymentRefundStatus.FAILED
+        val failTrail = fixtures.trail("payments.refund.fail", requested.id).single()
+        failTrail.entityType shouldBe "payments.refund"
+        checkNotNull(failTrail.after) shouldContain "PROVIDER_REJECTED"
         shouldThrow<IllegalStateException> { refunds.confirm(requested.id, fixtures.now()) }
         shouldThrow<IllegalArgumentException> { refunds.fail(requested.id, "Recusado pelo banco", fixtures.now()) }
 

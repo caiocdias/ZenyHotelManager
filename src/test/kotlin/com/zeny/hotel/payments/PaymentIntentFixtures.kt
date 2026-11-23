@@ -10,6 +10,7 @@ import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.UUID
 
 /**
  * Intenções de um provedor integrado de teste (`PIX_TEST`, sem bean de provedor), gravadas direto pela
@@ -46,6 +47,38 @@ class PaymentIntentFixtures(
             .query(String::class.java)
             .optional()
             .orElse(null)
+
+    /** As entradas da trilha da [action], em ordem de gravação, de todas as entidades ou só da [entityId]. */
+    fun trail(
+        action: String,
+        entityId: Any? = null,
+    ): List<TrailEntry> =
+        jdbc
+            .sql(
+                "SELECT entity_type, entity_id, user_id, CAST(before_state AS text) AS b, " +
+                    "CAST(after_state AS text) AS a FROM audit.audit_entry WHERE action = :action " +
+                    "AND (CAST(:entity AS text) IS NULL OR entity_id = CAST(:entity AS text)) " +
+                    "ORDER BY occurred_at, id",
+            ).param("action", action)
+            .param("entity", entityId?.toString())
+            .query { rs, _ ->
+                TrailEntry(
+                    rs.getString("entity_type"),
+                    rs.getString("entity_id"),
+                    rs.getObject("user_id", UUID::class.java),
+                    rs.getString("b"),
+                    rs.getString("a"),
+                )
+            }.list()
+
+    /** Uma entrada da trilha: a entidade, o usuário (nulo = o sistema) e os retratos em JSON. */
+    data class TrailEntry(
+        val entityType: String?,
+        val entityId: String?,
+        val userId: UUID?,
+        val before: String?,
+        val after: String?,
+    )
 
     private fun save(
         amount: String,

@@ -1,11 +1,25 @@
 package com.zeny.hotel.payments.application
 
+import com.zeny.hotel.payments.domain.ConfirmationDiscrepancy
 import com.zeny.hotel.payments.domain.PaymentProviderSettings
+import com.zeny.hotel.payments.domain.PaymentRefund
 
 /** Ações e entidades da trilha do `payments`. */
 object PaymentsAudit {
     const val PAYMENT_INTENT = "payments.payment-intent"
     const val START_INTENT = "payments.payment-intent.start"
+
+    /** A confirmação posterior de uma intenção pelo provedor (ator: o sistema; D2 da E01 do M7). */
+    const val CONFIRM_INTENT = "payments.payment-intent.confirm"
+
+    /** Uma observação do provedor que não casou com a intenção, gravada na confirmação. */
+    const val CONFIRMATION_DISCREPANCY = "payments.confirmation-discrepancy"
+
+    /** Uma devolução e as ações dela (ator: o sistema; D3 da E01 do M7). */
+    const val REFUND = "payments.refund"
+    const val REQUEST_REFUND = "payments.refund.request"
+    const val CONFIRM_REFUND = "payments.refund.confirm"
+    const val FAIL_REFUND = "payments.refund.fail"
 
     /** A configuração de um provedor integrado; o id da entidade na trilha é o código do provedor. */
     const val PROVIDER_SETTINGS = "payments.provider-settings"
@@ -33,4 +47,24 @@ internal fun PaymentProviderSettings.auditState() =
         secretSet = clientSecret != null,
         enabled = enabled,
         version = version,
+    )
+
+/**
+ * O retrato de uma devolução para a trilha: a intenção, o valor, a situação e o código estável da falha. Sem a
+ * referência enviada ao provedor.
+ */
+internal fun PaymentRefund.auditState(): Map<String, Any?> =
+    mapOf(
+        "intentId" to intentId.value.toString(),
+        "amount" to amount.amount.toPlainString(),
+        "status" to status.name,
+        "failureCode" to failureCode,
+    )
+
+/** O retrato de uma divergência para a trilha: a intenção, o motivo e o valor observado. Sem o `endToEndId`. */
+internal fun ConfirmationDiscrepancy.auditState(): Map<String, Any?> =
+    mapOf(
+        "intentId" to intentId.value.toString(),
+        "kind" to kind.name,
+        "observedAmount" to observedAmount.amount.toPlainString(),
     )

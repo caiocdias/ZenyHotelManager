@@ -5,6 +5,8 @@ import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.PaymentRefunded
 import com.zeny.hotel.payments.domain.PaymentIntent
 import com.zeny.hotel.payments.domain.PaymentRefund
+import com.zeny.hotel.shared.AuditContext
+import com.zeny.hotel.shared.Audited
 import com.zeny.hotel.shared.Money
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
@@ -42,6 +44,7 @@ class PaymentRefunds(
     private val intents: PaymentIntentStore,
     private val refunds: PaymentRefundStore,
     private val events: ApplicationEventPublisher,
+    private val audit: AuditContext,
     private val clock: Clock,
 ) {
     /**
@@ -49,6 +52,7 @@ class PaymentRefunds(
      * menos as devoluções pedidas ou confirmadas (nada, se a intenção não está `SUCCEEDED`); acima,
      * `422 PAYMENT_REFUND_EXCEEDS_CONFIRMED`. Intenção inexistente: `IllegalArgumentException` (erro de programação).
      */
+    @Audited(PaymentsAudit.REQUEST_REFUND)
     @Transactional
     fun request(
         intentId: PaymentIntentId,
@@ -62,6 +66,7 @@ class PaymentRefunds(
                 Money.ZERO
             }
         val refund = PaymentRefund.request(intent.id, amount, available, now())
+        audit.created(PaymentsAudit.REFUND, refund.id) { refund.auditState() }
         refunds.add(refund)
         refunds.flush()
         return refund
@@ -71,6 +76,7 @@ class PaymentRefunds(
      * O provedor confirmou a devolução [refundId]: passa a `SUCCEEDED` e publica [PaymentRefunded] com o total
      * devolvido da intenção. Repetida, nada muda. Já recusada: `IllegalStateException`.
      */
+    @Audited(PaymentsAudit.CONFIRM_REFUND)
     @Transactional
     fun confirm(
         refundId: UUID,
@@ -98,6 +104,7 @@ class PaymentRefunds(
      * O provedor recusou a devolução [refundId], com o [code] estável: passa a `FAILED`, e o valor volta ao disponível.
      * Repetida, nada muda. Já confirmada: `IllegalStateException`.
      */
+    @Audited(PaymentsAudit.FAIL_REFUND)
     @Transactional
     fun fail(
         refundId: UUID,
@@ -116,7 +123,9 @@ class PaymentRefunds(
     private fun locked(id: UUID): Pair<PaymentIntent, PaymentRefund> {
         val intentId = requireNotNull(refunds.refund(id)) { "Devolução $id inexistente" }.intentId
         val intent = checkNotNull(intents.intentForUpdate(intentId)) { "Intenção de pagamento $intentId inexistente" }
-        return intent to checkNotNull(refunds.refundForUpdate(id)) { "Devolução $id inexistente" }
+        val refund = checkNotNull(refunds.refundForUpdate(id)) { "Devolução $id inexistente" }
+        audit.track(PaymentsAudit.REFUND, refund.id) { refund.auditState() }
+        return intent to refund
     }
 
     private fun now(): Instant = micros(clock.instant())

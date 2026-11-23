@@ -12,8 +12,11 @@ import com.zeny.hotel.testsupport.IntegrationTest
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.jdbc.core.simple.JdbcClient
@@ -69,6 +72,13 @@ class PaymentConfirmationsTest(
         succeededPublications(intent) shouldBe 1
         events.stream(PaymentSucceeded::class.java).count() shouldBe 1
         discrepancies(intent) shouldBe emptyList()
+        val trail = fixtures.trail(CONFIRM_ACTION, intent.id.value).single()
+        trail.entityType shouldBe "payments.payment-intent"
+        trail.userId shouldBe null
+        checkNotNull(trail.before) shouldContain "\"PENDING\""
+        checkNotNull(trail.after) shouldContain "\"SUCCEEDED\""
+        trail.after shouldNotContain paid.endToEndId
+        trail.after shouldNotContain checkNotNull(intent.providerReference)
     }
 
     @Test
@@ -95,6 +105,7 @@ class PaymentConfirmationsTest(
             listOf(ConfirmationOutcome.Confirmed, ConfirmationOutcome.AlreadyConfirmed)
         checkNotNull(payments.intent(intent.id)).status shouldBe PaymentIntentStatus.SUCCEEDED
         succeededPublications(intent) shouldBe 1
+        fixtures.trail(CONFIRM_ACTION, intent.id.value) shouldHaveSize 1
     }
 
     @Test
@@ -110,6 +121,11 @@ class PaymentConfirmationsTest(
             listOf(Triple("AMOUNT_MISMATCH", BigDecimal("99.99"), paid.endToEndId))
         succeededPublications(intent) shouldBe 0
         events.stream(PaymentSucceeded::class.java).count() shouldBe 0
+        fixtures.trail(CONFIRM_ACTION, intent.id.value) shouldBe emptyList()
+        val trail = discrepancyTrail(intent).single()
+        trail.userId shouldBe null
+        checkNotNull(trail.after) shouldContain "AMOUNT_MISMATCH"
+        trail.after shouldNotContain paid.endToEndId
     }
 
     @Test
@@ -148,6 +164,8 @@ class PaymentConfirmationsTest(
         confirm(intent, ProviderObservation.Failed("OTHER_CODE")) shouldBe
             ConfirmationOutcome.Unchanged(PaymentIntentStatus.FAILED)
         failureCodeOf(intent) shouldBe "PROVIDER_REJECTED"
+        val trail = fixtures.trail(CONFIRM_ACTION, intent.id.value).single()
+        checkNotNull(trail.after) shouldContain "\"FAILED\""
         events.stream(PaymentFailed::class.java).toList() shouldContainExactly
             listOf(
                 PaymentFailed(
@@ -165,6 +183,7 @@ class PaymentConfirmationsTest(
     fun `a still pending observation changes nothing and an unknown reference records nothing`() {
         val intent = fixtures.pending("20.00")
         val discrepanciesBefore = allDiscrepancies()
+        val trailBefore = fixtures.trail(CONFIRM_ACTION).size
 
         confirm(intent, ProviderObservation.StillPending) shouldBe
             ConfirmationOutcome.Unchanged(PaymentIntentStatus.PENDING)
@@ -177,6 +196,7 @@ class PaymentConfirmationsTest(
             .shouldBe(ConfirmationOutcome.Unknown)
         checkNotNull(payments.intent(intent.id)).status shouldBe PaymentIntentStatus.PENDING
         allDiscrepancies() shouldBe discrepanciesBefore
+        fixtures.trail(CONFIRM_ACTION).size shouldBe trailBefore
         events.stream(PaymentSucceeded::class.java).count() shouldBe 0
         events.stream(PaymentFailed::class.java).count() shouldBe 0
     }
@@ -252,6 +272,13 @@ class PaymentConfirmationsTest(
             .query { rs, _ -> Triple(rs.getString(1), rs.getBigDecimal(2), rs.getString(3)) }
             .list()
 
+    /** As entradas da trilha das divergências gravadas para a intenção (o retrato leva o id dela). */
+    private fun discrepancyTrail(intent: PaymentIntent) =
+        fixtures
+            .trail(CONFIRM_ACTION)
+            .filter { it.entityType == "payments.confirmation-discrepancy" }
+            .filter { it.after.orEmpty().contains(intent.id.value.toString()) }
+
     private fun allDiscrepancies(): Int =
         jdbc.sql("SELECT count(*) FROM payments.confirmation_discrepancy").query(Int::class.java).single()
 
@@ -264,5 +291,6 @@ class PaymentConfirmationsTest(
 
     private companion object {
         const val TIMEOUT_SECONDS = 30L
+        const val CONFIRM_ACTION = "payments.payment-intent.confirm"
     }
 }

@@ -7,6 +7,8 @@ import com.zeny.hotel.payments.domain.ConfirmationDiscrepancy
 import com.zeny.hotel.payments.domain.ConfirmationDiscrepancyKind
 import com.zeny.hotel.payments.domain.PaymentIdentifiers
 import com.zeny.hotel.payments.domain.PaymentIntent
+import com.zeny.hotel.shared.AuditContext
+import com.zeny.hotel.shared.Audited
 import com.zeny.hotel.shared.Money
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
@@ -88,12 +90,14 @@ class PaymentConfirmations(
     private val intents: PaymentIntentStore,
     private val discrepancies: ConfirmationDiscrepancyStore,
     private val events: ApplicationEventPublisher,
+    private val audit: AuditContext,
     private val clock: Clock,
 ) {
     /**
      * Aplica a [observation] à intenção do [provider] com a [providerReference]. O `MANUAL` não tem confirmação
      * posterior (repete referência por desenho): `IllegalArgumentException`.
      */
+    @Audited(PaymentsAudit.CONFIRM_INTENT)
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     fun confirm(
         provider: PaymentProviderCode,
@@ -101,7 +105,12 @@ class PaymentConfirmations(
         observation: ProviderObservation,
     ): ConfirmationOutcome {
         require(provider != PaymentProviderCode.MANUAL) { "O MANUAL não tem confirmação posterior" }
-        val intent = intents.intentForConfirmation(provider, providerReference) ?: return ConfirmationOutcome.Unknown
+        val intent = intents.intentForConfirmation(provider, providerReference)
+        if (intent == null) {
+            audit.noChanges()
+            return ConfirmationOutcome.Unknown
+        }
+        audit.track(PaymentsAudit.PAYMENT_INTENT, intent.id.value) { intent.auditState() }
         val outcome =
             when (observation) {
                 is ProviderObservation.Paid -> paid(intent, observation)
@@ -119,7 +128,9 @@ class PaymentConfirmations(
         val mismatch = mismatchOf(intent, paid)
         return when {
             mismatch != null -> {
-                discrepancies.add(ConfirmationDiscrepancy.of(intent.id, mismatch, paid.amount, paid.endToEndId, now()))
+                val discrepancy = ConfirmationDiscrepancy.of(intent.id, mismatch, paid.amount, paid.endToEndId, now())
+                audit.created(PaymentsAudit.CONFIRMATION_DISCREPANCY, discrepancy.id) { discrepancy.auditState() }
+                discrepancies.add(discrepancy)
                 ConfirmationOutcome.Discrepancy(mismatch)
             }
 
