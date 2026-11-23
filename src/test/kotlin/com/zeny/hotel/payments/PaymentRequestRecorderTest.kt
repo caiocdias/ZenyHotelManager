@@ -179,6 +179,16 @@ class PaymentRequestRecorderTest(
     }
 
     @Test
+    fun `released without clearing the mark changes no snapshot and leaves no trail entry`() {
+        val (kept, keptToken) = claimedForWrite()
+
+        recorder.released(kept, keptToken, clearMark = false) shouldBe true
+
+        row(kept).claimToken shouldBe null
+        fixtures.trail(SEND, kept).shouldBeEmpty()
+    }
+
+    @Test
     fun `a late result of the run that lost the claim changes nothing and leaves no trail`() {
         val id = enqueued()
         val now = Instant.now()
