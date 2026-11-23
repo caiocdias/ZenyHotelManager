@@ -329,10 +329,21 @@ zeny:
   # vale só para as operações novas, e o boot recusa um código sem adaptador ou sem a capacidade (D8). Por variável de
   # ambiente, sem os hífens e com o código do mapa sem o "_": ZENY_PAYMENTS_ALLOWFAKEPROVIDER=true,
   # ZENY_PAYMENTS_PIXPROVIDER=FAKE_PSP e ZENY_PAYMENTS_PROVIDERS_FAKEPSP_HOMOLOGATIONURL=http://….
+  # Envio dos pedidos ao provedor (M7 E14): o job payments-requests-send, sob trava do ShedLock, processa um lote por
+  # rodada; a falha temporária reagenda com espera initial-backoff x 2^(n-1) até max-backoff e, na max-attempts-ésima,
+  # vira FAILED. O prazo de uma tomada é connect-timeout + read-timeout do provedor mais claim-margin.
   payments:
     allow-fake-provider: false
     pix-provider: ""
     card-provider: ""
+    requests:
+      interval: PT1M
+      initial-delay: PT1M
+      batch-size: 50
+      max-attempts: 8
+      initial-backoff: PT1M
+      max-backoff: PT1H
+      claim-margin: PT10S
   # Fila de impressão (M5 E10): tetos de conteúdo, prazos do job (confirmação, validade, retenção do conteúdo), entrega
   # (long-poll, SSE) e o job de manutenção, sob trava do ShedLock.
   printing:

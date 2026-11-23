@@ -2,8 +2,10 @@ package com.zeny.hotel.payments.infrastructure
 
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentProviderEnvironment
+import com.zeny.hotel.payments.domain.PaymentRetryPolicy
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
+import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import java.net.URI
 import java.time.Duration
@@ -18,6 +20,7 @@ import java.time.Duration
  * - [providers]: a URL de cada ambiente e os prazos de cada provedor integrado, pela chave do código em minúsculas e
  *   com hífen (`zeny.payments.providers.fake-psp.homologation-url`). As URLs ficam aqui, e não na configuração
  *   gravada, para a credencial nunca ir a um host escolhido pelo usuário.
+ * - [requests]: o envio dos pedidos ao provedor (E14), com os padrões da FNRH.
  */
 @ConfigurationProperties("zeny.payments")
 data class PaymentsProperties(
@@ -25,7 +28,24 @@ data class PaymentsProperties(
     val pixProvider: String? = null,
     val cardProvider: String? = null,
     val providers: Map<String, Provider> = emptyMap(),
+    val requests: Requests = Requests(),
 ) {
+    /**
+     * O envio dos pedidos ao provedor (`zeny.payments.requests`, D2 a D4 e D8 da E14 do M7): o job
+     * `payments-requests-send` roda a cada [interval], depois de [initialDelay], com até [batchSize] pedidos por
+     * rodada; a falha temporária espera `initialBackoff × 2^(n−1)` até [maxBackoff], e a [maxAttempts]-ésima vira
+     * `FAILED`. O prazo de uma tomada é `connect-timeout + read-timeout` do provedor mais a [claimMargin].
+     */
+    data class Requests(
+        val interval: Duration = Duration.ofMinutes(1),
+        val initialDelay: Duration = Duration.ofMinutes(1),
+        val batchSize: Int = 50,
+        val maxAttempts: Int = 8,
+        val initialBackoff: Duration = Duration.ofMinutes(1),
+        val maxBackoff: Duration = Duration.ofHours(1),
+        val claimMargin: Duration = DEFAULT_CLAIM_MARGIN,
+    )
+
     /** Os endereços e os prazos de um provedor. Uma URL ausente deixa o provedor sem conexão naquele ambiente. */
     data class Provider(
         val homologationUrl: URI? = null,
@@ -54,9 +74,15 @@ data class PaymentsProperties(
     companion object {
         private val DEFAULT_CONNECT_TIMEOUT: Duration = Duration.ofSeconds(5)
         private val DEFAULT_READ_TIMEOUT: Duration = Duration.ofSeconds(20)
+        private val DEFAULT_CLAIM_MARGIN: Duration = Duration.ofSeconds(10)
     }
 }
 
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(PaymentsProperties::class)
-class PaymentsConfiguration
+class PaymentsConfiguration {
+    /** A política de retry dos pedidos ao provedor, de `zeny.payments.requests`. */
+    @Bean
+    fun paymentRetryPolicy(properties: PaymentsProperties): PaymentRetryPolicy =
+        with(properties.requests) { PaymentRetryPolicy(maxAttempts, initialBackoff, maxBackoff) }
+}

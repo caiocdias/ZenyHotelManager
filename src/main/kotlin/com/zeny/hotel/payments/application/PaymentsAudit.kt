@@ -1,6 +1,7 @@
 package com.zeny.hotel.payments.application
 
 import com.zeny.hotel.payments.domain.ConfirmationDiscrepancy
+import com.zeny.hotel.payments.domain.PaymentProviderRequest
 import com.zeny.hotel.payments.domain.PaymentProviderSettings
 import com.zeny.hotel.payments.domain.PaymentRefund
 
@@ -25,6 +26,14 @@ object PaymentsAudit {
     const val PROVIDER_SETTINGS = "payments.provider-settings"
     const val UPDATE_PROVIDER_SETTINGS = "payments.provider-settings.update"
     const val CLEAR_PROVIDER_CREDENTIALS = "payments.provider-settings.clear-credentials"
+
+    /** Um pedido de escrita ao provedor e as ações dele (D6 e D7 da E14 do M7). */
+    const val PROVIDER_REQUEST = "payments.request"
+
+    /** O pedido enfileirado na transação de quem cria a intenção ou a devolução (ator: quem a criou, ou o sistema). */
+    const val ENQUEUE_REQUEST = "payments.request.enqueue"
+    const val RETRY_REQUEST = "payments.request.retry"
+    const val DISMISS_REQUEST = "payments.request.dismiss"
 }
 
 /**
@@ -67,4 +76,19 @@ internal fun ConfirmationDiscrepancy.auditState(): Map<String, Any?> =
         "intentId" to intentId.value.toString(),
         "kind" to kind.name,
         "observedAmount" to observedAmount.amount.toPlainString(),
+    )
+
+/**
+ * O retrato de um pedido ao provedor para a trilha: a operação, o provedor, a situação, as tentativas, a marca de
+ * escrita em curso e o código estável da última falha. Sem a referência idempotente, o id remoto, a tomada e o
+ * ambiente.
+ */
+internal fun PaymentProviderRequest.auditState(): Map<String, Any?> =
+    mapOf(
+        "operation" to operation.name,
+        "provider" to provider.value,
+        "status" to status.name,
+        "attempts" to attempts,
+        "inFlight" to inFlight,
+        "lastFailure" to lastFailure,
     )
