@@ -79,7 +79,20 @@
 
 ## Revisão de arquitetura
 
-(preenchida depois da revisão)
+- **Veredito:** aprovado com notas, na rodada 2 (`revisor-arquitetura`, modelo opus). Neste lote o usuário delegou ao orquestrador a revisão humana da E02; esta revisão julgou explicitamente o padrão do webhook, que a E06 e a M8 E08 repetem.
+- **Rodada 0:** bloqueado, 8 Importantes:
+  - a intenção não podia ser criada pelo `PaymentIntentService` (só conhece o `MANUAL`) e haveria ciclo de beans;
+  - o principal do webhook não tinha UUID;
+  - o webhook síncrono com até 50 consultas ao PSP (amplificação e prazo do PSP);
+  - intenção cujo pedido nunca chega a `SENT` não vencia;
+  - polling sem cadência por cobrança;
+  - a verificação da devolução `REQUESTED` sem critério, e um teste do testador afirmando o contrário;
+  - Task 2 subdimensionada e áreas incompletas;
+  - o padrão do webhook fora da ARCHITECTURE.
+  Mais 12 Menores. Corrigidos: criação pelo domínio, `webhook_credential_id`, webhook assíncrono com fallback pelo job, expiração com prova em todos os estados do pedido, `payments.pix_charge_check`, inversão do teste pelo testador, rebalanço e D9.
+- **Rodada 1:** bloqueado por 1 Importante novo (o webhook descartava o aviso de cobrança `EXPIRED`, contra o risco do roadmap) e 5 Menores; corrigidos (janela `late-notice-window`, `requested_at`, executor qualificado, ramo marcado sem `SENT`, despacho fora de `afterCommit`).
+- **Rodada 2:** aprovado com notas; 1 Menor incorporado: a busca do `endToEndId` em outra intenção fica no `PaymentIntentStore`, que a E03 também usa.
+- **Notas:** sem ADRs no projeto; não verificado: como a aplicação produz o `413` e se o proxy do compose já limita o corpo (a Task 2 decide e registra); métricas de webhook adiadas para a E12.
 
 ---
 
@@ -92,7 +105,7 @@
 - `payments/PaymentsApi.kt`, `payments/application/PaymentIntentService.kt` (delegação);
 - `payments/application/PaymentRequestRecorder.kt` (`ProviderWriteResult.copyAndPaste`, gravação da `pix_charge`), `payments/application/ProviderRequestHandlers.kt` (copia-e-cola; D3), `payments/application/PaymentRequestSender.kt` (D3: gravação que lança), `payments/application/PaymentProviders.kt` (validação do copia-e-cola no `PixChargeStatus`);
 - novo `payments/infrastructure/PixChargePersistence.kt` (as duas tabelas); `payments/infrastructure/PaymentsPersistence.kt` (`AppendOnlyTables`);
-- `payments/application/PaymentsAudit.kt`, `payments/PaymentsErrorCodes.kt`;
+- `payments/application/PaymentsAudit.kt` (inclui já o código `payments.payment-intent.expire`, usado na Task 3), `payments/PaymentsErrorCodes.kt`;
 - migração nova `payments/V2026_11_23_1100__create_pix_charges.sql`;
 - testes.
 
@@ -153,9 +166,8 @@
 
 **Áreas tocadas:**
 - novo `payments/infrastructure/PixChecksJob.kt`; `payments/application/PixChargeChecks.kt` (`checkDue()`, expiração), `payments/application/PaymentIntentService.kt` (`expire` auditado), `payments/infrastructure/PixChargePersistence.kt` (seleção por cadência), `payments/infrastructure/PaymentsProperties.kt` (`pix.*`), `application.yaml`;
-- `payments/application/PaymentConfirmations.kt`, `payments/domain/ConfirmationDiscrepancy.kt` (D8); a busca "o mesmo `endToEndId` em outra intenção" fica no `PixChargePersistence` (sem tocar `PaymentsPersistence.kt`);
+- `payments/application/PaymentConfirmations.kt`, `payments/domain/ConfirmationDiscrepancy.kt` (D8); a busca "o mesmo `endToEndId` em outra intenção" fica no `PaymentIntentStore` (`payments/infrastructure/PaymentsPersistence.kt`), porque a E03 também confirma por ela;
 - novo `payments/web/PaymentProviderRequestsController.kt`; `payments/application/PaymentRequests.kt` e `payments/infrastructure/PaymentProviderRequestPersistence.kt` (lista paginada);
-- `payments/application/PaymentsAudit.kt`;
 - migração nova `payments/V2026_11_23_1300__harden_pix_confirmation.sql` (`kind` novo e índice único parcial do `end_to_end_id`);
 - `docs/ARCHITECTURE.md` §8.1, §12, §12.2 e §13;
 - `api/openapi.yaml`, gerado;
