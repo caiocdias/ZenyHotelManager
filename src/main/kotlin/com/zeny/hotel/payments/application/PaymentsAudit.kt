@@ -33,6 +33,9 @@ object PaymentsAudit {
     const val UPDATE_PROVIDER_SETTINGS = "payments.provider-settings.update"
     const val CLEAR_PROVIDER_CREDENTIALS = "payments.provider-settings.clear-credentials"
 
+    /** A geração de um segredo novo do webhook do provedor (D5 da E02 do M7); a trilha nunca leva o segredo. */
+    const val GENERATE_WEBHOOK_SECRET = "payments.provider-settings.webhook-secret"
+
     /** Um pedido de escrita ao provedor e as ações dele (D6 e D7 da E14 do M7). */
     const val PROVIDER_REQUEST = "payments.request"
 
@@ -46,8 +49,9 @@ object PaymentsAudit {
 }
 
 /**
- * O retrato da configuração de um provedor para a trilha (D7 da E01 do M7): sem `clientId` nem segredo, só se existem.
- * A [version] sobe a cada mudança gravada, inclusive a troca só do segredo ou só do `clientId`, que de outro modo não
+ * O retrato da configuração de um provedor para a trilha (D7 da E01 do M7): sem `clientId` nem segredo, só se existem;
+ * do webhook (D5 da E02 do M7), só se há segredo e a geração dele, nunca o segredo, o hash nem o id da credencial. A
+ * [version] sobe a cada mudança gravada, inclusive a troca só do segredo ou só do `clientId`, que de outro modo não
  * apareceriam.
  */
 internal data class PaymentProviderSettingsAuditState(
@@ -55,6 +59,8 @@ internal data class PaymentProviderSettingsAuditState(
     val clientIdSet: Boolean,
     val secretSet: Boolean,
     val enabled: Boolean,
+    val webhookSecretSet: Boolean,
+    val webhookSecretGeneration: Long,
     val version: Long?,
 )
 
@@ -64,6 +70,8 @@ internal fun PaymentProviderSettings.auditState() =
         clientIdSet = clientId != null,
         secretSet = clientSecret != null,
         enabled = enabled,
+        webhookSecretSet = webhookSecretSet,
+        webhookSecretGeneration = webhookSecretGeneration,
         version = version,
     )
 

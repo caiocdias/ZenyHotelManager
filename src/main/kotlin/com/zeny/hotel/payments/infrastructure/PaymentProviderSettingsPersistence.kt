@@ -3,12 +3,14 @@ package com.zeny.hotel.payments.infrastructure
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.application.PaymentProviderSettingsInitializer
 import com.zeny.hotel.payments.application.PaymentProviderSettingsStore
+import com.zeny.hotel.payments.application.WebhookCredential
 import com.zeny.hotel.payments.domain.PaymentProviderSettings
 import org.springframework.boot.ApplicationArguments
 import org.springframework.boot.ApplicationRunner
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Component
+import java.util.UUID
 
 interface PaymentProviderSettingsJpaRepository : JpaRepository<PaymentProviderSettings, String>
 
@@ -31,6 +33,31 @@ class JpaPaymentProviderSettingsStore(
             .update() == 1
 
     override fun flush() = settings.flush()
+
+    // Por SQL, fora da sessão JPA: o realm consulta antes de qualquer transação, e o índice único acha a linha.
+    override fun webhookCredential(secretHash: String): WebhookCredential? =
+        jdbc
+            .sql(
+                "SELECT code, webhook_credential_id, webhook_secret_generation FROM payments.provider_settings " +
+                    "WHERE webhook_secret_hash = :hash",
+            ).param("hash", secretHash)
+            .query { rs, _ ->
+                WebhookCredential(
+                    PaymentProviderCode(rs.getString("code")),
+                    checkNotNull(rs.getObject("webhook_credential_id", UUID::class.java)),
+                    rs.getLong("webhook_secret_generation"),
+                )
+            }.optional()
+            .orElse(null)
+
+    override fun webhookProviderOf(credentialId: UUID): PaymentProviderCode? =
+        jdbc
+            .sql("SELECT code FROM payments.provider_settings WHERE webhook_credential_id = :id")
+            .param("id", credentialId)
+            .query(String::class.java)
+            .optional()
+            .orElse(null)
+            ?.let(::PaymentProviderCode)
 }
 
 /** No boot, cria a linha de configuração de cada provedor integrado que ainda não a tem. Falha impede a partida. */

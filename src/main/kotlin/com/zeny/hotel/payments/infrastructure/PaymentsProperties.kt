@@ -2,6 +2,7 @@ package com.zeny.hotel.payments.infrastructure
 
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentProviderEnvironment
+import com.zeny.hotel.payments.application.PixWebhooks
 import com.zeny.hotel.payments.domain.PaymentRetryPolicy
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
@@ -9,6 +10,10 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import java.net.URI
 import java.time.Duration
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Executor
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * Parâmetros dos pagamentos integrados (`zeny.payments`, D6, D8 e D9 da E01 do M7).
@@ -21,6 +26,7 @@ import java.time.Duration
  *   com hífen (`zeny.payments.providers.fake-psp.homologation-url`). As URLs ficam aqui, e não na configuração
  *   gravada, para a credencial nunca ir a um host escolhido pelo usuário.
  * - [requests]: o envio dos pedidos ao provedor (E14), com os padrões da FNRH.
+ * - [pix]: a verificação das cobranças Pix (E02).
  */
 @ConfigurationProperties("zeny.payments")
 data class PaymentsProperties(
@@ -29,7 +35,21 @@ data class PaymentsProperties(
     val cardProvider: String? = null,
     val providers: Map<String, Provider> = emptyMap(),
     val requests: Requests = Requests(),
+    val pix: Pix = Pix(),
 ) {
+    /**
+     * A verificação das cobranças Pix (`zeny.payments.pix`, D5 da E02 do M7): o aviso do webhook de uma cobrança já
+     * `EXPIRED` há no máximo [lateNoticeWindow] ainda dispara a consulta (paga no provedor, vira a divergência
+     * `PAID_AFTER_EXPIRY`); mais velho que isso, é ignorado.
+     */
+    data class Pix(
+        val lateNoticeWindow: Duration = Duration.ofDays(1),
+    ) {
+        init {
+            require(!lateNoticeWindow.isNegative) { "zeny.payments.pix.late-notice-window não pode ser negativo" }
+        }
+    }
+
     /**
      * O envio dos pedidos ao provedor (`zeny.payments.requests`, D2 a D4 e D8 da E14 do M7): o job
      * `payments-requests-send` roda a cada [interval], depois de [initialDelay], com até [batchSize] pedidos por
@@ -97,4 +117,33 @@ class PaymentsConfiguration {
     @Bean
     fun paymentRetryPolicy(properties: PaymentsProperties): PaymentRetryPolicy =
         with(properties.requests) { PaymentRetryPolicy(maxAttempts, initialBackoff, maxBackoff) }
+
+    /**
+     * Onde rodam as verificações que o webhook Pix dispara (D5 da E02 do M7): [PIX_CHECK_THREADS] threads e fila de
+     * [PIX_CHECK_QUEUE]; o excedente é recusado (`RejectedExecutionException`), e o [PixWebhooks] o deixa marcado
+     * para o job. Bean com `defaultCandidate = false` (convenção da ARCHITECTURE §13, como o `endOfDayExecutor`): um
+     * `Executor` comum no contexto tiraria o `applicationTaskExecutor` dos ouvintes assíncronos do Modulith. Quem o usa
+     * pede pelo nome. As threads não herdam o contexto de segurança de quem enfileira: o que a verificação grava é do
+     * ator sistema.
+     */
+    @Bean(name = [PixWebhooks.CHECKS_EXECUTOR], defaultCandidate = false, destroyMethod = "close")
+    fun paymentsPixChecksExecutor(): Executor =
+        ThreadPoolExecutor(
+            PIX_CHECK_THREADS,
+            PIX_CHECK_THREADS,
+            0,
+            TimeUnit.MILLISECONDS,
+            ArrayBlockingQueue(PIX_CHECK_QUEUE),
+            Thread
+                .ofPlatform()
+                .daemon()
+                .name("payments-pix-check-", 0)
+                .factory(),
+            ThreadPoolExecutor.AbortPolicy(),
+        )
+
+    private companion object {
+        const val PIX_CHECK_THREADS = 2
+        const val PIX_CHECK_QUEUE = 50
+    }
 }

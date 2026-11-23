@@ -173,9 +173,11 @@ enum class PixChargeState {
 
 /**
  * Uma cobrança como o provedor a devolve: o `txid`, a situação, o valor original, o "copia e cola" (o conteúdo do QR,
- * quando o provedor o dá, até 512 caracteres ASCII imprimíveis) e, só quando paga, o pagamento único dela. Uma cobrança
- * paga sem pagamento, com pagamento sem estar paga, ou com o "copia e cola" fora do formato, não existe
- * (`IllegalArgumentException`): o adaptador a trata como resposta ambígua.
+ * quando o provedor o dá) e, só quando paga, o pagamento único dela. Uma cobrança paga sem pagamento, ou com pagamento
+ * sem estar paga, não existe (`IllegalArgumentException`): o adaptador a trata como resposta ambígua. O "copia e cola"
+ * **não** é validado aqui (ruling da revisão da Task 1 da E02 do M7): esta é também a resposta da consulta que
+ * confirma, e um copia-e-cola fora do padrão não pode impedir a confirmação de uma cobrança paga. Quem o grava confere
+ * o formato ([ProviderIds.isCopyAndPaste], no handler de `CREATE_PIX_CHARGE`); a consulta de confirmação o ignora.
  */
 data class PixChargeStatus(
     val txid: String,
@@ -187,7 +189,6 @@ data class PixChargeStatus(
     init {
         require(ProviderIds.isTxid(txid)) { "txid fora do padrão do BCB" }
         require((state == PixChargeState.COMPLETED) == (payment != null)) { "Pagamento incoerente com a situação" }
-        require(copyAndPaste == null || ProviderIds.isCopyAndPaste(copyAndPaste)) { "Copia e cola fora do formato" }
     }
 
     /** Sem o "copia e cola" (traz a chave do recebedor). */

@@ -10,12 +10,16 @@ import com.zeny.hotel.shared.ETags
 import com.zeny.hotel.shared.ExtensibleEnum
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.Schema
+import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
 import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size
+import org.springframework.http.CacheControl
 import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -88,6 +92,38 @@ class PaymentProviderSettingsController(
     ): ResponseEntity<PaymentProviderSettingsResponse> =
         ok(settings.clearCredentials(PaymentProviderCode(code), ETags.expectedVersion(ifMatch)))
 
+    @PostMapping("/webhook-secret")
+    @Operation(
+        operationId = "generatePaymentProviderWebhookSecret",
+        summary = "Gerar o segredo do webhook de um provedor de pagamento",
+        description =
+            "Exige `payments.settings.manage` e o `If-Match` (ausente: 428; outra versão: 412). Gera um segredo novo " +
+                "(`zpw_…`) para o provedor enviar no `Authorization: Bearer` do webhook (`paymentsWebhookToken`), " +
+                "que invalida o anterior. O segredo vem **só nesta resposta** (`Cache-Control: no-store`): o " +
+                "servidor guarda só o hash, e a leitura da configuração mostra só `webhookSecretSet`. O " +
+                "`clear-credentials` " +
+                "também o apaga. Sem `Idempotency-Key`: a resposta guardada traria o segredo em claro; repetir gera " +
+                "outro (e o `If-Match` antigo recebe 412).",
+        responses = [
+            ApiResponse(
+                responseCode = "201",
+                description = "Segredo gerado, com o `ETag` novo da configuração.",
+                content = [Content(schema = Schema(implementation = PaymentWebhookSecretResponse::class))],
+            ),
+        ],
+    )
+    fun generateWebhookSecret(
+        @Parameter(description = CODE_DESCRIPTION) @PathVariable @Pattern(regexp = CODE_PATTERN) code: String,
+        @RequestHeader(HttpHeaders.IF_MATCH, required = false) ifMatch: String?,
+    ): ResponseEntity<PaymentWebhookSecretResponse> {
+        val generated = settings.generateWebhookSecret(PaymentProviderCode(code), ETags.expectedVersion(ifMatch))
+        return ResponseEntity
+            .status(HttpStatus.CREATED)
+            .eTag(ETags.of(generated.version))
+            .cacheControl(CacheControl.noStore())
+            .body(PaymentWebhookSecretResponse(generated.secret))
+    }
+
     private fun ok(view: PaymentProviderSettingsView): ResponseEntity<PaymentProviderSettingsResponse> =
         ResponseEntity.ok().eTag(ETags.of(view.version)).body(PaymentProviderSettingsResponse.of(view))
 }
@@ -135,6 +171,8 @@ data class PaymentProviderSettingsResponse(
     @field:Schema(description = "Se há um segredo gravado.")
     val secretSet: Boolean,
     val enabled: Boolean,
+    @field:Schema(description = "Se há um segredo do webhook gerado. O segredo em si nunca volta.")
+    val webhookSecretSet: Boolean,
 ) {
     /** Sem `clientId`. */
     override fun toString(): String =
@@ -148,6 +186,21 @@ data class PaymentProviderSettingsResponse(
                 clientId = view.clientId,
                 secretSet = view.secretSet,
                 enabled = view.enabled,
+                webhookSecretSet = view.webhookSecretSet,
             )
     }
+}
+
+@Schema(description = "O segredo do webhook de um provedor, mostrado uma única vez.")
+data class PaymentWebhookSecretResponse(
+    @field:Schema(
+        description =
+            "O segredo, para o provedor enviar como `Authorization: Bearer <segredo>` no webhook. Não se recupera " +
+                "depois: guarde-o agora.",
+        example = "zpw_…",
+    )
+    val secret: String,
+) {
+    /** Sem o segredo. */
+    override fun toString(): String = "PaymentWebhookSecretResponse"
 }

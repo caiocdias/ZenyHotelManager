@@ -15,7 +15,10 @@ import org.springframework.stereotype.Component
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
-/** A configuração de um provedor como a API a mostra: sem o segredo (só se existe). A [version] é o `ETag`. */
+/**
+ * A configuração de um provedor como a API a mostra: sem o segredo nem o do webhook (só se existem). A [version] é o
+ * `ETag`.
+ */
 data class PaymentProviderSettingsView(
     val code: PaymentProviderCode,
     val environment: PaymentProviderEnvironment,
@@ -23,9 +26,21 @@ data class PaymentProviderSettingsView(
     val secretSet: Boolean,
     val enabled: Boolean,
     val version: Long,
+    val webhookSecretSet: Boolean,
 ) {
     override fun toString(): String =
         "PaymentProviderSettingsView(code=$code, environment=$environment, enabled=$enabled, version=$version)"
+}
+
+/**
+ * O segredo do webhook recém-gerado (D5 da E02 do M7), devolvido uma única vez, e a [version] nova (o `ETag`). O
+ * `toString` não mostra o segredo.
+ */
+data class GeneratedWebhookSecret(
+    val secret: String,
+    val version: Long,
+) {
+    override fun toString(): String = "GeneratedWebhookSecret(version=$version)"
 }
 
 /**
@@ -102,6 +117,25 @@ class PaymentProviderSettingsService(
         return settings.view()
     }
 
+    /**
+     * Gera um segredo novo do webhook do provedor (D5 da E02 do M7), que invalida o anterior; pede a versão da última
+     * leitura. Só o hash fica gravado; a trilha registra só que há segredo (e a versão), nunca o segredo nem o hash.
+     */
+    @Audited(PaymentsAudit.GENERATE_WEBHOOK_SECRET)
+    @Transactional
+    fun generateWebhookSecret(
+        code: PaymentProviderCode,
+        expectedVersion: Long,
+    ): GeneratedWebhookSecret {
+        authorization.require(PaymentsPermissions.SETTINGS_MANAGE)
+        val settings = settingsOf(code)
+        requireCurrentVersion(expectedVersion, checkNotNull(settings.version))
+        audit.track(PaymentsAudit.PROVIDER_SETTINGS, code.value) { settings.auditState() }
+        val secret = settings.newWebhookSecret()
+        store.flush()
+        return GeneratedWebhookSecret(secret, checkNotNull(settings.version))
+    }
+
     private fun settingsOf(code: PaymentProviderCode): PaymentProviderSettings {
         if (providers.of(code) == null) throw notFound()
         // O inicializador cria a linha de todo adaptador integrado no boot.
@@ -122,6 +156,7 @@ class PaymentProviderSettingsService(
             secretSet = !clientSecret.isNullOrEmpty(),
             enabled = enabled,
             version = checkNotNull(version),
+            webhookSecretSet = webhookSecretSet,
         )
 }
 

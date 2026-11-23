@@ -81,7 +81,9 @@ class ProviderRequestHandlers(
  * nunca a seleção, RF-PAG-06), com o `txid` do pedido, o valor da intenção e a validade que ainda resta dela. Só sai
  * com a intenção ainda `PENDING` (D3 da E02 do M7: uma intenção vencida, recusada ou paga não ganha cobrança viva). A
  * consulta acha a cobrança pelo `txid` e só a aceita se o `txid` e o valor casam. A criação e a consulta devolvem o
- * copia-e-cola da cobrança, quando o provedor o dá.
+ * copia-e-cola da cobrança, quando o provedor o dá e ele está no formato ([ProviderIds.isCopyAndPaste]): fora dele, a
+ * resposta da criação é ambígua (`UNKNOWN_OUTCOME`, a conciliação decide) e a cobrança achada pela consulta é gravada
+ * `SENT` sem o copia-e-cola (ela existe e casa; só não há QR a mostrar).
  */
 @Component
 class PixChargeRequestHandler(
@@ -102,7 +104,15 @@ class PixChargeRequestHandler(
             capability(request).createCharge(
                 NewPixCharge(request.idempotencyReference, intent.amount, expiresIn, request.id.toString()),
             )
-        return ProviderWriteResult(created.txid, created.copyAndPaste)
+        return ProviderWriteResult(created.txid, requireCopyAndPasteFormat(created.copyAndPaste))
+    }
+
+    /** O copia-e-cola da criação, se no formato; fora dele, a resposta é ambígua (`UNKNOWN_OUTCOME`). */
+    private fun requireCopyAndPasteFormat(copyAndPaste: String?): String? {
+        if (copyAndPaste != null && !ProviderIds.isCopyAndPaste(copyAndPaste)) {
+            throw PaymentProviderException(ProviderFailure.UNKNOWN_OUTCOME, null, CREATE_CHARGE)
+        }
+        return copyAndPaste
     }
 
     override fun reconcile(request: PaymentProviderRequest): Reconciliation {
@@ -111,7 +121,9 @@ class PixChargeRequestHandler(
         return reconciling(request) {
             val found = pix.charge(request.idempotencyReference, request.id.toString())
             if (found.txid == request.idempotencyReference && found.amount == intent.amount) {
-                Reconciliation.Found(ProviderWriteResult(found.txid, found.copyAndPaste))
+                Reconciliation.Found(
+                    ProviderWriteResult(found.txid, found.copyAndPaste?.takeIf(ProviderIds::isCopyAndPaste)),
+                )
             } else {
                 Reconciliation.Ambiguous
             }
@@ -123,6 +135,11 @@ class PixChargeRequestHandler(
 
     private fun capability(request: PaymentProviderRequest): PixChargeProvider =
         providers.pixCharges(request.provider) ?: throw LocalRequestFailure(LocalRequestFailure.CAPABILITY_MISSING)
+
+    private companion object {
+        /** A operação na falha ambígua do copia-e-cola fora do formato. */
+        const val CREATE_CHARGE = "createCharge"
+    }
 }
 
 /**

@@ -71,6 +71,31 @@ interface PixChargeStore {
 
     /** Grava a cadência da intenção, nova ou por cima da que existe. */
     fun saveCheck(check: PixChargeCheck)
+
+    /**
+     * Marca o aviso do webhook (D5 da E02 do M7): `requested_at` e `next_check_at` = [now] na cadência das intenções
+     * do [provider] com os [txids] que estão `PENDING`, ou `EXPIRED` desde [expiredSince] e sem a divergência
+     * `PAID_AFTER_EXPIRY` gravada (aviso tardio). Devolve as intenções marcadas; as demais (desconhecidas, concluídas,
+     * vencidas há mais tempo) ficam como estão.
+     */
+    fun markRequested(
+        provider: PaymentProviderCode,
+        txids: Set<String>,
+        now: Instant,
+        expiredSince: Instant,
+    ): List<PaymentIntentId>
+
+    /**
+     * Registra uma verificação feita (D6 da E02 do M7): `checks + 1` e o [nextCheckAt]; com [served], limpa o aviso
+     * (`requested_at`) só se ele é de antes do início da verificação ([startedAt]): um aviso que chegou durante ela
+     * continua pendente.
+     */
+    fun recordCheck(
+        intentId: PaymentIntentId,
+        startedAt: Instant,
+        nextCheckAt: Instant,
+        served: Boolean,
+    )
 }
 
 /**

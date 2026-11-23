@@ -8,6 +8,7 @@ import org.springframework.stereotype.Component
 import org.springframework.transaction.annotation.Transactional
 import java.net.URI
 import java.time.Duration
+import java.util.UUID
 
 /**
  * Marca de um adaptador de provedor integrado (D6 e D9 da E01 do M7): todo bean que a implementa ganha uma linha de
@@ -72,7 +73,23 @@ interface PaymentProviderSettingsStore {
 
     /** Grava na hora as mudanças pendentes, para a versão (o `ETag`) já valer na resposta. */
     fun flush()
+
+    /** A credencial do webhook cujo segredo tem o SHA-256 [secretHash]; `null` se nenhuma (D5 da E02 do M7). */
+    fun webhookCredential(secretHash: String): WebhookCredential?
+
+    /** O provedor dono da credencial do webhook [credentialId]; `null` se ela não existe mais (trocada ou apagada). */
+    fun webhookProviderOf(credentialId: UUID): PaymentProviderCode?
 }
+
+/**
+ * A credencial do webhook de um provedor, como o realm a acha pelo hash do segredo: o [credentialId] (o id do
+ * principal) e a [generation] (o carimbo). Sem o segredo nem o hash.
+ */
+data class WebhookCredential(
+    val code: PaymentProviderCode,
+    val credentialId: UUID,
+    val generation: Long,
+)
 
 /** A conexão vigente: a configuração gravada, mais a URL do ambiente e os prazos em `zeny.payments.providers`. */
 @Component

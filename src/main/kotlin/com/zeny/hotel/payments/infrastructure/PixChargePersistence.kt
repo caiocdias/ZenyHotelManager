@@ -4,6 +4,7 @@
 package com.zeny.hotel.payments.infrastructure
 
 import com.zeny.hotel.payments.PaymentIntentId
+import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.application.PixCharge
 import com.zeny.hotel.payments.application.PixChargeCheck
 import com.zeny.hotel.payments.application.PixChargeRecord
@@ -11,6 +12,7 @@ import com.zeny.hotel.payments.application.PixChargeStore
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Component
+import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
@@ -83,6 +85,59 @@ class JdbcPixChargeStore(
             .param("nextCheckAt", check.nextCheckAt.atOffset(ZoneOffset.UTC))
             .param("checks", check.checks)
             .param("requestedAt", check.requestedAt?.atOffset(ZoneOffset.UTC))
+            .update()
+    }
+
+    override fun markRequested(
+        provider: PaymentProviderCode,
+        txids: Set<String>,
+        now: Instant,
+        expiredSince: Instant,
+    ): List<PaymentIntentId> {
+        if (txids.isEmpty()) return emptyList()
+        return jdbc
+            .sql(
+                """
+                UPDATE payments.pix_charge_check c
+                   SET requested_at = :now, next_check_at = :now
+                  FROM payments.payment_intent i
+                 WHERE c.intent_id = i.id
+                   AND i.provider = :provider
+                   AND i.provider_reference IN (:txids)
+                   AND (i.status = 'PENDING'
+                        OR (i.status = 'EXPIRED' AND i.expired_at >= :expiredSince
+                            AND NOT EXISTS (SELECT 1 FROM payments.confirmation_discrepancy d
+                                             WHERE d.intent_id = i.id AND d.kind = 'PAID_AFTER_EXPIRY')))
+                RETURNING c.intent_id
+                """.trimIndent(),
+            ).param("now", now.atOffset(ZoneOffset.UTC))
+            .param("provider", provider.value)
+            .param("txids", txids)
+            .param("expiredSince", expiredSince.atOffset(ZoneOffset.UTC))
+            .query(UUID::class.java)
+            .list()
+            .map { PaymentIntentId(checkNotNull(it)) }
+    }
+
+    override fun recordCheck(
+        intentId: PaymentIntentId,
+        startedAt: Instant,
+        nextCheckAt: Instant,
+        served: Boolean,
+    ) {
+        jdbc
+            .sql(
+                """
+                UPDATE payments.pix_charge_check
+                   SET checks = checks + 1, next_check_at = :nextCheckAt,
+                       requested_at = CASE WHEN CAST(:served AS boolean) AND requested_at <= :startedAt THEN NULL
+                                           ELSE requested_at END
+                 WHERE intent_id = :intent
+                """.trimIndent(),
+            ).param("nextCheckAt", nextCheckAt.atOffset(ZoneOffset.UTC))
+            .param("served", served)
+            .param("startedAt", startedAt.atOffset(ZoneOffset.UTC))
+            .param("intent", intentId.value)
             .update()
     }
 }

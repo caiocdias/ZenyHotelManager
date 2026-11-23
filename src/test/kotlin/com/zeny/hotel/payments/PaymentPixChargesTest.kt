@@ -269,6 +269,24 @@ class PaymentPixChargesTest(
         }
     }
 
+    @Test
+    fun `a charge found by the reconciliation with a copy-and-paste outside the pattern is SENT without it`() {
+        val started = payments.startPixCharge(request())
+        val path = chargePath(started.txid)
+        FakePspServed.stub("PUT", path, CREATED, chargeBody(started.txid, COPY), delayMs = PAST_READ_TIMEOUT_DELAY_MS)
+        payments.sendPixCharge(started.intentId).requestStatus shouldBe PixChargeRequestStatus.PENDING
+        FakePspServed.await("PUT", path) shouldBe 1
+        clock.advance(Duration.ofMinutes(1))
+        FakePspServed.stub("GET", path, OK, chargeBody(started.txid, "00020126-cópia-e-cola"))
+
+        val found = payments.sendPixCharge(started.intentId)
+
+        found.requestStatus shouldBe PixChargeRequestStatus.SENT
+        found.copyAndPaste shouldBe null
+        pixChargeRows(started.intentId) shouldBe 0
+        FakePspServed.count("PUT", path) shouldBe 1
+    }
+
     private fun request(expiresIn: Duration = Duration.ofMinutes(30)) =
         PixChargeRequest(
             PaymentIntentFixtures.PURPOSE,
