@@ -36,7 +36,7 @@ Leitura da resposta (a mesma no falso e, na E09 e na E10, nos adaptadores reais)
   - uma cobrança `CONCLUIDA` não traz exatamente um item em `pix[]`, ou um item é de outro `txid`;
   - um `ATIVA` traz pagamento;
   - o `endToEndId` ou o `rtrId` está fora do padrão.
-- A mensagem de erro lida é o `detail` (ou o `title`) do RFC 7807, saneada, e vai só ao log e à exceção.
+- O corpo de uma resposta de erro nunca é lido: o `detail` e o `title` do RFC 7807 podem ecoar o cabeçalho `Authorization` ou o nome do pagador. A exceção e a linha de log levam só a falha estável, o status HTTP e a operação.
 
 ## Formatos
 
@@ -47,7 +47,9 @@ Leitura da resposta (a mesma no falso e, na E09 e na E10, nos adaptadores reais)
 | `endToEndId` | `^E[0-9]{8}[0-9]{12}[A-Za-z0-9]{11}$` (`E`, ISPB, data e hora `AAAAMMDDHHmm`, 11 caracteres) | `EndToEndId`: `[a-zA-Z0-9]{32}` | Estrutura mais estrita que a da `openapi.yaml`. Todos os exemplos de 32 caracteres do arquivo casam com ela; dois exemplos têm 34 caracteres e violam o próprio `maxLength` do BCB. A estrutura vem do manual de iniciação, não baixado nesta etapa. A E09 confirma na homologação do PSP escolhido. |
 | `rtrId` | `^D[0-9]{8}[0-9]{12}[A-Za-z0-9]{11}$` | `rtrId`: `[a-zA-Z0-9]{32}` | Mesma observação do `endToEndId`. Todos os exemplos do arquivo casam com a estrutura. |
 
-O `CHECK` de `payments.integration_call.remote_ref` aceita só esses quatro formatos. Um identificador fora deles vai como `NULL`. Um `endToEndId` ou `rtrId` fora da estrutura estrita na resposta do provedor é `UNKNOWN_OUTCOME`, nunca uma confirmação.
+O padrão adotado para o `endToEndId` e o `rtrId` não é o tipo da `openapi.yaml`. O arquivo do BCB (`bacen/pix-api`) tipa `EndToEndId` e `rtrId` como `[a-zA-Z0-9]{32}`. O servidor segue a estrutura do Manual de Padrões para Iniciação do Pix (`E` ou `D`, ISPB, `yyyyMMddHHmm` e 11 caracteres), mais estrita, por causa da RNF-10: um identificador que entra numa coluna própria e numa confirmação tem formato fechado. A estrutura é confirmada com o PSP real na E09; até lá, um identificador fora dela falha fechado.
+
+O `CHECK` de `payments.integration_call.remote_ref` lista os quatro formatos. Na prática, ele aceita qualquer alfanumérico de 26 a 35 caracteres, porque o ramo do `txid` (`[a-zA-Z0-9]{26,35}`) engloba os outros três. O adaptador só grava um `remote_ref` que passe num dos quatro formatos; fora deles, vai `NULL`. Um `endToEndId` ou `rtrId` fora da estrutura estrita na resposta do provedor é `UNKNOWN_OUTCOME`, nunca uma confirmação.
 
 ## Autenticação
 

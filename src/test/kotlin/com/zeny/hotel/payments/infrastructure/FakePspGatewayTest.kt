@@ -25,8 +25,6 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.string.shouldContain
-import io.kotest.matchers.string.shouldNotContain
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -440,23 +438,17 @@ class FakePspGatewayTest {
     }
 
     @Test
-    fun `the provider message goes sanitized to the exception, without credential, digits or e-mail`() {
+    fun `no text of the provider goes to the exception, only the operation, the failure and the status`() {
         FakePspTestServer.stubAny(
             400,
             """{"title":"Cobrança inválida","status":400,"detail":"cliente ${FakePspTestServer.CLIENT_ID} com """ +
-                """segredo ${FakePspTestServer.CLIENT_SECRET}, contato maria@example.com, CPF 52998224725"}""",
+                """segredo ${FakePspTestServer.CLIENT_SECRET}, token ${FakePspTestServer.bearer}, pagador Maria """ +
+                """Souza, contato maria@example.com, CPF 52998224725"}""",
         )
 
         val e = failureOf { provider.createCharge(newCharge()) }
 
-        val message = e.sanitizedMessage.shouldNotBeNull()
-        message shouldContain "***"
-        for (text in listOf(message, e.message.orEmpty())) {
-            text shouldNotContain FakePspTestServer.CLIENT_ID
-            text shouldNotContain FakePspTestServer.CLIENT_SECRET
-            text shouldNotContain "maria@example.com"
-            text shouldNotContain "52998224725"
-        }
+        e.message shouldBe "Provedor de pagamento: VALIDATION (HTTP 400) em createCharge"
         calls shouldHaveSize 1
     }
 }

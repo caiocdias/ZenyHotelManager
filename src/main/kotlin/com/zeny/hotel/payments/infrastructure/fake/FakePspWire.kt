@@ -15,7 +15,6 @@ import com.zeny.hotel.payments.application.PixPayment
 import com.zeny.hotel.payments.application.ProviderFailure
 import com.zeny.hotel.payments.application.ProviderRefundState
 import com.zeny.hotel.payments.application.ProviderRefundStatus
-import com.zeny.hotel.payments.infrastructure.PaymentProviderMessageSanitizer
 import com.zeny.hotel.shared.Money
 import org.slf4j.Logger
 import org.springframework.http.HttpMethod
@@ -176,13 +175,6 @@ internal fun refundOf(
     }
 }
 
-/** A mensagem do erro do provedor (`detail` do RFC 7807, ou o `title`), saneada; o corpo bruto nunca é usado. */
-internal fun errorMessage(
-    tree: JsonNode?,
-    sentValues: Collection<String>,
-): String? =
-    (tree?.text("detail") ?: tree?.text("title"))?.let { PaymentProviderMessageSanitizer.sanitize(it, sentValues) }
-
 // ---- a requisição e a classificação das falhas (D5)
 
 /** A URL: [base] mais os [segments] codificados; só `http` e `https`. Nunca vai a log. */
@@ -262,8 +254,9 @@ private fun neverSent(e: Throwable): Boolean =
 
 /**
  * Registra uma chamada (a linha de log e o [PaymentIntegrationLog]) com o que ela já sabe. A linha de log é `INFO` no
- * sucesso e `WARN` na falha (com a mensagem já saneada), sem URL, corpo nem credencial. Um registro que falha não troca
- * o resultado do provedor: só a classe vai ao log.
+ * sucesso e `WARN` na falha, texto fixo do servidor: o provedor, a operação, o ambiente, o resultado, o status HTTP, a
+ * duração e a referência de correlação validada. Nenhum texto do provedor, URL, corpo nem credencial. Um registro que
+ * falha não troca o resultado do provedor: só a classe vai ao log.
  */
 internal class CallRecorder(
     private val log: Logger,
@@ -280,7 +273,6 @@ internal class CallRecorder(
         outcome: String,
         status: Int?,
         remoteRef: String?,
-        message: String?,
     ) {
         val call =
             PaymentIntegrationCall(
@@ -296,8 +288,7 @@ internal class CallRecorder(
         val ref = correlationRef?.let { if (LOGGABLE_REF.matches(it)) it else "?" } ?: "-"
         val line =
             "Pagamentos $provider $operation ${connection.environment} $outcome (HTTP ${status ?: "-"}), " +
-                "${call.durationMs} ms, ref $ref${message?.let { ": $it" }.orEmpty()}"
-        // A linha vai como argumento, não como formato: a mensagem do provedor pode ter '{}'.
+                "${call.durationMs} ms, ref $ref"
         if (outcome == SUCCESS) log.info("{}", line) else log.warn("{}", line)
         try {
             integrationLog.record(call)

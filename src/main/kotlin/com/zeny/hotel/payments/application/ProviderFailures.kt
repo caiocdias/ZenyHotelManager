@@ -35,15 +35,15 @@ enum class ProviderFailure(
 }
 
 /**
- * Falha de uma chamada a um provedor de pagamento. [sanitizedMessage] é a mensagem do provedor sem a credencial, sem os
- * valores enviados, sem sequências longas de dígitos e sem e-mails (o saneador do adaptador).
- * Nunca encadeia a exceção do cliente HTTP como causa, porque ela pode trazer o corpo da resposta.
+ * Falha de uma chamada a um provedor de pagamento. A mensagem é texto fixo do servidor, só com a falha estável, o
+ * status HTTP e a [operation]: nenhum texto do provedor (o `detail`, o `title` ou o corpo) entra nela nem no log,
+ * porque ele pode ecoar o cabeçalho `Authorization` ou dado do pagador, e um saneador não reconhece um nome nem um
+ * token. Nunca encadeia a exceção do cliente HTTP como causa, porque ela pode trazer o corpo da resposta.
  */
 class PaymentProviderException(
     val failure: ProviderFailure,
     val httpStatus: Int?,
-    val sanitizedMessage: String?,
+    val operation: String,
 ) : RuntimeException(
-        "Provedor de pagamento: $failure" + httpStatus?.let { " (HTTP $it)" }.orEmpty() +
-            sanitizedMessage?.let { ": $it" }.orEmpty(),
+        "Provedor de pagamento: $failure" + httpStatus?.let { " (HTTP $it)" }.orEmpty() + " em $operation",
     )

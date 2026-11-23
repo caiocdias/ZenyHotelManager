@@ -110,26 +110,90 @@ class FakePspLoggingTest(
     }
 
     @Test
-    fun `the provider message reaches the log sanitized`(output: CapturedOutput) {
+    fun `an echoed bearer token reaches neither the exception, the log nor the table`(output: CapturedOutput) {
+        val start = output.all.length
+        val correlation = UUID.randomUUID().toString()
+        val token = FakePspTestServer.bearer.removePrefix("Bearer ")
+        FakePspTestServer.stubAny(401, """{"detail":"token ${FakePspTestServer.bearer} inválido"}""")
+
+        val e =
+            shouldThrow<PaymentProviderException> {
+                provider.charge(
+                    PaymentIdentifiers.newServerReference(),
+                    correlation,
+                )
+            }
+
+        e.failure shouldBe ProviderFailure.UNAUTHORIZED
+        val stored = rowsOf(correlation).joinToString { it.values.joinToString() }
+        val logs = output.all.substring(start)
+        logs shouldContain "UNAUTHORIZED"
+        for (text in listOf(e.message.orEmpty(), logs, stored)) {
+            text shouldNotContain FakePspTestServer.bearer
+            text shouldNotContain token
+            text shouldNotContain FakePspTestServer.CLIENT_ID
+            text shouldNotContain FakePspTestServer.CLIENT_SECRET
+            text shouldNotContain "inválido"
+        }
+    }
+
+    @Test
+    fun `an echoed payer name reaches neither the exception, the log nor the table`(output: CapturedOutput) {
+        val start = output.all.length
+        val correlation = UUID.randomUUID().toString()
+        FakePspTestServer.stubAny(403, """{"title":"Proibido","detail":"Pagador Maria Souza sem acesso"}""")
+
+        val e =
+            shouldThrow<PaymentProviderException> {
+                provider.charge(
+                    PaymentIdentifiers.newServerReference(),
+                    correlation,
+                )
+            }
+
+        e.failure shouldBe ProviderFailure.FORBIDDEN
+        val stored = rowsOf(correlation).joinToString { it.values.joinToString() }
+        val logs = output.all.substring(start)
+        logs shouldContain "FORBIDDEN"
+        for (text in listOf(e.message.orEmpty(), logs, stored)) {
+            text shouldNotContain "Maria"
+            text shouldNotContain "Souza"
+            text shouldNotContain "Proibido"
+        }
+    }
+
+    @Test
+    fun `the exception and the log carry only the operation, the failure and the HTTP status`(output: CapturedOutput) {
         val start = output.all.length
         val correlation = UUID.randomUUID().toString()
         FakePspTestServer.stubAny(
             400,
-            """{"detail":"Cliente ${FakePspTestServer.CLIENT_ID}, e-mail ana@example.com, doc 52998224725"}""",
+            """{"title":"Requisição inválida",""" +
+                """"detail":"Cliente ${FakePspTestServer.CLIENT_ID}, e-mail ana@example.com"}""",
         )
 
-        shouldThrow<PaymentProviderException> {
-            provider.createCharge(
-                NewPixCharge(PaymentIdentifiers.newServerReference(), amount, Duration.ofMinutes(5), correlation),
-            )
-        }.failure shouldBe ProviderFailure.VALIDATION
+        val e =
+            shouldThrow<PaymentProviderException> {
+                provider.createCharge(
+                    NewPixCharge(PaymentIdentifiers.newServerReference(), amount, Duration.ofMinutes(5), correlation),
+                )
+            }
 
-        val logs = output.all.substring(start)
-        logs shouldContain "VALIDATION"
-        logs shouldContain "***"
-        logs shouldNotContain FakePspTestServer.CLIENT_ID
-        logs shouldNotContain "ana@example.com"
-        logs shouldNotContain "52998224725"
+        e.failure shouldBe ProviderFailure.VALIDATION
+        e.message shouldBe "Provedor de pagamento: VALIDATION (HTTP 400) em createCharge"
+        val line =
+            output.all
+                .substring(start)
+                .lines()
+                .single { "createCharge" in it && "VALIDATION" in it }
+        line shouldContain "(HTTP 400)"
+        line shouldContain "ref $correlation"
+        for (text in listOf(e.message.orEmpty(), line)) {
+            text shouldNotContain "Requisição"
+            text shouldNotContain "Cliente"
+            text shouldNotContain "ana@example.com"
+            text shouldNotContain "***"
+        }
     }
 
     @Test

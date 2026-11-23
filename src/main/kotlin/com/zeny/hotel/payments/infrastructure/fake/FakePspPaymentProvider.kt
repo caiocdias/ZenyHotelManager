@@ -38,7 +38,8 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Cada chamada lê a conexão vigente ([PaymentProviderConnectionSource]; sem ela, `NOT_CONFIGURED`, sem chamar nada),
  * roda fora de transação do banco, registra uma linha no [PaymentIntegrationLog] e, em falha, lança
- * [PaymentProviderException] sem causa encadeada. Resposta ambígua ou incompleta é `UNKNOWN_OUTCOME`.
+ * [PaymentProviderException] sem causa encadeada e sem nenhum texto do provedor (o corpo de um erro nem é lido).
+ * Resposta ambígua ou incompleta é `UNKNOWN_OUTCOME`.
  */
 @Component
 @ConditionalOnProperty(prefix = "zeny.payments", name = ["allow-fake-provider"], havingValue = "true")
@@ -67,7 +68,6 @@ class FakePspPaymentProvider(
                         ChargeBody.Value(pixAmount(charge.amount)),
                     ),
                 ),
-            sentValues = listOf(charge.txid, pixAmount(charge.amount)),
             knownRemoteRef = charge.txid,
         ) { tree -> chargeOf(tree, charge.txid)?.takeIf { it.amount == charge.amount } }
 
@@ -80,7 +80,6 @@ class FakePspPaymentProvider(
             correlationRef = correlationRef,
             method = HttpMethod.GET,
             segments = listOf("cob", txid),
-            sentValues = listOf(txid),
             knownRemoteRef = txid,
         ) { tree -> chargeOf(tree, txid) }
 
@@ -91,7 +90,6 @@ class FakePspPaymentProvider(
             method = HttpMethod.PUT,
             segments = listOf("pix", refund.endToEndId, "devolucao", refund.refundId),
             body = jsonBytes(RefundBody(pixAmount(refund.amount))),
-            sentValues = listOf(refund.endToEndId, refund.refundId, pixAmount(refund.amount)),
             knownRemoteRef = refund.refundId,
             remoteRefOf = { it.returnId },
         ) { tree -> refundOf(tree, refund.refundId)?.takeIf { it.amount == refund.amount } }
@@ -106,7 +104,6 @@ class FakePspPaymentProvider(
             correlationRef = correlationRef,
             method = HttpMethod.GET,
             segments = listOf("pix", endToEndId, "devolucao", refundId),
-            sentValues = listOf(endToEndId, refundId),
             knownRemoteRef = refundId,
             remoteRefOf = { it.returnId },
         ) { tree -> refundOf(tree, refundId) }
@@ -122,22 +119,21 @@ class FakePspPaymentProvider(
         method: HttpMethod,
         segments: List<String>,
         body: ByteArray? = null,
-        sentValues: Collection<String>,
         knownRemoteRef: String,
         remoteRefOf: (T) -> String? = { null },
         parse: (JsonNode?) -> T?,
     ): T {
         val connection =
-            connections.current(code) ?: throw PaymentProviderException(ProviderFailure.NOT_CONFIGURED, null, null)
+            connections.current(code)
+                ?: throw PaymentProviderException(ProviderFailure.NOT_CONFIGURED, null, operation)
         val recorder = CallRecorder(log, integrationLog, code, connection, operation, correlationRef)
 
         fun fail(
             failure: ProviderFailure,
             status: Int?,
-            message: String?,
         ): Nothing {
-            recorder.record(failure.name, status, knownRemoteRef, message)
-            throw PaymentProviderException(failure, status, message)
+            recorder.record(failure.name, status, knownRemoteRef)
+            throw PaymentProviderException(failure, status, operation)
         }
 
         // Montar a URL é antes do envio: se falhar, nada saiu.
@@ -151,7 +147,7 @@ class FakePspPaymentProvider(
                     operation,
                     e.javaClass.simpleName,
                 )
-                fail(ProviderFailure.INTERNAL_ERROR, null, null)
+                fail(ProviderFailure.INTERNAL_ERROR, null)
             }
         val reply =
             try {
@@ -159,23 +155,17 @@ class FakePspPaymentProvider(
             } catch (e: RuntimeException) {
                 // Só a classe: a mensagem e a causa do cliente HTTP podem trazer o corpo da resposta.
                 log.warn("Pagamentos {} {}: falha no envio ({})", code, operation, e.javaClass.simpleName)
-                fail(sendFailure(e, write = method != HttpMethod.GET), null, null)
+                fail(sendFailure(e, write = method != HttpMethod.GET), null)
             }
-        val tree = readTree(reply.body)
-        if (reply.status !in HTTP_OK_RANGE) {
-            fail(
-                failureOf(reply.status),
-                reply.status,
-                errorMessage(tree, sentValues + connection.clientId + connection.clientSecret),
-            )
-        }
+        // O corpo de um erro nunca é lido: o texto do provedor pode ecoar o `Authorization` ou dado do pagador.
+        if (reply.status !in HTTP_OK_RANGE) fail(failureOf(reply.status), reply.status)
         val result =
             try {
-                parse(tree)
+                parse(readTree(reply.body))
             } catch (_: RuntimeException) {
                 null
-            } ?: fail(ProviderFailure.UNKNOWN_OUTCOME, reply.status, null)
-        recorder.record(CallRecorder.SUCCESS, reply.status, remoteRefOf(result) ?: knownRemoteRef, null)
+            } ?: fail(ProviderFailure.UNKNOWN_OUTCOME, reply.status)
+        recorder.record(CallRecorder.SUCCESS, reply.status, remoteRefOf(result) ?: knownRemoteRef)
         return result
     }
 
