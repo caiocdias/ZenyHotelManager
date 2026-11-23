@@ -34,6 +34,7 @@ import org.springframework.test.web.servlet.get
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 
@@ -90,33 +91,65 @@ class PaymentProviderStatusApiTest(
         with(iam) {
             val before = Instant.now().minusSeconds(1)
             val txid = PaymentIdentifiers.newServerReference()
+            val ok = "status-ok-${UUID.randomUUID()}"
+            val no = "status-no-${UUID.randomUUID()}"
             FakePspTestServer.stubCharge(txid, FakePspTestServer.charge(txid, "ATIVA", "10.00"))
-            provider.charge(txid, "status-ok")
+            provider.charge(txid, ok)
             FakePspTestServer.reset()
             FakePspTestServer.stubAny(401, "{}")
-            shouldThrow<PaymentProviderException> { provider.charge(txid, "status-no") }
+            shouldThrow<PaymentProviderException> { provider.charge(txid, no) }
 
             val body = call(GET, path(FAKE_PSP), asAdmin()).ok()
 
             body["configured"].asBoolean() shouldBe true
             body["enabled"].asBoolean() shouldBe true
             body["environment"].asString() shouldBe "HOMOLOGATION"
-            Instant.parse(body["lastSuccessAt"].asString()).isAfter(before) shouldBe true
-            Instant.parse(body["lastFailureAt"].asString()).isAfter(before) shouldBe true
-            body["lastFailureOutcome"].asString() shouldBe "UNAUTHORIZED"
+            // As duas chamadas deste teste ficaram registradas com o resultado de cada uma.
+            outcomesOf(ok) shouldBe listOf("SUCCESS")
+            outcomesOf(no) shouldBe listOf("UNAUTHORIZED")
+            // O banco é compartilhado: um contexto com o relógio adiantado (MutableClock) pode ter gravado chamadas do
+            // FAKE_PSP com data futura. O status traz a mais recente de cada tipo: a deste teste ou uma posterior.
+            val lastSuccess = Instant.parse(body["lastSuccessAt"].asString())
+            val lastFailure = Instant.parse(body["lastFailureAt"].asString())
+            lastSuccess.isAfter(before) shouldBe true
+            lastFailure.isAfter(before) shouldBe true
+            lastSuccess shouldBe latest("outcome = 'SUCCESS'").first
+            (lastFailure to body["lastFailureOutcome"].asString()) shouldBe latest("outcome <> 'SUCCESS'")
         }
+
+    /** Os resultados gravados das chamadas com a correlação [ref], em ordem. */
+    private fun outcomesOf(ref: String): List<String> =
+        jdbc
+            .sql("SELECT outcome FROM payments.integration_call WHERE correlation_ref = :ref ORDER BY id")
+            .param("ref", ref)
+            .query { rs, _ -> rs.getString(1) }
+            .list()
+
+    /** A chamada mais recente do `FAKE_PSP` em homologação que atende [condition]: instante e resultado. */
+    private fun latest(condition: String): Pair<Instant, String> =
+        jdbc
+            .sql(
+                "SELECT occurred_at, outcome FROM payments.integration_call WHERE provider = 'FAKE_PSP' " +
+                    "AND environment = 'HOMOLOGATION' AND $condition ORDER BY occurred_at DESC, id DESC LIMIT 1",
+            ).query { rs, _ ->
+                rs.getObject(1, OffsetDateTime::class.java).toInstant() to rs.getString(2)
+            }.single()
 
     @Test
     fun `records of the other environment and of other providers do not enter the status`(): Unit =
         with(iam) {
-            integrationLog.record(entry("HOMOLOGATION", "SUCCESS", FAKE_PSP))
-            integrationLog.record(entry("HOMOLOGATION", "VALIDATION", FAKE_PSP))
-            val before = call(GET, path(FAKE_PSP), asAdmin()).ok()
+            // O TEST_ACQUIRER é só deste teste: nenhum outro grava chamadas dele, nem com o relógio adiantado.
+            integrationLog.record(entry("HOMOLOGATION", "SUCCESS", TEST_ACQUIRER))
+            integrationLog.record(entry("HOMOLOGATION", "VALIDATION", TEST_ACQUIRER))
+            val before = call(GET, path(TEST_ACQUIRER), asAdmin()).ok()
+            before["lastSuccessAt"].isNull shouldBe false
+            before["lastFailureOutcome"].asString() shouldBe "VALIDATION"
 
-            integrationLog.record(entry("PRODUCTION", "SUCCESS", FAKE_PSP))
-            integrationLog.record(entry("PRODUCTION", "UNAVAILABLE", FAKE_PSP))
+            integrationLog.record(entry("PRODUCTION", "SUCCESS", TEST_ACQUIRER))
+            integrationLog.record(entry("PRODUCTION", "UNAVAILABLE", TEST_ACQUIRER))
             integrationLog.record(entry("HOMOLOGATION", "SERVER_ERROR", PaymentProviderCode("OTHER_PSP")))
-            val after = call(GET, path(FAKE_PSP), asAdmin()).ok()
+            integrationLog.record(entry("HOMOLOGATION", "FORBIDDEN", FAKE_PSP))
+            val after = call(GET, path(TEST_ACQUIRER), asAdmin()).ok()
 
             after["lastSuccessAt"] shouldBe before["lastSuccessAt"]
             after["lastFailureAt"] shouldBe before["lastFailureAt"]

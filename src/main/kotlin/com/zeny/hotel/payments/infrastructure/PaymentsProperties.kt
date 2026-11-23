@@ -44,7 +44,19 @@ data class PaymentsProperties(
         val initialBackoff: Duration = Duration.ofMinutes(1),
         val maxBackoff: Duration = Duration.ofHours(1),
         val claimMargin: Duration = DEFAULT_CLAIM_MARGIN,
-    )
+    ) {
+        // Recusa no boot o que quebraria a garantia da tomada (margem negativa encurta o prazo) ou desligaria o envio
+        // em silêncio (lote ou tentativas não positivos).
+        init {
+            require(!claimMargin.isNegative) { "zeny.payments.requests.claim-margin não pode ser negativo" }
+            require(batchSize > 0) { "zeny.payments.requests.batch-size precisa ser positivo" }
+            require(maxAttempts > 0) { "zeny.payments.requests.max-attempts precisa ser positivo" }
+            require(initialBackoff.isPositive) { "zeny.payments.requests.initial-backoff precisa ser positivo" }
+            require(maxBackoff >= initialBackoff) {
+                "zeny.payments.requests.max-backoff precisa ser ao menos o initial-backoff"
+            }
+        }
+    }
 
     /** Os endereços e os prazos de um provedor. Uma URL ausente deixa o provedor sem conexão naquele ambiente. */
     data class Provider(

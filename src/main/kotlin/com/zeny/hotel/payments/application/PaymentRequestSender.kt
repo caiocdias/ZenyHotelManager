@@ -1,5 +1,6 @@
 package com.zeny.hotel.payments.application
 
+import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.domain.PaymentProviderRequest
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import com.zeny.hotel.payments.infrastructure.PaymentsProperties
@@ -106,10 +107,23 @@ class PaymentRequestSender(
      */
     fun sendDue(): RequestSendRun {
         requireNoTransaction()
-        val configured = integrated.codes.filter { connections.current(it) != null }
+        val configured = integrated.codes.filter(::connected)
         val due = store.dueIds(now(), properties.requests.batchSize, configured)
         return due.map(::sendOne).fold(RequestSendRun(0, 0, 0, 0)) { run, outcome -> run.with(outcome) }
     }
+
+    /**
+     * O provedor tem conexão nesta execução. A leitura que falha (banco, decifragem) conta como "sem conexão" só para
+     * ele, com a classe da exceção no log, e não impede o envio dos outros.
+     */
+    @Suppress("TooGenericExceptionCaught") // cada provedor é isolado: a falha de um não para os demais
+    private fun connected(code: PaymentProviderCode): Boolean =
+        try {
+            connections.current(code) != null
+        } catch (e: RuntimeException) {
+            log.warn("Pagamentos: conexão do provedor {} não lida ({})", code.value, e.javaClass.name)
+            false
+        }
 
     private fun requireNoTransaction() =
         // O provedor nunca é chamado dentro de uma transação do banco (ARCHITECTURE §12).
@@ -211,7 +225,8 @@ class PaymentRequestSender(
 
     /**
      * A falha do provedor numa escrita: `NOT_CONFIGURED` devolve o prazo e limpa a marca (nada saiu); `UNAVAILABLE`
-     * (conexão recusada ou esgotada) conta a tentativa e limpa a marca; o resto mantém a marca, permanente nos `4xx`.
+     * (conexão recusada ou timeout de conexão) conta a tentativa e limpa a marca; o resto mantém a marca, permanente
+     * nos `4xx`.
      */
     private fun providerFailed(
         request: PaymentProviderRequest,
