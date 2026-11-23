@@ -176,7 +176,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
 | E01 | Porta de pagamentos e provedor falso | #concluida | — | `PaymentProvider` neutro, ciclo de vida do `PaymentIntent` integrado e adaptador falso testado por WireMock |
-| E14 | Envio de pedidos ao provedor | #pendente | E01 | Pedido idempotente enviado por job, retry com backoff, resultado incerto conciliado pela consulta, alerta de falha |
+| E14 | Envio de pedidos ao provedor | #em-andamento | E01 | Pedido idempotente enviado por job, retry com backoff, resultado incerto conciliado pela consulta, alerta de falha |
 | E02 | Pix: cobrança, confirmação e devolução | #pendente | E01, E14 | Cobrança com QR Code, confirmação por webhook e polling, devolução com aprovação |
 | E03 | Cartão integrado e tokenização | #pendente | E01, E14 | Fluxos TEF e Smart POS, pré-autorização, captura, cancelamento e token de garantia sem PAN |
 | E04 | Caução, renovação e reembolso | #pendente | E02, E03 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
@@ -377,7 +377,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E14 — Envio de pedidos ao provedor — #pendente
+## E14 — Envio de pedidos ao provedor — #em-andamento
 
 **Objetivo:** enviar ao provedor de pagamentos toda escrita (criar cobrança, devolver, iniciar operação de terminal) como um pedido idempotente, com a referência que o servidor escolhe e repete, enviado fora de transação pelo job ou logo depois do commit, com retry com backoff, resultado incerto conciliado pela consulta antes de repetir, falha parada e visível com `retry`/`dismiss`, e alerta de falha por `notifications` (padrão da ARCHITECTURE §12).
 
