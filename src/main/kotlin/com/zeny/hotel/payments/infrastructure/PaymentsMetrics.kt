@@ -86,6 +86,10 @@ class PaymentsMetrics(
  * marca de escrita em curso): cada série lê a contagem agregada do provedor no banco a cada raspagem, `0` sem
  * linhas. Uma leitura que falha dá `NaN` e loga só a classe, nunca derruba a raspagem. Fica à parte do
  * [PaymentsMetrics] porque lê da fila de pedidos, não do status.
+ *
+ * **A série `in_flight` não é uma situação:** ela conta de novo pedidos que já estão em `pending` ou `failed`. Um
+ * `sum by (provider)` sobre todas as séries conta esses pedidos em dobro; para o total, some só `pending`, `sent`,
+ * `failed` e `dismissed` (decisão da E14: o nome fica, a sobreposição é documentada).
  */
 @Component
 class PaymentRequestMetrics(

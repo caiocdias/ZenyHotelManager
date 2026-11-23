@@ -54,6 +54,14 @@ sealed interface ProviderOutcome {
  * [PaymentProviderException] em falha (sem chamar nada se o provedor está sem configuração: `NOT_CONFIGURED`) e
  * registra cada chamada HTTP no [PaymentIntegrationLog]. O `correlationRef` é uma referência opaca nossa (o id do
  * pedido ou da intenção), nunca dado pessoal.
+ *
+ * **Contrato das escritas** ([PixChargeProvider.createCharge], [RefundProvider.refund],
+ * [TerminalProvider.startOperation]; ARCHITECTURE §12.2): a chamada **inteira** da porta, inclusive a autenticação (o
+ * token OAuth da E09), retries internos e redirecionamentos, termina antes de `connect-timeout + read-timeout` do
+ * provedor contados do início da chamada; o que o adaptador lê antes do HTTP (a conexão, a credencial) consome a
+ * `zeny.payments.requests.claim-margin`. É isso que garante que o prazo da tomada do pedido vence só depois de a
+ * escrita terminar; um adaptador que não cumpre isso precisa de um prazo de tomada maior. Só `UNAVAILABLE` (conexão
+ * recusada ou timeout de conexão) e `NOT_CONFIGURED` dizem que nada saiu.
  */
 interface ProviderCapability {
     val code: PaymentProviderCode
@@ -63,7 +71,7 @@ interface ProviderCapability {
 interface PixChargeProvider : ProviderCapability {
     /**
      * Cria a cobrança com o `txid` gerado pelo servidor (`PUT /cob/{txid}`). O `txid` é único por recebedor: repetir
-     * o pedido com ele nunca cria uma segunda cobrança.
+     * o pedido com ele nunca cria uma segunda cobrança. Segue o contrato das escritas de [ProviderCapability].
      */
     fun createCharge(charge: NewPixCharge): PixChargeStatus
 
@@ -76,7 +84,10 @@ interface PixChargeProvider : ProviderCapability {
 
 /** Devolução de um Pix recebido, pelo `endToEndId` dele. */
 interface RefundProvider : ProviderCapability {
-    /** Pede a devolução com o id gerado pelo servidor (`PUT /pix/{e2eid}/devolucao/{id}`). */
+    /**
+     * Pede a devolução com o id gerado pelo servidor (`PUT /pix/{e2eid}/devolucao/{id}`). Segue o contrato das
+     * escritas de [ProviderCapability].
+     */
     fun refund(refund: NewProviderRefund): ProviderRefundStatus
 
     /** Consulta a devolução (`GET /pix/{e2eid}/devolucao/{id}`). */
@@ -89,7 +100,9 @@ interface RefundProvider : ProviderCapability {
 
 /** Operação de cartão num terminal Smart POS do adquirente (o provedor falso a implementa na E03). */
 interface TerminalProvider : ProviderCapability {
-    /** Envia ao terminal o pedido com o id gerado pelo servidor. */
+    /**
+     * Envia ao terminal o pedido com o id gerado pelo servidor. Segue o contrato das escritas de [ProviderCapability].
+     */
     fun startOperation(operation: NewTerminalOperation): TerminalOperationStatus
 
     /** Consulta o pedido. */
