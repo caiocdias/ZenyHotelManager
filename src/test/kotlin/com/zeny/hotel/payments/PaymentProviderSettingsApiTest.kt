@@ -56,7 +56,15 @@ import java.util.UUID
  */
 @IntegrationTest
 @Import(IamTestConfiguration::class, IntegratedProvidersTestConfiguration::class)
-@TestPropertySource(properties = [PSP_HOMOLOGATION, ACQUIRER_HOMOLOGATION, ACQUIRER_PRODUCTION, ACQUIRER_READ_TIMEOUT])
+@TestPropertySource(
+    properties = [
+        PSP_HOMOLOGATION,
+        ACQUIRER_HOMOLOGATION,
+        ACQUIRER_PRODUCTION,
+        ACQUIRER_READ_TIMEOUT,
+        FakePspIntegrationTest.ALLOW_FAKE,
+    ],
+)
 @ExtendWith(OutputCaptureExtension::class)
 class PaymentProviderSettingsApiTest(
     @Autowired private val iam: IamTestSupport,
@@ -215,6 +223,24 @@ class PaymentProviderSettingsApiTest(
 
             etagOf(TEST_PSP) shouldBe etag
             call(GET, path(TEST_PSP), asAdmin()).ok()["environment"].asString() shouldBe "HOMOLOGATION"
+        }
+
+    @Test
+    fun `with the lock on, the FAKE_PSP has a settings row and refuses production with 422`(): Unit =
+        with(iam) {
+            val fake = FakePspIntegrationTest.FAKE_PSP
+            val etag = etagOf(fake)
+
+            call(
+                PUT,
+                path(fake),
+                asAdmin(),
+                fullBody + ("environment" to "PRODUCTION"),
+                ifMatch = etag,
+            ).problem(422, "PAYMENT_PROVIDER_ENVIRONMENT_NOT_ALLOWED")
+
+            etagOf(fake) shouldBe etag
+            call(GET, path(fake), asAdmin()).ok()["environment"].asString() shouldBe "HOMOLOGATION"
         }
 
     @Test

@@ -8607,6 +8607,39 @@ paths:
       summary: Limpar a credencial de um provedor de pagamento
       tags:
       - payments
+  /api/v1/payment-providers/{code}/status:
+    get:
+      description: "Exige `payments.integration.manage`. Os instantes são os do ú\
+        ltimo sucesso e da última falha do provedor no ambiente atual dele, lidos\
+        \ do registro de chamadas (que não guarda texto do provedor nem dado pessoal);\
+        \ sem registro, `null`. Código sem adaptador integrado, inclusive o `MANUAL`:\
+        \ 404 `PAYMENT_PROVIDER_NOT_FOUND`."
+      operationId: getPaymentProviderStatus
+      parameters:
+      - description: "Código do provedor integrado (maiúsculas, dígitos e `_`, até\
+          \ 30)."
+        in: path
+        name: code
+        required: true
+        schema:
+          type: string
+          pattern: "^[A-Z][A-Z0-9_]{0,29}$"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentProviderStatusResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Consultar o status da integração com um provedor de pagamento
+      tags:
+      - payments
   /api/v1/permissions:
     get:
       description: "Permissões vigentes do catálogo, definido pelo sistema e não editá\
@@ -25735,6 +25768,52 @@ components:
       - enabled
       - environment
       - secretSet
+    PaymentProviderStatusResponse:
+      type: object
+      description: "O status da integração com um provedor de pagamento, no ambiente\
+        \ atual dele."
+      properties:
+        configured:
+          type: boolean
+          description: Se há `clientId` e segredo gravados.
+        enabled:
+          type: boolean
+          description: Se o provedor está ligado.
+        environment:
+          type: string
+          description: Ambiente do provedor. A lista pode crescer (`x-extensible-enum`).
+          x-extensible-enum:
+          - HOMOLOGATION
+          - PRODUCTION
+        lastFailureAt:
+          type: string
+          format: date-time
+          description: Instante da última chamada que falhou neste ambiente.
+          nullable: true
+        lastFailureOutcome:
+          type: string
+          description: "Resultado da última falha neste ambiente. A lista pode crescer\
+            \ (`x-extensible-enum`): trate um valor desconhecido sem falhar."
+          nullable: true
+          x-extensible-enum:
+          - NOT_CONFIGURED
+          - VALIDATION
+          - UNAUTHORIZED
+          - FORBIDDEN
+          - NOT_FOUND
+          - SERVER_ERROR
+          - UNAVAILABLE
+          - UNKNOWN_OUTCOME
+          - INTERNAL_ERROR
+        lastSuccessAt:
+          type: string
+          format: date-time
+          description: Instante da última chamada bem-sucedida neste ambiente.
+          nullable: true
+      required:
+      - configured
+      - enabled
+      - environment
     PaymentResponse:
       type: object
       description: Um recebimento ou um reembolso na conta (imutável).
