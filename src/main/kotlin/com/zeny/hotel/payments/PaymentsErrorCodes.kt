@@ -34,4 +34,14 @@ object PaymentsErrorCodes {
 
     /** 422: o adaptador do provedor não aceita o ambiente pedido (o provedor falso recusa a produção, D9). */
     val PAYMENT_PROVIDER_ENVIRONMENT_NOT_ALLOWED = ErrorCode("PAYMENT_PROVIDER_ENVIRONMENT_NOT_ALLOWED")
+
+    /**
+     * 409: transição fora do ciclo de vida do pedido ao provedor (`PENDING → SENT | FAILED`, `FAILED → PENDING` pelo
+     * reenvio, `FAILED → DISMISSED` pelo encerramento): reenviar ou encerrar um pedido que não falhou, ou mexer num
+     * pedido enviado ou encerrado.
+     */
+    val PAYMENT_REQUEST_INVALID_TRANSITION = ErrorCode("PAYMENT_REQUEST_INVALID_TRANSITION")
+
+    /** 404: o pedido ao provedor não existe. */
+    val PAYMENT_REQUEST_NOT_FOUND = ErrorCode("PAYMENT_REQUEST_NOT_FOUND")
 }
