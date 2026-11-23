@@ -1,6 +1,6 @@
 # Roadmap — M7 Pagamentos integrados e fiscal
 
-> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-11-21
+> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-11-23
 >
 > Marco 7 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · anterior: [M6 — Operação diária e fechamento](roadmap-m6-operacao-fechamento.md) · próximo: [M8 — Restaurante, distribuição e inauguração](roadmap-m8-restaurante-distribuicao.md)
 >
@@ -175,7 +175,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
-| E01 | Porta de pagamentos e provedor falso | #em-andamento | — | `PaymentProvider` neutro, ciclo de vida do `PaymentIntent` integrado e adaptador falso testado por WireMock |
+| E01 | Porta de pagamentos e provedor falso | #concluida | — | `PaymentProvider` neutro, ciclo de vida do `PaymentIntent` integrado e adaptador falso testado por WireMock |
 | E14 | Envio de pedidos ao provedor | #pendente | E01 | Pedido idempotente enviado por job, retry com backoff, resultado incerto conciliado pela consulta, alerta de falha |
 | E02 | Pix: cobrança, confirmação e devolução | #pendente | E01, E14 | Cobrança com QR Code, confirmação por webhook e polling, devolução com aprovação |
 | E03 | Cartão integrado e tokenização | #pendente | E01, E14 | Fluxos TEF e Smart POS, pré-autorização, captura, cancelamento e token de garantia sem PAN |
@@ -286,7 +286,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E01 — Porta de pagamentos e provedor falso — #em-andamento
+## E01 — Porta de pagamentos e provedor falso — #concluida
 
 **Objetivo:** estender o módulo `payments` de M3 com a porta neutra `PaymentProvider`, o ciclo de vida completo do `PaymentIntent` integrado e um adaptador falso que simula um provedor, testado com WireMock, reaproveitando o padrão de integração de M5.
 
@@ -338,31 +338,42 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- **Estado em 2026-11-21 (fim do primeiro lote, interrompido a pedido do usuário):** `#em-andamento`. Plano aprovado; a Task 1 está num commit WIP e as Tasks 2 e 3 não começaram. **Retome na branch `roadmap/m7-pagamentos-fiscal`**, que tem trabalho não integrado; a `main` só recebeu até o `7239d21`.
-- Plano: `docs/superpowers/plans/2026-11-21-m7-pagamentos-fiscal-e01.md`, 3 fatias. Revisão de arquitetura **aprovada com notas** na rodada 2 (`revisor-arquitetura`, opus): a seção "Revisão de arquitetura" do plano traz as rodadas e as notas. A antiga Task 4 virou a **E14** (H9, decisão do usuário).
-- Ledger do SDD (para retomar): `.superpowers/sdd/2026-11-21-m7-pagamentos-fiscal-e01/progress.md` no worktree `.worktrees/m7-pagamentos-fiscal` (fora do git). Tem o `MERGE_BASE` `7239d21`, o BASE da Task 1 `7239d21`, o preflight e as rulings. O relatório da Task 1 (`task-1-report.md`) diz por onde retomar. Se o workspace sumir, recomece a Task 1 a partir do commit WIP e deste handoff.
-- Commits: `1601746` "WIP E01 Task 1: …" (D1, D2 e D3, eventos `PaymentFailed`/`PaymentRefunded`, migração `V2026_11_21_1000`, SPEC §8.3, testes `PaymentIntentLifecycleTest`, `PaymentConfirmationsTest`, `PaymentRefundsTest`, `PaymentsMigrationTest`; 20 arquivos).
-- Estado da Task 1: os 27 testes de `payments` estavam verdes **antes** dos ajustes de lint e do `ktlintFormat`, que não foram testados. Os testes de `billing` (`*Payment*`, `*CardPreAuthorization*`) e de `persistence` (inclusive o `DatabaseRolesTest`, do testador) ainda não rodaram com a mudança. A verificação mecânica e a revisão da fatia não foram feitas.
-- Próximos passos da Task 1: retomar um `desenvolvedor` com o brief da Task 1 e o relatório; rodar a verificação da tarefa (os comandos estão no plano); corrigir; fazer a autorrevisão; consolidar o WIP num commit final ou num commit novo; depois `check_test_integrity.py --base 7239d21` e a revisão da fatia (`revisor-seguranca`).
-- Decisões tomadas pelo desenvolvedor dentro da fatia, a julgar na revisão:
-  - variante extra `ConfirmationOutcome.Unchanged(status)`;
-  - eventos com `targetType`/`targetId` planos, como no `PaymentSucceeded`;
-  - erros de programação sem código novo;
-  - devolução de intenção não confirmada → `PAYMENT_REFUND_EXCEEDS_CONFIRMED`;
-  - `succeededAt` = `paidAt` truncado a micros;
-  - `payments.refund` fora do `AppendOnlyTables`, com só as colunas fixas imutáveis por trigger;
-  - uma linha de divergência por observação repetida, sem deduplicar.
-- Revisão final: —
-- Critérios verificados: —
+- **Estado em 2026-11-23:** `#concluida` no segundo lote do M7, retomada do WIP do primeiro lote (interrompido a pedido do usuário em 2026-11-21).
+- Plano: `docs/superpowers/plans/2026-11-21-m7-pagamentos-fiscal-e01.md`, 3 fatias. Revisão de arquitetura **aprovada com notas** na rodada 2 (`revisor-arquitetura`, opus); a antiga Task 4 virou a **E14** (H9, decisão do usuário).
+- Commits (`7239d21..4f85b5a`):
+  - Task 1 (ciclo de vida, confirmação, devoluções, divergências): `1601746` (WIP), `f4bddb7`, `53753de` (trava a intenção antes da devolução), `2ffd541` (`@Audited` na confirmação e nas devoluções);
+  - Task 2 (configuração cifrada por provedor, permissões, endpoints): `b75453f`, `973cf7d` (testador: lista exata do Gerente no `AuthorizationTest`);
+  - Task 3 (porta por capacidades, `FAKE_PSP`, registro de integração, status, métricas, matriz, ARCHITECTURE §12): `738de38`, `505dc93` (nenhum texto do provedor no log nem na exceção);
+  - fim da etapa: `14883ea` (testador de etapa: 3 arquivos de teste), `4f85b5a` (migração `V2026_11_21_1300`, corpo > 1 MiB, matriz com o adquirente);
+  - documentos do orquestrador: `6a8c5bc` e o fechamento.
+- Revisão das fatias (`revisor-seguranca`): Task 1 limpa depois de 2 rodadas (I1 `refundedTotal` com confirmações de devolução simultâneas; F2 `@Audited` exigido pelo `LayerArchitectureTest`); Task 2 aprovada na primeira; Task 3 limpa depois de 1 rodada (I1 `Bearer` reversível não mascarado; I2 nome do pagador ecoado pelo provedor no log).
+- Revisão final (`revisor-seguranca`, opus, `7239d21..505dc93`): **aprovado com ressalvas**, 0 Crítico, 1 Importante (matriz sem o cruzamento com um adquirente real), corrigido no `4f85b5a`. Testador de etapa (`14883ea`): 2 defeitos de produção (soma das devoluções fora de READ COMMITTED; corpo acima de 1 MiB aceito), corrigidos no `4f85b5a`. Re-revisão escopada (`505dc93..4f85b5a`, inclui os testes do testador): todos os achados resolvidos, sem Crítico nem Importante novo.
+- Critérios verificados:
+  - transições do `PaymentIntent` (válidas, inválidas com `PAYMENT_INTENT_INVALID_TRANSITION`, expiração): `PaymentIntentLifecycleTest`;
+  - confirmação repetida ou simultânea → uma transição e um `PaymentSucceeded`: `PaymentConfirmationsTest` (barreira, contagem em `shared.event_publication`);
+  - adaptador falso pelo WireMock, classificação temporária/permanente/incerta e timeout de leitura numa escrita → `UNKNOWN_OUTCOME`: `FakePspGatewayTest`, `FakePspGatewayEdgeTest`;
+  - credencial cifrada, fora da trilha e do log, removível com trilha (`clear-credentials`); log e `integration_call` sem credencial nem dado pessoal: `PaymentProviderSettingsApiTest`, `PaymentProviderSettingsRaceAndMalformedTest`, `FakePspLoggingTest`;
+  - status e métricas no padrão do M5, sem `HealthIndicator`: `PaymentProviderStatusApiTest`, `PaymentsMetricsTest`, `ActuatorExposureTest` verde;
+  - matriz `docs/payments/provider-port-matrix.md` contra a API Pix do BCB e a API Orders do Mercado Pago Point;
+  - `ApplicationModules.verify()` com `payments` → só `shared`: `ModularityTest`;
+  - gate `./gradlew build` no `4f85b5a`: BUILD SUCCESSFUL in 29m 31s, 4982 testes, 0 falhas; no `505dc93`: 22m 28s, 4973 testes, 0 falhas. `check-api-breaking.sh` no `505dc93`: sem `ERR`. `check_test_integrity.py --base 7239d21`: nenhum apontamento. `osv-scanner` 2.7.1 (`-L gradle.lockfile -L buildscript-gradle.lockfile`; `-r .` não acha fontes no worktree): 431 + 74 pacotes, 0 Critical, 0 High, 2 Medium e 3 Low, todos anteriores ao M7 (H8 b).
 - Decisões para o usuário (tomadas e revisáveis):
   - **H9:** E01 dividida e E14 criada (decisão do usuário).
   - **`FAKE_PSP`** na imagem com trava (decisão do usuário).
   - Identificadores Pix sem afrouxar a regra do M3: `[a-z]{32}` gerado pelo servidor e `endToEndId` em coluna própria (ruling).
   - Estado de devolução derivado, com `SUCCEEDED` imutável (ruling).
+  - **Formato estrito do `endToEndId` e do `rtrId`** (E/D + ISPB + `yyyyMMddHHmm` + 11), embora o `openapi.yaml` do BCB os tipe como `[a-zA-Z0-9]{32}`: sustenta a RNF-10 e falha fechado; a E09 confirma com o PSP real e, se preciso, afrouxa o `CHECK` (ruling).
+  - **Nenhum texto do provedor** (`detail`, `title`, corpo) no log nem na exceção, só falha estável, status HTTP e operação; o `PaymentProviderMessageSanitizer` foi removido. Mais estrito que a D5 ("mensagem saneada") (ruling).
+  - **Devolução fora de READ COMMITTED é recusada pelo banco (`40001`)** pela `V2026_11_21_1300`: a soma ≤ confirmado vale em qualquer isolamento (ruling).
+  - Confirmação e devoluções auditadas como ação de sistema (`payments.payment-intent.confirm`, `payments.refund.request/confirm/fail`), como exige o `LayerArchitectureTest` (ruling).
 - Notas para a próxima etapa:
-  - E14: o plano parte da D4 e da D5 deste plano; a revisão dela confere a tomada atômica, o `reconciling_until` e o teste concorrente.
-  - E02: o job de vencidas consulta o provedor antes de `expire`; os endpoints de `retry`/`dismiss` são dela.
-  - E03: variante de `Paid` com NSU e terminal.
+  - **E14:** o plano parte da D4 e da D5 da E01; a revisão dela confere a tomada atômica, o `reconciling_until` e o teste concorrente. Inclua o Menor M1 da Task 3: uma exceção de `connections.current(code)` escapa crua do `FAKE_PSP` em vez de virar `INTERNAL_ERROR` (D5).
+  - **E02:** o job de vencidas consulta o provedor antes de `expire`; os endpoints de `retry`/`dismiss` são dela. `ConfirmationOutcome` tem a variante `Unchanged(status)` (o `when` precisa tratá-la). Limitar `succeededAt` (`paidAt` do provedor) a `[createdAt, now]`. Confirmação ou falha de devolução já em estado final deve virar divergência, não `IllegalStateException`. O mesmo `endToEndId` em duas intenções deve virar divergência (hoje não há unicidade). Decidir se `PAYMENT_REFUND_EXCEEDS_CONFIRMED` continua cobrindo "intenção não confirmada" antes de publicá-lo na API.
+  - **E03:** variante de `Paid` com NSU e terminal; intenção integrada `SUCCEEDED` sem `endToEndId` + `Paid` vira falso `DIFFERENT_END_TO_END_ID`; a API Orders do Mercado Pago usa id `ORD…` (fora do `CHECK` do `remote_ref`), estorno de cartão pela order e só total, e cancelar ainda não tem operação na porta (matriz).
+  - **E05:** deduplicar divergências repetidas; `Failed` sobre intenção `SUCCEEDED` hoje é `Unchanged`, sinal útil para a conciliação.
+  - **E09:** exigir `https` em `PRODUCTION`; confirmar a estrutura do `endToEndId`/`rtrId` com o PSP real; OAuth2/mTLS.
+  - **E12 (gate):** variáveis de ambiente do falso: `ZENY_PAYMENTS_ALLOWFAKEPROVIDER`, `ZENY_PAYMENTS_PIXPROVIDER`, `ZENY_PAYMENTS_PROVIDERS_FAKEPSP_HOMOLOGATIONURL` (o Spring tira o `_` das chaves de mapa). Antes do gate, recusar no boot uma chave de provedor ambígua (Menor M1 da Task 2).
+  - **Menores da re-revisão do fim da etapa (para a E02/E04, que publicam a devolução):** a recusa fora de READ COMMITTED usa `40001`, que sugere repetir, mas é determinística no mesmo isolamento (trocar por `0A000` ou ajustar o comentário da `V2026_11_21_1300`); falta teste determinístico de `40001` em REPEATABLE READ e SERIALIZABLE, e o caso concorrente aceita qualquer SQLState; endurecer `SET search_path` nas funções de trigger (vale para todas as pastas).
 
 ---
 
