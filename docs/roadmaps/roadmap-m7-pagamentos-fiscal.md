@@ -178,7 +178,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 |---|---|---|---|---|
 | E01 | Porta de pagamentos e provedor falso | #concluida | — | `PaymentProvider` neutro, ciclo de vida do `PaymentIntent` integrado e adaptador falso testado por WireMock |
 | E14 | Envio de pedidos ao provedor | #concluida | E01 | Pedido idempotente enviado por job, retry com backoff, resultado incerto conciliado pela consulta, alerta de falha |
-| E02 | Pix no provedor: cobrança, confirmação e expiração | #pendente | E01, E14 | Cobrança com QR Code, confirmação por webhook e polling, expiração, `retry`/`dismiss` dos pedidos |
+| E02 | Pix no provedor: cobrança, confirmação e expiração | #em-andamento | E01, E14 | Cobrança com QR Code, confirmação por webhook e polling, expiração, `retry`/`dismiss` dos pedidos |
 | E15 | Pix na conta: recebimento no turno e devolução | #pendente | E02 | Recebimento Pix na conta e no sinal, pagamento no turno (H4) ou "a alocar", devolução com aprovação |
 | E03 | Cartão integrado e tokenização | #pendente | E01, E14 | Fluxos TEF e Smart POS, pré-autorização, captura, cancelamento e token de garantia sem PAN |
 | E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
@@ -458,7 +458,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E02 — Pix no provedor: cobrança, confirmação e expiração — #pendente
+## E02 — Pix no provedor: cobrança, confirmação e expiração — #em-andamento
 
 **Objetivo:** cobrar por Pix no provedor (QR Code e copia-e-cola) a partir de uma intenção de qualquer alvo, confirmar o pagamento automaticamente por webhook ou por consulta periódica e expirar as cobranças vencidas, tudo no `payments`. O recebimento na conta, o turno de caixa (H4) e a devolução com aprovação ficam na E15 (H10).
 
@@ -468,18 +468,18 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Escopo:**
 
-- `PaymentsApi.startPixCharge` (intenção com o provedor Pix selecionado e `expiresAt`, `enqueueCharge` na mesma transação e envio direto depois que ela retorna) e a leitura da cobrança (`txid`, copia-e-cola, vencimento, situação) em `PaymentsApi` e num `GET` em `/api/v1`.
+- `PaymentsApi.startPixCharge` (intenção com o provedor Pix selecionado e `expiresAt`, `enqueueCharge` na mesma transação e envio direto depois que ela retorna) e a leitura da cobrança (`txid`, copia-e-cola, vencimento, situação) na `PaymentsApi`; a leitura HTTP para a recepção é do `billing` (E15).
 - `PixCharge` (txid, copia-e-cola, vencimento, endToEndId) gravado com o `SENT` do pedido, estendendo o `ProviderWriteResult` da E14.
 - Endpoint de webhook do PSP (H3): cadeia de credencial de serviço (`ServiceCredentialRealm`) com um segredo por provedor gerado pelo servidor e guardado só como hash (geração e troca com `payments.settings.manage` e trilha); o corpo é só um aviso (txid) e a confirmação vem da consulta ao provedor, pelo mesmo caminho do polling; idempotente pelo txid/endToEndId.
 - Job de polling com ShedLock (ARCHITECTURE §13) para o modo sem webhook, selecionado por configuração; job de vencidas que consulta o provedor antes de `expire`.
 - Endpoints de reenvio e encerramento manual dos pedidos ao provedor (`retry`/`dismiss` da E14, com `payments.integration.manage`), exigidos pela ARCHITECTURE §12.
-- Notas herdadas da E01 e da E14: o envio confere intenção `PENDING` e devolução `REQUESTED` (`REQUEST_INVALID`, só no caminho de escrita); confirmação ou falha de devolução já em estado final vira divergência; `succeededAt` limitado a `[createdAt, now]`; o mesmo `endToEndId` em duas intenções vira divergência; `ConfirmationOutcome.Unchanged` tratado.
+- Notas herdadas da E01 e da E14: o envio confere intenção `PENDING` e devolução `REQUESTED` (`REQUEST_INVALID`, só no caminho de escrita); `succeededAt` limitado a `[createdAt, now]`; o mesmo `endToEndId` em duas intenções vira divergência; `ConfirmationOutcome.Unchanged` tratado.
 
 **Fora de escopo:** recebimento Pix na conta, turno de caixa (H4), "a alocar", devolução com aprovação e cobrança com vencimento (`cobv`) do sinal de reserva (E15); caução via Pix (E04); adaptador real (E09); cobrança de comanda (M8, usa este serviço).
 
 **Critérios de aceite:**
 
-- [ ] `PaymentsApi.startPixCharge` devolve txid, copia-e-cola e vencimento depois do envio direto ao provedor falso (WireMock); a leitura da cobrança pelo `GET` exige permissão (teste).
+- [ ] `PaymentsApi.startPixCharge` e `sendPixCharge` devolvem txid, copia-e-cola e vencimento depois do envio direto ao provedor falso (WireMock); intenção que já não está `PENDING` não gera cobrança no provedor (teste).
 - [ ] Webhook autenticado dispara a consulta e confirma a intenção uma única vez, com um único `PaymentSucceeded` (teste).
 - [ ] Com o modo polling ativo e o webhook desligado, o job confirma a cobrança paga no provedor falso (teste).
 - [ ] Webhook e polling simultâneos para a mesma cobrança geram uma única confirmação e um único `PaymentSucceeded` (teste concorrente).
@@ -535,6 +535,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - Pendência do fechamento para o pagamento "a alocar" (`EndOfDayPendingKind` novo; a aresta `endofday → reporting` não muda).
 - Devolução integrada: o reembolso do `billing` chama `PaymentsApi.refund` do provedor da intenção original (ação sensível com step-up, RF-CTA-15); o reembolso manual continua para o `MANUAL`.
 - Trava da data (RF-FEC-05): o registro do pagamento, a alocação e a devolução carimbam por `HotelApi.lockBusinessDate()`.
+- Verificação da situação da devolução no provedor (`refundStatus`) e confirmação ou falha de devolução já em estado final como divergência, não exceção (handoff da E01); leitura HTTP da cobrança Pix para a recepção.
 
 **Fora de escopo:** caução via Pix (E04); adaptador real (E09).
 
