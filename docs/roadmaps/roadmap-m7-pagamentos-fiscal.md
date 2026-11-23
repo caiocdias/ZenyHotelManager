@@ -72,12 +72,13 @@ Integrar os meios de pagamento e a emissão fiscal ao servidor: cobrança Pix co
 | H1 | M3 entregou `PaymentIntent` neutro, registro manual e evento `PaymentSucceeded` consumido por `billing`; `CardPreAuthorization` vive em `billing` (SPEC §8.2.7). **Reconfirmada em 2026-11-21:** nenhum commit em `payments` desde o gate do M5; o `PaymentSucceededListener` (`billing/application/PaymentService.kt`) continua falhando de propósito com intenção da conta confirmada sem pagamento, à espera do registro por evento do M7. | Se o modelo divergir, E01 adapta a porta ao que existe e registra no handoff. | E01 |
 | H2 | Reconfirmada em 2026-11-21 (o padrão segue só em `fnrh`). Conferida em 2026-11-06 até a M5 E07: o padrão é porta e adaptador, classificação de falhas com resultado incerto, saneador, registro *append-only* sem texto livre, status por endpoint e `MeterBinder`, sem `HealthIndicator`. **Não existe** evento genérico de falha: o alerta é uma chamada direta a `notifications`. O envio com retry é da M5 E08. Tudo está em `fnrh`, sem nada em `shared`. | **Decidida pelo usuário em 2026-11-21 (entrevista de abertura do primeiro lote do M7, opção recomendada):** regra de três. Na E01, `payments` implementa o padrão no próprio módulo, com o `fnrh` como referência e sem mexer nele; a extração para `shared` é decidida na E06 (`fiscal`, terceira integração), com três usos reais. Alternativas descartadas: extrair as peças puras já na E01 e migrar o `fnrh` (etapa maior, mexe em módulo homologado, abstração com dois exemplos); framework genérico com tabelas comuns em `shared` (conflita com o schema por módulo da §11). | E01, E06 |
 | H3 | Webhook não tem padrão pronto: o M1 não criou credencial de serviço, e a cadeia própria da M5 E10 é só do agente de impressão. O recebimento usa a assinatura ou a credencial do provedor, num endpoint fora do access token de usuário. | **Decidida pelo usuário em 2026-11-21 (entrevista de abertura, opção recomendada): gatilho autenticado + confirmação pela consulta.** O endpoint do webhook fica numa cadeia de credencial de serviço (`ServiceCredentialRealm`, M5 E10, `Authorization: Bearer`), com um segredo por provedor gerado pelo servidor e guardado só como hash; sem ele, `401`. O corpo é só um aviso (txid): o pagamento só é registrado depois da consulta ao provedor pela porta, pelo mesmo caminho do polling. PSP que não envia header ganha um autenticador próprio no adaptador real (E09). E02 fixa o padrão, com revisão humana; E06 e M8 E08 o seguem. Alternativas descartadas: corpo assinado (HMAC) e confiável, que exige um esquema por provedor e dois caminhos de confirmação; mTLS no proxy, que amarra a segurança à infraestrutura e não se testa sem ela. | E02, E06 |
-| H4 | Pix confirmado de forma assíncrona é registrado no turno de caixa de quem criou a cobrança (RF-CTA-10). | **Decidida pelo usuário em 2026-11-21 (entrevista de abertura, opção recomendada): turno aberto ou a alocar.** Usa o turno guardado na cobrança se ainda estiver aberto; senão, o turno aberto do mesmo operador; se ele não tiver nenhum, a confirmação fica "a alocar" (intenção paga, pagamento ainda fora da conta), aparece na conta e nas pendências do fechamento, e quem tem `billing.payments.receive` a aloca no próprio turno aberto, com trilha. O turno fechado não muda e `billing.payment.cashier_shift_id` segue `NOT NULL`. Alternativas descartadas: pagamento integrado sem turno (muda o formato persistido e tira o Pix da conferência do turno); sempre o turno original, mesmo fechado (altera turno já conferido, contra a RN-03). | E02 |
+| H4 | Pix confirmado de forma assíncrona é registrado no turno de caixa de quem criou a cobrança (RF-CTA-10). | **Decidida pelo usuário em 2026-11-21 (entrevista de abertura, opção recomendada): turno aberto ou a alocar.** Usa o turno guardado na cobrança se ainda estiver aberto; senão, o turno aberto do mesmo operador; se ele não tiver nenhum, a confirmação fica "a alocar" (intenção paga, pagamento ainda fora da conta), aparece na conta e nas pendências do fechamento, e quem tem `billing.payments.receive` a aloca no próprio turno aberto, com trilha. O turno fechado não muda e `billing.payment.cashier_shift_id` segue `NOT NULL`. Alternativas descartadas: pagamento integrado sem turno (muda o formato persistido e tira o Pix da conferência do turno); sempre o turno original, mesmo fechado (altera turno já conferido, contra a RN-03). | E15 (H10) |
 | H5 | Decidido em 2026-10-13: `fiscal` depende de `files` para guardar XML e PDF (ARCHITECTURE §14); a aresta já consta na tabela §3.1. | Nenhum: deixou de ser hipótese. | E07 |
 | H6 | Q-04 segue o padrão adotado na SPEC §10: NFC-e do consumo de A&B lançado no quarto emitida no check-out, agrupada; café incluso entra na NFS-e da hospedagem. | Mudar depois troca o momento de emissão; a API de E08 aceita os dois. | E07, E08 |
 | H7 | Q-02/Q-03: regime tributário e regras municipais ficam em perfis fiscais configuráveis; o middleware resolve o layout. | Sem a decisão, a homologação real não fecha (E11). | E06, E11 |
 | H8 | **Decidida pelo usuário em 2026-11-21 (entrevista do `arquiteto` na sincronização), pelas opções recomendadas:** (a) o `WARN` do `EndOfDayMetrics` no primeiro boot com banco novo e os Menores dos roteiros do gate deixados pela M6 E12 entram numa **etapa nova do M7, antes da E01** (**E13**, bloco "Manutenção herdada do M6"), para as métricas de `payments` e `fiscal` (E01, E06) já nascerem tratando "hotel ainda não criado" como "sem dado" e o `m7-roteiro.sh` do gate nascer sobre a `lib-roteiro.sh` corrigida; (b) os advisories do `osv-scanner` anteriores ao M7 (`commons-lang3` 3.16.0 no buildscript, `logback-core` 1.3.16 na configuração do `ktlint`) entram na **M8 E17**, que já é dona do `opentelemetry-api` 1.62.0, para as dependências ficarem numa etapa só. Alternativas descartadas: (a) distribuir o `WARN` na E04 e os Menores no gate E12, que depende da Q-05 sem data, ou adiar tudo ao M8; (b) corrigir as três dependências na E13 ou aceitar as duas de build como risco sem etapa. | (a) só muda a organização; (b) até a M8 E17, o scanner segue com 2 Medium e 3 Low, nenhum High ou Critical. | E13, M8 E17 |
 | H9 | **Decidida pelo usuário em 2026-11-21** (entrevista do orquestrador no primeiro lote, opção recomendada): a E01 foi **dividida**. O envio de pedidos ao provedor (pedido idempotente, job com ShedLock, retry com backoff, resultado incerto com conciliação pela consulta, `retry`/`dismiss` de domínio e alerta por `notifications`) virou a etapa nova **E14**, entre a E01 e a E02; a E02 e a E03 passam a depender dela. Motivo: os critérios da E01 não cabiam em 3 fatias de até ~60 min e 12 arquivos (revisão de arquitetura do plano da E01). Alternativa descartada: uma exceção de 4 fatias na E01, com uma única revisão final sobre um diff bem maior. Na mesma entrevista, o usuário confirmou o adaptador falso (`FAKE_PSP`) na imagem de produção, só com `zeny.payments.allow-fake-provider=true` e recusando `PRODUCTION` (alternativa descartada: só em `src/test`, que obrigaria a E12 a simular o PSP de outro jeito). | Nenhum: só muda a organização. | E01, E14, E02, E03 |
+| H10 | **Decidida pelo orquestrador em 2026-11-23, por delegação do usuário** ("pode substituir a revisão humana pela opção recomendada", segundo lote), opção recomendada: a E02 foi **dividida**. A E02 fica com o lado `payments` (cobrança pela `PaymentsApi`, webhook por credencial de serviço com confirmação pela consulta, polling, expiração, `retry`/`dismiss` dos pedidos) e mantém a revisão humana do webhook; a etapa nova **E15** fica com o `billing` (recebimento Pix na conta e no sinal, turno da H4 ou "a alocar", pendência do fechamento, devolução com aprovação) e a E04 passa a depender dela. Motivo: os critérios da E02 cruzavam `payments`, `billing`, `reporting`, `endofday` e a cadeia de segurança e não cabiam em 3 fatias de até ~60 min e 12 arquivos (mesma razão da H9). Alternativa descartada: E02 inteira com 5 ou 6 fatias. Até a E15, a E02 não emite `PaymentSucceeded` com alvo do `billing` (o `PaymentSucceededListener` ainda falha de propósito, H1). | Só muda a organização; revisável pelo usuário. | E02, E15, E04 |
 | D1 | Q-05: qual PSP Pix. | Sem o fornecedor não há credenciais nem documentação para o adaptador real. | E09 (bloqueada) |
 | D2 | Q-05 e Q-13: adquirente e modo de cartão (TEF com biblioteca no cliente ou Smart POS com API em nuvem). | Define qual fluxo de cartão vai para produção e o adaptador real. | E10 (bloqueada) |
 | D3 | Q-05, Q-02 e Q-03: middleware fiscal, regime tributário, município (emissor nacional ou próprio, ISS, taxa de turismo). | Sem eles não há homologação de NFS-e/NFC-e nem validação do arredondamento (RN-02). | E11 (bloqueada) |
@@ -176,10 +177,11 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
 | E01 | Porta de pagamentos e provedor falso | #concluida | — | `PaymentProvider` neutro, ciclo de vida do `PaymentIntent` integrado e adaptador falso testado por WireMock |
-| E14 | Envio de pedidos ao provedor | #em-andamento | E01 | Pedido idempotente enviado por job, retry com backoff, resultado incerto conciliado pela consulta, alerta de falha |
-| E02 | Pix: cobrança, confirmação e devolução | #pendente | E01, E14 | Cobrança com QR Code, confirmação por webhook e polling, devolução com aprovação |
+| E14 | Envio de pedidos ao provedor | #concluida | E01 | Pedido idempotente enviado por job, retry com backoff, resultado incerto conciliado pela consulta, alerta de falha |
+| E02 | Pix no provedor: cobrança, confirmação e expiração | #pendente | E01, E14 | Cobrança com QR Code, confirmação por webhook e polling, expiração, `retry`/`dismiss` dos pedidos |
+| E15 | Pix na conta: recebimento no turno e devolução | #pendente | E02 | Recebimento Pix na conta e no sinal, pagamento no turno (H4) ou "a alocar", devolução com aprovação |
 | E03 | Cartão integrado e tokenização | #pendente | E01, E14 | Fluxos TEF e Smart POS, pré-autorização, captura, cancelamento e token de garantia sem PAN |
-| E04 | Caução, renovação e reembolso | #pendente | E02, E03 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
+| E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
 | E05 | Conciliação de pagamentos | #pendente | E02, E03 | Transações do provedor × pagamentos, com divergências destacadas |
 
 **Fiscal**
@@ -377,7 +379,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E14 — Envio de pedidos ao provedor — #em-andamento
+## E14 — Envio de pedidos ao provedor — #concluida
 
 **Objetivo:** enviar ao provedor de pagamentos toda escrita (criar cobrança, devolver, iniciar operação de terminal) como um pedido idempotente, com a referência que o servidor escolhe e repete, enviado fora de transação pelo job ou logo depois do commit, com retry com backoff, resultado incerto conciliado pela consulta antes de repetir, falha parada e visível com `retry`/`dismiss`, e alerta de falha por `notifications` (padrão da ARCHITECTURE §12).
 
@@ -423,6 +425,91 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
+- **Estado em 2026-11-23:** `#concluida` no segundo lote do M7.
+- Plano: `docs/superpowers/plans/2026-11-23-m7-pagamentos-fiscal-e14.md`, 3 fatias. Revisão de arquitetura **aprovada com notas** na rodada 1 (`revisor-arquitetura`, opus); a rodada 0 bloqueou com 1 Crítico (marca de escrita sem prazo: o job conciliava e podia reenviar um pedido cuja escrita direta ainda estava no ar) e 5 Importantes, todos corrigidos (prazo único `claim_token`/`claimed_until`, marca só some com prova, `retry` preserva a marca, gravação num bean próprio, `enqueue` derivado do que está gravado).
+- Commits (`483aa2f..cace3af` e o commit de fechamento):
+  - plano: `c431c50`, `27a8fdb`, `7ca0c65`;
+  - Task 1 (tabela, domínio, tomada com prazo, `enqueue`, `retry`/`dismiss`): `e58fd73`, `a73ca6d`, `e73c561`;
+  - Task 2 (gravação do resultado, alerta, aresta `payments → notifications`, status e métrica): `dafbe9b`, `d11fb0a`, `ef62fc2`;
+  - Task 3 (envio, conciliação, handlers, `pixCharges(code)`, job, §12.2 e §13): `258a5e7`, `f54654f`, `e7d485c`;
+  - fim da etapa: `08a37f6`, `121b4e9`, `cace3af` (testador), `2cf922b`, `f11ac1c` (correção).
+- Revisão das fatias (`revisor-seguranca`, opus): as três aprovadas na primeira, sem Crítico nem Importante.
+- Revisão final (`7ca0c65..e7d485c`): **aprovado com ressalvas**, 0 Crítico, 2 Importantes (teste da conciliação abandonada, que é critério de aceite; contrato de tempo do adaptador na §12.2), resolvidos. Testador de etapa: 1 defeito de produção (a leitura de conexão de um provedor que lança derrubava o `sendDue` inteiro), corrigido no `2cf922b`; redespachado uma vez para os itens de `Riscos:` não atacados (consulta não confiável, autorização, vazamento no alerta e na trilha), sem defeito novo. Re-revisão escopada (`e7d485c..cace3af`): todos os achados resolvidos, sem Crítico nem Importante novo; Menores para a próxima passada: alinhar o KDoc de `ProviderCapability` com a §12.2 sobre a contagem do prazo (desde a tomada); blindar o `PaymentRequestSendDueIsolationTest` e o `sendDue` do `PaymentRequestSenderTest` contra o lote de 50 com o relógio compartilhado adiantado; KDoc de `UNAVAILABLE` ainda diz "esgotada".
+- Critérios verificados:
+  - WireMock: sucesso; falha temporária com backoff `1 min × 2^(n−1)` até `1 h` e `FAILED` na 8ª; erro permanente com a notificação `notifications.integration-failure` a quem tem `payments.integration.manage`, gravado mesmo com o alerta falhando: `PaymentRequestSenderTest`, `PaymentRequestAlertsTest`, `PaymentRequestRecorderTest`;
+  - timeout de leitura numa escrita → nada reenviado sem conciliar; conciliação ambígua falha fechado; conciliação abandonada retomada depois do prazo sem segunda criação: `PaymentRequestReconciliationTest`, `PaymentRequestUntrustedInputTest`;
+  - envio direto e job ao mesmo tempo → uma única criação, inclusive com a escrita no ar: `PaymentRequestConcurrencyTest`, `PaymentProviderRequestClaimTest`;
+  - sem configuração nada sai e nenhuma tentativa é gasta; `retry`/`dismiss` com transição inválida (`409 PAYMENT_REQUEST_INVALID_TRANSITION`), sem permissão (`403`), auditados: `PaymentRequestSenderTest`, `PaymentRequestsTest`, `PaymentRequestsAuthorizationTest`;
+  - `ApplicationModules.verify()` com `payments` → `shared`, `notifications`: `ModularityTest`;
+  - gate `./gradlew build`: no `cace3af`: BUILD SUCCESSFUL in 22m 20s, 5096 testes, 0 falhas; no `e7d485c`: 24m 28s, 5074 testes, 0 falhas; `check-api-breaking.sh` sem `ERR`; `check_test_integrity.py --base 7ca0c65` sem apontamento; `osv-scanner` 2.7.1: 431 + 74 pacotes, 0 Critical, 0 High, 2 Medium e 3 Low, todos anteriores ao M7 (H8 b).
+- Decisões para o usuário (tomadas e revisáveis):
+  - **`dismiss` só de `FAILED`** (refina a D4 da E01, que listava `PENDING → DISMISSED`), como no `fnrh`; custo: um `PENDING` de provedor desligado de vez não pode ser encerrado e fica visível no status e na métrica (ruling).
+  - **Prazo único de tomada** (`claim_token`, `claimed_until`, `claimed_environment`) no lugar do `reconciling_until` da D4 da E01; a marca só some com prova; `retry` preserva a marca (ruling, pela revisão de arquitetura).
+  - **Falha permanente conta a tentativa**, como no `fnrh`; falha local não conta (ruling).
+  - **`inFlight`** do status e da métrica conta só `PENDING` e `FAILED`; a série `in_flight` se sobrepõe às situações, documentado, sem renomear (ruling).
+  - **`dueIds` só de provedores com conexão**, isolado por provedor (ruling).
+  - **Contrato de tempo do adaptador:** a chamada inteira da escrita (autenticação, retries internos, redirecionamentos) cabe em `connect-timeout + read-timeout` contados da tomada; senão o prazo da tomada cresce (ARCHITECTURE §12.2).
+  - **H10:** a E02 foi dividida e a E15 criada (decisão delegada pelo usuário em 2026-11-23).
+- Notas para a próxima etapa:
+  - **E02:** chamar `enqueueCharge` na transação que cria a intenção e `send(id)` depois que ela retorna (nunca num `afterCommit`); estender `ProviderWriteResult` com o QR e o copia-e-cola e gravá-los no `PaymentRequestRecorder.sent`, na mesma transação do `SENT`; **obrigatório com teste:** o envio confere intenção `PENDING` e devolução `REQUESTED` (`REQUEST_INVALID`, só no caminho de escrita) — hoje uma devolução `FAILED` local com o pedido `PENDING` ainda é enviada (teste do testador documenta); falha de gravação persistente hoje consulta para sempre sem `FAILED` nem alerta (contar como `INTERNAL_ERROR` ou alertar depois de N); a leitura do status com contagens também alimenta os gauges da E01 (uma consulta a mais por raspagem); a E02 não emite `PaymentSucceeded` com alvo do `billing` até a E15 (o `PaymentSucceededListener` ainda falha de propósito, H1).
+  - **E03:** handler de `START_TERMINAL_OPERATION` (hoje sem `enqueue`; uma operação sem handler ocuparia o lote); alargar o `CHECK` de `remote_ref` para o id `ORD…`.
+  - **E09:** cumprir o contrato de tempo da §12.2; `NotFound` só com prova do provedor; confirmar se um segundo `PUT /cob/{txid}` é idempotente; passar ao adaptador o ambiente da tomada (hoje lido duas vezes).
+  - Menores adiados: o trigger não fixa `attempts = 0`/`last_failure` nulo na saída do `FAILED`; o banco não confere provedor e referência contra a intenção (só a aplicação deriva); propriedades validadas só no boot.
+
+---
+
+## E02 — Pix no provedor: cobrança, confirmação e expiração — #pendente
+
+**Objetivo:** cobrar por Pix no provedor (QR Code e copia-e-cola) a partir de uma intenção de qualquer alvo, confirmar o pagamento automaticamente por webhook ou por consulta periódica e expirar as cobranças vencidas, tudo no `payments`. O recebimento na conta, o turno de caixa (H4) e a devolução com aprovação ficam na E15 (H10).
+
+**Por que agora:** Pix é o meio integrado mais usado e o mais simples de homologar; valida a porta da E01 e o envio da E14 ponta a ponta. O webhook é o primeiro endpoint chamado por terceiro, e o `fiscal` (E06) e o `distribution` (M8 E08) repetem o padrão.
+
+**Dependências:** E01, E14 (H9). Independente de E03 (podem rodar em branches separadas); conflito de edição na configuração do provedor em `payments` e em `api/openapi.yaml`.
+
+**Escopo:**
+
+- `PaymentsApi.startPixCharge` (intenção com o provedor Pix selecionado e `expiresAt`, `enqueueCharge` na mesma transação e envio direto depois que ela retorna) e a leitura da cobrança (`txid`, copia-e-cola, vencimento, situação) em `PaymentsApi` e num `GET` em `/api/v1`.
+- `PixCharge` (txid, copia-e-cola, vencimento, endToEndId) gravado com o `SENT` do pedido, estendendo o `ProviderWriteResult` da E14.
+- Endpoint de webhook do PSP (H3): cadeia de credencial de serviço (`ServiceCredentialRealm`) com um segredo por provedor gerado pelo servidor e guardado só como hash (geração e troca com `payments.settings.manage` e trilha); o corpo é só um aviso (txid) e a confirmação vem da consulta ao provedor, pelo mesmo caminho do polling; idempotente pelo txid/endToEndId.
+- Job de polling com ShedLock (ARCHITECTURE §13) para o modo sem webhook, selecionado por configuração; job de vencidas que consulta o provedor antes de `expire`.
+- Endpoints de reenvio e encerramento manual dos pedidos ao provedor (`retry`/`dismiss` da E14, com `payments.integration.manage`), exigidos pela ARCHITECTURE §12.
+- Notas herdadas da E01 e da E14: o envio confere intenção `PENDING` e devolução `REQUESTED` (`REQUEST_INVALID`, só no caminho de escrita); confirmação ou falha de devolução já em estado final vira divergência; `succeededAt` limitado a `[createdAt, now]`; o mesmo `endToEndId` em duas intenções vira divergência; `ConfirmationOutcome.Unchanged` tratado.
+
+**Fora de escopo:** recebimento Pix na conta, turno de caixa (H4), "a alocar", devolução com aprovação e cobrança com vencimento (`cobv`) do sinal de reserva (E15); caução via Pix (E04); adaptador real (E09); cobrança de comanda (M8, usa este serviço).
+
+**Critérios de aceite:**
+
+- [ ] `PaymentsApi.startPixCharge` devolve txid, copia-e-cola e vencimento depois do envio direto ao provedor falso (WireMock); a leitura da cobrança pelo `GET` exige permissão (teste).
+- [ ] Webhook autenticado dispara a consulta e confirma a intenção uma única vez, com um único `PaymentSucceeded` (teste).
+- [ ] Com o modo polling ativo e o webhook desligado, o job confirma a cobrança paga no provedor falso (teste).
+- [ ] Webhook e polling simultâneos para a mesma cobrança geram uma única confirmação e um único `PaymentSucceeded` (teste concorrente).
+- [ ] Webhook sem autenticação válida → `401`, sem efeito; o endpoint consta em `SecurityConfiguration` e no `ApiSecurityTest` como exceção explícita, sem abrir outro caminho (teste).
+- [ ] Cobrança vencida passa a expirada depois da consulta ao provedor e não aceita confirmação posterior sem registro de divergência (teste).
+- [ ] `retry`/`dismiss` dos pedidos pela API exigem `payments.integration.manage`, recusam transição inválida com `code` estável e são auditados (teste).
+- [ ] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** sim. Neste lote (2026-11-23), o usuário delegou a revisão humana ao orquestrador pela opção recomendada, com as decisões registradas em "Decisões para o usuário".
+
+**Notas para o plano:**
+
+- A revisão humana vem do webhook: registre o padrão (realm, segredo em hash, corpo só como aviso, confirmação pela consulta) como decisão no handoff, para a E06 e a M8 E08 seguirem.
+- Modele txid, endToEndId e estados pelo padrão da API Pix do Banco Central (cob, webhook).
+- A E14 deixou: `send(id)` só depois que o método transacional retorna (nunca num `afterCommit`); o `ProviderWriteResult` é estendido e gravado no `PaymentRequestRecorder.sent`, na mesma transação do `SENT`; o job de envio e o de polling não podem disputar a mesma marca (o de polling só consulta).
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Confirmação tardia de cobrança expirada: registrar como divergência para a conciliação (E05) em vez de descartar.
+- Webhook forjado: o corpo nunca confirma; só a consulta ao provedor confirma (H3).
+
+**Evidências e handoff:**
+
 - Plano: —
 - Commits: —
 - Revisão final: —
@@ -432,35 +519,32 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E02 — Pix: cobrança, confirmação e devolução — #pendente
+## E15 — Pix na conta: recebimento no turno e devolução — #pendente
 
-**Objetivo:** permitir cobrar por Pix (QR Code e copia-e-cola) para conta, sinal de reserva ou outro alvo, confirmar o pagamento automaticamente por webhook ou por consulta periódica e devolver valores com aprovação.
+**Objetivo:** receber por Pix numa conta (QR Code na tela da recepção) e no sinal de reserva, registrar o pagamento confirmado de forma assíncrona no turno certo (H4) e devolver valores com aprovação.
 
-**Por que agora:** Pix é o meio integrado mais usado e o mais simples de homologar; valida a porta de E01 ponta a ponta.
+**Por que agora:** nasceu da divisão da E02 (H10). Fecha o Pix ponta a ponta do lado do `billing`; a E04 (reembolso com aprovação) e a E05 (conciliação) partem dela.
 
-**Dependências:** E01, E14 (H9). Independente de E03 (podem rodar em branches separadas); conflito de edição na configuração do provedor em `payments` e em `api/openapi.yaml`.
+**Dependências:** E02.
 
 **Escopo:**
 
-- Endpoints em `/api/v1` para criar cobrança Pix (com `Idempotency-Key`), consultar status e solicitar devolução (ação sensível com step-up, RF-CTA-15).
-- `PixCharge` (txid, copia-e-cola, vencimento, endToEndId) e cobrança com vencimento (`cobv`) para sinal de reserva.
-- Endpoint de webhook do PSP (H3), idempotente pelo txid/endToEndId; job de polling com ShedLock (ARCHITECTURE §13) para modo sem webhook, selecionado por configuração.
-- Turno de caixa da confirmação assíncrona (H4); integração com `billing` só via `PaymentSucceeded` (o alvo segue no evento).
-- Expiração de cobranças não pagas.
-- Endpoints de reenvio e encerramento manual dos pedidos ao provedor (`retry`/`dismiss` da E14, com `payments.integration.manage`), exigidos pela ARCHITECTURE §12.
+- `billing`: `POST` de recebimento Pix na conta em `/api/v1` (com `Idempotency-Key`), sobre `PaymentsApi.startPixCharge`; o recebimento integrado aceita a intenção `PENDING` e guarda o pedido (conta, forma, turno, depósito) até a confirmação (handoff da M3 E08).
+- Cobrança com vencimento (`cobv`) para sinal de reserva (capacidade nova na porta e no provedor falso).
+- `PaymentSucceededListener` registra o `Payment` com `INSERT … ON CONFLICT (payment_intent_id) DO NOTHING`, em transação própria, no turno da H4: o guardado na cobrança se aberto; senão o turno aberto do mesmo operador; senão "a alocar" (intenção paga, pagamento fora da conta), visível na conta e nas pendências do fechamento; alocação por quem tem `billing.payments.receive`, no próprio turno aberto, com trilha.
+- Pendência do fechamento para o pagamento "a alocar" (`EndOfDayPendingKind` novo; a aresta `endofday → reporting` não muda).
+- Devolução integrada: o reembolso do `billing` chama `PaymentsApi.refund` do provedor da intenção original (ação sensível com step-up, RF-CTA-15); o reembolso manual continua para o `MANUAL`.
+- Trava da data (RF-FEC-05): o registro do pagamento, a alocação e a devolução carimbam por `HotelApi.lockBusinessDate()`.
 
-**Fora de escopo:** caução via Pix (E04); adaptador real (E09); cobrança de comanda (M8, usa este serviço).
+**Fora de escopo:** caução via Pix (E04); adaptador real (E09).
 
 **Critérios de aceite:**
 
-- [ ] `POST` de cobrança Pix exige `Idempotency-Key` e devolve txid, copia-e-cola e vencimento.
-- [ ] Confirmação por webhook registra exatamente um pagamento na conta-alvo (via `PaymentSucceeded`), no turno de caixa definido pela regra registrada (H4).
-- [ ] Com o modo polling ativo e o webhook desligado, o job confirma a cobrança paga no provedor falso (teste).
-- [ ] Webhook e polling simultâneos para a mesma cobrança geram um único pagamento (teste concorrente).
-- [ ] Webhook sem autenticação/assinatura válida → `401` ou `403`, sem efeito.
-- [ ] Cobrança vencida passa a expirada e não aceita confirmação posterior sem registro de divergência.
-- [ ] Devolução sem aprovação → `403 APPROVAL_REQUIRED`; com aprovação, gera reembolso auditado; valor acima do pago → erro com `code` estável.
-- [ ] O endpoint de webhook consta em `SecurityConfiguration` e no `ApiSecurityTest` como exceção explícita, sem abrir outro caminho (teste).
+- [ ] `POST` de recebimento Pix na conta exige `Idempotency-Key` e devolve txid, copia-e-cola e vencimento.
+- [ ] Confirmação (webhook ou polling) registra exatamente um pagamento na conta-alvo (via `PaymentSucceeded`), no turno de caixa definido pela regra H4, inclusive quando o turno guardado já fechou (teste).
+- [ ] Sem turno aberto do operador, a confirmação fica "a alocar", aparece na conta e nas pendências do fechamento, e a alocação registra o pagamento no turno de quem aloca, com trilha (teste).
+- [ ] Devolução sem aprovação → `403 APPROVAL_REQUIRED`; com aprovação, gera reembolso auditado pelo provedor da intenção; valor acima do pago → erro com `code` estável.
+- [ ] A confirmação concorrente ao avanço da data operacional nunca cai numa data já fechada (`@EndOfDayIntegrationTest`).
 - [ ] Build, testes e verificação do contrato oficiais passam.
 
 **Validação obrigatória:**
@@ -468,21 +552,19 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - Comandos oficiais de build e teste → sucesso.
 - Verificação do contrato → sem diff pendente e sem *breaking change*.
 
-**Revisão humana:** sim
+**Revisão humana:** não
 
 **Notas para o plano:**
 
-- A revisão humana vem do webhook: é o primeiro endpoint chamado por terceiro, e o `fiscal` (E06) e o `distribution` (M8 E08) repetem o padrão.
-- H3 (autenticação do webhook, sem padrão pronto) e H4 (turno de caixa da confirmação assíncrona): registre a regra do turno como decisão no handoff, inclusive o caso de o turno já ter fechado antes da confirmação (pendência da H13 do M3, citada nas "Notas para o marco M7" do handoff da M3 E08).
-- O handoff da M3 E08 descreve o encaixe esperado no `billing`: o recebimento integrado aceita a intenção `PENDING` e guarda o pedido (conta, forma, turno, depósito) até a confirmação, e o listener registra o `Payment` com `INSERT … ON CONFLICT (payment_intent_id) DO NOTHING`; a devolução integrada passa por um `PaymentsApi.refund` do provedor da intenção original, e o reembolso manual continua para o `MANUAL`.
-- Modele txid, endToEndId e estados pelo padrão da API Pix do Banco Central (cob, cobv, webhook, devolução).
-- Trava da data (RF-FEC-05, M6 E11): o registro do pagamento no `billing` carimba a data operacional por `HotelApi.lockBusinessDate()`, e os turnos de caixa também a travam. O pagamento, a devolução e a caução também carimbam por ela (KDoc de `BillingOperations.stamp`): o avanço da data espera a confirmação em curso, e nenhuma cai numa data já fechada. A regra do turno (H4) precisa valer também quando a confirmação chega no meio do fechamento. Teste a confirmação concorrente ao avanço no caminho `@EndOfDayIntegrationTest`, nunca no banco compartilhado.
+- Leia o handoff da M3 E08 ("Notas para o marco M7") e o da E02.
+- Trava da data (M6 E11): o registro do pagamento no `billing` carimba a data operacional por `HotelApi.lockBusinessDate()`, e os turnos de caixa também a travam. A regra do turno (H4) precisa valer também quando a confirmação chega no meio do fechamento. Teste a confirmação concorrente ao avanço no caminho `@EndOfDayIntegrationTest`, nunca no banco compartilhado.
+- `PAYMENT_REFUND_EXCEEDS_CONFIRMED` cobre hoje também "intenção não confirmada" (handoff da E01): decida antes de publicá-lo na API.
 
 **Bloqueios:** Nenhum bloqueio conhecido.
 
 **Riscos e mitigação:**
 
-- Confirmação tardia de cobrança expirada: registrar como divergência para a conciliação (E05) em vez de descartar.
+- Pagamento registrado num turno já conferido: a H4 nunca muda turno fechado; o "a alocar" leva ao turno aberto de quem aloca.
 
 **Evidências e handoff:**
 
@@ -560,7 +642,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** depende dos fluxos de Pix (E02) e cartão (E03) e é o que liga pagamentos integrados à recepção.
 
-**Dependências:** E02, E03. Independente de E05 (podem rodar em branches separadas); conflito de edição em `api/openapi.yaml`.
+**Dependências:** E02, E03, E15 (H10). Independente de E05 (podem rodar em branches separadas); conflito de edição em `api/openapi.yaml`.
 
 **Escopo:**
 
@@ -1080,3 +1162,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-11-06 — revisão de arquitetura (`docs/superpowers/specs/2026-11-06-revisao-arquitetura-roadmaps-design.md`). Protocolo e prompt alinhados ao template de 2026-11-05. H2 e H3 reescritas pelo que o M5 provou: não existe mecanismo genérico de falha, e o alerta é chamada direta a `notifications`; a saúde é status e métricas, sem `HealthIndicator`; webhook não tem padrão pronto. Novas restrições: resultado incerto, credenciais, registro de integração, saúde e contrato. A tensão sobre `payments` → `notifications` foi resolvida pela tabela §3.1. E01 e E06 ganharam a matriz da porta como critério; E02 e o gate E12 passaram a ter revisão humana. Depois da revisão do `revisor-arquitetura`: E06 depende da E02, e notas rejeitadas entram nas pendências do fechamento (E08). Nenhuma etapa nova, renumerada ou com tag alterada.
 - 2026-11-21 — sincronizado com o código depois do gate do M6 (`main` em `8450920`) pelo `arquiteto` (skill `development-roadmap`, modo atualização; regra 2 de `docs/roadmaps/README.md`). Pré-requisito marcado como atendido. "Contexto confirmado" ganhou a "Base técnica herdada do M6", conferida no código: as 11 etapas do fechamento, com a `card-pre-authorizations` (600) `NOT_APPLICABLE` à espera da renovação e a exceção da 950 no KDoc do contrato de etapa; a `ReportingApi` com as três operações; `FilesApi.store` e `FilePurpose.serverOnly`; a trava da data operacional (RF-FEC-05); a entrada estrita e o `409 CONCURRENT_UPDATE`; o gate em `docker/gate/` (`lib-roteiro.sh`, `run-gate.sh … [m5|m6]`, `WARN_ALLOWED` por roteiro, `MilestoneM6EndToEndTest`); a última migração `V2026_11_20_1002`; e as arestas da §3.1 que o M7 usa e o código ainda não tem. Caminhos do `payments` corrigidos para os reais. H1 e H2 reconfirmadas. **H8 decidida pelo usuário** (entrevista desta sincronização, pelas opções recomendadas): etapa nova **E13** (métricas do fechamento no primeiro boot e Menores dos roteiros do gate), no bloco novo "Manutenção herdada do M6", antes da E01, e os advisories do `osv-scanner` anteriores ao M7 na M8 E17. A definição global de pronto ganhou o item da E13, e o gate E12 passou a depender dela. Notas novas em E01 e E06 (padrão das métricas da E13), E02 (trava da data e confirmação durante o fechamento), E04 (etapa 600 existente, `@EndOfDayIntegrationTest`, arestas `endofday → payments` e `frontdesk → payments`), E07 (`FilesApi.store` e finalidade `serverOnly` para XML e PDF), E08 (critério das notas rejeitadas reescrito pelo caminho da `ReportingApi.endOfDayPendingItems` e da etapa 950, sem ampliar a aresta) e E12 (padrão do gate do M6). O M7 passa a ter 13 etapas. Nenhuma etapa renumerada nem removida; tags existentes inalteradas.
 - 2026-11-21 — **H9 decidida pelo usuário** (entrevista do orquestrador no primeiro lote do M7): a E01 foi dividida e o envio de pedidos ao provedor virou a etapa nova **E14** (entre a E01 e a E02; a E02 e a E03 passam a depender dela). Os critérios de retry, backoff, alerta e conciliação antes de repetir saíram da E01 para a E14, e a E02 ganhou no escopo os endpoints de `retry`/`dismiss`. Confirmado também o `FAKE_PSP` na imagem de produção com trava. O M7 passa a ter 14 etapas. Feito pelo orquestrador a pedido do usuário; nenhuma tag de etapa não executada mudou.
+- 2026-11-23 (orquestrador, segundo lote): E01 e E14 `#concluida`; H10 decidida por delegação do usuário: a E02 foi dividida e a E15 criada (recebimento Pix na conta, turno H4, devolução com aprovação); a E04 passa a depender da E15; H4 passa a afetar a E15.
