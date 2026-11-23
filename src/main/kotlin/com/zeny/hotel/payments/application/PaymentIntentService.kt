@@ -43,12 +43,6 @@ interface PaymentIntentStore {
     fun flush()
 }
 
-/** Ações e entidades da trilha do `payments`. */
-object PaymentsAudit {
-    const val PAYMENT_INTENT = "payments.payment-intent"
-    const val START_INTENT = "payments.payment-intent.start"
-}
-
 /**
  * A [PaymentsApi] (H1 do M3): grava a intenção pendente, submete-a ao provedor e aplica o resultado; confirmada,
  * publica [PaymentSucceeded] na transação (o outbox o entrega depois do commit). Sem conferir permissão; auditada.

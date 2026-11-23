@@ -21,4 +21,17 @@ object PaymentsErrorCodes {
      * confirmadas (nada, se a intenção não está confirmada).
      */
     val PAYMENT_REFUND_EXCEEDS_CONFIRMED = ErrorCode("PAYMENT_REFUND_EXCEEDS_CONFIRMED")
+
+    /** 404: o código não tem adaptador integrado registrado (o `MANUAL` não tem configuração). */
+    val PAYMENT_PROVIDER_NOT_FOUND = ErrorCode("PAYMENT_PROVIDER_NOT_FOUND")
+
+    /** 422: ligar o provedor sem `clientId` ou sem segredo. */
+    val PAYMENT_PROVIDER_SETTINGS_INCOMPLETE = ErrorCode("PAYMENT_PROVIDER_SETTINGS_INCOMPLETE")
+
+    /** 422: trocar de ambiente exige informar o segredo de novo (a credencial de um ambiente não vai para o outro). */
+    val PAYMENT_PROVIDER_SECRET_REQUIRED_FOR_ENVIRONMENT_CHANGE =
+        ErrorCode("PAYMENT_PROVIDER_SECRET_REQUIRED_FOR_ENVIRONMENT_CHANGE")
+
+    /** 422: o adaptador do provedor não aceita o ambiente pedido (o provedor falso recusa a produção, D9). */
+    val PAYMENT_PROVIDER_ENVIRONMENT_NOT_ALLOWED = ErrorCode("PAYMENT_PROVIDER_ENVIRONMENT_NOT_ALLOWED")
 }

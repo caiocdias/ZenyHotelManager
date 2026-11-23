@@ -68,6 +68,8 @@ tags:
   name: audit
 - description: Canal de tempo real (SSE).
   name: stream
+- description: Provedores de pagamento integrados.
+  name: payments
 - description: "Inventário, disponibilidade em calendário e cotação por tipo de UH\
     \ e data; reservas agrupadoras e reservas; alocação de UH."
   name: reservations
@@ -8494,6 +8496,117 @@ paths:
       summary: Reativar um pacote
       tags:
       - rates
+  /api/v1/payment-providers/{code}/settings:
+    get:
+      description: Exige `payments.settings.manage`. O segredo nunca volta (só `secretSet`).
+        O `ETag` vai no `If-Match` da edição e da limpeza.
+      operationId: getPaymentProviderSettings
+      parameters:
+      - description: "Código do provedor integrado (maiúsculas, dígitos e `_`, até\
+          \ 30). Sem adaptador integrado com ele, inclusive o `MANUAL`: 404 `PAYMENT_PROVIDER_NOT_FOUND`."
+        in: path
+        name: code
+        required: true
+        schema:
+          type: string
+          pattern: "^[A-Z][A-Z0-9_]{0,29}$"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentProviderSettingsResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Consultar a configuração de um provedor de pagamento
+      tags:
+      - payments
+    put:
+      description: "Exige `payments.settings.manage` e o `If-Match`. Sem `clientSecret`,\
+        \ o segredo atual é mantido; um segredo em branco é 400 no campo. Trocar de\
+        \ ambiente sem informar o segredo: 422 `PAYMENT_PROVIDER_SECRET_REQUIRED_FOR_ENVIRONMENT_CHANGE`.\
+        \ Ligar sem `clientId` ou segredo: 422 `PAYMENT_PROVIDER_SETTINGS_INCOMPLETE`.\
+        \ Ambiente que o adaptador não aceita (o provedor falso recusa `PRODUCTION`):\
+        \ 422 `PAYMENT_PROVIDER_ENVIRONMENT_NOT_ALLOWED`."
+      operationId: updatePaymentProviderSettings
+      parameters:
+      - description: "Código do provedor integrado (maiúsculas, dígitos e `_`, até\
+          \ 30). Sem adaptador integrado com ele, inclusive o `MANUAL`: 404 `PAYMENT_PROVIDER_NOT_FOUND`."
+        in: path
+        name: code
+        required: true
+        schema:
+          type: string
+          pattern: "^[A-Z][A-Z0-9_]{0,29}$"
+      - in: header
+        name: If-Match
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PaymentProviderSettingsRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentProviderSettingsResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Editar a configuração de um provedor de pagamento
+      tags:
+      - payments
+  /api/v1/payment-providers/{code}/settings/clear-credentials:
+    post:
+      description: "Exige `payments.settings.manage` e o `If-Match` (ausente: 428;\
+        \ outra versão: 412). Apaga o `clientId` e o segredo e desliga o provedor;\
+        \ mantém o ambiente. Religar exige uma nova credencial (422 `PAYMENT_PROVIDER_SETTINGS_INCOMPLETE`).\
+        \ Repetir sobre uma configuração vazia é `200` e mantém o `ETag`."
+      operationId: clearPaymentProviderCredentials
+      parameters:
+      - description: "Código do provedor integrado (maiúsculas, dígitos e `_`, até\
+          \ 30). Sem adaptador integrado com ele, inclusive o `MANUAL`: 404 `PAYMENT_PROVIDER_NOT_FOUND`."
+        in: path
+        name: code
+        required: true
+        schema:
+          type: string
+          pattern: "^[A-Z][A-Z0-9_]{0,29}$"
+      - in: header
+        name: If-Match
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentProviderSettingsResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Limpar a credencial de um provedor de pagamento
+      tags:
+      - payments
   /api/v1/permissions:
     get:
       description: "Permissões vigentes do catálogo, definido pelo sistema e não editá\
@@ -25559,6 +25672,69 @@ components:
       - pricing
       - transactionCodeId
       - updatedAt
+    PaymentProviderSettingsRequest:
+      type: object
+      description: A configuração de um provedor de pagamento integrado.
+      properties:
+        clientId:
+          type: string
+          description: Identificador do cliente no provedor.
+          maxLength: 500
+          minLength: 0
+          nullable: true
+        clientSecret:
+          type: string
+          description: "Segredo do cliente no provedor. Ausente: mantém o atual. Em\
+            \ branco: 400."
+          maxLength: 500
+          minLength: 0
+          nullable: true
+          pattern: "[\\s\\S]*\\S[\\s\\S]*"
+          writeOnly: true
+        enabled:
+          type: boolean
+          description: Liga o provedor; exige `clientId` e segredo.
+        environment:
+          type: string
+          description: Ambiente do provedor. Trocá-lo exige informar o segredo de
+            novo.
+          enum:
+          - HOMOLOGATION
+          - PRODUCTION
+          example: HOMOLOGATION
+      required:
+      - enabled
+      - environment
+    PaymentProviderSettingsResponse:
+      type: object
+      description: A configuração de um provedor de pagamento integrado. Nunca traz
+        o segredo.
+      properties:
+        clientId:
+          type: string
+          description: Identificador do cliente no provedor.
+          nullable: true
+        code:
+          type: string
+          description: Código do provedor.
+          example: FAKE_PSP
+        enabled:
+          type: boolean
+        environment:
+          type: string
+          description: "Ambiente do provedor. A lista pode crescer (`x-extensible-enum`):\
+            \ trate um valor desconhecido sem falhar."
+          x-extensible-enum:
+          - HOMOLOGATION
+          - PRODUCTION
+        secretSet:
+          type: boolean
+          description: Se há um segredo gravado.
+      required:
+      - code
+      - enabled
+      - environment
+      - secretSet
     PaymentResponse:
       type: object
       description: Um recebimento ou um reembolso na conta (imutável).
