@@ -62,7 +62,8 @@
 - **D2 — domínio `PaymentProviderRequest`:**
   - `markSent(remoteRef, now)` (limpa a tomada);
   - `recordFailure(code, keepMark: Boolean, temporary: Boolean, now, policy)`: temporária → `attempts + 1`, `next_attempt_at = now + policy.delayAfter(attempts)`, `FAILED` ao chegar em `maxAttempts`; permanente → `FAILED`. A tomada (`claim_token`, `claimed_until`) é sempre devolvida; `in_flight` só é limpo com `keepMark = false`;
-  - `releaseClaim(now)` (sem configuração: devolve o prazo, não gasta tentativa, mantém `in_flight` como estava);
+  - `releaseClaim(clearMark: Boolean, now)` (sem configuração: devolve o prazo, não gasta tentativa; `clearMark = true` no caminho da escrita, antes do `PUT`, e `false` na conciliação);
+  - `claimed_environment` é gravado com a marca, limpo junto com `in_flight` e preservado no `retry`; `CHECK (in_flight = (claimed_environment IS NOT NULL))`;
   - `retry(now)`: `FAILED → PENDING`, `attempts = 0`, `next_attempt_at = now`, **preserva `in_flight`** (como `FnrhSubmission.retry`, D-E08-15): com a marca, a próxima execução concilia;
   - `dismiss(now)`: `FAILED → DISMISSED`;
   - transição inválida → `PaymentRequestTransitionException` (`409 PAYMENT_REQUEST_INVALID_TRANSITION`).
@@ -80,9 +81,9 @@
     - `Found(result)` → `recorder.sent`;
     - `NotFound` → `renewForResend` (perdeu → `Skipped`) e envia na mesma execução com a mesma referência;
     - `Ambiguous` → `recorder.failed(UNKNOWN_OUTCOME, keepMark = true)`; a falha original vai só ao log;
-    - `NOT_CONFIGURED` → `recorder.released` (sem tentativa);
-    - ambiente da conexão diferente de `claimed_environment` → `Ambiguous` sem consultar.
-  - Mapa de falha da escrita para o recorder: `UNAVAILABLE` → temporária, limpa a marca; `NOT_CONFIGURED` → `released`; `VALIDATION`/`UNAUTHORIZED`/`FORBIDDEN`/`NOT_FOUND` → permanente, **mantém a marca**; `SERVER_ERROR`/`UNKNOWN_OUTCOME`/`INTERNAL_ERROR` → temporária, mantém a marca; exceção que não é `PaymentProviderException` → `INTERNAL_ERROR` temporária, mantém a marca.
+    - `NOT_CONFIGURED` → `recorder.released(clearMark = false)` (sem tentativa);
+    - ambiente da conexão diferente de `claimed_environment` → `Ambiguous` sem consultar. Custo aceito: com o ambiente trocado de vez, o pedido chega a `FAILED` por `UNKNOWN_OUTCOME` e só sai com `dismiss` (registrar na §12).
+  - Mapa de falha da escrita para o recorder: `UNAVAILABLE` → temporária, limpa a marca; `NOT_CONFIGURED` → `released(clearMark = true)`; `VALIDATION`/`UNAUTHORIZED`/`FORBIDDEN`/`NOT_FOUND` → permanente, **mantém a marca**; `SERVER_ERROR`/`UNKNOWN_OUTCOME`/`INTERNAL_ERROR` → temporária, mantém a marca; exceção que não é `PaymentProviderException` → `INTERNAL_ERROR` temporária, mantém a marca.
   - Falha local antes da chamada (intenção sem `expiresAt` ou já vencida, intenção sem `endToEndId`, capacidade ausente para o provedor do pedido): `recorder.failedLocally(REQUEST_INVALID | CAPABILITY_MISSING)` → `FAILED` sem marca, com alerta.
   - `RequestSendOutcome`: `Sent(remoteRef)`, `Retrying(code, nextAttemptAt)`, `Failed(code)`, `Skipped(reason)`.
 - **D5 — handlers por operação** (`ProviderRequestHandler`: `operation`, `send(request): ProviderWriteResult`, `reconcile(request): Reconciliation`; `data class ProviderWriteResult(val remoteRef: String)`, que a E02 estende com o que a operação devolve e grava no recorder, na mesma transação do `SENT`):
@@ -94,13 +95,26 @@
 - **D7 — `enqueue`, `retry`/`dismiss`** (`PaymentRequests`):
   - `enqueueCharge(intentId)`: intenção de provedor integrado, `PENDING`, com `expiresAt` e `provider_reference` no padrão do servidor; provedor e referência vêm da intenção.
   - `enqueueRefund(refundId)`: devolução `REQUESTED`, intenção com `endToEndId`; intenção, provedor e referência vêm da devolução.
-  - Repetir devolve o pedido existente (a chave é derivada; dados diferentes não são possíveis). `START_TERMINAL_OPERATION` não tem `enqueue` nesta etapa.
+  - Repetir devolve o pedido existente (a chave é derivada; dados diferentes não são possíveis), inclusive em dois `enqueue` simultâneos: `INSERT … ON CONFLICT DO NOTHING` e releitura, como `FnrhSubmissionStore.recordIfAbsent`. `START_TERMINAL_OPERATION` não tem `enqueue` nesta etapa.
   - `retry(id)`/`dismiss(id)`: `authorization.require(PaymentsPermissions.INTEGRATION_MANAGE)`, `@Audited(payments.request.retry | payments.request.dismiss)`, devolvem o resumo. Endpoints na E02.
 - **D8 — observabilidade:** `PaymentProviderStatusService.status(code)` ganha `requests` (contagem por situação: `pending`, `sent`, `failed`, `dismissed`, e `inFlight`); a resposta do `GET /api/v1/payment-providers/{code}/status` ganha o objeto (mudança aditiva). Métrica `zeny_payments_provider_requests{provider,status}` (gauge, uma consulta agregada por raspagem; `0` sem linhas). Job `payments-requests-send` (`@SchedulerLock`, `lockAtMostFor = "PT1H"`, mesmo motivo do `FnrhSubmissionJob`) na ARCHITECTURE §13.
 
 ## Revisão de arquitetura
 
-(preenchida depois da revisão)
+- **Veredito:** aprovado com notas, na rodada 1 (`revisor-arquitetura`, modelo opus).
+- **Rodada 0:** bloqueado. 1 Crítico: a marca de escrita não tinha prazo, e o job conciliava (e podia reenviar) um pedido cujo envio direto ainda estava no ar. 5 Importantes:
+  - a marca era limpa sem prova, e o `FAILED` perdia a incerteza (`retry` reenviava às cegas);
+  - `NOT_CONFIGURED` e exceção local na conciliação gastavam tentativa ou limpavam a marca;
+  - não havia acesso ao `PixChargeProvider` por código;
+  - faltava o bean de gravação com `@Transactional`/`@Audited` (a autoinvocação pularia o proxy);
+  - o `enqueue` aceitava provedor, referência e devolução livres.
+  Mais 8 Menores (versão da migração, `dismiss` só de `FAILED`, resultado extensível do handler, `remote_ref` da E03, ambiente na tomada, falha local com código próprio, `afterCommit` e backoff na conciliação, sem ADRs). Tudo corrigido pelas correções sugeridas.
+- **Rodada 1:** aprovado com notas; 4 Menores incorporados:
+  1. `released(…, clearMark)`: a marca some no `NOT_CONFIGURED` da escrita e fica no da conciliação;
+  2. ciclo de vida do `claimed_environment` e `CHECK (in_flight = (claimed_environment IS NOT NULL))`, com o custo do ambiente trocado de vez;
+  3. `enqueue` concorrente com `ON CONFLICT DO NOTHING` e releitura, com teste de barreira;
+  4. a Task 3 está no limite (~60 min) e concentra o risco: o testador de etapa ataca primeiro o envio, a conciliação e a concorrência.
+- **Notas:** sem ADRs no projeto; julgado contra a ARCHITECTURE, o roadmap, o plano da E01 e o código. Não verificado: idempotência de um segundo `PUT /cob/{txid}` na API Pix real (E09).
 
 ---
 
@@ -131,10 +145,10 @@
   - `ProviderRequestOperation`, `ProviderRequestStatus`, `PaymentRequestTransitionException`.
 
 **Critérios de aceite:**
-- Domínio: todas as transições da D1/D2, válidas e inválidas (`PAYMENT_REQUEST_INVALID_TRANSITION`); backoff `1 min × 2^(n−1)` até `1 h` (n = 1..8 e acima) e `FAILED` na 8ª falha temporária; permanente → `FAILED` na 1ª; `keepMark = true` mantém `in_flight` inclusive no `FAILED`; `retry` zera tentativas e **preserva a marca**; `releaseClaim` não gasta tentativa. Teste: `PaymentProviderRequestTest` e `PaymentRetryPolicyTest`, sem Spring.
+- Domínio: todas as transições da D1/D2, válidas e inválidas (`PAYMENT_REQUEST_INVALID_TRANSITION`); backoff `1 min × 2^(n−1)` até `1 h` (n = 1..8 e acima) e `FAILED` na 8ª falha temporária; permanente → `FAILED` na 1ª; `keepMark = true` mantém `in_flight` inclusive no `FAILED`; `retry` zera tentativas e **preserva a marca** e o ambiente; `releaseClaim` não gasta tentativa e respeita `clearMark`. Teste: `PaymentProviderRequestTest` e `PaymentRetryPolicyTest`, sem Spring.
 - Banco: colunas fixas imutáveis, transições fora da D1 recusadas, exclusão recusada, `CHECK`s de formato e de `refund_id`/`operation`, FK composta (devolução de outra intenção recusada), únicos por recurso (segunda `CREATE_PIX_CHARGE` da mesma intenção recusada), tanto pelo dono quanto pelo papel da aplicação; a restrição nova em `payments.refund` aplica sobre linhas preexistentes. Teste: `PaymentProviderRequestMigrationTest` (`@IntegrationTest`).
 - Tomada com prazo: duas threads com barreira no mesmo pedido → exatamente um `tryClaimWrite` com token; `tryClaimReconciliation` recusado com prazo vigente, com `next_attempt_at` futuro e sem marca; aceito com prazo vencido, e só por uma de duas threads; `renewForResend` só com o token vigente; `dueIds` não devolve pedido com prazo vigente. Teste: `PaymentProviderRequestClaimTest` (`@IntegrationTest`).
-- `enqueueCharge`/`enqueueRefund` derivam provedor e referência; repetir devolve o mesmo pedido; intenção `MANUAL`, não `PENDING`, sem `expiresAt` ou sem referência do servidor recusada; devolução não `REQUESTED` ou intenção sem `endToEndId` recusada. `retry`/`dismiss`: sem `payments.integration.manage` → `403 PERMISSION_DENIED`; transição inválida → `409 PAYMENT_REQUEST_INVALID_TRANSITION`; cada um com uma entrada de trilha sem dado pessoal. Teste: `PaymentRequestsTest` (`@IntegrationTest`).
+- `enqueueCharge`/`enqueueRefund` derivam provedor e referência; repetir devolve o mesmo pedido, também com dois `enqueueCharge` simultâneos da mesma intenção (barreira); intenção `MANUAL`, não `PENDING`, sem `expiresAt` ou sem referência do servidor recusada; devolução não `REQUESTED` ou intenção sem `endToEndId` recusada. `retry`/`dismiss`: sem `payments.integration.manage` → `403 PERMISSION_DENIED`; transição inválida → `409 PAYMENT_REQUEST_INVALID_TRANSITION`; cada um com uma entrada de trilha sem dado pessoal. Teste: `PaymentRequestsTest` (`@IntegrationTest`).
 - Verificação da fatia:
   - `timeout 1800 ./gradlew test --tests 'com.zeny.hotel.payments.*' --tests 'com.zeny.hotel.persistence.*' --tests 'com.zeny.hotel.architecture.*' --tests 'com.zeny.hotel.ModularityTest' --no-daemon`;
   - `timeout 900 ./gradlew lint --no-daemon`.
@@ -158,7 +172,7 @@
 
 **Interfaces:**
 - Consome: as da Task 1; `NotificationsApi.notify`, `NotificationsTypes.INTEGRATION_FAILURE`, `NotificationRecipients.withPermission`.
-- Produz: `PaymentRequestRecorder.sent(id: UUID, token: UUID, result: ProviderWriteResult): Boolean`, `failed(id, token, code: String, temporary: Boolean, keepMark: Boolean): Boolean`, `failedLocally(id, token, code: String): Boolean`, `released(id, token): Boolean` (verdadeiro se aplicou); `data class ProviderWriteResult(val remoteRef: String)`.
+- Produz: `PaymentRequestRecorder.sent(id: UUID, token: UUID, result: ProviderWriteResult): Boolean`, `failed(id, token, code: String, temporary: Boolean, keepMark: Boolean): Boolean`, `failedLocally(id, token, code: String): Boolean`, `released(id, token, clearMark: Boolean): Boolean` (verdadeiro se aplicou); `data class ProviderWriteResult(val remoteRef: String)`.
 
 **Critérios de aceite:**
 - `sent` → `SENT` com o id remoto e sem marca; `failed` temporária até a 8ª → `FAILED`; `failed` permanente → `FAILED`; `keepMark` respeitado; `released` não gasta tentativa; cada aplicação com uma entrada `payments.request.send` (ator nulo, retrato sem dado pessoal). Com `claim_token` antigo ou pedido já `SENT`, nada muda e nada vai à trilha. Teste: `PaymentRequestRecorderTest` (`@IntegrationTest`).
