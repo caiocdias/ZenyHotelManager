@@ -154,20 +154,26 @@ class JpaPaymentProviderRequestStore(
     override fun dueIds(
         now: Instant,
         limit: Int,
-    ): List<UUID> =
-        jdbc
-            .sql(
-                """
-                SELECT id FROM payments.provider_request
-                 WHERE status = 'PENDING' AND next_attempt_at <= :now
-                   AND (claimed_until IS NULL OR claimed_until < :now)
-                 ORDER BY next_attempt_at, created_at
-                 LIMIT :limit
-                """.trimIndent(),
-            ).param("now", now.atOffset(ZoneOffset.UTC))
-            .param("limit", limit)
+        providers: Collection<PaymentProviderCode>?,
+    ): List<UUID> {
+        if (providers?.isEmpty() == true) return emptyList()
+        val byProvider = if (providers == null) "" else "AND provider IN (:providers)"
+        val statement =
+            jdbc
+                .sql(
+                    """
+                    SELECT id FROM payments.provider_request
+                     WHERE status = 'PENDING' AND next_attempt_at <= :now
+                       AND (claimed_until IS NULL OR claimed_until < :now) $byProvider
+                     ORDER BY next_attempt_at, created_at
+                     LIMIT :limit
+                    """.trimIndent(),
+                ).param("now", now.atOffset(ZoneOffset.UTC))
+                .param("limit", limit)
+        return (providers?.let { codes -> statement.param("providers", codes.map { it.value }) } ?: statement)
             .query { rs, _ -> checkNotNull(rs.getObject(1, UUID::class.java)) }
             .list()
+    }
 
     override fun countByStatus(provider: PaymentProviderCode): ProviderRequestCounts {
         val rows =

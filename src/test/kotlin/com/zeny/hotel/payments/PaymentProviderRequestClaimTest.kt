@@ -145,6 +145,19 @@ class PaymentProviderRequestClaimTest(
     }
 
     @Test
+    fun `the queue can be limited to some providers, and an empty list gives nothing`() {
+        val other = PaymentProviderCode("DUE_" + PaymentIdentifiers.newServerReference().take(SUFFIX).uppercase())
+        val pix = pendingRequest()
+        val elsewhere = pendingRequest(other)
+        val mine = setOf(pix.id, elsewhere.id)
+
+        store.dueIds(at(0), LIMIT, listOf(other)).filter { it in mine } shouldContainExactly listOf(elsewhere.id)
+        store.dueIds(at(0), LIMIT, listOf(PaymentIntentFixtures.PIX_TEST, other)).filter { it in mine } shouldBe
+            listOf(pix.id, elsewhere.id)
+        store.dueIds(at(0), LIMIT, emptyList()) shouldBe emptyList()
+    }
+
+    @Test
     fun `the counts per status of a provider bring the requests with the mark`() {
         val provider = PaymentProviderCode("CNT_" + PaymentIdentifiers.newServerReference().take(SUFFIX).uppercase())
         store.countByStatus(provider) shouldBe ProviderRequestCounts(0, 0, 0, 0, 0)

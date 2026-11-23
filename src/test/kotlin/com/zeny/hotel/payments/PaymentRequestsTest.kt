@@ -243,7 +243,8 @@ class PaymentRequestsTest(
                 maxBackoff = Duration.ofHours(1),
                 claimMargin = Duration.ofSeconds(10),
             )
-        properties.requests shouldBe expected
+        // Nos testes, o job fica adiado (src/test/resources/config/application.yaml); o resto é o padrão.
+        properties.requests shouldBe expected.copy(initialDelay = Duration.ofHours(24))
         PaymentsProperties().requests shouldBe expected
         retryPolicy shouldBe PaymentRetryPolicy(8, Duration.ofMinutes(1), Duration.ofHours(1))
     }

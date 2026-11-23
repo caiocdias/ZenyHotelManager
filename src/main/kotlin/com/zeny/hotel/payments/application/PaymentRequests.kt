@@ -205,10 +205,15 @@ interface PaymentProviderRequestStore {
         environment: PaymentProviderEnvironment,
     ): UUID?
 
-    /** Os pendentes devidos em [now] e sem prazo vigente, por próxima tentativa e criação, até [limit]. */
+    /**
+     * Os pendentes devidos em [now] e sem prazo vigente, por próxima tentativa e criação, até [limit]; com
+     * [providers], só os deles (o envio só pede os provedores com conexão, para os de um provedor desligado não
+     * ocuparem o lote).
+     */
     fun dueIds(
         now: Instant,
         limit: Int,
+        providers: Collection<PaymentProviderCode>? = null,
     ): List<UUID>
 
     /**
