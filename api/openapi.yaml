@@ -8612,8 +8612,9 @@ paths:
       description: "Exige `payments.integration.manage`. Os instantes são os do ú\
         ltimo sucesso e da última falha do provedor no ambiente atual dele, lidos\
         \ do registro de chamadas (que não guarda texto do provedor nem dado pessoal);\
-        \ sem registro, `null`. Código sem adaptador integrado, inclusive o `MANUAL`:\
-        \ 404 `PAYMENT_PROVIDER_NOT_FOUND`."
+        \ sem registro, `null`. `requests` conta os pedidos de escrita ao provedor\
+        \ por situação. Código sem adaptador integrado, inclusive o `MANUAL`: 404\
+        \ `PAYMENT_PROVIDER_NOT_FOUND`."
       operationId: getPaymentProviderStatus
       parameters:
       - description: "Código do provedor integrado (maiúsculas, dígitos e `_`, até\
@@ -25705,6 +25706,39 @@ components:
       - pricing
       - transactionCodeId
       - updatedAt
+    PaymentProviderRequestCountsResponse:
+      type: object
+      description: "Quantos pedidos de escrita ao provedor (criar cobrança, devolver)\
+        \ há em cada situação. `0` sem pedidos."
+      properties:
+        dismissed:
+          type: integer
+          format: int64
+          description: Encerrados à mão depois de falhar.
+        failed:
+          type: integer
+          format: int64
+          description: Parados depois de falhar; esperam a repetição ou o encerramento
+            à mão.
+        inFlight:
+          type: integer
+          format: int64
+          description: "Pendentes ou parados com uma escrita em curso ou de resultado\
+            \ incerto: são conciliados com o provedor antes de qualquer reenvio."
+        pending:
+          type: integer
+          format: int64
+          description: "Na fila, esperando o envio ou a próxima tentativa."
+        sent:
+          type: integer
+          format: int64
+          description: Aceitos pelo provedor.
+      required:
+      - dismissed
+      - failed
+      - inFlight
+      - pending
+      - sent
     PaymentProviderSettingsRequest:
       type: object
       description: A configuração de um provedor de pagamento integrado.
@@ -25810,10 +25844,13 @@ components:
           format: date-time
           description: Instante da última chamada bem-sucedida neste ambiente.
           nullable: true
+        requests:
+          $ref: "#/components/schemas/PaymentProviderRequestCountsResponse"
       required:
       - configured
       - enabled
       - environment
+      - requests
     PaymentResponse:
       type: object
       description: Um recebimento ou um reembolso na conta (imutável).

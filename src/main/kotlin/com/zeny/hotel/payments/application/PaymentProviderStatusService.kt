@@ -14,7 +14,7 @@ import java.time.Instant
 /**
  * Como está a integração com um provedor, no [environment] atual dele: [configured] diz se há `clientId` e segredo
  * gravados, e os instantes são os do último sucesso e da última falha **desse provedor nesse ambiente** (`null` sem
- * registro).
+ * registro). [requests] conta os pedidos ao provedor por situação, em todos os ambientes (D8 da E14 do M7).
  */
 data class PaymentProviderStatus(
     val configured: Boolean,
@@ -23,6 +23,7 @@ data class PaymentProviderStatus(
     val lastSuccessAt: Instant?,
     val lastFailureAt: Instant?,
     val lastFailureOutcome: ProviderFailure?,
+    val requests: ProviderRequestCounts,
 )
 
 /**
@@ -33,6 +34,7 @@ data class PaymentProviderStatus(
 class PaymentProviderStatusReader(
     private val store: PaymentProviderSettingsStore,
     private val history: PaymentIntegrationLog,
+    private val requests: PaymentProviderRequestStore,
 ) {
     @Transactional(readOnly = true)
     fun read(code: PaymentProviderCode): PaymentProviderStatus {
@@ -46,6 +48,7 @@ class PaymentProviderStatusReader(
             lastSuccessAt = history.lastSuccessAt(code, environment),
             lastFailureAt = failure?.at,
             lastFailureOutcome = failure?.let { f -> ProviderFailure.entries.firstOrNull { it.name == f.outcome } },
+            requests = requests.countByStatus(code),
         )
     }
 }

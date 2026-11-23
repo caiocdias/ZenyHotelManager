@@ -4,15 +4,19 @@ import com.zeny.hotel.iam.IamTestConfiguration
 import com.zeny.hotel.iam.IamTestSupport
 import com.zeny.hotel.payments.application.IntegratedPaymentProvider
 import com.zeny.hotel.payments.application.IntegratedPaymentProviders
+import com.zeny.hotel.payments.application.PaymentProviderRequestStore
 import com.zeny.hotel.payments.application.PaymentProviderStatus
 import com.zeny.hotel.payments.application.PaymentProviderStatusReader
+import com.zeny.hotel.payments.application.ProviderRequestCounts
 import com.zeny.hotel.payments.domain.PaymentIdentifiers
+import com.zeny.hotel.payments.infrastructure.PaymentRequestMetrics
 import com.zeny.hotel.payments.infrastructure.PaymentsMetrics
 import com.zeny.hotel.payments.infrastructure.fake.FakePspPaymentProvider
 import com.zeny.hotel.testsupport.IntegrationTest
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import io.mockk.every
@@ -36,7 +40,8 @@ import java.time.Instant
 /**
  * As métricas `zeny.payments.provider.*` (D10 da E01 do M7): o contador de chamadas por provedor, operação, resultado
  * e ambiente, e os gauges de configurado, último sucesso e última falha por provedor (`NaN` sem registro), lidos do
- * banco a cada raspagem. Nenhum `HealthIndicator`; nenhum `WARN` sem registro.
+ * banco a cada raspagem; e o de pedidos ao provedor por situação (D8 da E14, `0` sem linhas). Nenhum
+ * `HealthIndicator`; nenhum `WARN` sem registro.
  */
 @IntegrationTest
 @Import(IamTestConfiguration::class, IntegratedProvidersTestConfiguration::class)
@@ -97,6 +102,18 @@ class PaymentsMetricsTest(
     }
 
     @Test
+    fun `the request counts of a provider without requests are 0 on the Prometheus endpoint`() {
+        val text = scrape()
+
+        val series =
+            text
+                .lines()
+                .filter { it.startsWith("zeny_payments_provider_requests{") && "provider=\"TEST_ACQUIRER\"" in it }
+        series.associate { it.substringAfter("status=\"").substringBefore('"') to it.substringAfterLast(' ') } shouldBe
+            REQUEST_STATUSES.associateWith { "0.0" }
+    }
+
+    @Test
     fun `no payments health indicator exists`() {
         context
             .getBeansOfType(HealthIndicator::class.java)
@@ -106,7 +123,14 @@ class PaymentsMetricsTest(
     }
 }
 
-/** As métricas sem banco: `NaN` sem registro e sem `WARN`; leitura que falha dá `NaN` e loga só a classe. */
+private val REQUEST_STATUSES = listOf("pending", "sent", "failed", "dismissed", "in_flight")
+
+private val NO_REQUESTS = ProviderRequestCounts(0, 0, 0, 0, 0)
+
+/**
+ * As métricas sem banco: `NaN` sem registro e sem `WARN`, pedidos `0` sem linhas; leitura que falha dá `NaN` e loga só
+ * a classe.
+ */
 @ExtendWith(OutputCaptureExtension::class)
 class PaymentsMetricsGaugesTest {
     private val code = PaymentProviderCode("FAKE_PSP")
@@ -136,7 +160,7 @@ class PaymentsMetricsGaugesTest {
         val start = output.all.length
         val reader = mockk<PaymentProviderStatusReader>()
         every { reader.read(code) } returns
-            PaymentProviderStatus(false, false, PaymentProviderEnvironment.HOMOLOGATION, null, null, null)
+            PaymentProviderStatus(false, false, PaymentProviderEnvironment.HOMOLOGATION, null, null, null, NO_REQUESTS)
 
         val registry = registryWith(reader)
 
@@ -155,17 +179,68 @@ class PaymentsMetricsGaugesTest {
         val reader = mockk<PaymentProviderStatusReader>()
         val first = Instant.parse("2026-11-21T10:00:00Z")
         every { reader.read(code) } returns
-            PaymentProviderStatus(true, true, PaymentProviderEnvironment.HOMOLOGATION, first, null, null)
+            PaymentProviderStatus(true, true, PaymentProviderEnvironment.HOMOLOGATION, first, null, null, NO_REQUESTS)
         val registry = registryWith(reader)
         registry.gauge("zeny.payments.provider.last.success") shouldBe first.epochSecond.toDouble()
         registry.gauge("zeny.payments.provider.configured") shouldBe 1.0
 
         val second = first.plusSeconds(60)
         every { reader.read(code) } returns
-            PaymentProviderStatus(true, true, PaymentProviderEnvironment.HOMOLOGATION, second, second, null)
+            PaymentProviderStatus(
+                true,
+                true,
+                PaymentProviderEnvironment.HOMOLOGATION,
+                second,
+                second,
+                null,
+                NO_REQUESTS,
+            )
 
         registry.gauge("zeny.payments.provider.last.failure") shouldBe second.epochSecond.toDouble()
     }
+
+    @Test
+    fun `the request gauges carry the counts of each provider by status, read again on each scrape`(
+        output: CapturedOutput,
+    ) {
+        val start = output.all.length
+        val store = mockk<PaymentProviderRequestStore>()
+        every { store.countByStatus(code) } returns ProviderRequestCounts(0, 0, 0, 0, 0)
+        val registry = requestRegistryWith(store)
+
+        REQUEST_STATUSES.forEach { registry.requests(it) shouldBe 0.0 }
+        output.all.substring(start) shouldNotContain "WARN"
+
+        every { store.countByStatus(code) } returns ProviderRequestCounts(5, 4, 3, 2, 1)
+        REQUEST_STATUSES.zip(listOf(5.0, 4.0, 3.0, 2.0, 1.0)).forEach { (status, value) ->
+            registry.requests(status) shouldBe value
+        }
+    }
+
+    @Test
+    fun `a request count that fails gives NaN and logs only the exception class`(output: CapturedOutput) {
+        val store = mockk<PaymentProviderRequestStore>()
+        every { store.countByStatus(code) } throws IllegalStateException("senha SEGREDO-789 do banco")
+
+        val registry = requestRegistryWith(store)
+
+        registry.requests("pending").isNaN() shouldBe true
+        output.all shouldNotContain "SEGREDO"
+        output.all shouldContain "IllegalStateException"
+    }
+
+    private fun requestRegistryWith(store: PaymentProviderRequestStore): SimpleMeterRegistry {
+        val stores = mockk<ObjectProvider<PaymentProviderRequestStore>>()
+        every { stores.getObject() } returns store
+        return SimpleMeterRegistry().also { PaymentRequestMetrics(stores, integrated).bindTo(it) }
+    }
+
+    private fun SimpleMeterRegistry.requests(status: String) =
+        get("zeny.payments.provider.requests")
+            .tag("provider", "FAKE_PSP")
+            .tag("status", status)
+            .gauge()
+            .value()
 
     @Test
     fun `a read that fails gives NaN and logs only the exception class`(output: CapturedOutput) {

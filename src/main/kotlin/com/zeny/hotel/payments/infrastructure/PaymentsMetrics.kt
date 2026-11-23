@@ -2,8 +2,10 @@ package com.zeny.hotel.payments.infrastructure
 
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.application.IntegratedPaymentProviders
+import com.zeny.hotel.payments.application.PaymentProviderRequestStore
 import com.zeny.hotel.payments.application.PaymentProviderStatus
 import com.zeny.hotel.payments.application.PaymentProviderStatusReader
+import com.zeny.hotel.payments.application.ProviderRequestCounts
 import io.micrometer.core.instrument.Gauge
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.binder.MeterBinder
@@ -75,5 +77,56 @@ class PaymentsMetrics(
         const val CONFIGURED = "zeny.payments.provider.configured"
         private const val PROVIDER = "provider"
         private val log = LoggerFactory.getLogger(PaymentsMetrics::class.java)
+    }
+}
+
+/**
+ * O gauge `zeny.payments.provider.requests` (D8 da E14 do M7), por provedor integrado registrado (tag `provider`) e
+ * situação (tag `status`: `pending`, `sent`, `failed`, `dismissed` e `in_flight`, os pendentes ou parados com a
+ * marca de escrita em curso): cada série lê a contagem agregada do provedor no banco a cada raspagem, `0` sem
+ * linhas. Uma leitura que falha dá `NaN` e loga só a classe, nunca derruba a raspagem. Fica à parte do
+ * [PaymentsMetrics] porque lê da fila de pedidos, não do status.
+ */
+@Component
+class PaymentRequestMetrics(
+    private val store: ObjectProvider<PaymentProviderRequestStore>,
+    private val providers: IntegratedPaymentProviders,
+) : MeterBinder {
+    override fun bindTo(registry: MeterRegistry) {
+        for (code in providers.codes) {
+            SERIES.forEach { (status, count) ->
+                Gauge
+                    .builder(REQUESTS) { read(code)?.let(count)?.toDouble() ?: Double.NaN }
+                    .tag(PROVIDER, code.value)
+                    .tag(STATUS, status)
+                    .description("Pedidos de escrita ao provedor na situação.")
+                    .register(registry)
+            }
+        }
+    }
+
+    private fun read(code: PaymentProviderCode): ProviderRequestCounts? =
+        try {
+            store.getObject().countByStatus(code)
+        } catch (
+            @Suppress("TooGenericExceptionCaught") e: Exception,
+        ) {
+            log.warn("Pagamentos {}: a contagem dos pedidos falhou ({})", code, e.javaClass.simpleName)
+            null
+        }
+
+    companion object {
+        const val REQUESTS = "zeny.payments.provider.requests"
+        private const val PROVIDER = "provider"
+        private const val STATUS = "status"
+        private val SERIES: List<Pair<String, (ProviderRequestCounts) -> Long>> =
+            listOf(
+                "pending" to { it.pending },
+                "sent" to { it.sent },
+                "failed" to { it.failed },
+                "dismissed" to { it.dismissed },
+                "in_flight" to { it.inFlight },
+            )
+        private val log = LoggerFactory.getLogger(PaymentRequestMetrics::class.java)
     }
 }
