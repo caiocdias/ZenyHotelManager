@@ -246,6 +246,88 @@ class PaymentsMigrationTest(
         }
     }
 
+    @Test
+    fun `the discrepancy indexes apply over existing rows and refuse repeats for owner and application`() {
+        withScratchDatabase { database, migrateTo ->
+            migrateTo(MigrationVersion.fromVersion(BEFORE_PAID_AFTER_EXPIRY_INDEX))
+            val held = insertIntent(database)
+            val e2eA = PaymentIntentFixtures.endToEndId()
+            val e2eB = PaymentIntentFixtures.endToEndId()
+            val existing =
+                listOf(
+                    "AMOUNT_MISMATCH" to e2eA,
+                    "AMOUNT_MISMATCH" to e2eB,
+                    "PAID_AFTER_EXPIRY" to e2eA,
+                    "PAID_AFTER_FAILURE" to e2eA,
+                    "DIFFERENT_END_TO_END_ID" to e2eB,
+                ).map { (kind, e2e) -> insertDiscrepancy(database, held, kind, e2e) }
+            val proof = PaymentIntentFixtures.endToEndId()
+            val confirmed = succeededIntent(database, proof)
+
+            migrateTo(MigrationVersion.LATEST)
+
+            database
+                .sql("SELECT id FROM payments.confirmation_discrepancy WHERE intent_id = :id")
+                .param("id", held)
+                .query(UUID::class.java)
+                .list() shouldContainExactlyInAnyOrder existing
+            val app = appClientOf(database)
+            assertSoftly {
+                listOf("dono" to database, "aplicação" to app).forEach { (role, client) ->
+                    withClue(role) {
+                        sqlStateOf { insertDiscrepancy(client, held, "AMOUNT_MISMATCH", e2eA) } shouldBe
+                            UNIQUE_VIOLATION
+                        sqlStateOf { insertDiscrepancy(client, held, "PAID_AFTER_EXPIRY", e2eA) } shouldBe
+                            UNIQUE_VIOLATION
+                        val fresh = PaymentIntentFixtures.endToEndId()
+                        sqlStateOf { insertDiscrepancy(client, held, "UNKNOWN_KIND", fresh) } shouldBe CHECK_VIOLATION
+                        sqlStateOf { succeededIntent(client, proof) } shouldBe UNIQUE_VIOLATION
+                    }
+                }
+            }
+            // O tipo novo, e um tipo diferente para a mesma observação, entram uma vez.
+            insertDiscrepancy(app, held, "DUPLICATE_END_TO_END_ID", proof)
+            sqlStateOf { insertDiscrepancy(database, held, "DUPLICATE_END_TO_END_ID", proof) } shouldBe
+                UNIQUE_VIOLATION
+            insertDiscrepancy(app, held, "PAID_AFTER_FAILURE", e2eB)
+            database
+                .sql("SELECT end_to_end_id FROM payments.payment_intent WHERE id = :id")
+                .param("id", confirmed)
+                .query(String::class.java)
+                .single() shouldBe proof
+        }
+    }
+
+    private fun insertDiscrepancy(
+        client: JdbcClient,
+        intent: UUID,
+        kind: String,
+        endToEndId: String,
+    ): UUID {
+        val id = UuidV7.generate()
+        client
+            .sql(
+                "INSERT INTO payments.confirmation_discrepancy " +
+                    "(id, intent_id, kind, observed_amount, observed_end_to_end_id, observed_at) " +
+                    "VALUES (:id, :intent, :kind, 10.00, :e2e, now())",
+            ).param("id", id)
+            .param("intent", intent)
+            .param("kind", kind)
+            .param("e2e", endToEndId)
+            .update()
+        return id
+    }
+
+    /** O papel da aplicação no banco temporário de [owner] (o mesmo servidor, outro banco). */
+    private fun appClientOf(owner: JdbcClient): JdbcClient {
+        val name = owner.sql("SELECT current_database()").query(String::class.java).single()
+        val postgres = PostgresContainer.instance
+        val url = "jdbc:postgresql://${postgres.host}:${postgres.getMappedPort(POSTGRES_PORT)}/$name"
+        return JdbcClient.create(
+            DriverManagerDataSource(url, PostgresContainer.APP_USERNAME, PostgresContainer.appPassword),
+        )
+    }
+
     /**
      * Um banco novo no mesmo servidor, migrado em etapas pela configuração da aplicação ([migrateTo] até a versão
      * pedida), para gravar linhas na versão anterior do schema. Removido no fim.
@@ -400,6 +482,9 @@ class PaymentsMigrationTest(
 
         /** A última versão antes do índice único do `endToEndId` (D8 da E02 do M7). */
         const val BEFORE_HARDENING = "2026.11.23.1250"
+
+        /** A última versão antes do primeiro índice único das divergências (V2026_11_23_1250). */
+        const val BEFORE_PAID_AFTER_EXPIRY_INDEX = "2026.11.23.1200"
         const val POSTGRES_PORT = 5432
         const val SUFFIX = 12
         const val RESTRICT_VIOLATION = "23001"

@@ -41,7 +41,10 @@ import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.RequestBuilder
 import org.springframework.transaction.PlatformTransactionManager
 import java.time.Duration
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * Lacunas da E02 do M7 atacadas pelo testador de etapa: o pedido marcado e nunca `SENT`, além da margem, com a
@@ -269,6 +272,45 @@ class PixChargeChecksStageGapsTest(
         charges.queries(charge.txid) shouldBe 1
     }
 
+    @Test
+    fun `two simultaneous checks of intents paid by the same endToEndId confirm only one`() {
+        val first = charges.sent()
+        val second = charges.sent()
+        val endToEndId = PaymentIntentFixtures.endToEndId()
+        // As duas consultas respondem juntas, depois da barreira: as duas confirmações correm ao mesmo tempo.
+        stubPaidWith(first.txid, endToEndId, SIMULTANEOUS_DELAY_MS)
+        stubPaidWith(second.txid, endToEndId, SIMULTANEOUS_DELAY_MS)
+        val barrier = CyclicBarrier(2)
+        val pool = Executors.newFixedThreadPool(2)
+        val outcomes =
+            try {
+                listOf(first, second)
+                    .map { charge ->
+                        pool.submit<Result<PixCheckOutcome>> {
+                            barrier.await(BARRIER_SECONDS, TimeUnit.SECONDS)
+                            runCatching { checks.check(charge.intentId) }
+                        }
+                    }.map { it.get(BARRIER_SECONDS, TimeUnit.SECONDS) }
+            } finally {
+                pool.shutdownNow()
+            }
+
+        withClue(outcomes) {
+            outcomes.count { it.getOrNull() == PixCheckOutcome.Confirmed } shouldBe 1
+        }
+        val statuses = listOf(first, second).map { charges.status(it.intentId) }
+        statuses.count { it == PaymentIntentStatus.SUCCEEDED } shouldBe 1
+        val loser = listOf(first, second).single { charges.status(it.intentId) == PaymentIntentStatus.PENDING }
+        // A verificação seguinte da perdedora grava a divergência (o índice barrou a corrida, ou a busca a achou).
+        if (charges.discrepancyKinds(loser.intentId).isEmpty()) {
+            stubPaidWith(loser.txid, endToEndId)
+            checks.check(loser.intentId) shouldBe
+                PixCheckOutcome.Discrepancy(ConfirmationDiscrepancyKind.DUPLICATE_END_TO_END_ID)
+        }
+        charges.discrepancyKinds(loser.intentId) shouldBe listOf("DUPLICATE_END_TO_END_ID")
+        charges.succeededPublications(first.intentId) + charges.succeededPublications(second.intentId) shouldBe 1
+    }
+
     /** Iniciada com validade de 1 minuto e com a escrita tomada (a marca), sem nunca chegar a `SENT`. */
     private fun markedNeverSent(): PixChargeView {
         val charge = charges.started(Duration.ofMinutes(1))
@@ -286,6 +328,7 @@ class PixChargeChecksStageGapsTest(
     private fun stubPaidWith(
         txid: String,
         endToEndId: String,
+        delayMs: Int = 0,
     ) {
         val payment = FakePspTestServer.payment(endToEndId, txid, PixChargeTestFixtures.AMOUNT)
         FakePspServed.stub(
@@ -293,6 +336,7 @@ class PixChargeChecksStageGapsTest(
             PixChargeTestFixtures.chargePath(txid),
             OK,
             FakePspTestServer.charge(txid, "CONCLUIDA", PixChargeTestFixtures.AMOUNT, "[$payment]"),
+            delayMs,
         )
     }
 
@@ -333,5 +377,7 @@ class PixChargeChecksStageGapsTest(
         const val UNAUTHORIZED = 401
         const val PAYLOAD_TOO_LARGE = 413
         const val MAX_BODY_BYTES = 16 * 1024
+        const val SIMULTANEOUS_DELAY_MS = 300
+        const val BARRIER_SECONDS = 30L
     }
 }
