@@ -155,6 +155,9 @@ class PixWebhookAttackTest(
                 Triple("txid com hífen", pixWebhookBody("$marker-1"), "VALIDATION_FAILED"),
                 Triple("txid vazio", pixWebhookBody(""), "VALIDATION_FAILED"),
                 Triple("sem pix", """{"outro":"$marker"}""", "VALIDATION_FAILED"),
+                Triple("item nulo", """{"pix":[null]}""", "VALIDATION_FAILED"),
+                Triple("item nulo com outro", """{"pix":[null,{"txid":"${charge.txid}"}]}""", "VALIDATION_FAILED"),
+                Triple("pix nulo", """{"pix":null}""", "VALIDATION_FAILED"),
             )
 
         assertSoftly {

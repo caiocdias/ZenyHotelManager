@@ -16,6 +16,7 @@ import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
 
@@ -31,7 +32,8 @@ import java.util.concurrent.RejectedExecutionException
  *    `PAID_AFTER_EXPIRY` (aviso tardio), ganha `requested_at` e `next_check_at` agora; as demais (desconhecidas,
  *    concluídas) são ignoradas, sem revelar se existem;
  * 3. depois que essa transação retorna (nunca num `afterCommit`), cada intenção marcada vai para o executor
- *    [CHECKS_EXECUTOR] ([PixChargeChecks.check]); com ele cheio, o excedente fica marcado e o job o atende.
+ *    [CHECKS_EXECUTOR] ([PixChargeChecks.check]), uma vez só enquanto já estiver na fila ou em verificação; com ele
+ *    cheio, o excedente fica marcado e o job o atende.
  *
  * O corpo do aviso nunca vai a log nem trilha; só o id da intenção vai ao log.
  */
@@ -48,6 +50,13 @@ class PixWebhooks(
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private val transaction = TransactionTemplate(transactionManager)
+
+    /**
+     * As intenções já na fila do executor ou em verificação: um aviso repetido do mesmo txid não enfileira outra
+     * tarefa (a que está lá vai ler o estado atual). Cada uma sai no fim da tarefa, inclusive com exceção, ou quando o
+     * executor a recusa.
+     */
+    private val inFlight: MutableSet<PaymentIntentId> = ConcurrentHashMap.newKeySet()
 
     /** Recebe o aviso do provedor [code] com os [txids] do corpo, autenticado como [principal]. */
     fun receive(
@@ -80,9 +89,17 @@ class PixWebhooks(
     }
 
     private fun dispatch(intentId: PaymentIntentId) {
+        if (!inFlight.add(intentId)) return
         try {
-            executor.execute { checkQuietly(intentId) }
+            executor.execute {
+                try {
+                    checkQuietly(intentId)
+                } finally {
+                    inFlight.remove(intentId)
+                }
+            }
         } catch (_: RejectedExecutionException) {
+            inFlight.remove(intentId)
             log.warn("Pagamentos: verificações do webhook Pix ocupadas; a intenção {} fica para o job", intentId)
         }
     }

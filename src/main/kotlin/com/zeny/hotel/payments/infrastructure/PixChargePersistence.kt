@@ -5,6 +5,7 @@ package com.zeny.hotel.payments.infrastructure
 
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentProviderCode
+import com.zeny.hotel.payments.PaymentProviderEnvironment
 import com.zeny.hotel.payments.application.PixCharge
 import com.zeny.hotel.payments.application.PixChargeCheck
 import com.zeny.hotel.payments.application.PixChargeRecord
@@ -29,9 +30,11 @@ class JdbcPixChargeStore(
         jdbc
             .sql(
                 """
-                SELECT r.id, r.idempotency_reference, r.status, r.in_flight, c.copy_and_paste
+                SELECT r.id, r.idempotency_reference, r.status, r.in_flight, r.claimed_environment, c.copy_and_paste,
+                       s.environment AS provider_environment
                   FROM payments.provider_request r
                   LEFT JOIN payments.pix_charge c ON c.intent_id = r.payment_intent_id
+                  LEFT JOIN payments.provider_settings s ON s.code = r.provider
                  WHERE r.payment_intent_id = :intent AND r.operation = 'CREATE_PIX_CHARGE'
                 """.trimIndent(),
             ).param("intent", intentId.value)
@@ -42,6 +45,8 @@ class JdbcPixChargeStore(
                     ProviderRequestStatus.valueOf(rs.getString("status")),
                     rs.getString("copy_and_paste"),
                     rs.getBoolean("in_flight"),
+                    rs.getString("claimed_environment")?.let(PaymentProviderEnvironment::valueOf),
+                    rs.getString("provider_environment")?.let(PaymentProviderEnvironment::valueOf),
                 )
             }.optional()
             .orElse(null)

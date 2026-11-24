@@ -2,6 +2,8 @@ package com.zeny.hotel.payments
 
 import com.zeny.hotel.iam.IamTestConfiguration
 import com.zeny.hotel.iam.IamTestSupport
+import com.zeny.hotel.payments.application.ExpiryProof
+import com.zeny.hotel.payments.application.PaymentIntentService
 import com.zeny.hotel.payments.application.PaymentIntentStore
 import com.zeny.hotel.payments.application.PaymentProviderRequestStore
 import com.zeny.hotel.payments.application.PaymentRequestSender
@@ -42,6 +44,7 @@ class PixExpirationTest(
     @Autowired private val checks: PixChargeChecks,
     @Autowired private val sender: PaymentRequestSender,
     @Autowired private val requests: PaymentProviderRequestStore,
+    @Autowired private val expirations: PaymentIntentService,
     @Autowired private val iam: IamTestSupport,
     @Autowired private val jdbc: JdbcClient,
     @Autowired private val clock: MutableClock,
@@ -218,6 +221,33 @@ class PixExpirationTest(
         // A conciliação seguinte acha a cobrança inexistente e não a cria: a intenção já não está pendente.
         sender.send(requestId) shouldBe RequestSendOutcome.Failed("REQUEST_INVALID")
         charges.creations(charge.txid) shouldBe 0
+    }
+
+    @Test
+    fun `a charge marked in another environment is neither queried nor expired by a 404`() {
+        val charge = charges.started(Duration.ofMinutes(1))
+        val requestId = charges.requestId(charge.intentId)
+        // Marcada em produção; o administrador trocou o provedor para homologação depois da escrita.
+        checkNotNull(
+            requests.tryClaimWrite(
+                requestId,
+                charges.now(),
+                charges.now() + Duration.ofMinutes(1),
+                PaymentProviderEnvironment.PRODUCTION,
+            ),
+        )
+        charges.stubNotFound(charge.txid)
+        clock.advance(Duration.ofMinutes(4))
+
+        checks.check(charge.intentId) shouldBe PixCheckOutcome.NotApplicable
+
+        charges.queries(charge.txid) shouldBe 0
+        charges.status(charge.intentId) shouldBe PaymentIntentStatus.PENDING
+        charges.checkRow(charge.intentId).nextCheckAt shouldBe charges.now() + Duration.ofSeconds(30)
+        // Nem a prova pelo 404 chegando de outro caminho vence: sob a trava, o ambiente da marca não é o vigente.
+        expirations.expire(charge.intentId, ExpiryProof.NotFound(requestId)) shouldBe false
+        charges.status(charge.intentId) shouldBe PaymentIntentStatus.PENDING
+        trails.trail(EXPIRE_ACTION, charge.intentId.value) shouldBe emptyList()
     }
 
     @Test

@@ -10,6 +10,7 @@ import com.zeny.hotel.shared.PermissionDeniedException
 import com.zeny.hotel.shared.ServicePrincipal
 import com.zeny.hotel.shared.UuidV7
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.shouldBe
 import io.mockk.Called
 import io.mockk.confirmVerified
 import io.mockk.every
@@ -84,6 +85,47 @@ class PixWebhooksDispatchTest {
         webhooks(Executor { it.run() }).receive(principal, FAKE, listOf("a", "b".repeat(25)))
 
         confirmVerified(charges)
+    }
+
+    @Test
+    fun `an intent already queued is not queued again, and is released when its check ends, even failing`() {
+        val queued = mutableListOf<Runnable>()
+        val holding = Executor { queued += it }
+        every { charges.markRequested(FAKE, any(), any(), any()) } returns listOf(ids[0])
+        every { checks.check(ids[0]) } throws IllegalStateException("falha de teste")
+        val webhooks = webhooks(holding)
+
+        // Avisos repetidos do mesmo txid enquanto a verificação ainda está na fila: uma tarefa só.
+        repeat(3) { webhooks.receive(principal, FAKE, listOf(TXID)) }
+
+        queued.size shouldBe 1
+        queued.single().run()
+        verify(exactly = 1) { checks.check(ids[0]) }
+
+        // Terminada (mesmo com falha), a intenção volta a poder ser enfileirada.
+        webhooks.receive(principal, FAKE, listOf(TXID))
+
+        queued.size shouldBe 2
+    }
+
+    @Test
+    fun `an intent refused by a full executor is released for the next notice`() {
+        every { charges.markRequested(FAKE, any(), any(), any()) } returns listOf(ids[0])
+        val accepted = mutableListOf<Runnable>()
+        var full = true
+        val webhooks =
+            webhooks(
+                Executor {
+                    if (full) throw RejectedExecutionException("fila cheia")
+                    accepted += it
+                },
+            )
+        webhooks.receive(principal, FAKE, listOf(TXID))
+        full = false
+
+        webhooks.receive(principal, FAKE, listOf(TXID))
+
+        accepted.size shouldBe 1
     }
 
     @Test

@@ -6,6 +6,7 @@ import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.PaymentIntentSummary
 import com.zeny.hotel.payments.PaymentProviderCode
+import com.zeny.hotel.payments.PaymentProviderEnvironment
 import com.zeny.hotel.payments.PaymentSucceeded
 import com.zeny.hotel.payments.PaymentsApi
 import com.zeny.hotel.payments.PixChargeRequest
@@ -75,7 +76,8 @@ sealed interface ExpiryProof {
 
     /**
      * O pedido [requestId], marcado e nunca `SENT`, e a consulta provou que a cobrança não existe no provedor (`404` do
-     * recurso consultado); vale só sem tomada vigente do pedido (nenhuma escrita no ar).
+     * recurso consultado); vale só sem tomada vigente do pedido (nenhuma escrita no ar) e com a marca no ambiente da
+     * conexão vigente (a consulta noutro ambiente não prova nada).
      */
     data class NotFound(
         val requestId: UUID,
@@ -99,6 +101,7 @@ class PaymentIntentService(
     private val clock: Clock,
     private val pixCharges: PaymentPixCharges,
     private val requests: PaymentProviderRequestStore,
+    private val connections: PaymentProviderConnectionSource,
 ) : PaymentsApi {
     @Audited(PaymentsAudit.START_INTENT)
     @Transactional
@@ -162,6 +165,15 @@ class PaymentIntentService(
         return true
     }
 
+    /**
+     * A marca é do ambiente da conexão vigente: só aí o `404` da consulta (que sai sempre na conexão vigente) prova
+     * que a cobrança não existe. Marca de outro ambiente, ou provedor sem conexão: sem prova.
+     */
+    private fun markedInCurrentEnvironment(
+        provider: PaymentProviderCode,
+        marked: PaymentProviderEnvironment?,
+    ): Boolean = marked != null && connections.current(provider)?.environment == marked
+
     /** Pendente e com a validade já passada em [now]. */
     private fun PaymentIntent.expirableAt(now: Instant): Boolean =
         status == PaymentIntentStatus.PENDING && expiresAt.let { it != null && now >= it }
@@ -184,7 +196,9 @@ class PaymentIntentService(
 
             is ExpiryProof.NotFound -> {
                 requests.findForUpdate(proof.requestId)?.let { request ->
-                    request.status != ProviderRequestStatus.SENT && request.claimedUntil.let { it == null || it < now }
+                    request.status != ProviderRequestStatus.SENT &&
+                        request.claimedUntil.let { it == null || it < now } &&
+                        markedInCurrentEnvironment(request.provider, request.claimedEnvironment)
                 } == true
             }
         }

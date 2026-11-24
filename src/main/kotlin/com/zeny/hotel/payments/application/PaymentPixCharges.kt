@@ -2,6 +2,7 @@ package com.zeny.hotel.payments.application
 
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentProviderCode
+import com.zeny.hotel.payments.PaymentProviderEnvironment
 import com.zeny.hotel.payments.PaymentsErrorCodes
 import com.zeny.hotel.payments.PixChargeRequest
 import com.zeny.hotel.payments.PixChargeRequestStatus
@@ -35,8 +36,9 @@ data class PixCharge(
 
 /**
  * A cobrança Pix de uma intenção como está gravada: o pedido da criação ([requestId], com o `txid`, a situação dele e a
- * marca de escrita em curso, [requestInFlight]) e o copia-e-cola, se o provedor já o deu. O `toString` não mostra o
- * copia-e-cola.
+ * marca de escrita em curso, [requestInFlight], com o ambiente dela, [requestEnvironment]), o ambiente atual do
+ * provedor ([providerEnvironment], o da conexão vigente) e o copia-e-cola, se o provedor já o deu. O `toString` não
+ * mostra o copia-e-cola.
  */
 data class PixChargeRecord(
     val requestId: UUID,
@@ -44,6 +46,8 @@ data class PixChargeRecord(
     val requestStatus: ProviderRequestStatus,
     val copyAndPaste: String?,
     val requestInFlight: Boolean = false,
+    val requestEnvironment: PaymentProviderEnvironment? = null,
+    val providerEnvironment: PaymentProviderEnvironment? = null,
 ) {
     override fun toString(): String =
         "PixChargeRecord(requestId=$requestId, requestStatus=$requestStatus, hasCopyAndPaste=${copyAndPaste != null})"

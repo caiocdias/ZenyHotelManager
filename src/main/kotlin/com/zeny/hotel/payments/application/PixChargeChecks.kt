@@ -70,9 +70,9 @@ data class PixCheckRun(
  *
  * - Intenção `PENDING` com o pedido `SENT`: consulta; paga, recusada ou removida, confirma; ativa e vencida além da
  *   margem (`zeny.payments.pix.expiry-grace`), vence ([ExpiryProof.NotPaid]); senão, nada.
- * - Intenção `PENDING` com o pedido marcado (escrita em curso) e nunca `SENT`: só depois da validade mais a margem,
- *   consulta pelo `txid`; `404` do recurso prova que não existe e vence ([ExpiryProof.NotFound]); paga confirma; ativa
- *   vence como acima; outra falha espera.
+ * - Intenção `PENDING` com o pedido marcado (escrita em curso) e nunca `SENT`: só depois da validade mais a margem e
+ *   com a marca no ambiente atual do provedor (noutro, espera sem consultar), consulta pelo `txid`; `404` do recurso
+ *   prova que não existe e vence ([ExpiryProof.NotFound]); paga confirma; ativa vence como acima; outra falha espera.
  * - Intenção `PENDING` com o pedido sem marca e nunca `SENT` (sem conexão, `FAILED` local, `DISMISSED`) e vencida:
  *   vence sem consultar ([ExpiryProof.NeverSent]), conferido sob a trava do pedido.
  * - Intenção `EXPIRED` com aviso pendente dentro da `late-notice-window`: consulta; paga vira a divergência
@@ -267,7 +267,9 @@ class PixChargeChecks(
             }
 
             state.charge.requestInFlight -> {
-                if (beyondGrace) {
+                // A consulta sai no ambiente atual do provedor: com a marca de outro ambiente ela não prova nada (o
+                // recurso está no outro), e a cobrança espera (I1 da revisão final da E02).
+                if (beyondGrace && state.charge.markedInProviderEnvironment()) {
                     Step.Consult(expiryDue = true, notFoundProves = true)
                 } else {
                     Step.Skip(clearNotice = false, postpone = true)
@@ -428,6 +430,9 @@ class PixChargeChecks(
     }
 
     private fun now(): Instant = clock.instant().truncatedTo(ChronoUnit.MICROS)
+
+    private fun PixChargeRecord.markedInProviderEnvironment(): Boolean =
+        requestEnvironment != null && requestEnvironment == providerEnvironment
 
     private fun PixCheckRun.with(outcome: PixCheckOutcome?): PixCheckRun =
         when (outcome) {
