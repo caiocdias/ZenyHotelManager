@@ -19,6 +19,12 @@ import java.util.UUID
 interface PaymentLedger {
     fun add(payment: Payment)
 
+    /**
+     * Grava o recebimento de uma intenção de pagamento só se a intenção ainda não tem um (`payment_intent_uk`, com
+     * `ON CONFLICT … DO NOTHING`); `false` se já tinha, e nada é gravado.
+     */
+    fun addIfAbsent(payment: Payment): Boolean
+
     fun payment(id: PaymentId): Payment?
 
     /** Os reembolsos do recebimento, em ordem de registro. */

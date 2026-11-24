@@ -33,8 +33,6 @@ import com.zeny.hotel.shared.PageParams
 import com.zeny.hotel.shared.SensitiveAction
 import com.zeny.hotel.shared.SensitiveAuthorization
 import com.zeny.hotel.shared.UserId
-import org.slf4j.Logger
-import org.slf4j.LoggerFactory
 import org.springframework.modulith.events.ApplicationModuleListener
 import org.springframework.stereotype.Component
 import org.springframework.stereotype.Service
@@ -243,32 +241,23 @@ class PaymentService(
 }
 
 /**
- * Escuta [PaymentSucceeded] do `payments` (H1 do M3): idempotente pela intenção. A intenção cujo pagamento já está na
- * conta (todo recebimento manual, registrado na mesma transação que a confirmou) é ignorada, inclusive na reentrega
- * do outbox; intenções de outros destinos também. Uma intenção da conta confirmada **sem** pagamento registrado só
- * existirá com os provedores assíncronos do M7 (que registram o pagamento aqui, com `INSERT … ON CONFLICT` no índice
- * único da intenção): até lá, é uma anomalia, e o listener falha para a publicação ficar `FAILED` e visível no
- * outbox (métrica e alerta de abandono), sem registrar nada.
+ * Escuta [PaymentSucceeded] do `payments` (H1 do M3, D4 da E15 do M7), assíncrono e em transação própria, como o
+ * sistema; idempotente pela intenção. Intenções de outros destinos são ignoradas; as da conta vão ao
+ * [ReceiptRequestService.confirm]: a intenção com pedido de recebimento (Pix na conta) vira o pagamento no turno da H4,
+ * com `INSERT … ON CONFLICT` no índice único da intenção, ou fica "a alocar"; a reentrega não muda nada. A intenção
+ * cujo pagamento já está na conta sem pedido (todo recebimento manual, registrado na mesma transação que a confirmou)
+ * é ignorada. Uma intenção da conta confirmada sem pedido e sem pagamento, ou com valor diferente do pedido, é
+ * anomalia: o listener falha para a publicação ficar `FAILED` e visível no outbox (métrica e alerta de abandono), sem
+ * registrar nada.
  */
 @Component
 class PaymentSucceededListener(
-    private val ledger: PaymentLedger,
+    private val receipts: ReceiptRequestService,
 ) {
     @ApplicationModuleListener
     fun on(event: PaymentSucceeded) {
         if (event.targetType != BillingPaymentIntents.FOLIO_TARGET) return
-        if (ledger.existsForIntent(event.intentId)) {
-            log.debug("Intenção de pagamento {} já registrada na conta {}", event.intentId, event.targetId)
-            return
-        }
-        error(
-            "Intenção de pagamento ${event.intentId} confirmada sem pagamento na conta ${event.targetId}: o registro " +
-                "por evento (provedores assíncronos) entra no M7",
-        )
-    }
-
-    private companion object {
-        val log: Logger = LoggerFactory.getLogger(PaymentSucceededListener::class.java)
+        receipts.confirm(event)
     }
 }
 

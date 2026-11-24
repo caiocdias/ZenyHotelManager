@@ -89,6 +89,8 @@ object BillingAudit {
     const val RECEIVE_PAYMENT = "billing.payment.receive"
     const val REFUND_PAYMENT = "billing.payment.refund"
     const val REQUEST_RECEIPT = "billing.receipt-request.request"
+    const val CONFIRM_RECEIPT = "billing.receipt-request.confirm"
+    const val ALLOCATE_RECEIPT = "billing.receipt-request.allocate"
     const val REGISTER_PRE_AUTHORIZATION = "billing.card-pre-authorization.register"
     const val CAPTURE_PRE_AUTHORIZATION = "billing.card-pre-authorization.capture"
     const val RELEASE_PRE_AUTHORIZATION = "billing.card-pre-authorization.release"

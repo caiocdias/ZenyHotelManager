@@ -18,9 +18,9 @@ import java.util.UUID
  * quanto à forma ([method], hoje só `PIX`), com a conta, o valor, a marca de depósito, o turno e o operador de quem
  * pediu e a intenção de pagamento ([paymentIntentId], opaca, do `payments`). `billing.payment` só nasce do pagamento
  * confirmado (RN-03); este pedido é uma linha de fluxo mutável, só a situação ([status]):
- * `AWAITING_PAYMENT → RECORDED | UNALLOCATED` e `UNALLOCATED → RECORDED`, gravada por `ReceiptRequestStore.save` com
- * a trava da linha. Os dados do provedor (`txid`, copia-e-cola,
- * validade) não ficam aqui.
+ * `AWAITING_PAYMENT → RECORDED | UNALLOCATED` pela confirmação ([markRecorded], [markUnallocated]) e
+ * `UNALLOCATED → RECORDED` pela alocação manual ([markAllocated]), gravada por `ReceiptRequestStore.save` com a
+ * trava da linha. Os dados do provedor (`txid`, copia-e-cola, validade) não ficam aqui.
  */
 @Suppress("LongParameterList") // os dados do pedido e a situação
 class ReceiptRequest private constructor(
@@ -49,26 +49,48 @@ class ReceiptRequest private constructor(
     var paymentId: PaymentId? = paymentId
         private set
 
+    /** Se o pedido ainda espera a confirmação do pagamento (só então o `PaymentSucceeded` o muda). */
+    val awaitingPayment: Boolean get() = status == ReceiptRequestStatus.AWAITING_PAYMENT
+
     /**
-     * O pagamento [payment] foi registrado. De `AWAITING_PAYMENT`, o [confirmedAt] (o instante da confirmação) é
-     * obrigatório; de `UNALLOCATED`, o pedido já o tem. Já `RECORDED`: `409 RECEIPT_REQUEST_NOT_UNALLOCATED`.
+     * O pagamento chegou em [confirmedAt] e foi registrado como [payment] num turno aberto e numa conta aberta
+     * (`AWAITING_PAYMENT → RECORDED`, pelo `PaymentSucceeded`). Fora de `AWAITING_PAYMENT` é erro de programação: quem
+     * confirma confere [awaitingPayment] antes, com a linha travada.
      */
     fun markRecorded(
         payment: PaymentId,
-        confirmedAt: Instant? = null,
+        confirmedAt: Instant,
     ) {
-        if (status == ReceiptRequestStatus.RECORDED) throw notUnallocated()
-        this.confirmedAt = this.confirmedAt ?: requireNotNull(confirmedAt) { "Confirmação sem instante" }
+        check(awaitingPayment) { "Pedido $id já não aguarda o pagamento" }
+        this.confirmedAt = confirmedAt
         paymentId = payment
         status = ReceiptRequestStatus.RECORDED
     }
 
     /** O pagamento chegou em [confirmedAt] e não coube num turno aberto nem numa conta aberta. */
     fun markUnallocated(confirmedAt: Instant) {
-        check(status == ReceiptRequestStatus.AWAITING_PAYMENT) { "Pedido $id já não aguarda o pagamento" }
+        check(awaitingPayment) { "Pedido $id já não aguarda o pagamento" }
         this.confirmedAt = confirmedAt
         status = ReceiptRequestStatus.UNALLOCATED
     }
+
+    /** Exige o pedido "a alocar"; em qualquer outra situação, `409 RECEIPT_REQUEST_NOT_UNALLOCATED`. */
+    fun requireUnallocated() {
+        if (status != ReceiptRequestStatus.UNALLOCATED) throw notUnallocated()
+    }
+
+    /**
+     * O pagamento "a alocar" foi registrado como [payment] pela alocação manual (`UNALLOCATED → RECORDED`); o instante
+     * da confirmação continua o do evento. Fora de `UNALLOCATED`: `409 RECEIPT_REQUEST_NOT_UNALLOCATED`.
+     */
+    fun markAllocated(payment: PaymentId) {
+        requireUnallocated()
+        paymentId = payment
+        status = ReceiptRequestStatus.RECORDED
+    }
+
+    /** O recebimento que o pedido vira: a forma, o valor e o depósito dele, sem troco nem dados de maquininha. */
+    fun draft(): PaymentDraft = PaymentDraft(method, amount, null, deposit, PaymentReferences())
 
     /** Retrato da trilha: ids, forma, valor, depósito e situação; nada do provedor. */
     fun auditState(): Map<String, Any?> =
@@ -89,7 +111,7 @@ class ReceiptRequest private constructor(
     private fun notUnallocated() =
         ConflictException(
             BillingErrorCodes.RECEIPT_REQUEST_NOT_UNALLOCATED,
-            "O pedido de recebimento já está registrado na conta.",
+            "O pedido de recebimento não está a alocar: ainda aguarda o pagamento ou já está registrado na conta.",
         )
 
     companion object {

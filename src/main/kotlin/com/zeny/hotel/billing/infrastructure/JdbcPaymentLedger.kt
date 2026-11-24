@@ -32,40 +32,12 @@ class JdbcPaymentLedger(
     private val jdbc: JdbcClient,
 ) : PaymentLedger {
     override fun add(payment: Payment) {
-        jdbc
-            .sql(
-                """
-                INSERT INTO billing.payment (id, folio_id, payment_type, method, amount, tendered, change_given, deposit,
-                    nsu, authorization_code, card_brand, card_last4, payment_intent_id, refund_of_id, reason,
-                    cashier_shift_id, business_date, received_at, received_by, approval_id, approved_by,
-                    card_pre_authorization_id)
-                VALUES (:id, :folioId, :type, :method, :amount, :tendered, :change, :deposit, :nsu, :authorization,
-                    :brand, :last4, :intentId, :refundOf, :reason, :shiftId, :businessDate, :receivedAt, :receivedBy,
-                    :approvalId, :approvedBy, :preAuthorizationId)
-                """.trimIndent(),
-            ).param("id", payment.id.value)
-            .param("folioId", payment.folioId.value)
-            .param("type", payment.type.name)
-            .param("method", payment.method.name)
-            .param("amount", payment.amount.amount)
-            .param("tendered", payment.tendered?.amount)
-            .param("change", payment.change?.amount)
-            .param("deposit", payment.deposit)
-            .param("nsu", payment.references.nsu)
-            .param("authorization", payment.references.authorizationCode)
-            .param("brand", payment.references.cardBrand)
-            .param("last4", payment.references.cardLast4)
-            .param("intentId", payment.paymentIntentId)
-            .param("refundOf", payment.refundOfId?.value)
-            .param("reason", payment.reason)
-            .param("shiftId", payment.shiftId.value)
-            .param("businessDate", payment.businessDate)
-            .param("receivedAt", payment.receivedAt.atOffset(ZoneOffset.UTC))
-            .param("receivedBy", payment.receivedBy.value)
-            .param("approvalId", payment.approval?.approvalId)
-            .param("approvedBy", payment.approval?.approvedBy?.value)
-            .param("preAuthorizationId", payment.preAuthorizationId?.value)
-            .update()
+        jdbc.insertPayment(payment, "")
+    }
+
+    override fun addIfAbsent(payment: Payment): Boolean {
+        requireNotNull(payment.paymentIntentId) { "Pagamento ${payment.id} sem intenção" }
+        return jdbc.insertPayment(payment, IF_INTENT_ABSENT) == 1
     }
 
     override fun payment(id: PaymentId): Payment? =
@@ -187,8 +159,51 @@ class JdbcPaymentLedger(
         )
 
     private companion object {
+        /** O índice único da intenção é parcial: o `ON CONFLICT` repete o predicado dele (o PostgreSQL o escolhe). */
+        const val IF_INTENT_ABSENT = "ON CONFLICT (payment_intent_id) WHERE payment_intent_id IS NOT NULL DO NOTHING"
+
         /** O total reembolsado de um recebimento (zero sem reembolso). */
         const val REFUNDED =
             "COALESCE((SELECT sum(r.amount) FROM billing.payment r WHERE r.refund_of_id = p.id), 0) AS refunded"
     }
 }
+
+/** O `INSERT` de um pagamento, com a cláusula [onConflict] (vazia, ou o `ON CONFLICT` do índice da intenção). */
+private fun JdbcClient.insertPayment(
+    payment: Payment,
+    onConflict: String,
+): Int =
+    sql(
+        """
+        INSERT INTO billing.payment (id, folio_id, payment_type, method, amount, tendered, change_given, deposit,
+            nsu, authorization_code, card_brand, card_last4, payment_intent_id, refund_of_id, reason,
+            cashier_shift_id, business_date, received_at, received_by, approval_id, approved_by,
+            card_pre_authorization_id)
+        VALUES (:id, :folioId, :type, :method, :amount, :tendered, :change, :deposit, :nsu, :authorization,
+            :brand, :last4, :intentId, :refundOf, :reason, :shiftId, :businessDate, :receivedAt, :receivedBy,
+            :approvalId, :approvedBy, :preAuthorizationId)
+        $onConflict
+        """.trimIndent(),
+    ).param("id", payment.id.value)
+        .param("folioId", payment.folioId.value)
+        .param("type", payment.type.name)
+        .param("method", payment.method.name)
+        .param("amount", payment.amount.amount)
+        .param("tendered", payment.tendered?.amount)
+        .param("change", payment.change?.amount)
+        .param("deposit", payment.deposit)
+        .param("nsu", payment.references.nsu)
+        .param("authorization", payment.references.authorizationCode)
+        .param("brand", payment.references.cardBrand)
+        .param("last4", payment.references.cardLast4)
+        .param("intentId", payment.paymentIntentId)
+        .param("refundOf", payment.refundOfId?.value)
+        .param("reason", payment.reason)
+        .param("shiftId", payment.shiftId.value)
+        .param("businessDate", payment.businessDate)
+        .param("receivedAt", payment.receivedAt.atOffset(ZoneOffset.UTC))
+        .param("receivedBy", payment.receivedBy.value)
+        .param("approvalId", payment.approval?.approvalId)
+        .param("approvedBy", payment.approval?.approvedBy?.value)
+        .param("preAuthorizationId", payment.preAuthorizationId?.value)
+        .update()

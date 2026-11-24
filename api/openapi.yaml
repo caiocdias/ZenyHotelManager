@@ -5239,6 +5239,63 @@ paths:
       summary: Consultar um pedido de recebimento
       tags:
       - billing
+  /api/v1/folios/{folioId}/receipt-requests/{receiptRequestId}/allocate:
+    post:
+      description: "Registra na conta o pagamento de um pedido `UNALLOCATED` (o pagamento\
+        \ chegou quando quem pediu não tinha turno de caixa aberto, ou com a conta\
+        \ encerrada), no turno de caixa aberto e em nome de quem aloca, com a data\
+        \ operacional corrente; o pedido fica `RECORDED`. Sem corpo. Exige `billing.payments.receive`.\
+        \ Sem turno aberto: 422 `CASHIER_SHIFT_REQUIRED`; pedido que não está `UNALLOCATED`:\
+        \ 409 `RECEIPT_REQUEST_NOT_UNALLOCATED`; conta encerrada: 409 `FOLIO_CLOSED`\
+        \ (reabra antes); inexistente nesta conta: 404 `RECEIPT_REQUEST_NOT_FOUND`."
+      operationId: allocateReceiptRequest
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: receiptRequestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReceiptRequestResponse"
+          description: Pagamento registrado; o pedido está `RECORDED`.
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_IN_USE`: a requisição com esta chave ainda\
+            \ está em andamento."
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_REUSED`: a chave já foi usada com outra requisiç\
+            ão."
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Alocar um recebimento a alocar no próprio turno
+      tags:
+      - billing
   /api/v1/folios/{id}:
     get:
       description: "Com o saldo; o `ETag` muda a cada lançamento. Exige `billing.folios.read`.\

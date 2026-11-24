@@ -2,17 +2,21 @@ package com.zeny.hotel.billing.application
 
 import com.zeny.hotel.billing.BillingErrorCodes
 import com.zeny.hotel.billing.BillingPermissions
+import com.zeny.hotel.billing.CashierShiftStatus
 import com.zeny.hotel.billing.FolioId
+import com.zeny.hotel.billing.FolioStatus
 import com.zeny.hotel.billing.PaymentId
 import com.zeny.hotel.billing.PaymentMethod
 import com.zeny.hotel.billing.ReceiptChargeSending
 import com.zeny.hotel.billing.ReceiptChargeStatus
 import com.zeny.hotel.billing.ReceiptRequestId
 import com.zeny.hotel.billing.ReceiptRequestStatus
+import com.zeny.hotel.billing.domain.Payment
 import com.zeny.hotel.billing.domain.PaymentDraft
 import com.zeny.hotel.billing.domain.ReceiptRequest
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentIntentStatus
+import com.zeny.hotel.payments.PaymentSucceeded
 import com.zeny.hotel.payments.PaymentTarget
 import com.zeny.hotel.payments.PaymentsApi
 import com.zeny.hotel.payments.PixChargeRequest
@@ -74,7 +78,10 @@ data class ReceiptRequestPix(
  * do próprio usuário (`422 CASHIER_SHIFT_REQUIRED`) e depois a conta aberta (`409 FOLIO_CLOSED`: a ordem das travas),
  * inicia a cobrança no `payments` (`startPixCharge`, que só enfileira: nada sai para o provedor aqui) e grava o pedido;
  * o envio ao provedor é do [ReceiptRequestCharges], depois que a transação retorna. Nenhum `billing.payment` nasce: o
- * pagamento só existe confirmado (RN-03). **Ler** exige `billing.folios.read`; o pedido de outra conta é `404`.
+ * pagamento só existe confirmado (RN-03). **Confirmar** ([confirm], pelo `PaymentSucceeded`) registra o pagamento no
+ * turno da H4 ou deixa o pedido "a alocar"; **alocar** ([allocate]) o registra no turno aberto de quem aloca. Todo
+ * caminho trava na mesma ordem: pedido, turno, conta e data operacional. **Ler** exige `billing.folios.read`; o pedido
+ * de outra conta é `404`.
  */
 @Service
 @Suppress("LongParameterList") // as portas do pedido
@@ -82,6 +89,8 @@ class ReceiptRequestService(
     private val store: BillingStore,
     private val receipts: ReceiptRequestStore,
     private val cashier: CashierStore,
+    private val ledger: PaymentLedger,
+    private val operations: BillingOperations,
     private val payments: PaymentsApi,
     private val authorization: Authorization,
     private val currentActor: CurrentActor,
@@ -138,6 +147,92 @@ class ReceiptRequestService(
         audit.created(BillingAudit.RECEIPT_REQUEST, receipt.id.value) { receipt.auditState() }
         receipts.add(receipt)
         return receipt.view(charge)
+    }
+
+    /**
+     * Registra o pagamento confirmado pelo [event] (D4, H4; chamado pelo [PaymentSucceededListener], na transação dele,
+     * como o sistema). Sem pedido da intenção: o recebimento manual, já registrado na transação que o confirmou, é
+     * ignorado; sem pagamento, é anomalia e falha (a publicação fica `FAILED`, visível no outbox). Com pedido, travado
+     * antes de tudo: se já não aguarda o pagamento (reentrega, ou já alocado), nada muda; o valor do evento precisa
+     * ser o do pedido (diferente, falha sem registrar). O turno é o guardado no pedido, se ainda aberto, senão o turno
+     * aberto de quem pediu, ambos travados; depois a conta. Com turno e conta aberta, o `Payment` nasce em nome de
+     * quem pediu, com a data operacional travada, e o pedido fica `RECORDED`; sem turno, ou com a conta encerrada, o
+     * pedido fica `UNALLOCATED` ("a alocar") com o instante da confirmação, e nenhum turno fechado muda.
+     */
+    @Audited(BillingAudit.CONFIRM_RECEIPT)
+    @Transactional
+    fun confirm(event: PaymentSucceeded) {
+        val receipt = receipts.forUpdateByIntent(event.intentId)
+        if (receipt == null) {
+            check(ledger.existsForIntent(event.intentId)) {
+                "Intenção de pagamento ${event.intentId} confirmada sem pagamento nem pedido de recebimento na conta " +
+                    "${event.targetId}"
+            }
+            audit.noChanges()
+            return
+        }
+        if (!receipt.awaitingPayment) {
+            audit.noChanges()
+            return
+        }
+        check(event.amount == receipt.amount) {
+            "Intenção de pagamento ${event.intentId} confirmada com valor diferente do pedido ${receipt.id}"
+        }
+        audit.track(BillingAudit.RECEIPT_REQUEST, receipt.id.value) { receipt.auditState() }
+        val confirmedAt = event.succeededAt.truncatedTo(ChronoUnit.MICROS)
+        // A ordem das travas: pedido, turno, conta e data operacional (no carimbo).
+        val shift =
+            cashier.shiftForUpdate(receipt.requestedShiftId)?.takeIf { it.status == CashierShiftStatus.OPEN }
+                ?: cashier.openShiftOfForUpdate(receipt.requestedBy)
+        val folio = checkNotNull(store.folioForUpdate(receipt.folioId)) { "Conta ${receipt.folioId} ausente" }
+        if (shift == null || folio.status != FolioStatus.OPEN) {
+            receipt.markUnallocated(confirmedAt)
+        } else {
+            val stamp = operations.stamp().copy(postedBy = receipt.requestedBy)
+            val payment = record(Payment.receive(folio, receipt.draft(), shift, receipt.paymentIntentId, stamp))
+            receipt.markRecorded(payment.id, confirmedAt)
+            store.markChanged(folio)
+        }
+        receipts.save(receipt)
+    }
+
+    /**
+     * Aloca o pagamento "a alocar" do pedido [id] (D5): `billing.payments.receive`; o pedido travado, só
+     * `UNALLOCATED` (`409 RECEIPT_REQUEST_NOT_UNALLOCATED`); o turno aberto de quem aloca travado (`422
+     * CASHIER_SHIFT_REQUIRED`) e a conta aberta travada (`409 FOLIO_CLOSED`). O `Payment` nasce no turno e em nome de
+     * quem aloca, com a data operacional corrente, e o pedido fica `RECORDED`.
+     */
+    @Audited(BillingAudit.ALLOCATE_RECEIPT)
+    @Transactional
+    fun allocate(
+        folioId: FolioId,
+        id: ReceiptRequestId,
+    ): ReceiptRequestView {
+        authorization.require(BillingPermissions.PAYMENTS_RECEIVE)
+        val receipt = receipts.forUpdate(id)?.takeIf { it.folioId == folioId } ?: throw receiptRequestNotFound()
+        receipt.requireUnallocated()
+        audit.track(BillingAudit.RECEIPT_REQUEST, receipt.id.value) { receipt.auditState() }
+        val shift = cashier.requireOpenShiftOf(currentActor.current().userId)
+        val folio = store.folioForUpdate(folioId) ?: throw folioNotFound()
+        folio.requireOpen()
+        val payment =
+            record(Payment.receive(folio, receipt.draft(), shift, receipt.paymentIntentId, operations.stamp()))
+        receipt.markAllocated(payment.id)
+        receipts.save(receipt)
+        store.markChanged(folio)
+        return receipt.view()
+    }
+
+    /**
+     * Grava o recebimento da intenção do pedido. Se a intenção já tinha pagamento sem o pedido estar registrado, é
+     * anomalia: falha sem marcar o pedido.
+     */
+    private fun record(payment: Payment): Payment {
+        audit.created(BillingAudit.PAYMENT, payment.id.value) { payment.auditState() }
+        check(ledger.addIfAbsent(payment)) {
+            "Intenção de pagamento ${payment.paymentIntentId} já tem pagamento sem o pedido de recebimento registrado"
+        }
+        return payment
     }
 
     @Transactional(readOnly = true)

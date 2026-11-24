@@ -26,10 +26,11 @@ import java.net.URI
 import java.util.UUID
 
 /**
- * Pedidos de recebimento na conta (E15 do M7): pedir a cobrança Pix pela recepção e ler o pedido com a cobrança.
- * Pedir exige `billing.payments.receive` e o turno de caixa aberto do próprio usuário; ler, `billing.folios.read`. O
- * `POST` exige `Idempotency-Key`. O pedido grava e inicia a cobrança numa transação ([ReceiptRequestService]) e só
- * depois, fora de transação, envia a cobrança ao provedor ([ReceiptRequestCharges]).
+ * Pedidos de recebimento na conta (E15 do M7): pedir a cobrança Pix pela recepção, ler o pedido com a cobrança e alocar
+ * o pagamento "a alocar". Pedir e alocar exigem `billing.payments.receive` e o turno de caixa aberto do próprio
+ * usuário; ler, `billing.folios.read`. Os `POST` exigem `Idempotency-Key`. O pedido grava e inicia a cobrança numa
+ * transação ([ReceiptRequestService]) e só depois, fora de transação, envia a cobrança ao provedor
+ * ([ReceiptRequestCharges]).
  */
 @ApiV1Controller
 @RequestMapping("/folios/{folioId}/receipt-requests")
@@ -106,4 +107,24 @@ class ReceiptRequestsController(
         @PathVariable receiptRequestId: UUID,
     ): ReceiptRequestResponse =
         ReceiptRequestResponse.of(receipts.get(FolioId(folioId), ReceiptRequestId(receiptRequestId)))
+
+    @PostMapping("/{receiptRequestId}/allocate")
+    @Idempotent
+    @Operation(
+        operationId = "allocateReceiptRequest",
+        summary = "Alocar um recebimento a alocar no próprio turno",
+        description =
+            "Registra na conta o pagamento de um pedido `UNALLOCATED` (o pagamento chegou quando quem pediu não " +
+                "tinha turno de caixa aberto, ou com a conta encerrada), no turno de caixa aberto e em nome de quem " +
+                "aloca, com a data operacional corrente; o pedido fica `RECORDED`. Sem corpo. Exige " +
+                "`billing.payments.receive`. Sem turno aberto: 422 `CASHIER_SHIFT_REQUIRED`; pedido que não está " +
+                "`UNALLOCATED`: 409 `RECEIPT_REQUEST_NOT_UNALLOCATED`; conta encerrada: 409 `FOLIO_CLOSED` (reabra " +
+                "antes); inexistente nesta conta: 404 `RECEIPT_REQUEST_NOT_FOUND`.",
+    )
+    @ApiResponse(responseCode = "200", description = "Pagamento registrado; o pedido está `RECORDED`.")
+    fun allocate(
+        @PathVariable folioId: UUID,
+        @PathVariable receiptRequestId: UUID,
+    ): ReceiptRequestResponse =
+        ReceiptRequestResponse.of(receipts.allocate(FolioId(folioId), ReceiptRequestId(receiptRequestId)))
 }
