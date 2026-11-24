@@ -180,7 +180,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E01 | Porta de pagamentos e provedor falso | #concluida | — | `PaymentProvider` neutro, ciclo de vida do `PaymentIntent` integrado e adaptador falso testado por WireMock |
 | E14 | Envio de pedidos ao provedor | #concluida | E01 | Pedido idempotente enviado por job, retry com backoff, resultado incerto conciliado pela consulta, alerta de falha |
 | E02 | Pix no provedor: cobrança, confirmação e expiração | #concluida | E01, E14 | Cobrança com QR Code, confirmação por webhook e polling, expiração, `retry`/`dismiss` dos pedidos |
-| E15 | Pix na conta: recebimento no turno | #em-andamento | E02 | Recebimento Pix na conta e no sinal, pagamento no turno (H4) ou "a alocar", pendência do fechamento |
+| E15 | Pix na conta: recebimento no turno | #concluida | E02 | Recebimento Pix na conta e no sinal, pagamento no turno (H4) ou "a alocar", pendência do fechamento |
 | E16 | Pix na conta: devolução integrada | #pendente | E15 | Devolução Pix pelo provedor da intenção, com aprovação, verificação da situação e divergências |
 | E03 | Cartão integrado e tokenização | #pendente | E01, E14 | Fluxos TEF e Smart POS, pré-autorização, captura, cancelamento e token de garantia sem PAN |
 | E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
@@ -550,7 +550,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E15 — Pix na conta: recebimento no turno — #em-andamento
+## E15 — Pix na conta: recebimento no turno — #concluida
 
 **Objetivo:** receber por Pix numa conta (QR Code na tela da recepção) e no sinal de reserva, e registrar o pagamento confirmado de forma assíncrona no turno certo (H4). A devolução integrada ficou na E16 (H11).
 
@@ -597,12 +597,37 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- **Estado em 2026-11-24:** `#concluida` no terceiro lote do M7.
+- Plano: `docs/superpowers/plans/2026-11-24-m7-pagamentos-fiscal-e15.md`, 3 fatias. Revisão de arquitetura **aprovada com notas** na rodada 1 (`revisor-arquitetura`, opus); a rodada 0 bloqueou com 3 Importantes (risco de parsing ausente em `Riscos:`; view de relatório já filtrada, contra a convenção das views `report_*`; pedido de recebimento específico do Pix, sem a "forma").
+- Commits (`a3640a5..6c3d355` e o commit de fechamento):
+  - roadmap e plano: `57e3846`, `ec8795c`, `542486e`, `dbf8aec`;
+  - Task 1 (pedido de recebimento, `POST` e leitura, `held`): `8e13d6d`, `44776c2`;
+  - Task 2 (registro pelo `PaymentSucceeded` no turno da H4, "a alocar", alocação): `2a9575d`, `dbd3828`;
+  - Task 3 (view, pendência do fechamento, trava da data, ARCHITECTURE §12.2): `b189ce2`, `2a5011e`, `ecef9a5`, `91dc02c`;
+  - fim da etapa: `6c3d355` (testador, 16 testes).
+- Revisão das fatias (`revisor-seguranca`, opus): Task 1 limpa depois de 1 rodada (a lista de divergências que seguram a cobrança estava repetida em SQL no `held`, fora da trava contra deriva); Tasks 2 e 3 aprovadas na primeira.
+- Revisão final (`a3640a5..91dc02c`): **aprovado com ressalvas**, 0 Crítico, 0 Importante. Testador de etapa: 16 testes em 6 arquivos, nenhum defeito de produção. Re-revisão escopada (`91dc02c..6c3d355`): aprovado com ressalvas, pronto para merge; só Menores.
+- Critérios verificados:
+  - `POST` com `Idempotency-Key` devolve txid, copia-e-cola e vencimento; com depósito, o pagamento nasce como sinal: `ReceiptRequestsApiTest`, `ReceiptRequestConfirmationTest`;
+  - confirmação por webhook e por polling registra exatamente um pagamento, no turno da H4, inclusive com o turno guardado fechado: `ReceiptRequestConfirmationTest`, `ReceiptRequestConcurrencyTest`, `ReceiptRequestAttackTest`;
+  - sem turno aberto fica "a alocar", aparece na conta (`GET …/receipt-requests?status=UNALLOCATED`) e nas pendências do fechamento, e a alocação registra no turno de quem aloca, com trilha: `ReceiptRequestAllocationTest`, `UnallocatedReceiptRequestPendingTest`, `EndOfDayUnallocatedReceiptTest`, `UnallocatedReceiptExportTest`;
+  - confirmação concorrente ao avanço da data nunca cai em data fechada: `ReceiptRequestBusinessDateConcurrencyTest` (`@EndOfDayIntegrationTest`, duas ordens forçadas por `pg_blocking_pids`);
+  - gate `./gradlew build` no `6c3d355`: BUILD SUCCESSFUL in 21m 34s, 5248 testes, 0 falhas (no `91dc02c`: 21m 37s, 5232); `check-api-breaking.sh` sem `ERR`; `check_test_integrity.py --base a3640a5` sem apontamento; `osv-scanner` 2.7.1 (`-L` nos dois lockfiles): 431 + 74 pacotes, 0 Critical, 0 High, 2 Medium e 3 Low, todos anteriores ao M7 (H8 b), lockfiles sem mudança.
+- Decisões para o usuário (tomadas pela opção recomendada e revisáveis):
+  - **H11 (a):** E15 dividida e E16 criada (devolução integrada). Prós: fatias dentro do teto, revisão por diff menor. Contras: o Pix só fecha ponta a ponta na E16. Custo se errada: só organização.
+  - **H11 (b):** `cobv` adiada para a E09; o sinal usa a cobrança imediata com validade de até 7 dias. Prós: nenhum dado pessoal do hóspede vai ao PSP antes de haver fornecedor. Contras: sem vencimento além de 7 dias, multa ou juros. Custo se errada: a E09 implementa a `cobv` (campo novo no `POST`, sem quebra).
+  - **Pedido de recebimento neutro** (`billing.receipt_request`, coluna `method`, rota `/receipt-requests`, subobjeto `pix`, pendência `RECEIPT_UNALLOCATED`) em vez de específico do Pix. Prós: a E03 (Smart POS) reusa tabela, regra do turno, view e pendência. Contras: nomes menos diretos. Custo se errada: renomear contrato publicado é *breaking change*.
+  - **"Aparece na conta" pela lista de pedidos**, sem total "a alocar" no saldo da conta (o saldo só conta pagamento registrado, RN-03).
+  - **Conta encerrada na confirmação → "a alocar"**; a alocação pede a conta reaberta. Não há bloqueio do encerramento de conta com cobrança pendente (ponto que a revisão final deixou para o usuário).
+  - **Riscos residuais aceitos** (ARCHITECTURE §12.2): a repetição do `POST` com a mesma chave devolve o copia-e-cola guardado, mesmo com a cobrança já paga; na alocação, a anomalia "pagamento da intenção sem pedido registrado" falha com `500` (inalcançável pelos caminhos públicos).
+  - Task 1 com 13 arquivos de produção (teto de 12) aceita; trailer do testador com o modelo real do subagente.
+- Notas para a próxima etapa:
+  - **E16:** o reembolso na conta só nasce com a devolução confirmada, no turno pela H4; decidir como devolver um recebimento ainda "a alocar"; `PAYMENT_REFUND_EXCEEDS_CONFIRMED` ainda cobre "intenção não confirmada"; conferir também no evento a conta e a finalidade contra o pedido (Menor 2 da revisão final).
+  - **E03:** o Smart POS acrescenta a forma ao `CHECK` de `method` e o próprio subobjeto; trocar o `'CASH'` do `ReceiptRequestMigrationAttackTest` por uma forma permitida, para o teste isolar o trigger.
+  - **E05:** o `billing` só tira o pedido de `AWAITING_PAYMENT` por `PaymentSucceeded` e recusa evento com valor diferente; ficam para a conciliação a cobrança segurada (`held`) e o `PAID_AFTER_EXPIRY` (pedido `AWAITING_PAYMENT` com o dinheiro recebido, hoje sem pendência no fechamento); tirar o valor padrão `false` de `PixChargeView.held`; N+1 na lista de pedidos (3 consultas por linha).
+  - **E04:** a caução por Pix que confirma sem turno aberto cai no "a alocar".
+  - **E12:** aviso em tempo real quando um pedido vira `UNALLOCATED` (hoje só o `RECORDED` muda a conta) não existe; decidir se entra.
+  - Testes: vários deixam pedidos `UNALLOCATED` no banco compartilhado e no isolado do fechamento; quem afirmar pendências filtra pela própria referência. Não atacado pelo testador: H4 sem outro turno pelo job de polling; anomalia do `addIfAbsent` na alocação; exceção real do `sendPixCharge` pelo HTTP; linha do `day-report.txt`; o teste de corrida da data é só fumaça (as duas ordens determinísticas provam). `scan source -r .` do `osv-scanner` não vê os lockfiles dentro de `.worktrees/`: usar `-L`. Uma execução de `checkOpenApi lint` falhou no `RyukResourceReaper` (Testcontainers) e passou na repetição.
 
 ---
 
@@ -1250,3 +1275,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-11-23 (orquestrador, segundo lote): E01 e E14 `#concluida`; H10 decidida por delegação do usuário: a E02 foi dividida e a E15 criada (recebimento Pix na conta, turno H4, devolução com aprovação); a E04 passa a depender da E15; H4 passa a afetar a E15.
 - 2026-11-23 (orquestrador, segundo lote): E02 `#concluida`, com a revisão humana delegada pelo usuário ao orquestrador (padrão do webhook registrado como decisão revisável); fim do lote E01, E14 e E02.
 - 2026-11-24 (orquestrador, terceiro lote): H11 decidida por delegação do usuário: a E15 foi dividida e a E16 criada (devolução Pix integrada); a E04 passa a depender da E16; a `cobv` do sinal foi adiada para a E09 (nota no plano dela). O M7 passa a ter 16 etapas. Nenhuma tag de etapa não executada mudou.
+- 2026-11-24 (orquestrador, terceiro lote): E15 `#concluida` (recebimento Pix na conta pelo pedido de recebimento neutro, turno da H4, "a alocar" e pendência do fechamento).
