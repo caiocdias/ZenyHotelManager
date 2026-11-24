@@ -28,6 +28,9 @@ object PaymentsAudit {
     const val CONFIRM_REFUND = "payments.refund.confirm"
     const val FAIL_REFUND = "payments.refund.fail"
 
+    /** A observação do provedor aplicada a uma devolução (ator: o sistema; D3 da E16 do M7). */
+    const val APPLY_REFUND = "payments.refund.apply"
+
     /** A configuração de um provedor integrado; o id da entidade na trilha é o código do provedor. */
     const val PROVIDER_SETTINGS = "payments.provider-settings"
     const val UPDATE_PROVIDER_SETTINGS = "payments.provider-settings.update"
@@ -87,12 +90,16 @@ internal fun PaymentRefund.auditState(): Map<String, Any?> =
         "failureCode" to failureCode,
     )
 
-/** O retrato de uma divergência para a trilha: a intenção, o motivo e o valor observado. Sem o `endToEndId`. */
+/**
+ * O retrato de uma divergência para a trilha: a intenção, o motivo, o valor observado e a devolução, se for de uma. Sem
+ * o `endToEndId`.
+ */
 internal fun ConfirmationDiscrepancy.auditState(): Map<String, Any?> =
     mapOf(
         "intentId" to intentId.value.toString(),
         "kind" to kind.name,
         "observedAmount" to observedAmount.amount.toPlainString(),
+        "refundId" to refundId?.toString(),
     )
 
 /**

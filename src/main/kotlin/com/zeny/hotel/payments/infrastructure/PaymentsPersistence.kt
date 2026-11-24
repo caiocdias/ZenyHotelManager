@@ -21,6 +21,7 @@ import org.springframework.data.jpa.repository.Query
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Component
 import java.math.BigDecimal
+import java.sql.Types
 import java.time.ZoneOffset
 import java.util.UUID
 
@@ -133,16 +134,30 @@ class JdbcConfirmationDiscrepancyStore(
         jdbc
             .sql(
                 "INSERT INTO payments.confirmation_discrepancy " +
-                    "(id, intent_id, kind, observed_amount, observed_end_to_end_id, observed_at) " +
-                    "VALUES (:id, :intent, :kind, :amount, :endToEndId, :observedAt)",
+                    "(id, intent_id, kind, observed_amount, observed_end_to_end_id, observed_at, refund_id) " +
+                    "VALUES (:id, :intent, :kind, :amount, :endToEndId, :observedAt, :refund)",
             ).param("id", discrepancy.id)
             .param("intent", discrepancy.intentId.value)
             .param("kind", discrepancy.kind.name)
             .param("amount", discrepancy.observedAmount.amount)
             .param("endToEndId", discrepancy.observedEndToEndId)
             .param("observedAt", discrepancy.observedAt.atOffset(ZoneOffset.UTC))
+            .param("refund", discrepancy.refundId, Types.OTHER)
             .update()
     }
+
+    override fun recordedForRefund(
+        refundId: UUID,
+        kind: ConfirmationDiscrepancyKind,
+    ): Boolean =
+        jdbc
+            .sql(
+                "SELECT EXISTS (SELECT 1 FROM payments.confirmation_discrepancy " +
+                    "WHERE refund_id = :refund AND kind = :kind)",
+            ).param("refund", refundId)
+            .param("kind", kind.name)
+            .query(Boolean::class.java)
+            .single()
 
     override fun observedEndToEndIds(
         intentId: PaymentIntentId,

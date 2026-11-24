@@ -2,9 +2,14 @@ package com.zeny.hotel.payments.application
 
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentIntentStatus
+import com.zeny.hotel.payments.PaymentRefundFailed
 import com.zeny.hotel.payments.PaymentRefunded
+import com.zeny.hotel.payments.domain.ConfirmationDiscrepancy
+import com.zeny.hotel.payments.domain.ConfirmationDiscrepancyKind
+import com.zeny.hotel.payments.domain.PaymentIdentifiers
 import com.zeny.hotel.payments.domain.PaymentIntent
 import com.zeny.hotel.payments.domain.PaymentRefund
+import com.zeny.hotel.payments.domain.PaymentRefundStatus
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
 import com.zeny.hotel.shared.Money
@@ -15,6 +20,36 @@ import java.time.Clock
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+
+/** O que o provedor diz de uma devolução, já convertido da resposta dele. */
+sealed interface RefundObservation {
+    /** Devolvida no provedor. */
+    data object Refunded : RefundObservation
+
+    /** Não feita no provedor, com o código estável (nunca o texto do provedor). */
+    data class NotDone(
+        val code: String,
+    ) : RefundObservation {
+        init {
+            require(PaymentIdentifiers.isFailureCode(code)) { "Código de falha fora do formato" }
+        }
+    }
+}
+
+/** O que a observação fez com a devolução. */
+sealed interface RefundOutcome {
+    data object Confirmed : RefundOutcome
+
+    data object Failed : RefundOutcome
+
+    data class Unchanged(
+        val status: PaymentRefundStatus,
+    ) : RefundOutcome
+
+    data class Discrepancy(
+        val kind: ConfirmationDiscrepancyKind,
+    ) : RefundOutcome
+}
 
 /** As devoluções na transação corrente. */
 interface PaymentRefundStore {
@@ -34,7 +69,8 @@ interface PaymentRefundStore {
 
 /**
  * As devoluções de uma intenção confirmada (D3 da E01 do M7): o pedido, com a referência idempotente gerada pelo
- * servidor, e o resultado do provedor. O envio do pedido ao provedor é da E14 e da E02; a API pública, da E02/E04.
+ * servidor, e o resultado do provedor ([apply], D3 da E16 do M7), com um evento por transição ([PaymentRefunded] ou
+ * [PaymentRefundFailed]). O envio do pedido ao provedor é da E14; a API pública, do `PaymentRefundOrders` (E16).
  * Duas devoluções simultâneas da mesma intenção se enfileiram pela trava da intenção e nunca passam do confirmado (o
  * banco confere de novo). Pedido, confirmação e recusa travam sempre a intenção antes da devolução (a mesma ordem, sem
  * impasse): duas confirmações simultâneas da mesma intenção se enfileiram, e a segunda já soma a primeira no total.
@@ -43,6 +79,7 @@ interface PaymentRefundStore {
 class PaymentRefunds(
     private val intents: PaymentIntentStore,
     private val refunds: PaymentRefundStore,
+    private val discrepancies: ConfirmationDiscrepancyStore,
     private val events: ApplicationEventPublisher,
     private val audit: AuditContext,
     private val clock: Clock,
@@ -73,8 +110,8 @@ class PaymentRefunds(
     }
 
     /**
-     * O provedor confirmou a devolução [refundId]: passa a `SUCCEEDED` e publica [PaymentRefunded] com o total
-     * devolvido da intenção. Repetida, nada muda. Já recusada: `IllegalStateException`.
+     * O provedor confirmou a devolução [refundId]: passa a `SUCCEEDED` e publica [PaymentRefunded] com o instante e o
+     * total devolvido da intenção. Repetida, nada muda. Já recusada: `IllegalStateException`.
      */
     @Audited(PaymentsAudit.CONFIRM_REFUND)
     @Transactional
@@ -83,26 +120,13 @@ class PaymentRefunds(
         now: Instant,
     ): PaymentRefund {
         val (intent, refund) = locked(refundId)
-        if (refund.confirm(micros(now))) {
-            refunds.flush()
-            events.publishEvent(
-                PaymentRefunded(
-                    intent.id.value,
-                    refund.id,
-                    intent.purpose.value,
-                    intent.target.type,
-                    intent.target.id,
-                    refund.amount,
-                    intents.refundedAmount(intent.id),
-                ),
-            )
-        }
+        if (refund.confirm(micros(now))) refunded(intent, refund)
         return refund
     }
 
     /**
-     * O provedor recusou a devolução [refundId], com o [code] estável: passa a `FAILED`, e o valor volta ao disponível.
-     * Repetida, nada muda. Já confirmada: `IllegalStateException`.
+     * O provedor recusou a devolução [refundId], com o [code] estável: passa a `FAILED`, o valor volta ao disponível e
+     * [PaymentRefundFailed] vai para o outbox. Repetida, nada muda. Já confirmada: `IllegalStateException`.
      */
     @Audited(PaymentsAudit.FAIL_REFUND)
     @Transactional
@@ -111,9 +135,124 @@ class PaymentRefunds(
         code: String,
         now: Instant,
     ): PaymentRefund {
-        val (_, refund) = locked(refundId)
-        if (refund.fail(code, micros(now))) refunds.flush()
+        val (intent, refund) = locked(refundId)
+        if (refund.fail(code, micros(now))) failed(intent, refund)
         return refund
+    }
+
+    /**
+     * Aplica à devolução [refundId] o que o provedor diz dela, [observed], visto em [now] (D3 da E16 do M7; ator: o
+     * sistema). Pedida: `Refunded` a confirma e `NotDone` a recusa com o código, cada uma com o evento dela, como
+     * [confirm] e [fail]. A mesma observação numa devolução já nesse estado: `Unchanged`, sem evento nem trilha. A
+     * observação contrária a uma devolução em estado final (devolvida depois de recusada, não feita depois de
+     * confirmada) não lança nem muda a devolução: grava uma divergência da devolução (uma por devolução e tipo; vista
+     * de novo, não grava outra), com o valor dela e o `endToEndId` da intenção, e devolve `Discrepancy`.
+     */
+    @Audited(PaymentsAudit.APPLY_REFUND)
+    @Transactional
+    fun apply(
+        refundId: UUID,
+        observed: RefundObservation,
+        now: Instant,
+    ): RefundOutcome {
+        val (intent, refund) = locked(refundId)
+        val at = micros(now)
+        return when (observed) {
+            RefundObservation.Refunded -> {
+                when (refund.status) {
+                    PaymentRefundStatus.REQUESTED -> {
+                        refund.confirm(at)
+                        refunded(intent, refund)
+                        RefundOutcome.Confirmed
+                    }
+
+                    PaymentRefundStatus.SUCCEEDED -> {
+                        RefundOutcome.Unchanged(refund.status)
+                    }
+
+                    PaymentRefundStatus.FAILED -> {
+                        discrepancy(intent, refund, ConfirmationDiscrepancyKind.REFUNDED_AFTER_FAILURE, at)
+                    }
+                }
+            }
+
+            is RefundObservation.NotDone -> {
+                when (refund.status) {
+                    PaymentRefundStatus.REQUESTED -> {
+                        refund.fail(observed.code, at)
+                        failed(intent, refund)
+                        RefundOutcome.Failed
+                    }
+
+                    PaymentRefundStatus.FAILED -> {
+                        RefundOutcome.Unchanged(refund.status)
+                    }
+
+                    PaymentRefundStatus.SUCCEEDED -> {
+                        discrepancy(intent, refund, ConfirmationDiscrepancyKind.NOT_DONE_AFTER_SUCCESS, at)
+                    }
+                }
+            }
+        }
+    }
+
+    /** A devolução acabou de passar a `SUCCEEDED`: grava e publica [PaymentRefunded]. */
+    private fun refunded(
+        intent: PaymentIntent,
+        refund: PaymentRefund,
+    ) {
+        refunds.flush()
+        events.publishEvent(
+            PaymentRefunded(
+                intent.id.value,
+                refund.id,
+                intent.purpose.value,
+                intent.target.type,
+                intent.target.id,
+                refund.amount,
+                intents.refundedAmount(intent.id),
+                checkNotNull(refund.succeededAt),
+            ),
+        )
+    }
+
+    /** A devolução acabou de passar a `FAILED`: grava e publica [PaymentRefundFailed]. */
+    private fun failed(
+        intent: PaymentIntent,
+        refund: PaymentRefund,
+    ) {
+        refunds.flush()
+        events.publishEvent(
+            PaymentRefundFailed(
+                intent.id.value,
+                refund.id,
+                intent.purpose.value,
+                intent.target.type,
+                intent.target.id,
+                refund.amount,
+                checkNotNull(refund.failureCode),
+                checkNotNull(refund.failedAt),
+            ),
+        )
+    }
+
+    /**
+     * A divergência [kind] da devolução, gravada se ainda não existe (lida sob a trava da intenção e da devolução; o
+     * índice único do banco é a rede). A devolução não muda.
+     */
+    private fun discrepancy(
+        intent: PaymentIntent,
+        refund: PaymentRefund,
+        kind: ConfirmationDiscrepancyKind,
+        at: Instant,
+    ): RefundOutcome {
+        if (!discrepancies.recordedForRefund(refund.id, kind)) {
+            val endToEndId = checkNotNull(intent.endToEndId) { "Devolução ${refund.id} de intenção sem endToEndId" }
+            val discrepancy = ConfirmationDiscrepancy.of(intent.id, kind, refund.amount, endToEndId, at, refund.id)
+            audit.created(PaymentsAudit.CONFIRMATION_DISCREPANCY, discrepancy.id) { discrepancy.auditState() }
+            discrepancies.add(discrepancy)
+        }
+        return RefundOutcome.Discrepancy(kind)
     }
 
     /**
