@@ -212,6 +212,35 @@ class PaymentsMigrationTest(
         } shouldBe CHECK_VIOLATION
     }
 
+    @Test
+    fun `the unique end-to-end id applies over existing intents and the duplicate becomes a discrepancy kind`() {
+        withScratchDatabase { database, migrateTo ->
+            migrateTo(MigrationVersion.fromVersion(BEFORE_HARDENING))
+            val proof = PaymentIntentFixtures.endToEndId()
+            val confirmed = succeededIntent(database, proof)
+            val other = succeededIntent(database, PaymentIntentFixtures.endToEndId())
+            val manual = insertIntent(database, status = "SUCCEEDED", provider = "MANUAL", reference = "AUT9")
+
+            migrateTo(MigrationVersion.LATEST)
+
+            database
+                .sql("SELECT id FROM payments.payment_intent")
+                .query(UUID::class.java)
+                .list() shouldContainExactlyInAnyOrder listOf(confirmed, other, manual)
+            sqlStateOf { succeededIntent(database, proof) } shouldBe UNIQUE_VIOLATION
+            insertIntent(database, status = "SUCCEEDED", provider = "MANUAL", reference = "AUT9")
+            database
+                .sql(
+                    "INSERT INTO payments.confirmation_discrepancy " +
+                        "(id, intent_id, kind, observed_amount, observed_end_to_end_id, observed_at) " +
+                        "VALUES (:id, :intent, 'DUPLICATE_END_TO_END_ID', 10.00, :e2e, now())",
+                ).param("id", UuidV7.generate())
+                .param("intent", other)
+                .param("e2e", proof)
+                .update() shouldBe 1
+        }
+    }
+
     /**
      * Um banco novo no mesmo servidor, migrado em etapas pela configuração da aplicação ([migrateTo] até a versão
      * pedida), para gravar linhas na versão anterior do schema. Removido no fim.
@@ -261,6 +290,27 @@ class PaymentsMigrationTest(
             .param("status", status)
             .param("reference", reference)
             .param("reason", failureReason)
+            .update()
+        return id
+    }
+
+    /** Uma intenção confirmada de um provedor integrado, com o [endToEndId] da prova. */
+    private fun succeededIntent(
+        client: JdbcClient,
+        endToEndId: String,
+    ): UUID {
+        val id = UuidV7.generate()
+        client
+            .sql(
+                """
+                INSERT INTO payments.payment_intent (id, purpose, target_type, target_id, amount, provider, status,
+                    provider_reference, created_at, succeeded_at, end_to_end_id, version, expires_at)
+                VALUES (:id, 'test.payment', 'test.target', gen_random_uuid(), 10.00, 'PIX_TEST', 'SUCCEEDED',
+                    :reference, now(), now(), :e2e, 0, now() + interval '1 hour')
+                """.trimIndent(),
+            ).param("id", id)
+            .param("reference", PaymentIdentifiers.newServerReference())
+            .param("e2e", endToEndId)
             .update()
         return id
     }
@@ -342,6 +392,9 @@ class PaymentsMigrationTest(
 
     private companion object {
         const val PREVIOUS_VERSION = "2026.11.20.1002"
+
+        /** A última versão antes do índice único do `endToEndId` (D8 da E02 do M7). */
+        const val BEFORE_HARDENING = "2026.11.23.1250"
         const val POSTGRES_PORT = 5432
         const val SUFFIX = 12
         const val RESTRICT_VIOLATION = "23001"

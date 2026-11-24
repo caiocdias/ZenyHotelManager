@@ -57,6 +57,19 @@ class JpaPaymentIntentStore(
         return intents.findForConfirmation(provider.value, providerReference)
     }
 
+    override fun endToEndIdUsedByAnother(
+        endToEndId: String,
+        except: PaymentIntentId,
+    ): Boolean =
+        jdbc
+            .sql(
+                "SELECT EXISTS (SELECT 1 FROM payments.payment_intent WHERE end_to_end_id = :endToEndId " +
+                    "AND id <> :except)",
+            ).param("endToEndId", endToEndId)
+            .param("except", except.value)
+            .query(Boolean::class.java)
+            .single()
+
     override fun refundedAmount(id: PaymentIntentId): Money =
         Money.of(
             jdbc

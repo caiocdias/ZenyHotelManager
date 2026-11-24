@@ -22,6 +22,9 @@ enum class ConfirmationDiscrepancyKind {
 
     /** Outro `endToEndId` para uma intenção já confirmada com outra prova. */
     DIFFERENT_END_TO_END_ID,
+
+    /** O `endToEndId` já confirmou outra intenção: um pagamento só prova uma intenção (D8 da E02 do M7). */
+    DUPLICATE_END_TO_END_ID,
 }
 
 /**

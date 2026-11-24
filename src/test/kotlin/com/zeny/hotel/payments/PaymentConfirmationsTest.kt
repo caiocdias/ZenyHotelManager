@@ -13,6 +13,8 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.comparables.shouldBeGreaterThanOrEqualTo
+import io.kotest.matchers.comparables.shouldBeLessThanOrEqualTo
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
@@ -153,6 +155,48 @@ class PaymentConfirmationsTest(
     }
 
     @Test
+    fun `the payment instant is bounded by the creation of the intent and by now`() {
+        val early = fixtures.pending("70.00")
+        val beforeCreation =
+            ProviderObservation.Paid(
+                Money.of("70.00"),
+                early.createdAt - Duration.ofHours(1),
+                endToEnd(),
+            )
+
+        confirm(early, beforeCreation) shouldBe ConfirmationOutcome.Confirmed
+
+        checkNotNull(payments.intent(early.id)).succeededAt shouldBe early.createdAt
+
+        val late = fixtures.pending("70.00")
+        val inTheFuture = ProviderObservation.Paid(Money.of("70.00"), fixtures.now() + Duration.ofDays(1), endToEnd())
+
+        confirm(late, inTheFuture) shouldBe ConfirmationOutcome.Confirmed
+
+        val succeededAt = checkNotNull(checkNotNull(payments.intent(late.id)).succeededAt)
+        succeededAt shouldBeLessThanOrEqualTo fixtures.now()
+        succeededAt shouldBeGreaterThanOrEqualTo late.createdAt
+    }
+
+    @Test
+    fun `an end-to-end id already used by another intent is a discrepancy and confirms nothing`() {
+        val proof = endToEnd()
+        val first = fixtures.succeeded("60.00", proof)
+        val second = fixtures.pending("60.00")
+        val paid = ProviderObservation.Paid(Money.of("60.00"), fixtures.now(), proof)
+
+        confirm(second, paid) shouldBe
+            ConfirmationOutcome.Discrepancy(ConfirmationDiscrepancyKind.DUPLICATE_END_TO_END_ID)
+
+        checkNotNull(payments.intent(second.id)).status shouldBe PaymentIntentStatus.PENDING
+        fixtures.endToEndIdOf(second) shouldBe null
+        fixtures.endToEndIdOf(first) shouldBe proof
+        discrepancies(second) shouldBe listOf(Triple("DUPLICATE_END_TO_END_ID", BigDecimal("60.00"), proof))
+        succeededPublications(second) shouldBe 0
+        events.stream(PaymentSucceeded::class.java).count() shouldBe 0
+    }
+
+    @Test
     fun `the provider refusal fails the intent with its code and publishes PaymentFailed once`() {
         val intent = fixtures.pending("30.00")
         val refusal = ProviderObservation.Failed("PROVIDER_REJECTED")
@@ -249,7 +293,8 @@ class PaymentConfirmationsTest(
     ) = confirmations.confirm(intent.provider, checkNotNull(intent.providerReference), observation)
 
     private fun paid(amount: String) =
-        ProviderObservation.Paid(Money.of(amount), fixtures.now() - Duration.ofSeconds(5), endToEnd())
+        // Depois da criação da intenção: o instante do pagamento é limitado a [criação, agora] (D8 da E02 do M7).
+        ProviderObservation.Paid(Money.of(amount), fixtures.now(), endToEnd())
 
     private fun endToEnd() = PaymentIntentFixtures.endToEndId()
 

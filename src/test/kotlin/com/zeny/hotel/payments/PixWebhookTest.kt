@@ -5,6 +5,7 @@ import com.zeny.hotel.iam.IamTestSupport
 import com.zeny.hotel.payments.application.ConfirmationDiscrepancyStore
 import com.zeny.hotel.payments.application.NewPixCharge
 import com.zeny.hotel.payments.application.PaymentConfirmations
+import com.zeny.hotel.payments.application.PaymentIntentService
 import com.zeny.hotel.payments.application.PaymentIntentStore
 import com.zeny.hotel.payments.application.PaymentProviders
 import com.zeny.hotel.payments.application.PixChargeChecks
@@ -15,6 +16,7 @@ import com.zeny.hotel.payments.application.PixChargeStore
 import com.zeny.hotel.payments.application.PixCheckOutcome
 import com.zeny.hotel.payments.application.PixPayment
 import com.zeny.hotel.payments.domain.ConfirmationDiscrepancyKind
+import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import com.zeny.hotel.shared.Money
 import com.zeny.hotel.shared.UuidV7
 import com.zeny.hotel.testsupport.IntegrationTest
@@ -66,6 +68,8 @@ class PixWebhookTest(
     @Autowired private val discrepancies: ConfirmationDiscrepancyStore,
     @Autowired private val checks: PixChargeChecks,
     @Autowired private val transactionManager: PlatformTransactionManager,
+    @Autowired private val expirations: PaymentIntentService,
+    @Autowired private val properties: PaymentsProperties,
 ) : FakePspIntegrationTest() {
     @Suppress("VarCouldBeVal", "UnusedPrivateProperty") // o Spring troca o bean; o campo só declara a troca
     @TestBean(name = SynchronousPixChecks.BEAN, methodName = SynchronousPixChecks.FACTORY)
@@ -276,7 +280,9 @@ class PixWebhookTest(
             charges,
             discrepancies,
             confirmations,
+            expirations,
             PaymentProviders(emptyList(), listOf(provider)),
+            properties,
             clock,
             transactionManager,
         )

@@ -14,7 +14,10 @@ import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
 import com.zeny.hotel.shared.Authorization
+import com.zeny.hotel.shared.CursorPage
 import com.zeny.hotel.shared.NotFoundException
+import com.zeny.hotel.shared.PageCursor
+import com.zeny.hotel.shared.PageParams
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
@@ -42,6 +45,50 @@ data class ProviderRequestSummary(
     val sentAt: Instant?,
 )
 
+/** A operação de um pedido ao provedor, como a API a mostra (D7 da E02 do M7). A lista pode crescer. */
+enum class PaymentRequestOperationView { CREATE_PIX_CHARGE, REFUND, START_TERMINAL_OPERATION }
+
+/** A situação de um pedido ao provedor, como a API a mostra (D7 da E02 do M7). A lista pode crescer. */
+enum class PaymentRequestStatusView { PENDING, SENT, FAILED, DISMISSED }
+
+/**
+ * Um pedido ao provedor como a API o mostra (D7 da E02 do M7): o [ProviderRequestSummary] com as situações em tipos da
+ * `application`, sem a referência idempotente nem o id remoto.
+ */
+data class PaymentRequestView(
+    val id: UUID,
+    val operation: PaymentRequestOperationView,
+    val provider: String,
+    val intentId: UUID,
+    val refundId: UUID?,
+    val status: PaymentRequestStatusView,
+    val attempts: Int,
+    val nextAttemptAt: Instant,
+    val inFlight: Boolean,
+    val lastFailure: String?,
+    val createdAt: Instant,
+    val updatedAt: Instant,
+    val sentAt: Instant?,
+)
+
+/** O pedido como a API o mostra. */
+fun ProviderRequestSummary.view() =
+    PaymentRequestView(
+        id = id,
+        operation = PaymentRequestOperationView.valueOf(operation.name),
+        provider = provider.value,
+        intentId = intentId.value,
+        refundId = refundId,
+        status = PaymentRequestStatusView.valueOf(status.name),
+        attempts = attempts,
+        nextAttemptAt = nextAttemptAt,
+        inFlight = inFlight,
+        lastFailure = lastFailure,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+        sentAt = sentAt,
+    )
+
 /**
  * Os pedidos de escrita ao provedor (D7 da E14 do M7): o enfileiramento, na transação de quem cria a intenção ou a
  * devolução, e o tratamento à mão de um pedido que falhou.
@@ -51,9 +98,9 @@ data class ProviderRequestSummary(
  * (intenção do `MANUAL`, não pendente, sem validade ou sem referência gerada pelo servidor; devolução não pedida ou de
  * intenção sem `endToEndId`) é erro de programação: `IllegalArgumentException`.
  *
- * `retry` e `dismiss` exigem `payments.integration.manage` e só valem para `FAILED`
- * (`409 PAYMENT_REQUEST_INVALID_TRANSITION`); o `retry` preserva a marca de escrita em curso, e a próxima execução
- * concilia antes de qualquer reenvio.
+ * A lista ([list]), o `retry` e o `dismiss` exigem `payments.integration.manage`; os dois últimos só valem para
+ * `FAILED` (`409 PAYMENT_REQUEST_INVALID_TRANSITION`); o `retry` preserva a marca de escrita em curso, e a próxima
+ * execução concilia antes de qualquer reenvio.
  */
 @Service
 class PaymentRequests(
@@ -89,6 +136,23 @@ class PaymentRequests(
             checkNotNull(intents.intent(refund.intentId)) { "Intenção de pagamento ${refund.intentId} inexistente" }
         requireNotNull(intent.endToEndId) { "Devolução só de intenção com endToEndId" }
         return enqueue(PaymentProviderRequest.refund(intent.id, refund.id, intent.provider, refund.reference, now()))
+    }
+
+    /**
+     * Uma página dos pedidos (D7 da E02 do M7), por id crescente (UUIDv7: do mais antigo ao mais novo); o cursor é o id
+     * do último devolvido. Com [status], só os nessa situação.
+     */
+    @Transactional(readOnly = true)
+    fun list(
+        status: PaymentRequestStatusView?,
+        page: PageParams,
+    ): CursorPage<PaymentRequestView> {
+        authorization.require(PaymentsPermissions.INTEGRATION_MANAGE)
+        val after = page.decodedCursor()?.uuid(0)
+        val rows = requests.page(status?.let { ProviderRequestStatus.valueOf(it.name) }, after, page.limit + 1)
+        return CursorPage
+            .fromRows(rows, page.limit) { PageCursor.of(it.id.toString()) }
+            .map { it.summary().view() }
     }
 
     /** Volta um pedido `FAILED` à fila, sem tentativas e com a marca, se houver. */
@@ -167,6 +231,13 @@ interface PaymentProviderRequestStore {
 
     /** O pedido sem trava; `null` se não existe. */
     fun find(id: UUID): PaymentProviderRequest?
+
+    /** Até [limit] pedidos com id maior que [after] (todos, sem ele), por id; com [status], só os nessa situação. */
+    fun page(
+        status: ProviderRequestStatus?,
+        after: UUID?,
+        limit: Int,
+    ): List<PaymentProviderRequest>
 
     /** O pedido com a linha travada (`SELECT … FOR UPDATE`), relido do banco; `null` se não existe. */
     fun findForUpdate(id: UUID): PaymentProviderRequest?

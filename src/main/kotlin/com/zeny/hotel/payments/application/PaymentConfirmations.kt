@@ -90,7 +90,9 @@ interface ConfirmationDiscrepancyStore {
  * consulta (E02). Em transação própria, trava a intenção pela chave de confirmação (o provedor e a referência dele) e
  * aplica a observação: idempotente pelo `endToEndId`, uma intenção nunca publica dois [PaymentSucceeded], nem com duas
  * confirmações simultâneas (a segunda espera a trava e encontra a intenção confirmada). A observação que não casa vira
- * uma divergência gravada, nunca uma exceção ao chamador.
+ * uma divergência gravada, nunca uma exceção ao chamador: inclusive o `endToEndId` que já confirmou outra intenção
+ * (`DUPLICATE_END_TO_END_ID`, D8 da E02 do M7; o índice único parcial do banco cobre a corrida entre duas intenções).
+ * O instante da confirmação é o do pagamento, limitado a `[criação da intenção, agora]`.
  */
 @Service
 class PaymentConfirmations(
@@ -147,7 +149,7 @@ class PaymentConfirmations(
                 ConfirmationOutcome.Discrepancy(mismatch)
             }
 
-            intent.markSucceeded(intent.providerReference, micros(paid.paidAt), paid.endToEndId) -> {
+            intent.markSucceeded(intent.providerReference, succeededAt(intent, paid), paid.endToEndId) -> {
                 events.publishEvent(intent.succeeded())
                 ConfirmationOutcome.Confirmed
             }
@@ -184,6 +186,10 @@ class PaymentConfirmations(
                 ConfirmationDiscrepancyKind.DIFFERENT_END_TO_END_ID
             }
 
+            intent.status == PaymentIntentStatus.PENDING && provesAnother(intent, paid) -> {
+                ConfirmationDiscrepancyKind.DUPLICATE_END_TO_END_ID
+            }
+
             paid.amount != intent.amount -> {
                 ConfirmationDiscrepancyKind.AMOUNT_MISMATCH
             }
@@ -192,6 +198,21 @@ class PaymentConfirmations(
                 null
             }
         }
+
+    /** Se o pagamento já confirmou outra intenção (D8 da E02 do M7): um `endToEndId` prova uma intenção só. */
+    private fun provesAnother(
+        intent: PaymentIntent,
+        paid: ProviderObservation.Paid,
+    ): Boolean = intents.endToEndIdUsedByAnother(paid.endToEndId, intent.id)
+
+    /**
+     * O instante da confirmação: o do pagamento no provedor, limitado a `[criação da intenção, agora]` (D8 da E02 do
+     * M7); o relógio do provedor não põe o pagamento antes da cobrança nem no futuro.
+     */
+    private fun succeededAt(
+        intent: PaymentIntent,
+        paid: ProviderObservation.Paid,
+    ): Instant = micros(paid.paidAt).coerceIn(intent.createdAt, maxOf(intent.createdAt, now()))
 
     private fun failed(
         intent: PaymentIntent,

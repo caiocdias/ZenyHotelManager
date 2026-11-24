@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
  *   com hífen (`zeny.payments.providers.fake-psp.homologation-url`). As URLs ficam aqui, e não na configuração
  *   gravada, para a credencial nunca ir a um host escolhido pelo usuário.
  * - [requests]: o envio dos pedidos ao provedor (E14), com os padrões da FNRH.
- * - [pix]: a verificação das cobranças Pix (E02).
+ * - [pix]: a verificação das cobranças Pix (E02): a janela do aviso tardio, a margem da expiração, o polling e o job.
  */
 @ConfigurationProperties("zeny.payments")
 data class PaymentsProperties(
@@ -38,15 +38,41 @@ data class PaymentsProperties(
     val pix: Pix = Pix(),
 ) {
     /**
-     * A verificação das cobranças Pix (`zeny.payments.pix`, D5 da E02 do M7): o aviso do webhook de uma cobrança já
-     * `EXPIRED` há no máximo [lateNoticeWindow] ainda dispara a consulta (paga no provedor, vira a divergência
-     * `PAID_AFTER_EXPIRY`); mais velho que isso, é ignorado.
+     * A verificação das cobranças Pix (`zeny.payments.pix`, D4 a D6 da E02 do M7).
+     *
+     * - [lateNoticeWindow]: o aviso do webhook de uma cobrança já `EXPIRED` há no máximo isso ainda dispara a consulta
+     *   (paga no provedor, vira a divergência `PAID_AFTER_EXPIRY`); mais velho, é ignorado, e o job limpa o aviso sem
+     *   consultar.
+     * - [expiryGrace]: a margem depois da validade antes de vencer uma cobrança que a consulta diz sem pagamento (o
+     *   relógio do provedor e o do servidor não batem ao segundo).
+     * - [pollingEnabled]: com `true`, o job `payments-pix-checks` verifica todas as cobranças pendentes pela cadência;
+     *   com `false`, só as avisadas pelo webhook e as vencidas.
+     * - [checks]: o agendamento e o lote do job.
      */
     data class Pix(
         val lateNoticeWindow: Duration = Duration.ofDays(1),
+        val expiryGrace: Duration = Duration.ofMinutes(2),
+        val pollingEnabled: Boolean = true,
+        val checks: Checks = Checks(),
     ) {
         init {
             require(!lateNoticeWindow.isNegative) { "zeny.payments.pix.late-notice-window não pode ser negativo" }
+            require(!expiryGrace.isNegative) { "zeny.payments.pix.expiry-grace não pode ser negativo" }
+        }
+    }
+
+    /**
+     * O job `payments-pix-checks` (`zeny.payments.pix.checks`, D6 da E02 do M7): roda a cada [interval], depois de
+     * [initialDelay], com até [batchSize] cobranças por rodada, as mais atrasadas primeiro.
+     */
+    data class Checks(
+        val interval: Duration = Duration.ofMinutes(1),
+        val initialDelay: Duration = Duration.ofMinutes(1),
+        val batchSize: Int = 50,
+    ) {
+        // Recusa no boot o lote que desligaria a verificação em silêncio.
+        init {
+            require(batchSize > 0) { "zeny.payments.pix.checks.batch-size precisa ser positivo" }
         }
     }
 

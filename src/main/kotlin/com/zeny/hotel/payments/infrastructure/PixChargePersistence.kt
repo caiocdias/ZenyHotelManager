@@ -29,7 +29,7 @@ class JdbcPixChargeStore(
         jdbc
             .sql(
                 """
-                SELECT r.id, r.idempotency_reference, r.status, c.copy_and_paste
+                SELECT r.id, r.idempotency_reference, r.status, r.in_flight, c.copy_and_paste
                   FROM payments.provider_request r
                   LEFT JOIN payments.pix_charge c ON c.intent_id = r.payment_intent_id
                  WHERE r.payment_intent_id = :intent AND r.operation = 'CREATE_PIX_CHARGE'
@@ -41,6 +41,7 @@ class JdbcPixChargeStore(
                     rs.getString("idempotency_reference"),
                     ProviderRequestStatus.valueOf(rs.getString("status")),
                     rs.getString("copy_and_paste"),
+                    rs.getBoolean("in_flight"),
                 )
             }.optional()
             .orElse(null)
@@ -140,6 +141,31 @@ class JdbcPixChargeStore(
             .param("intent", intentId.value)
             .update()
     }
+
+    override fun dueChecks(
+        now: Instant,
+        limit: Int,
+        polling: Boolean,
+    ): List<PaymentIntentId> =
+        jdbc
+            .sql(
+                """
+                SELECT c.intent_id
+                  FROM payments.pix_charge_check c
+                  JOIN payments.payment_intent i ON i.id = c.intent_id
+                 WHERE c.next_check_at <= :now
+                   AND ((i.status = 'PENDING'
+                         AND (CAST(:polling AS boolean) OR c.requested_at IS NOT NULL OR i.expires_at <= :now))
+                        OR (i.status = 'EXPIRED' AND c.requested_at IS NOT NULL))
+                 ORDER BY c.next_check_at, c.intent_id
+                 LIMIT :limit
+                """.trimIndent(),
+            ).param("now", now.atOffset(ZoneOffset.UTC))
+            .param("polling", polling)
+            .param("limit", limit)
+            .query(UUID::class.java)
+            .list()
+            .map { PaymentIntentId(checkNotNull(it)) }
 
     override fun clearRequested(
         intentId: PaymentIntentId,

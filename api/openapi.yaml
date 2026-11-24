@@ -8496,6 +8496,115 @@ paths:
       summary: Reativar um pacote
       tags:
       - rates
+  /api/v1/payment-provider-requests:
+    get:
+      description: "Exige `payments.integration.manage`. Paginação por cursor, do\
+        \ mais antigo ao mais novo; `status` filtra por situação. Sem a referência\
+        \ enviada ao provedor nem o id remoto."
+      operationId: listPaymentProviderRequests
+      parameters:
+      - description: Só os pedidos nesta situação.
+        in: query
+        name: status
+        required: false
+        schema:
+          type: string
+          enum:
+          - PENDING
+          - SENT
+          - FAILED
+          - DISMISSED
+      - description: Cursor opaco devolvido em `nextCursor` pela página anterior;
+          omita na primeira página.
+        in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - description: Quantidade máxima de itens na página.
+        in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 50
+          maximum: 200
+          minimum: 1
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CursorPagePaymentProviderRequestResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Listar os pedidos de escrita aos provedores de pagamento
+      tags:
+      - payments
+  /api/v1/payment-provider-requests/{id}/dismiss:
+    post:
+      description: "Exige `payments.integration.manage`. Só `FAILED` (senão 409 `PAYMENT_REQUEST_INVALID_TRANSITION`):\
+        \ passa a `DISMISSED` e não é mais enviado. Inexistente: 404 `PAYMENT_REQUEST_NOT_FOUND`."
+      operationId: dismissPaymentProviderRequest
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentProviderRequestResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Encerrar à mão um pedido ao provedor de pagamento que falhou
+      tags:
+      - payments
+  /api/v1/payment-provider-requests/{id}/retry:
+    post:
+      description: "Exige `payments.integration.manage`. Só `FAILED` (senão 409 `PAYMENT_REQUEST_INVALID_TRANSITION`):\
+        \ volta a `PENDING`, sem tentativas e já devido; com a marca de escrita em\
+        \ curso, o envio seguinte consulta o provedor antes de repetir. Inexistente:\
+        \ 404 `PAYMENT_REQUEST_NOT_FOUND`."
+      operationId: retryPaymentProviderRequest
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentProviderRequestResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Reenviar um pedido ao provedor de pagamento que falhou
+      tags:
+      - payments
   /api/v1/payment-providers/{code}/settings:
     get:
       description: Exige `payments.settings.manage`. O segredo nunca volta (só `secretSet`).
@@ -20633,6 +20742,20 @@ components:
           nullable: true
       required:
       - items
+    CursorPagePaymentProviderRequestResponse:
+      type: object
+      description: Página de resultados paginada por cursor.
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PaymentProviderRequestResponse"
+        nextCursor:
+          type: string
+          description: Cursor da próxima página; nulo quando esta é a última.
+          nullable: true
+      required:
+      - items
     CursorPagePaymentResponse:
       type: object
       description: Página de resultados paginada por cursor.
@@ -25821,6 +25944,77 @@ components:
       - inFlight
       - pending
       - sent
+    PaymentProviderRequestResponse:
+      type: object
+      description: "Um pedido de escrita ao provedor de pagamento, sem a referência\
+        \ enviada nem o id remoto."
+      properties:
+        attempts:
+          type: integer
+          format: int32
+        createdAt:
+          type: string
+          format: date-time
+        id:
+          type: string
+          format: uuid
+        inFlight:
+          type: boolean
+          description: "Se há uma escrita em curso ou de resultado incerto: o envio\
+            \ consulta antes de repetir."
+        intentId:
+          type: string
+          format: uuid
+          description: A intenção de pagamento do pedido.
+        lastFailure:
+          type: string
+          description: Código estável da última falha (o nome da falha do provedor
+            ou um código local).
+          nullable: true
+        nextAttemptAt:
+          type: string
+          format: date-time
+        operation:
+          type: string
+          description: A operação. A lista pode crescer (`x-extensible-enum`).
+          x-extensible-enum:
+          - CREATE_PIX_CHARGE
+          - REFUND
+          - START_TERMINAL_OPERATION
+        provider:
+          type: string
+          description: Código do provedor integrado.
+        refundId:
+          type: string
+          format: uuid
+          description: "A devolução do pedido, quando ele é uma devolução."
+          nullable: true
+        sentAt:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          type: string
+          description: A situação. A lista pode crescer (`x-extensible-enum`).
+          x-extensible-enum:
+          - PENDING
+          - SENT
+          - FAILED
+          - DISMISSED
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+      - attempts
+      - createdAt
+      - id
+      - inFlight
+      - intentId
+      - nextAttemptAt
+      - operation
+      - provider
+      - status
+      - updatedAt
     PaymentProviderSettingsRequest:
       type: object
       description: A configuração de um provedor de pagamento integrado.

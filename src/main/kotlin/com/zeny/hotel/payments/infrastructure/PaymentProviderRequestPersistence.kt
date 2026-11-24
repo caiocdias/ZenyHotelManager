@@ -10,6 +10,8 @@ import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import com.zeny.hotel.shared.UuidV7
 import jakarta.persistence.EntityManager
 import jakarta.persistence.LockModeType
+import org.springframework.data.domain.PageRequest
+import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Query
 import org.springframework.jdbc.core.simple.JdbcClient
@@ -32,6 +34,19 @@ interface PaymentProviderRequestJpaRepository : JpaRepository<PaymentProviderReq
         operation: ProviderRequestOperation,
         reference: String,
     ): PaymentProviderRequest?
+
+    @Query("SELECT r FROM PaymentProviderRequest r WHERE r.id > :after ORDER BY r.id")
+    fun after(
+        after: UUID,
+        pageable: Pageable,
+    ): List<PaymentProviderRequest>
+
+    @Query("SELECT r FROM PaymentProviderRequest r WHERE r.status = :status AND r.id > :after ORDER BY r.id")
+    fun afterWithStatus(
+        status: ProviderRequestStatus,
+        after: UUID,
+        pageable: Pageable,
+    ): List<PaymentProviderRequest>
 }
 
 /**
@@ -84,6 +99,23 @@ class JpaPaymentProviderRequestStore(
 
     @Transactional(readOnly = true)
     override fun find(id: UUID): PaymentProviderRequest? = requests.findById(id).orElse(null)
+
+    override fun page(
+        status: ProviderRequestStatus?,
+        after: UUID?,
+        limit: Int,
+    ): List<PaymentProviderRequest> {
+        val pageable = PageRequest.of(0, limit)
+        // Sem cursor, depois do menor UUID: todos.
+        val cursor = after ?: UUID(0, 0)
+        return if (status ==
+            null
+        ) {
+            requests.after(cursor, pageable)
+        } else {
+            requests.afterWithStatus(status, cursor, pageable)
+        }
+    }
 
     override fun findForUpdate(id: UUID): PaymentProviderRequest? =
         entityManager.find(PaymentProviderRequest::class.java, id)?.also {

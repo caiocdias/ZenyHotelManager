@@ -34,14 +34,16 @@ data class PixCharge(
 }
 
 /**
- * A cobrança Pix de uma intenção como está gravada: o pedido da criação ([requestId], com o `txid` e a situação dele) e
- * o copia-e-cola, se o provedor já o deu. O `toString` não mostra o copia-e-cola.
+ * A cobrança Pix de uma intenção como está gravada: o pedido da criação ([requestId], com o `txid`, a situação dele e a
+ * marca de escrita em curso, [requestInFlight]) e o copia-e-cola, se o provedor já o deu. O `toString` não mostra o
+ * copia-e-cola.
  */
 data class PixChargeRecord(
     val requestId: UUID,
     val txid: String,
     val requestStatus: ProviderRequestStatus,
     val copyAndPaste: String?,
+    val requestInFlight: Boolean = false,
 ) {
     override fun toString(): String =
         "PixChargeRecord(requestId=$requestId, requestStatus=$requestStatus, hasCopyAndPaste=${copyAndPaste != null})"
@@ -102,6 +104,17 @@ interface PixChargeStore {
         intentId: PaymentIntentId,
         before: Instant,
     )
+
+    /**
+     * As intenções cuja verificação está devida em [now] (D6 da E02 do M7), as mais atrasadas primeiro (por
+     * `next_check_at` e id), até [limit]: as `PENDING` (com [polling] falso, só as avisadas pelo webhook e as já
+     * vencidas) e as `EXPIRED` com aviso pendente (aviso tardio). As concluídas ficam de fora.
+     */
+    fun dueChecks(
+        now: Instant,
+        limit: Int,
+        polling: Boolean,
+    ): List<PaymentIntentId>
 }
 
 /**
