@@ -10,6 +10,7 @@ import com.zeny.hotel.shared.Money
 import com.zeny.hotel.shared.UuidV7
 import com.zeny.hotel.testsupport.IntegrationTest
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
@@ -194,6 +195,32 @@ class PaymentConfirmationsTest(
         discrepancies(second) shouldBe listOf(Triple("DUPLICATE_END_TO_END_ID", BigDecimal("60.00"), proof))
         succeededPublications(second) shouldBe 0
         events.stream(PaymentSucceeded::class.java).count() shouldBe 0
+    }
+
+    @Test
+    fun `the same mismatching observation seen again records no second row nor trail`() {
+        val proof = endToEnd()
+        val other = fixtures.succeeded("40.00", proof)
+        val cases =
+            listOf(
+                fixtures.pending("40.00") to ProviderObservation.Paid(Money.of("39.00"), fixtures.now(), endToEnd()),
+                fixtures.pending("40.00") to ProviderObservation.Paid(Money.of("40.00"), fixtures.now(), proof),
+            )
+        val kinds =
+            listOf(ConfirmationDiscrepancyKind.AMOUNT_MISMATCH, ConfirmationDiscrepancyKind.DUPLICATE_END_TO_END_ID)
+
+        cases.zip(kinds).forEach { (case, kind) ->
+            val (intent, paid) = case
+            withClue(kind) {
+                confirm(intent, paid) shouldBe ConfirmationOutcome.Discrepancy(kind)
+                confirm(intent, paid) shouldBe ConfirmationOutcome.Discrepancy(kind)
+
+                discrepancies(intent) shouldHaveSize 1
+                discrepancyTrail(intent) shouldHaveSize 1
+                checkNotNull(payments.intent(intent.id)).status shouldBe PaymentIntentStatus.PENDING
+            }
+        }
+        fixtures.endToEndIdOf(other) shouldBe proof
     }
 
     @Test

@@ -6,6 +6,7 @@ import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.domain.ConfirmationDiscrepancyKind
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import com.zeny.hotel.payments.infrastructure.PaymentsProperties
+import com.zeny.hotel.shared.ExceptionClasses
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.PlatformTransactionManager
@@ -77,6 +78,8 @@ data class PixCheckRun(
  * - Intenção `EXPIRED` com aviso pendente dentro da `late-notice-window`: consulta; paga vira a divergência
  *   `PAID_AFTER_EXPIRY`; senão, nada. Com a divergência já gravada ou fora da janela, só limpa o aviso.
  * - Pendente ainda não vencida e não enviada: nada consultado, e a cadência anda (o aviso, se houver, fica).
+ * - Pendente com divergência que a segura (`AMOUNT_MISMATCH`, `DUPLICATE_END_TO_END_ID`): sai da verificação
+ *   automática (nem consulta nem vence; o aviso é limpo), à espera da conciliação (E05).
  *
  * Depois de cada consulta, a cadência anda: `checks + 1`, a próxima em `max(30 s, min(idade / 10, 30 min))` e o aviso
  * pendente limpo só se é de antes do início da verificação e a consulta respondeu. A falha da consulta vai ao log só
@@ -116,7 +119,7 @@ class PixChargeChecks(
     fun check(intentId: PaymentIntentId): PixCheckOutcome {
         requireNoTransaction()
         val startedAt = now()
-        val state = reads.execute { stateOf(intentId) } ?: return PixCheckOutcome.NotApplicable
+        val state = reads.execute { stateOf(intentId) } ?: return withoutCharge(intentId, startedAt)
         return when (val step = stepOf(state, startedAt)) {
             is Step.Skip -> skip(state, step, startedAt)
             Step.ExpireUnsent -> expireUnsent(state, startedAt)
@@ -129,12 +132,34 @@ class PixChargeChecks(
             "A verificação da cobrança Pix não pode rodar dentro de uma transação."
         }
 
+    /**
+     * A intenção não existe ou não tem o pedido da cobrança Pix: nada a consultar. Uma linha de cadência órfã é adiada
+     * pelo prazo máximo, para não tomar a vez das outras a cada rodada; o log leva só o id.
+     */
+    private fun withoutCharge(
+        intentId: PaymentIntentId,
+        startedAt: Instant,
+    ): PixCheckOutcome {
+        val orphan =
+            writes.execute {
+                charges.checkOf(intentId)?.also {
+                    charges.recordCheck(intentId, startedAt, startedAt + MAX_CHECK_DELAY, served = false)
+                } != null
+            } == true
+        if (orphan) log.warn("Pagamentos: cadência da intenção {} sem cobrança Pix; adiada", intentId)
+        return PixCheckOutcome.NotApplicable
+    }
+
     @Suppress("TooGenericExceptionCaught") // cada cobrança é isolada: a falha de uma não para as demais
     private fun isolated(intentId: PaymentIntentId): PixCheckOutcome? =
         try {
             check(intentId)
         } catch (e: RuntimeException) {
-            log.warn("Pagamentos: verificação da cobrança Pix da intenção {} falhou ({})", intentId, e.javaClass.name)
+            log.warn(
+                "Pagamentos: verificação da cobrança Pix da intenção {} falhou ({})",
+                intentId,
+                ExceptionClasses.chain(e),
+            )
             postponeAfterError(intentId)
             null
         }
@@ -145,7 +170,7 @@ class PixChargeChecks(
             val now = now()
             writes.executeWithoutResult { charges.recordCheck(intentId, now, now + MAX_CHECK_DELAY, served = false) }
         } catch (e: RuntimeException) {
-            log.warn("Pagamentos: cadência da intenção {} não adiada ({})", intentId, e.javaClass.name)
+            log.warn("Pagamentos: cadência da intenção {} não adiada ({})", intentId, ExceptionClasses.chain(e))
         }
     }
 
@@ -160,6 +185,7 @@ class PixChargeChecks(
         val charge: PixChargeRecord,
         val requestedAt: Instant?,
         val discrepancyRecorded: Boolean,
+        val held: Boolean,
     )
 
     private fun stateOf(intentId: PaymentIntentId): ChargeState? {
@@ -172,6 +198,12 @@ class PixChargeChecks(
                 discrepancies
                     .observedEndToEndIds(intentId, ConfirmationDiscrepancyKind.PAID_AFTER_EXPIRY)
                     .isNotEmpty()
+        // Pendente com uma divergência que a segura: sai da verificação automática (I1 da revisão da Task 3).
+        val held =
+            intent.status == PaymentIntentStatus.PENDING &&
+                ConfirmationDiscrepancyKind.HOLDING_PENDING.any {
+                    discrepancies.observedEndToEndIds(intentId, it).isNotEmpty()
+                }
         return ChargeState(
             intentId,
             intent.provider,
@@ -182,6 +214,7 @@ class PixChargeChecks(
             charge,
             charges.checkOf(intentId)?.requestedAt,
             recorded,
+            held,
         )
     }
 
@@ -210,9 +243,15 @@ class PixChargeChecks(
         state: ChargeState,
         now: Instant,
     ): Step =
-        when (state.status) {
-            PaymentIntentStatus.PENDING -> pendingStepOf(state, now)
-            PaymentIntentStatus.EXPIRED -> lateStepOf(state, now)
+        when {
+            // Segurada por divergência (valor diferente, pagamento de outra intenção): o dinheiro chegou; nem consulta
+            // nem vence, à espera da conciliação (E05).
+            state.held -> Step.Skip(clearNotice = true, postpone = false)
+
+            state.status == PaymentIntentStatus.PENDING -> pendingStepOf(state, now)
+
+            state.status == PaymentIntentStatus.EXPIRED -> lateStepOf(state, now)
+
             else -> Step.Skip(clearNotice = true, postpone = false)
         }
 

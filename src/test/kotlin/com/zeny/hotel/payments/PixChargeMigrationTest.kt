@@ -102,17 +102,18 @@ class PixChargeMigrationTest(
     }
 
     @Test
-    fun `one PAID_AFTER_EXPIRY per intent and payment, while other kinds and payments still repeat`() {
+    fun `one discrepancy per intent, kind and payment, of every kind`() {
         val intent = insertIntent()
         val paid = PaymentIntentFixtures.endToEndId()
         insertDiscrepancy(intent, "PAID_AFTER_EXPIRY", paid) shouldBe 1
-        // Outro pagamento na mesma intenção, e outros tipos com o mesmo pagamento, continuam gravando.
+        // Outro pagamento na mesma intenção, outro tipo com o mesmo pagamento e outra intenção continuam gravando.
         insertDiscrepancy(intent, "PAID_AFTER_EXPIRY", PaymentIntentFixtures.endToEndId()) shouldBe 1
-        insertDiscrepancy(intent, "AMOUNT_MISMATCH", paid) shouldBe 1
         insertDiscrepancy(intent, "AMOUNT_MISMATCH", paid) shouldBe 1
         insertDiscrepancy(insertIntent(), "PAID_AFTER_EXPIRY", paid) shouldBe 1
 
+        // A mesma observação de novo, de qualquer tipo (rodada 1 de correção da Task 3).
         sqlStateOf { insertDiscrepancy(intent, "PAID_AFTER_EXPIRY", paid) } shouldBe UNIQUE_VIOLATION
+        sqlStateOf { insertDiscrepancy(intent, "AMOUNT_MISMATCH", paid) } shouldBe UNIQUE_VIOLATION
     }
 
     private fun insertDiscrepancy(

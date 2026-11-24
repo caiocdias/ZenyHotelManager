@@ -108,13 +108,8 @@ class JpaPaymentProviderRequestStore(
         val pageable = PageRequest.of(0, limit)
         // Sem cursor, depois do menor UUID: todos.
         val cursor = after ?: UUID(0, 0)
-        return if (status ==
-            null
-        ) {
-            requests.after(cursor, pageable)
-        } else {
-            requests.afterWithStatus(status, cursor, pageable)
-        }
+        val byStatus = status ?: return requests.after(cursor, pageable)
+        return requests.afterWithStatus(byStatus, cursor, pageable)
     }
 
     override fun findForUpdate(id: UUID): PaymentProviderRequest? =

@@ -230,6 +230,31 @@ class PixWebhookTest(
     }
 
     @Test
+    fun `a notice of a pending charge held by a discrepancy queries nothing`() {
+        val charge = sentCharge()
+        FakePspServed.stub(
+            "GET",
+            chargePath(charge.txid),
+            OK,
+            FakePspTestServer.charge(
+                charge.txid,
+                "CONCLUIDA",
+                AMOUNT,
+                "[${FakePspTestServer.payment(PaymentIntentFixtures.endToEndId(), charge.txid, "149.99")}]",
+            ),
+        )
+        mockMvc.pixWebhook(FAKE_PSP, secret, pixWebhookBody(charge.txid)).status shouldBe NO_CONTENT
+        discrepancyKinds(charge.intentId) shouldBe listOf("AMOUNT_MISMATCH")
+
+        mockMvc.pixWebhook(FAKE_PSP, secret, pixWebhookBody(charge.txid)).status shouldBe NO_CONTENT
+
+        FakePspServed.count("GET", chargePath(charge.txid)) shouldBe 1
+        discrepancyKinds(charge.intentId) shouldBe listOf("AMOUNT_MISMATCH")
+        checkRow(charge.intentId).requestedAt shouldBe null
+        payments.pixCharge(charge.intentId).shouldNotBeNull().status shouldBe PaymentIntentStatus.PENDING
+    }
+
+    @Test
     fun `a notice of a charge expired longer than the late notice window queries nothing`() {
         val charge = sentCharge(Duration.ofMinutes(1))
         clock.advance(Duration.ofMinutes(2))

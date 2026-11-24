@@ -105,7 +105,10 @@ class JdbcPixChargeStore(
                  WHERE c.intent_id = i.id
                    AND i.provider = :provider
                    AND i.provider_reference IN (:txids)
-                   AND (i.status = 'PENDING'
+                   AND ((i.status = 'PENDING'
+                         AND NOT EXISTS (SELECT 1 FROM payments.confirmation_discrepancy h
+                                          WHERE h.intent_id = i.id
+                                            AND h.kind IN ('AMOUNT_MISMATCH', 'DUPLICATE_END_TO_END_ID')))
                         OR (i.status = 'EXPIRED' AND i.expired_at >= :expiredSince
                             AND NOT EXISTS (SELECT 1 FROM payments.confirmation_discrepancy d
                                              WHERE d.intent_id = i.id AND d.kind = 'PAID_AFTER_EXPIRY')))
@@ -155,7 +158,10 @@ class JdbcPixChargeStore(
                   JOIN payments.payment_intent i ON i.id = c.intent_id
                  WHERE c.next_check_at <= :now
                    AND ((i.status = 'PENDING'
-                         AND (CAST(:polling AS boolean) OR c.requested_at IS NOT NULL OR i.expires_at <= :now))
+                         AND (CAST(:polling AS boolean) OR c.requested_at IS NOT NULL OR i.expires_at <= :now)
+                         AND NOT EXISTS (SELECT 1 FROM payments.confirmation_discrepancy h
+                                          WHERE h.intent_id = i.id
+                                            AND h.kind IN ('AMOUNT_MISMATCH', 'DUPLICATE_END_TO_END_ID')))
                         OR (i.status = 'EXPIRED' AND c.requested_at IS NOT NULL))
                  ORDER BY c.next_check_at, c.intent_id
                  LIMIT :limit

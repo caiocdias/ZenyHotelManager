@@ -25,6 +25,16 @@ enum class ConfirmationDiscrepancyKind {
 
     /** O `endToEndId` já confirmou outra intenção: um pagamento só prova uma intenção (D8 da E02 do M7). */
     DUPLICATE_END_TO_END_ID,
+    ;
+
+    companion object {
+        /**
+         * Os tipos que seguram uma intenção ainda pendente (o dinheiro chegou, mas não a confirma): ela sai da
+         * verificação automática e não vence, à espera da conciliação (E05). A seleção do job e o aviso do webhook
+         * repetem a lista em SQL.
+         */
+        val HOLDING_PENDING: Set<ConfirmationDiscrepancyKind> = setOf(AMOUNT_MISMATCH, DUPLICATE_END_TO_END_ID)
+    }
 }
 
 /**

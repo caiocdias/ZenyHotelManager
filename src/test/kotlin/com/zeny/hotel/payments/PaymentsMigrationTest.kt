@@ -229,15 +229,20 @@ class PaymentsMigrationTest(
                 .list() shouldContainExactlyInAnyOrder listOf(confirmed, other, manual)
             sqlStateOf { succeededIntent(database, proof) } shouldBe UNIQUE_VIOLATION
             insertIntent(database, status = "SUCCEEDED", provider = "MANUAL", reference = "AUT9")
-            database
-                .sql(
-                    "INSERT INTO payments.confirmation_discrepancy " +
-                        "(id, intent_id, kind, observed_amount, observed_end_to_end_id, observed_at) " +
-                        "VALUES (:id, :intent, 'DUPLICATE_END_TO_END_ID', 10.00, :e2e, now())",
-                ).param("id", UuidV7.generate())
-                .param("intent", other)
-                .param("e2e", proof)
-                .update() shouldBe 1
+
+            fun duplicate(): Int =
+                database
+                    .sql(
+                        "INSERT INTO payments.confirmation_discrepancy " +
+                            "(id, intent_id, kind, observed_amount, observed_end_to_end_id, observed_at) " +
+                            "VALUES (:id, :intent, 'DUPLICATE_END_TO_END_ID', 10.00, :e2e, now())",
+                    ).param("id", UuidV7.generate())
+                    .param("intent", other)
+                    .param("e2e", proof)
+                    .update()
+            duplicate() shouldBe 1
+            // A mesma observação de novo: uma divergência por intenção, tipo e pagamento, de qualquer tipo.
+            sqlStateOf { duplicate() } shouldBe UNIQUE_VIOLATION
         }
     }
 

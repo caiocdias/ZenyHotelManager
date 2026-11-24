@@ -9,6 +9,7 @@ import com.zeny.hotel.payments.application.PaymentIntentStore
 import com.zeny.hotel.payments.application.PaymentProviders
 import com.zeny.hotel.payments.application.PixChargeChecks
 import com.zeny.hotel.payments.application.PixChargeStore
+import com.zeny.hotel.payments.application.PixCheckOutcome
 import com.zeny.hotel.payments.application.PixCheckRun
 import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import com.zeny.hotel.payments.infrastructure.PixChecksJob
@@ -31,6 +32,7 @@ import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.test.context.TestPropertySource
 import org.springframework.test.context.bean.override.convention.TestBean
 import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.util.concurrent.Executor
 
@@ -58,6 +60,8 @@ class PixChecksJobTest(
     @Autowired private val providers: PaymentProviders,
     @Autowired private val properties: PaymentsProperties,
     @Autowired private val transactionManager: PlatformTransactionManager,
+    @Autowired private val checks: PixChargeChecks,
+    @Autowired private val transactions: TransactionTemplate,
     @Value("\${zeny.payments.pix.checks.initial-delay}") private val initialDelay: Duration,
     @Autowired payments: PaymentsApi,
 ) : FakePspIntegrationTest() {
@@ -158,6 +162,45 @@ class PixChecksJobTest(
     }
 
     @Test
+    fun `a pending charge held by a discrepancy is recorded once and leaves the automatic checks without expiring`() {
+        val charge = charges.sent(Duration.ofMinutes(5))
+        charges.stubPaid(charge.txid, paidAmount = "149.99")
+        clock.advance(Duration.ofSeconds(30))
+
+        job.run()
+
+        charges.discrepancyKinds(charge.intentId) shouldBe listOf("AMOUNT_MISMATCH")
+        charges.queries(charge.txid) shouldBe 1
+
+        // Muito depois da validade e da margem, com o aviso do webhook: nem consulta, nem vence, nem grava de novo.
+        clock.advance(Duration.ofHours(1))
+        charges.markRequested(charge.intentId)
+        job.run()
+        checks.check(charge.intentId) shouldBe PixCheckOutcome.NotApplicable
+
+        charges.queries(charge.txid) shouldBe 1
+        charges.discrepancyKinds(charge.intentId) shouldBe listOf("AMOUNT_MISMATCH")
+        charges.status(charge.intentId) shouldBe PaymentIntentStatus.PENDING
+        charges.checkRow(charge.intentId).requestedAt shouldBe null
+        discrepancyTrail(charge.intentId) shouldBe 1
+    }
+
+    @Test
+    fun `a check row without a charge request is postponed instead of taking the batch forever`() {
+        val intent = PaymentIntentFixtures(intents, transactions, jdbc).pending("10.00")
+        jdbc
+            .sql("INSERT INTO payments.pix_charge_check (intent_id, next_check_at, checks) VALUES (:id, :at, 0)")
+            .param("id", intent.id.value)
+            .param("at", java.sql.Timestamp.from(charges.now()))
+            .update()
+
+        job.run()
+
+        charges.checkRow(intent.id).nextCheckAt shouldBe charges.now() + Duration.ofMinutes(30)
+        FakePspServed.total() shouldBe 0
+    }
+
+    @Test
     fun `the job is scheduled by the pix properties, locked by name and deferred in tests`() {
         val method = PixChecksJob::class.java.getMethod("run")
         val scheduled = AnnotatedElementUtils.findMergedAnnotation(method, Scheduled::class.java).shouldNotBeNull()
@@ -172,6 +215,16 @@ class PixChecksJobTest(
         properties.pix.expiryGrace shouldBe Duration.ofMinutes(2)
         properties.pix.checks.batchSize shouldBe 50
     }
+
+    /** Quantas divergências da intenção foram à trilha (o retrato leva o id dela). */
+    private fun discrepancyTrail(id: PaymentIntentId): Int =
+        jdbc
+            .sql(
+                "SELECT count(*) FROM audit.audit_entry WHERE entity_type = 'payments.confirmation-discrepancy' " +
+                    "AND CAST(after_state AS text) LIKE :intent",
+            ).param("intent", "%${id.value}%")
+            .query(Int::class.java)
+            .single()
 
     /** A verificação com os beans do contexto e os parâmetros [pix] no lugar dos configurados. */
     private fun checksWith(pix: PaymentsProperties.Pix) =

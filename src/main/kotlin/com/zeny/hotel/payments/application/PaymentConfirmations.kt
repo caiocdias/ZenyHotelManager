@@ -92,6 +92,7 @@ interface ConfirmationDiscrepancyStore {
  * confirmações simultâneas (a segunda espera a trava e encontra a intenção confirmada). A observação que não casa vira
  * uma divergência gravada, nunca uma exceção ao chamador: inclusive o `endToEndId` que já confirmou outra intenção
  * (`DUPLICATE_END_TO_END_ID`, D8 da E02 do M7; o índice único parcial do banco cobre a corrida entre duas intenções).
+ * A mesma observação vista de novo não grava outra divergência (uma por intenção, tipo e `endToEndId`).
  * O instante da confirmação é o do pagamento, limitado a `[criação da intenção, agora]`.
  */
 @Service
@@ -136,9 +137,9 @@ class PaymentConfirmations(
     ): ConfirmationOutcome {
         val mismatch = mismatchOf(intent, paid)
         return when {
-            mismatch == ConfirmationDiscrepancyKind.PAID_AFTER_EXPIRY && alreadyRecorded(intent, paid) -> {
-                // O mesmo pagamento depois do vencimento, visto de novo (dois avisos, ou o aviso e o job): uma
-                // linha só.
+            mismatch != null && alreadyRecorded(intent, paid, mismatch) -> {
+                // A mesma observação vista de novo (dois avisos, o aviso e o job, ou o job a cada rodada): uma linha
+                // só, sem trilha nova.
                 ConfirmationOutcome.Discrepancy(mismatch)
             }
 
@@ -160,13 +161,12 @@ class PaymentConfirmations(
         }
     }
 
-    /** Se a divergência `PAID_AFTER_EXPIRY` deste pagamento já está gravada (lida sob a trava da intenção). */
+    /** Se a divergência do [kind] deste pagamento já está gravada (lida sob a trava da intenção). */
     private fun alreadyRecorded(
         intent: PaymentIntent,
         paid: ProviderObservation.Paid,
-    ): Boolean =
-        paid.endToEndId in
-            discrepancies.observedEndToEndIds(intent.id, ConfirmationDiscrepancyKind.PAID_AFTER_EXPIRY)
+        kind: ConfirmationDiscrepancyKind,
+    ): Boolean = paid.endToEndId in discrepancies.observedEndToEndIds(intent.id, kind)
 
     /** Por que a observação paga não casa com a intenção; `null` se casa (a mesma prova, se já confirmada). */
     private fun mismatchOf(

@@ -45,12 +45,13 @@ class PixChargeTestFixtures(
         return sent
     }
 
-    /** A consulta da cobrança [txid] responde paga, com um `endToEndId` novo, depois de [delayMs]. */
+    /** A consulta da cobrança [txid] responde paga em [paidAmount], com um `endToEndId` novo, depois de [delayMs]. */
     fun stubPaid(
         txid: String,
         delayMs: Int = 0,
+        paidAmount: String = AMOUNT,
     ) {
-        val payment = FakePspTestServer.payment(PaymentIntentFixtures.endToEndId(), txid, AMOUNT)
+        val payment = FakePspTestServer.payment(PaymentIntentFixtures.endToEndId(), txid, paidAmount)
         FakePspServed.stub(
             "GET",
             chargePath(txid),
