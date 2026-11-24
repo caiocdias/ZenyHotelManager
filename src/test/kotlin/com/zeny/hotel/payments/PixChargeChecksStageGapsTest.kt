@@ -261,8 +261,9 @@ class PixChargeChecksStageGapsTest(
         val charge = charges.sent()
         charges.stubActive(charge.txid)
 
-        val response =
-            mockMvc.perform(withoutContentLength(secret, pixWebhookBody(charge.txid).toByteArray())).andReturn().response
+        val body = pixWebhookBody(charge.txid).toByteArray()
+
+        val response = mockMvc.perform(withoutContentLength(secret, body)).andReturn().response
 
         withClue(response.getContentAsString(Charsets.UTF_8)) { response.status shouldBe NO_CONTENT }
         charges.queries(charge.txid) shouldBe 1

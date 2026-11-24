@@ -21,13 +21,19 @@ class PixHoldingDiscrepancySqlTest {
         val lists =
             HOLDING_IN
                 .findAll(source)
-                .map { match -> match.groupValues[1].split(",").map { it.trim().trim('\'') }.toSet() }
+                .map { match -> kindsOf(match.groupValues[1]) }
                 .toList()
 
         lists shouldHaveSize 2
         val expected = ConfirmationDiscrepancyKind.HOLDING_PENDING.map { it.name }.toSet()
         lists.forEachIndexed { index, kinds -> withClue("lista $index") { kinds shouldBe expected } }
     }
+
+    private fun kindsOf(list: String): Set<String> =
+        list
+            .split(",")
+            .map { it.trim().trim('\'') }
+            .toSet()
 
     private companion object {
         const val PERSISTENCE =
