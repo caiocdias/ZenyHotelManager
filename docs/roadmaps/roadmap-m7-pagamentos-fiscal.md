@@ -178,7 +178,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 |---|---|---|---|---|
 | E01 | Porta de pagamentos e provedor falso | #concluida | — | `PaymentProvider` neutro, ciclo de vida do `PaymentIntent` integrado e adaptador falso testado por WireMock |
 | E14 | Envio de pedidos ao provedor | #concluida | E01 | Pedido idempotente enviado por job, retry com backoff, resultado incerto conciliado pela consulta, alerta de falha |
-| E02 | Pix no provedor: cobrança, confirmação e expiração | #em-andamento | E01, E14 | Cobrança com QR Code, confirmação por webhook e polling, expiração, `retry`/`dismiss` dos pedidos |
+| E02 | Pix no provedor: cobrança, confirmação e expiração | #concluida | E01, E14 | Cobrança com QR Code, confirmação por webhook e polling, expiração, `retry`/`dismiss` dos pedidos |
 | E15 | Pix na conta: recebimento no turno e devolução | #pendente | E02 | Recebimento Pix na conta e no sinal, pagamento no turno (H4) ou "a alocar", devolução com aprovação |
 | E03 | Cartão integrado e tokenização | #pendente | E01, E14 | Fluxos TEF e Smart POS, pré-autorização, captura, cancelamento e token de garantia sem PAN |
 | E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
@@ -458,7 +458,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E02 — Pix no provedor: cobrança, confirmação e expiração — #em-andamento
+## E02 — Pix no provedor: cobrança, confirmação e expiração — #concluida
 
 **Objetivo:** cobrar por Pix no provedor (QR Code e copia-e-cola) a partir de uma intenção de qualquer alvo, confirmar o pagamento automaticamente por webhook ou por consulta periódica e expirar as cobranças vencidas, tudo no `payments`. O recebimento na conta, o turno de caixa (H4) e a devolução com aprovação ficam na E15 (H10).
 
@@ -510,12 +510,41 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- **Estado em 2026-11-23:** `#concluida` no segundo lote do M7. **Revisão humana** delegada pelo usuário ao orquestrador neste lote ("pode substituir a revisão humana pela opção recomendada após uma consideração das opções"): o padrão do webhook foi julgado pela revisão de arquitetura do plano (3 rodadas) e pela revisão final; fica como decisão revisável abaixo. O lote parou no limite de 3 etapas, não pela revisão humana.
+- Plano: `docs/superpowers/plans/2026-11-23-m7-pagamentos-fiscal-e02.md`, 3 fatias. Revisão de arquitetura **aprovada com notas** na rodada 2 (`revisor-arquitetura`, opus); a rodada 0 bloqueou com 8 Importantes (criação da intenção, principal sem UUID, webhook síncrono com 50 consultas, intenção nunca enviada sem vencer, polling sem cadência, devolução `REQUESTED` sem critério, fatias subdimensionadas, padrão fora da ARCHITECTURE) e a rodada 1 com 1 (aviso tardio de cobrança `EXPIRED` descartado).
+- Commits (`b08c78b..1496255` e o commit de fechamento):
+  - plano: `4120999`, `4d391d1`, `4a5ee70`, `9f5569a`;
+  - Task 1 (cobrança Pix, `pix_charge`, `pix_charge_check`, verificações do envio): `ab25b89` (testador inverte o teste da devolução já recusada), `28145e5`;
+  - Task 2 (webhook: realm, segredo, aviso assíncrono, verificação que confirma): `ffcf9d2`, `2ffe1b3` (testador: `ApiSecurityTest` por realm), `5a64f0a`;
+  - Task 3 (polling com cadência, expiração com prova, confirmação endurecida, API dos pedidos, ARCHITECTURE): `f8da3ac`, `a354f14`, `f7032e0`;
+  - fim da etapa: `728367c`, `165e6ec` (testador), `3ea9c06` (testador, redespacho), `60e581e` e `1496255` (correção: ambiente da marca na prova `404`, despacho sem duplicar, `txid` estrito).
+- Revisão das fatias (`revisor-seguranca`, opus): Task 1 aprovada na primeira; Task 2 limpa depois de 1 rodada (`PAID_AFTER_EXPIRY` duplicável; `txid` estrito demais para a API do BCB); Task 3 limpa depois de 1 rodada (intenção `PENDING` com divergência gravando a cada rodada do job).
+- Revisão final (`9f5569a..f7032e0`): **aprovado com ressalvas**, 0 Crítico, 1 Importante (expiração por `404` ignorava o ambiente da marca), corrigido. Testador de etapa: 10 testes, nenhum defeito de produção; redespachado uma vez para os itens de `Riscos:` não atacados: 1 defeito (`txid` numérico ou booleano coagido para texto pelo Jackson), corrigido no `1496255`. Re-revisão escopada: todos os achados resolvidos, sem Crítico nem Importante novo; sugestões para a próxima passada: a prova `404` não leva o ambiente em que a consulta saiu (corrida de duas trocas de ambiente); um aviso que chega durante uma verificação no ar fica para a cadência; testes marcados deixam pedidos `PENDING` com marca no banco compartilhado.
+- Critérios verificados:
+  - `startPixCharge`/`sendPixCharge` devolvem txid, copia-e-cola e vencimento pelo `FAKE_PSP`; intenção que já não está `PENDING` não gera cobrança: `PaymentPixChargesTest`, `PaymentRequestSendGapsTest`;
+  - webhook autenticado confirma uma vez, com um `PaymentSucceeded`: `PixWebhookTest`;
+  - polling ligado e webhook desligado confirma pelo job: `PixChecksJobTest`;
+  - webhook e polling simultâneos → um `PaymentSucceeded`: `PixConfirmationConcurrencyTest`;
+  - webhook sem autenticação válida → `401`, sem efeito; o realm consta no `ApiSecurityTest` como exceção explícita: `PixWebhookAttackTest`, `ApiSecurityTest`;
+  - cobrança vencida expira só com prova e confirmação posterior vira divergência: `PixExpirationTest`, `PixChargeChecksStageGapsTest`;
+  - `retry`/`dismiss` pela API com permissão, `code` estável e trilha: `PaymentProviderRequestsApiTest`;
+  - gate `./gradlew build`: no `1496255`: BUILD SUCCESSFUL in 27m 4s, 5196 testes, 0 falhas; no `f7032e0`: 24m 44s, 5171 testes, 0 falhas; `check-api-breaking.sh` sem `ERR`; `check_test_integrity.py --base 9f5569a` sem apontamento; `osv-scanner` 2.7.1: 431 + 74 pacotes, 0 Critical, 0 High, 2 Medium e 3 Low, todos anteriores ao M7 (H8 b).
+- Decisões para o usuário (tomadas e revisáveis):
+  - **Revisão humana da E02 delegada ao orquestrador** (instrução do usuário de 2026-11-23); **padrão do webhook adotado:** realm por integração, segredo `zpw_` gerado pelo servidor e guardado só como SHA-256, devolvido uma vez (`no-store`, sem `@Idempotent`), corpo só como aviso, confirmação sempre pela consulta, assíncrono com fallback pelo job, `403` por integração, `204` sem revelar existência. Ressalva da revisão final: o transporte por `Authorization: Bearer` é a hipótese frágil; a E06, a M8 E08 e a E09 conferem o esquema do terceiro antes de copiar.
+  - **H10:** E02 dividida e E15 criada (decisão delegada).
+  - **`txid` do webhook opcional (1 a 35)**, como na API Pix do BCB; item sem `txid` de cobrança é ignorado e o lote responde `204`; lixo continua `400` (ruling).
+  - **Copia-e-cola validado só onde é gravado**; a consulta de confirmação o ignora, para nunca perder um pagamento por causa do QR (ruling).
+  - **Divergências deduplicadas** por intenção, tipo e `endToEndId`, com índice único; **intenção `PENDING` com `AMOUNT_MISMATCH` ou `DUPLICATE_END_TO_END_ID` sai da verificação automática** e fica `PENDING` até a conciliação (E05), sem expirar (ruling).
+  - **Expiração só com prova**, inclusive para pedido nunca enviado, e respeitando o ambiente da marca (ruling e correção da revisão final).
+  - **Limite de corpo só na aplicação** (16 KiB); o proxy Caddy não limita (nota para a E12).
+  - **Métricas de webhook e de verificação** adiadas para a E12.
+- Notas para a próxima etapa:
+  - **E15:** chamar `startPixCharge` na transação do `billing` e `sendPixCharge` depois que ela retorna; mostrar o QR só com a cobrança `PENDING`; não há evento de vencimento (ler `pixCharge().status`); verificar a devolução no provedor e tratar confirmação ou falha de devolução já em estado final como divergência; mostrar ao operador a intenção segurada por divergência.
+  - **E05:** tratar a intenção `PENDING` segurada por `AMOUNT_MISMATCH`/`DUPLICATE_END_TO_END_ID` (hoje sem tela nem fluxo) e mudar juntas as duas listas de tipos (Kotlin e SQL; teste do testador as amarra).
+  - **E06 / M8 E08:** seguir o padrão do webhook da §12, validando antes o esquema de autenticação do terceiro.
+  - **E09:** autenticação real do webhook (mTLS, assinatura) mexe na cadeia do `shared`; `SENT` + `NOT_FOUND` na consulta fica `PENDING` (confirmar o expurgo do PSP real); `NotFound` só com prova.
+  - **E12:** limite de corpo no Caddy; métricas de webhook e de verificação; `log.debug` do Jackson no `ApiExceptionHandler` pode citar trecho do corpo (só a classe).
+  - Menores adiados: pedido de cobrança vencida sem envio vira `FAILED` e alerta quando a conexão volta (encerrar na transação do `NeverSent`); `destroyMethod = "close"` do executor espera a fila no desligamento; uma migração do E02 falharia num banco local de desenvolvimento que já tenha divergências repetidas (recriar o banco).
 
 ---
 
@@ -1164,3 +1193,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-11-21 — sincronizado com o código depois do gate do M6 (`main` em `8450920`) pelo `arquiteto` (skill `development-roadmap`, modo atualização; regra 2 de `docs/roadmaps/README.md`). Pré-requisito marcado como atendido. "Contexto confirmado" ganhou a "Base técnica herdada do M6", conferida no código: as 11 etapas do fechamento, com a `card-pre-authorizations` (600) `NOT_APPLICABLE` à espera da renovação e a exceção da 950 no KDoc do contrato de etapa; a `ReportingApi` com as três operações; `FilesApi.store` e `FilePurpose.serverOnly`; a trava da data operacional (RF-FEC-05); a entrada estrita e o `409 CONCURRENT_UPDATE`; o gate em `docker/gate/` (`lib-roteiro.sh`, `run-gate.sh … [m5|m6]`, `WARN_ALLOWED` por roteiro, `MilestoneM6EndToEndTest`); a última migração `V2026_11_20_1002`; e as arestas da §3.1 que o M7 usa e o código ainda não tem. Caminhos do `payments` corrigidos para os reais. H1 e H2 reconfirmadas. **H8 decidida pelo usuário** (entrevista desta sincronização, pelas opções recomendadas): etapa nova **E13** (métricas do fechamento no primeiro boot e Menores dos roteiros do gate), no bloco novo "Manutenção herdada do M6", antes da E01, e os advisories do `osv-scanner` anteriores ao M7 na M8 E17. A definição global de pronto ganhou o item da E13, e o gate E12 passou a depender dela. Notas novas em E01 e E06 (padrão das métricas da E13), E02 (trava da data e confirmação durante o fechamento), E04 (etapa 600 existente, `@EndOfDayIntegrationTest`, arestas `endofday → payments` e `frontdesk → payments`), E07 (`FilesApi.store` e finalidade `serverOnly` para XML e PDF), E08 (critério das notas rejeitadas reescrito pelo caminho da `ReportingApi.endOfDayPendingItems` e da etapa 950, sem ampliar a aresta) e E12 (padrão do gate do M6). O M7 passa a ter 13 etapas. Nenhuma etapa renumerada nem removida; tags existentes inalteradas.
 - 2026-11-21 — **H9 decidida pelo usuário** (entrevista do orquestrador no primeiro lote do M7): a E01 foi dividida e o envio de pedidos ao provedor virou a etapa nova **E14** (entre a E01 e a E02; a E02 e a E03 passam a depender dela). Os critérios de retry, backoff, alerta e conciliação antes de repetir saíram da E01 para a E14, e a E02 ganhou no escopo os endpoints de `retry`/`dismiss`. Confirmado também o `FAKE_PSP` na imagem de produção com trava. O M7 passa a ter 14 etapas. Feito pelo orquestrador a pedido do usuário; nenhuma tag de etapa não executada mudou.
 - 2026-11-23 (orquestrador, segundo lote): E01 e E14 `#concluida`; H10 decidida por delegação do usuário: a E02 foi dividida e a E15 criada (recebimento Pix na conta, turno H4, devolução com aprovação); a E04 passa a depender da E15; H4 passa a afetar a E15.
+- 2026-11-23 (orquestrador, segundo lote): E02 `#concluida`, com a revisão humana delegada pelo usuário ao orquestrador (padrão do webhook registrado como decisão revisável); fim do lote E01, E14 e E02.
