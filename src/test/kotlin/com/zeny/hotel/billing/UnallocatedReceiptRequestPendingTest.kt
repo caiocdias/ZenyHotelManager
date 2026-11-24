@@ -60,7 +60,6 @@ class UnallocatedReceiptRequestPendingTest(
     private lateinit var pixChecksExecutor: Executor
 
     private val receipts = ReceiptRequestFixtures(iam, mockMvc, jsonMapper, jdbc, payments, clock, listener)
-    private val billing = receipts.billing
     private lateinit var secret: String
 
     @BeforeEach
