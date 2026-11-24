@@ -38,14 +38,18 @@ sealed interface RefundObservation {
 
 /** O que a observação fez com a devolução. */
 sealed interface RefundOutcome {
+    /** Passou a `SUCCEEDED` agora; [PaymentRefunded] foi para o outbox. */
     data object Confirmed : RefundOutcome
 
+    /** Passou a `FAILED` agora; [PaymentRefundFailed] foi para o outbox. */
     data object Failed : RefundOutcome
 
+    /** A observação repete o estado da devolução, que segue na [status]: nada mudou. */
     data class Unchanged(
         val status: PaymentRefundStatus,
     ) : RefundOutcome
 
+    /** A observação contraria o estado final da devolução: a divergência [kind] está gravada, a devolução intacta. */
     data class Discrepancy(
         val kind: ConfirmationDiscrepancyKind,
     ) : RefundOutcome
