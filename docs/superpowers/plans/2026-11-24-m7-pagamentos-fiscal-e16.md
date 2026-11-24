@@ -47,7 +47,7 @@
 ## Decisões do plano
 
 - **D1 — pedir e enviar** (`payments/application/PaymentRefundOrders.kt`):
-  - `request(intentId, amount): RefundView` — `@Transactional`: intenção inexistente → `IllegalArgumentException` (erro de programação, como hoje); provedor da intenção sem `RefundProvider` (`MANUAL`) → `422 PAYMENT_REFUND_NOT_SUPPORTED`; intenção que não está `SUCCEEDED` → `422 PAYMENT_REFUND_INTENT_NOT_CONFIRMED`; acima do disponível → `422 PAYMENT_REFUND_EXCEEDS_CONFIRMED` (que deixa de cobrir "intenção não confirmada", nota da E01). Cria a devolução (`PaymentRefunds.request`, já auditado), a linha de cadência (D4) e o pedido `REFUND` (`PaymentRequests.enqueueRefund`). Provedor sem conexão **não** recusa: o pedido fica na fila, como a E14 define.
+  - `request(intentId, amount): RefundView` — `@Transactional`: intenção inexistente → `IllegalArgumentException` (erro de programação, como hoje); provedor da intenção sem `RefundProvider` (`MANUAL`) → `422 PAYMENT_REFUND_NOT_SUPPORTED`; intenção que não está `SUCCEEDED` → `422 PAYMENT_REFUND_INTENT_NOT_CONFIRMED`; acima do disponível → `422 PAYMENT_REFUND_EXCEEDS_CONFIRMED`. As duas primeiras recusas ficam no `PaymentRefundOrders`, antes de chamar `PaymentRefunds.request`: `SUCCEEDED` é estado final, então a leitura sem trava é estável; o `PaymentRefunds.request`, o domínio e o banco não mudam e continuam recusando por dentro (defesa), e pela `PaymentsApi` o `EXCEEDS` deixa de aparecer para "intenção não confirmada" (nota da E01). Cria a devolução (`PaymentRefunds.request`, já auditado), a linha de cadência (D4) e o pedido `REFUND` (`PaymentRequests.enqueueRefund`). Provedor sem conexão **não** recusa: o pedido fica na fila, como a E14 define.
   - `send(refundId): RefundView` — fora de transação: `PaymentRequestSender.send(requestId)` e relê.
   - `PaymentsApi` ganha `requestRefund(intentId: PaymentIntentId, amount: Money): RefundView`, `sendRefund(refundId: UUID): RefundView` e `refund(refundId: UUID): RefundView?` (sem conferir permissão, como o resto da `PaymentsApi`; o `billing` confere na E17).
   - `RefundView`: `refundId`, `intentId`, `amount`, `status` (`REQUESTED`, `SUCCEEDED`, `FAILED`), `requestStatus` (situação do envio, o mesmo tipo da cobrança), `failureCode?`, `requestedAt`, `settledAt?`.
@@ -74,12 +74,12 @@
 **Áreas tocadas:**
 - novo `payments/application/PaymentRefundOrders.kt` (`request`, `send`, `refund`, `RefundView`);
 - `payments/PaymentsApi.kt`, `payments/application/PaymentIntentService.kt` (delegação), `payments/PaymentsEvents.kt` (`PaymentRefundFailed`), `payments/PaymentsErrorCodes.kt`;
-- `payments/application/PaymentRefunds.kt` (`fail` publica o evento; os dois códigos novos), `payments/domain/PaymentRefund.kt` (o disponível e a recusa por intenção não confirmada);
+- `payments/application/PaymentRefunds.kt` (`fail` publica o evento);
 - novo `payments/infrastructure/RefundCheckPersistence.kt` (a linha de cadência: `RefundCheckStore.add`);
 - migração nova `payments/V2026_11_24_1200__create_refund_checks.sql`;
 - testes.
 
-**Tamanho:** ~50 min; 8 arquivos de produção, mais a migração.
+**Tamanho:** ~50 min; 7 arquivos de produção, mais a migração.
 
 **Depende de:** nenhuma.
 
