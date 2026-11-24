@@ -26,6 +26,11 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.server.ResponseStatusException
 import org.springframework.web.servlet.mvc.method.annotation.RequestBodyAdviceAdapter
+import tools.jackson.core.JsonParser
+import tools.jackson.core.JsonToken
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.annotation.JsonDeserialize
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.lang.reflect.Type
@@ -81,6 +86,7 @@ data class PixWebhookRequest(
 
 @Schema(description = "Um Pix recebido. Os demais campos do provedor são ignorados.")
 data class PixWebhookItem(
+    @field:JsonDeserialize(using = StrictJsonString::class)
     @field:Pattern(regexp = TXID_PATTERN)
     @field:Schema(
         description =
@@ -91,6 +97,23 @@ data class PixWebhookItem(
     )
     val txid: String? = null,
 )
+
+/**
+ * O `txid` do webhook só como texto JSON (ou `null`): número, booleano, objeto ou lista é corpo ilegível (`400`),
+ * sem a coerção padrão do Jackson, que faria de um número de 26 a 35 dígitos um `txid` de cobrança válido. Vale só
+ * para este campo; a configuração global do Jackson não muda (nota para a E12).
+ */
+internal class StrictJsonString : ValueDeserializer<String>() {
+    override fun deserialize(
+        parser: JsonParser,
+        context: DeserializationContext,
+    ): String =
+        if (parser.hasToken(JsonToken.VALUE_STRING)) {
+            parser.string
+        } else {
+            context.handleUnexpectedToken(String::class.java, parser) as String
+        }
+}
 
 /**
  * O limite do corpo do webhook Pix: até [MAX_BODY_BYTES] (16 KiB) bytes; acima, `413 PAYLOAD_TOO_LARGE`, antes de o
