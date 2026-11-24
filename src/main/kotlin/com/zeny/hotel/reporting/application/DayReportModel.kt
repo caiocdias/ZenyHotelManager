@@ -87,5 +87,14 @@ object DayReportModel {
                         "lastFailure" to it.lastFailure,
                     )
                 },
+            "receiptRequests" to
+                pending.receiptRequests.map {
+                    mapOf(
+                        "number" to it.folioNumber,
+                        "method" to it.method,
+                        "amount" to it.amount,
+                        "confirmedAt" to it.confirmedAt,
+                    )
+                },
         )
 }

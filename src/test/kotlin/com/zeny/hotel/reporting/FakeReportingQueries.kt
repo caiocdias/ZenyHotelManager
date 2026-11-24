@@ -12,6 +12,7 @@ import com.zeny.hotel.reporting.application.OutOfOrderCountsRow
 import com.zeny.hotel.reporting.application.PendingFnrhSubmissionRow
 import com.zeny.hotel.reporting.application.ReportingQueries
 import com.zeny.hotel.reporting.application.RoomCountsRow
+import com.zeny.hotel.reporting.application.UnallocatedReceiptRequestRow
 import com.zeny.hotel.reporting.application.WorkOrderCountRow
 import com.zeny.hotel.reporting.domain.DailyStatisticsInput
 import com.zeny.hotel.shared.Money
@@ -55,6 +56,8 @@ open class FakeReportingQueries : ReportingQueries {
     override fun openCashierShifts(): List<OpenCashierShiftRow> = emptyList()
 
     override fun pendingFnrhSubmissions(): List<PendingFnrhSubmissionRow> = emptyList()
+
+    override fun unallocatedReceiptRequests(): List<UnallocatedReceiptRequestRow> = emptyList()
 
     override fun workOrdersByStatus(
         from: Instant,

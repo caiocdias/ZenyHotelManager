@@ -99,6 +99,19 @@ data class PendingFnrhSubmissionRow(
     val createdAt: Instant,
 )
 
+/**
+ * Um pedido de recebimento "a alocar" (`UNALLOCATED`): o pagamento chegou e não coube em turno aberto nem em conta
+ * aberta. [method] é a forma do pedido (`PIX` hoje); o número da conta vem de `report_folios`.
+ */
+data class UnallocatedReceiptRequestRow(
+    val receiptRequestId: UUID,
+    val folioId: UUID,
+    val folioNumber: String,
+    val method: String,
+    val amount: BigDecimal,
+    val confirmedAt: Instant,
+)
+
 /** Quantas ordens de serviço há para um valor de status ou de categoria. */
 data class WorkOrderCountRow(
     val key: String,
@@ -175,6 +188,12 @@ interface ReportingQueries {
 
     /** As submissões à FNRH `PENDING`, `FAILED` e `INVALID`, da mais antiga à mais nova. */
     fun pendingFnrhSubmissions(): List<PendingFnrhSubmissionRow>
+
+    /**
+     * Os pedidos de recebimento `UNALLOCATED` (de `report_receipt_requests`, com o número da conta de `report_folios`),
+     * do confirmado há mais tempo ao mais recente. `AWAITING_PAYMENT` e `RECORDED` nunca entram.
+     */
+    fun unallocatedReceiptRequests(): List<UnallocatedReceiptRequestRow>
 
     /** As ordens de serviço abertas no intervalo de instantes, por status, em ordem de status. */
     fun workOrdersByStatus(

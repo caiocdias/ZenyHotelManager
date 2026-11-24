@@ -22,6 +22,7 @@ import com.zeny.hotel.reporting.application.MaintenanceStatus
 import com.zeny.hotel.reporting.application.PendingCashierShift
 import com.zeny.hotel.reporting.application.PendingFnrhSubmission
 import com.zeny.hotel.reporting.application.PendingFolio
+import com.zeny.hotel.reporting.application.PendingReceiptRequest
 import com.zeny.hotel.reporting.application.VoluntaryInspectionsReport
 import com.zeny.hotel.shared.ApiV1Controller
 import com.zeny.hotel.shared.ExtensibleEnum
@@ -104,7 +105,8 @@ class ReportsController(
             "O estado corrente, sem parâmetro de data: as contas abertas com saldo diferente de zero de reservas " +
                 "`CHECKED_OUT` (o saldo é o total lançado menos o recebido líquido, com transferências, reembolsos e " +
                 "depósitos; positivo é o que o hóspede deve), os turnos de caixa abertos de qualquer data e as " +
-                "submissões à FNRH `PENDING`, `FAILED` e `INVALID`. Só números, códigos e ids, sem nome de hóspede. " +
+                "submissões à FNRH `PENDING`, `FAILED` e `INVALID` e os recebimentos integrados (Pix) confirmados " +
+                "que esperam a alocação (`receiptRequests`). Só números, códigos e ids, sem nome de hóspede. " +
                 "Exige `reporting.pending.read`.",
     )
     fun endOfDayPending(): EndOfDayPendingResponse = EndOfDayPendingResponse.of(pending.pending())
@@ -402,6 +404,12 @@ data class EndOfDayPendingResponse(
     val cashierShifts: List<PendingCashierShiftResponse>,
     @field:Schema(description = "As submissões à FNRH ainda não enviadas com sucesso.")
     val fnrhSubmissions: List<PendingFnrhSubmissionResponse>,
+    @field:Schema(
+        description =
+            "Os recebimentos integrados (Pix) já confirmados que esperam a alocação no turno de quem recebe: o " +
+                "pagamento chegou e não coube em turno aberto nem em conta aberta.",
+    )
+    val receiptRequests: List<PendingReceiptRequestResponse>,
 ) {
     companion object {
         fun of(pending: EndOfDayPending) =
@@ -409,6 +417,7 @@ data class EndOfDayPendingResponse(
                 pending.folios.map(PendingFolioResponse::of),
                 pending.cashierShifts.map(PendingCashierShiftResponse::of),
                 pending.fnrhSubmissions.map(PendingFnrhSubmissionResponse::of),
+                pending.receiptRequests.map(PendingReceiptRequestResponse::of),
             )
     }
 }
@@ -458,6 +467,31 @@ data class PendingCashierShiftResponse(
                 shift.operatorId,
                 shift.openedOn,
                 shift.openedAt,
+            )
+    }
+}
+
+@Schema(description = "Um recebimento integrado confirmado, ainda \"a alocar\".")
+data class PendingReceiptRequestResponse(
+    val receiptRequestId: UUID,
+    val folioId: UUID,
+    val folioNumber: String,
+    @field:Schema(description = "A forma do recebimento: `PIX`; a lista pode crescer, trate o valor desconhecido.")
+    val method: String,
+    @field:Schema(description = "O valor do recebimento.")
+    val amount: Money,
+    @field:Schema(description = "O instante em que o pagamento foi confirmado.")
+    val confirmedAt: Instant,
+) {
+    companion object {
+        fun of(request: PendingReceiptRequest) =
+            PendingReceiptRequestResponse(
+                request.receiptRequestId,
+                request.folioId,
+                request.folioNumber,
+                request.method,
+                request.amount,
+                request.confirmedAt,
             )
     }
 }

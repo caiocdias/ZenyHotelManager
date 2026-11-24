@@ -52,6 +52,13 @@ class ReportingApiService(
                     it.reservationId,
                     "FNRH ${it.operation} ${it.status}",
                 )
+            } +
+            current.receiptRequests.map {
+                EndOfDayPendingItem(
+                    EndOfDayPendingKind.RECEIPT_UNALLOCATED,
+                    it.receiptRequestId,
+                    "recebimento ${it.method} a alocar da conta ${it.folioNumber}",
+                )
             }
     }
 }

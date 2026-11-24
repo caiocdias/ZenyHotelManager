@@ -16,6 +16,7 @@ import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldNotContain
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Test
@@ -193,7 +194,72 @@ class BillingReportViewsTest(
             }
         }
 
+    @Test
+    fun `the receipt request view has one row per request in any status and the documented columns`(): Unit =
+        with(billing) {
+            val folio = openFolio()
+            val cashier =
+                iam.createUserWith(
+                    TestGrant(definition(BillingPermissions.PAYMENTS_RECEIVE), ALL),
+                    TestGrant(definition(BillingPermissions.CASHIER_OPERATE), ALL),
+                )
+            val auth = iam.asTestUser(cashier)
+            val shift = openShift(auth)
+            val payment = pay(folio, auth, mapOf("method" to "CASH", "amount" to "10.00")).expect(201)
+            val paymentId = UUID.fromString(payment["id"].asString())
+            val awaiting = insertRequest(folio, shift, cashier.id.value, "AWAITING_PAYMENT", false, null)
+            val unallocated = insertRequest(folio, shift, cashier.id.value, "UNALLOCATED", true, null)
+            val recorded = insertRequest(folio, shift, cashier.id.value, "RECORDED", false, paymentId)
+
+            val rows = rows("report_receipt_requests", "folio_id", folio).associateBy { it["receipt_request_id"] }
+
+            rows.keys shouldContainExactlyInAnyOrder listOf(awaiting, unallocated, recorded)
+            rows.getValue(awaiting)["status"] shouldBe "AWAITING_PAYMENT"
+            rows.getValue(awaiting)["confirmed_at"] shouldBe null
+            rows.getValue(awaiting)["payment_id"] shouldBe null
+            rows.getValue(unallocated)["status"] shouldBe "UNALLOCATED"
+            rows.getValue(unallocated)["deposit"] shouldBe true
+            rows.getValue(unallocated)["confirmed_at"] shouldNotBe null
+            rows.getValue(recorded)["status"] shouldBe "RECORDED"
+            rows.getValue(recorded)["payment_id"] shouldBe paymentId
+            rows.values.forEach {
+                it["method"] shouldBe "PIX"
+                it["amount"].toString() shouldBe "25.00"
+                it["requested_shift_id"] shouldBe shift
+                it["requested_by"] shouldBe cashier.id.value
+                it["payment_intent_id"] shouldNotBe null
+            }
+        }
+
     // --- Apoio -----------------------------------------------------------------------------------------
+
+    @Suppress("LongParameterList") // as colunas variáveis de uma linha de teste
+    private fun insertRequest(
+        folio: UUID,
+        shift: UUID,
+        by: UUID,
+        status: String,
+        deposit: Boolean,
+        paymentId: UUID?,
+    ): UUID {
+        val id = UuidV7.generate()
+        jdbc
+            .sql(
+                "INSERT INTO billing.receipt_request (id, folio_id, method, payment_intent_id, amount, deposit, " +
+                    "requested_shift_id, requested_by, requested_at, status, confirmed_at, payment_id, version) " +
+                    "VALUES (:id, :folio, 'PIX', :intent, 25.00, :deposit, :shift, :by, now(), :status, " +
+                    "CASE WHEN :status = 'AWAITING_PAYMENT' THEN NULL ELSE now() END, :paymentId, 0)",
+            ).param("id", id)
+            .param("folio", folio)
+            .param("intent", UUID.randomUUID())
+            .param("deposit", deposit)
+            .param("shift", shift)
+            .param("by", by)
+            .param("status", status)
+            .param("paymentId", paymentId)
+            .update()
+        return id
+    }
 
     private fun views(): List<String> =
         jdbc
@@ -365,6 +431,21 @@ class BillingReportViewsTest(
                         "closed_on",
                         "closed_at",
                         "difference_total",
+                    ),
+                "report_receipt_requests" to
+                    listOf(
+                        "receipt_request_id",
+                        "folio_id",
+                        "method",
+                        "status",
+                        "amount",
+                        "deposit",
+                        "requested_shift_id",
+                        "requested_by",
+                        "requested_at",
+                        "confirmed_at",
+                        "payment_id",
+                        "payment_intent_id",
                     ),
                 "report_cashier_counts" to
                     listOf(

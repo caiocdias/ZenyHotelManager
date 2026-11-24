@@ -61,6 +61,7 @@ class ReportingViewsOnlyTest(
         queries.openFolioBalances()
         queries.openCashierShifts()
         queries.pendingFnrhSubmissions()
+        queries.unallocatedReceiptRequests()
         queries.workOrdersByStatus(now, now.plusSeconds(1))
         queries.workOrdersByCategory(now, now.plusSeconds(1))
         queries.completedWorkOrders(now, now.plusSeconds(1))
@@ -102,7 +103,14 @@ class ReportingViewsOnlyTest(
                 "housekeeping" to listOf("report_tasks", "report_inspections"),
                 "rooms" to listOf("report_room_status", "report_out_of_order"),
                 "reservations" to listOf("report_reservations", "report_room_nights", "report_inventory"),
-                "billing" to listOf("report_folios", "report_postings", "report_payments", "report_cashier_shifts"),
+                "billing" to
+                    listOf(
+                        "report_folios",
+                        "report_postings",
+                        "report_payments",
+                        "report_cashier_shifts",
+                        "report_receipt_requests",
+                    ),
                 "fnrh" to listOf("report_submissions"),
                 "maintenance" to listOf("report_work_orders"),
             )
@@ -120,6 +128,7 @@ class ReportingViewsOnlyTest(
                 "openFolioBalances",
                 "openCashierShifts",
                 "pendingFnrhSubmissions",
+                "unallocatedReceiptRequests",
                 "workOrdersByStatus",
                 "workOrdersByCategory",
                 "completedWorkOrders",

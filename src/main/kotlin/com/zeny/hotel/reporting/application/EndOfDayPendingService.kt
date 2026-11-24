@@ -40,16 +40,34 @@ data class PendingFnrhSubmission(
     val createdAt: Instant,
 )
 
-/** As pendências do fechamento do dia. */
+/**
+ * Um recebimento "a alocar" (M7 E15, D7): o pagamento integrado chegou e não coube em turno aberto nem em conta
+ * aberta; espera a alocação manual. [method] é a forma (`PIX` hoje).
+ */
+data class PendingReceiptRequest(
+    val receiptRequestId: UUID,
+    val folioId: UUID,
+    val folioNumber: String,
+    val method: String,
+    val amount: Money,
+    val confirmedAt: Instant,
+)
+
+/**
+ * As pendências do fechamento do dia. [receiptRequests] vem por último, com valor padrão vazio, para quem já monta as
+ * três primeiras listas.
+ */
 data class EndOfDayPending(
     val folios: List<PendingFolio>,
     val cashierShifts: List<PendingCashierShift>,
     val fnrhSubmissions: List<PendingFnrhSubmission>,
+    val receiptRequests: List<PendingReceiptRequest> = emptyList(),
 )
 
 /**
  * As pendências do fechamento do dia (RF-REL, M6 E09, D4), no estado corrente: contas abertas de reservas já
- * encerradas com saldo, turnos de caixa abertos e submissões à FNRH `PENDING`, `FAILED` e `INVALID`. Só números,
+ * encerradas com saldo, turnos de caixa abertos, submissões à FNRH `PENDING`, `FAILED` e `INVALID` e recebimentos
+ * integrados "a alocar" (M7 E15). Só números,
  * códigos e ids, sem nome de hóspede (RN-13). Exige `reporting.pending.read`.
  */
 @Service
@@ -103,6 +121,17 @@ class EndOfDayPendingService(
                         it.attempts,
                         it.lastFailure,
                         it.createdAt,
+                    )
+                },
+            receiptRequests =
+                queries.unallocatedReceiptRequests().map {
+                    PendingReceiptRequest(
+                        it.receiptRequestId,
+                        it.folioId,
+                        it.folioNumber,
+                        it.method,
+                        Money.of(it.amount),
+                        it.confirmedAt,
                     )
                 },
         )

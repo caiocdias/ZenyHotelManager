@@ -10612,8 +10612,9 @@ paths:
         \ saldo diferente de zero de reservas `CHECKED_OUT` (o saldo é o total lanç\
         ado menos o recebido líquido, com transferências, reembolsos e depósitos;\
         \ positivo é o que o hóspede deve), os turnos de caixa abertos de qualquer\
-        \ data e as submissões à FNRH `PENDING`, `FAILED` e `INVALID`. Só números,\
-        \ códigos e ids, sem nome de hóspede. Exige `reporting.pending.read`."
+        \ data e as submissões à FNRH `PENDING`, `FAILED` e `INVALID` e os recebimentos\
+        \ integrados (Pix) confirmados que esperam a alocação (`receiptRequests`).\
+        \ Só números, códigos e ids, sem nome de hóspede. Exige `reporting.pending.read`."
       operationId: getEndOfDayPending
       responses:
         "200":
@@ -22344,10 +22345,18 @@ components:
             de zero.
           items:
             $ref: "#/components/schemas/PendingFolioResponse"
+        receiptRequests:
+          type: array
+          description: "Os recebimentos integrados (Pix) já confirmados que esperam\
+            \ a alocação no turno de quem recebe: o pagamento chegou e não coube em\
+            \ turno aberto nem em conta aberta."
+          items:
+            $ref: "#/components/schemas/PendingReceiptRequestResponse"
       required:
       - cashierShifts
       - fnrhSubmissions
       - folios
+      - receiptRequests
     EndOfDayRunResponse:
       type: object
       description: "Uma execução do fechamento do dia (RN-21: uma por data operacional),\
@@ -26715,6 +26724,39 @@ components:
       - roomTypeId
       - status
       - total
+    PendingReceiptRequestResponse:
+      type: object
+      description: "Um recebimento integrado confirmado, ainda \"a alocar\"."
+      properties:
+        amount:
+          type: string
+          format: decimal
+          description: Valor em reais (BRL) como decimal com até 2 casas.
+          example: "123.45"
+          pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        confirmedAt:
+          type: string
+          format: date-time
+          description: O instante em que o pagamento foi confirmado.
+        folioId:
+          type: string
+          format: uuid
+        folioNumber:
+          type: string
+        method:
+          type: string
+          description: "A forma do recebimento: `PIX`; a lista pode crescer, trate\
+            \ o valor desconhecido."
+        receiptRequestId:
+          type: string
+          format: uuid
+      required:
+      - amount
+      - confirmedAt
+      - folioId
+      - folioNumber
+      - method
+      - receiptRequestId
     PermissionResponse:
       type: object
       description: Uma permissão do catálogo.

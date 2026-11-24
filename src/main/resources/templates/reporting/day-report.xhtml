@@ -67,5 +67,13 @@
 <td th:text="${submission.lastFailure}">Falha</td>
 </tr>
 </table>
+<h2>Recebimentos a alocar</h2>
+<p th:if="${document.pending.receiptRequests.isEmpty()}">Nenhum.</p>
+<table class="lines" th:if="${!document.pending.receiptRequests.isEmpty()}">
+<tr th:each="receipt : ${document.pending.receiptRequests}">
+<td th:text="|Conta ${receipt.number} · ${receipt.method} · confirmado em ${fmt.instant(receipt.confirmedAt)}|">Recebimento</td>
+<td class="amount" th:text="${fmt.money(receipt.amount)}">R$ 0,00</td>
+</tr>
+</table>
 </body>
 </html>
