@@ -89,10 +89,16 @@ class ReceiptRequestMigrationTest(
         ).forEach { change ->
             withClue(change) { update(awaiting, change) shouldBe CHECK_VIOLATION }
         }
-        update(unallocated, "status = 'AWAITING_PAYMENT', confirmed_at = NULL") shouldBe CHECK_VIOLATION
-        update(awaiting, "status = 'UNALLOCATED', confirmed_at = '$CONFIRMED'") shouldBe null
+        update(unallocated, "status = 'AWAITING_PAYMENT', confirmed_at = NULL, version = version + 1") shouldBe
+            CHECK_VIOLATION
+        update(awaiting, "status = 'UNALLOCATED', confirmed_at = '$CONFIRMED'") shouldBe CHECK_VIOLATION
+        update(awaiting, "status = 'UNALLOCATED', confirmed_at = '$CONFIRMED', version = version + 1") shouldBe null
         update(awaiting, "version = version + 1") shouldBe null
-        update(awaiting, "status = 'AWAITING_PAYMENT', confirmed_at = NULL") shouldBe CHECK_VIOLATION
+        update(awaiting, "version = version") shouldBe CHECK_VIOLATION
+        update(awaiting, "version = version - 1") shouldBe CHECK_VIOLATION
+        update(awaiting, "confirmed_at = '2026-11-25T10:00:00Z', version = version + 1") shouldBe CHECK_VIOLATION
+        update(awaiting, "status = 'AWAITING_PAYMENT', confirmed_at = NULL, version = version + 1") shouldBe
+            CHECK_VIOLATION
         sqlStateOf {
             owner
                 .sql(

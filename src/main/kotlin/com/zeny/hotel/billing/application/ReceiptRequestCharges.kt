@@ -36,12 +36,12 @@ class ReceiptRequestCharges(
         try {
             val intentId = (fallback ?: requests.reread(id)).paymentIntentId
             payments.sendPixCharge(PaymentIntentId(intentId))
-        } catch (e: RuntimeException) {
+        } catch (e: Exception) {
             log.warn("Pedido de recebimento {}: envio da cobrança falhou ({})", id, ExceptionClasses.chain(e))
         }
         return try {
             requests.reread(id)
-        } catch (e: RuntimeException) {
+        } catch (e: Exception) {
             log.warn("Pedido de recebimento {}: releitura falhou ({})", id, ExceptionClasses.chain(e))
             fallback ?: throw e
         }

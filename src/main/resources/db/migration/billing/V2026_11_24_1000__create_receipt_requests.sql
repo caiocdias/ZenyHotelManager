@@ -68,6 +68,14 @@ BEGIN
         RAISE EXCEPTION 'Os dados do pedido de recebimento não mudam (billing.receipt_request)'
             USING ERRCODE = 'check_violation';
     END IF;
+    IF NEW.version <= OLD.version THEN
+        RAISE EXCEPTION 'A versão do pedido de recebimento só avança (billing.receipt_request)'
+            USING ERRCODE = 'check_violation';
+    END IF;
+    IF OLD.confirmed_at IS NOT NULL AND NEW.confirmed_at IS DISTINCT FROM OLD.confirmed_at THEN
+        RAISE EXCEPTION 'A confirmação do pedido de recebimento não é reescrita (billing.receipt_request)'
+            USING ERRCODE = 'check_violation';
+    END IF;
     IF NOT ((OLD.status = 'AWAITING_PAYMENT' AND NEW.status IN ('RECORDED', 'UNALLOCATED'))
         OR (OLD.status = 'UNALLOCATED' AND NEW.status = 'RECORDED')
         OR (OLD.status = NEW.status AND OLD.confirmed_at IS NOT DISTINCT FROM NEW.confirmed_at
