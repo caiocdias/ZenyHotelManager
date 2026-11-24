@@ -62,6 +62,16 @@ class JdbcPixChargeStore(
             .update()
     }
 
+    override fun held(intentId: PaymentIntentId): Boolean =
+        jdbc
+            .sql(
+                // A lista de `ConfirmationDiscrepancyKind.HOLDING_PENDING`, repetida em SQL como na verificação.
+                "SELECT EXISTS (SELECT 1 FROM payments.confirmation_discrepancy " +
+                    "WHERE intent_id = :intent AND kind IN ('AMOUNT_MISMATCH', 'DUPLICATE_END_TO_END_ID'))",
+            ).param("intent", intentId.value)
+            .query(Boolean::class.java)
+            .single()
+
     override fun checkOf(intentId: PaymentIntentId): PixChargeCheck? =
         jdbc
             .sql(

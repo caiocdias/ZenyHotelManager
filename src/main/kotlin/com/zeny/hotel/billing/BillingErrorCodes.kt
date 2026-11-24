@@ -201,4 +201,13 @@ object BillingErrorCodes {
 
     /** 422: a captura passa do que ainda está autorizado (o autorizado menos as capturas anteriores). */
     val CAPTURE_EXCEEDS_AUTHORIZED = ErrorCode("CAPTURE_EXCEEDS_AUTHORIZED")
+
+    /** 404: pedido de recebimento inexistente nesta conta (E15 do M7). */
+    val RECEIPT_REQUEST_NOT_FOUND = ErrorCode("RECEIPT_REQUEST_NOT_FOUND")
+
+    /** 422: a forma do pedido de recebimento ainda não tem cobrança integrada (hoje só `PIX`). */
+    val RECEIPT_REQUEST_METHOD_NOT_SUPPORTED = ErrorCode("RECEIPT_REQUEST_METHOD_NOT_SUPPORTED")
+
+    /** 409: só um pedido de recebimento "a alocar" (`UNALLOCATED`) é alocado. */
+    val RECEIPT_REQUEST_NOT_UNALLOCATED = ErrorCode("RECEIPT_REQUEST_NOT_UNALLOCATED")
 }

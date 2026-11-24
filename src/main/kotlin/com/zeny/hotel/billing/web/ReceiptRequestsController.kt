@@ -1,0 +1,109 @@
+package com.zeny.hotel.billing.web
+
+import com.zeny.hotel.billing.FolioId
+import com.zeny.hotel.billing.ReceiptRequestId
+import com.zeny.hotel.billing.ReceiptRequestStatus
+import com.zeny.hotel.billing.application.ReceiptRequestCharges
+import com.zeny.hotel.billing.application.ReceiptRequestService
+import com.zeny.hotel.shared.ApiV1Controller
+import com.zeny.hotel.shared.CursorPage
+import com.zeny.hotel.shared.Idempotent
+import com.zeny.hotel.shared.PageParams
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.responses.ApiResponse
+import io.swagger.v3.oas.annotations.tags.Tag
+import jakarta.validation.Valid
+import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
+import java.net.URI
+import java.util.UUID
+
+/**
+ * Pedidos de recebimento na conta (E15 do M7): pedir a cobrança Pix pela recepção e ler o pedido com a cobrança.
+ * Pedir exige `billing.payments.receive` e o turno de caixa aberto do próprio usuário; ler, `billing.folios.read`. O
+ * `POST` exige `Idempotency-Key`. O pedido grava e inicia a cobrança numa transação ([ReceiptRequestService]) e só
+ * depois, fora de transação, envia a cobrança ao provedor ([ReceiptRequestCharges]).
+ */
+@ApiV1Controller
+@RequestMapping("/folios/{folioId}/receipt-requests")
+@Tag(name = BILLING_TAG, description = BILLING_TAG_DESCRIPTION)
+class ReceiptRequestsController(
+    private val receipts: ReceiptRequestService,
+    private val charges: ReceiptRequestCharges,
+) {
+    @PostMapping
+    @Idempotent
+    @Operation(
+        operationId = "requestReceipt",
+        summary = "Pedir um recebimento Pix na conta",
+        description =
+            "Cria a cobrança Pix no provedor (`txid`, copia e cola, validade) e o pedido de recebimento, no turno de " +
+                "caixa aberto do próprio usuário (sem turno: 422 `CASHIER_SHIFT_REQUIRED`). **Nenhum pagamento " +
+                "nasce agora**: o pagamento só existe confirmado, registrado depois pelo servidor. Se o provedor " +
+                "estiver fora do ar, a resposta é 201 sem `copyAndPaste` e com `requestStatus` `PENDING`: o envio é " +
+                "repetido depois e a leitura (`GET`) mostra o copia e cola. `deposit` marca o sinal. Exige " +
+                "`billing.payments.receive`. Conta inexistente: 404 `FOLIO_NOT_FOUND`; encerrada: 409 " +
+                "`FOLIO_CLOSED`; forma que não é `PIX`: 422 `RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`; sem provedor Pix " +
+                "ligado: 422 `PAYMENT_PIX_NOT_CONFIGURED`; valor fora de 0,01 a 1.000.000,00: 400 `PAYMENT_INVALID`.",
+    )
+    @ApiResponse(responseCode = "201", description = "Pedido criado; a cobrança Pix está pendente.")
+    fun request(
+        @PathVariable folioId: UUID,
+        @Valid @RequestBody request: RequestReceiptRequest,
+    ): ResponseEntity<ReceiptRequestResponse> {
+        val requested =
+            receipts.request(
+                FolioId(folioId),
+                checkNotNull(request.method).name,
+                checkNotNull(request.amount),
+                request.deposit,
+                request.expiresInMinutes,
+            )
+        // Fora de transação (a do `request` já retornou): o envio nunca vira 500 nem solta a Idempotency-Key.
+        val view = charges.send(requested.id, requested)
+        return ResponseEntity
+            .status(HttpStatus.CREATED)
+            .location(URI.create("/api/v1/folios/${view.folioId}/receipt-requests/${view.id}"))
+            .body(ReceiptRequestResponse.of(view))
+    }
+
+    @GetMapping
+    @Operation(
+        operationId = "listReceiptRequests",
+        summary = "Listar os pedidos de recebimento de uma conta",
+        description =
+            "Em ordem de registro, com a cobrança de cada um. `status` filtra pela situação (a lista `UNALLOCATED` é " +
+                "o que chegou e espera a alocação). Exige `billing.folios.read`. Conta inexistente: 404 " +
+                "`FOLIO_NOT_FOUND`; `status` desconhecido: 400 `VALIDATION_FAILED`; cursor ilegível: 400 " +
+                "`INVALID_CURSOR`.",
+    )
+    fun list(
+        @PathVariable folioId: UUID,
+        @Parameter(description = "Só os pedidos nesta situação.")
+        @RequestParam(required = false) status: ReceiptRequestStatus?,
+        @Valid page: PageParams,
+    ): CursorPage<ReceiptRequestResponse> =
+        receipts.list(FolioId(folioId), status, page).map(ReceiptRequestResponse::of)
+
+    @GetMapping("/{receiptRequestId}")
+    @Operation(
+        operationId = "getReceiptRequest",
+        summary = "Consultar um pedido de recebimento",
+        description =
+            "O pedido com a cobrança Pix. O `copyAndPaste` só vem com a cobrança `PENDING` e não segurada por " +
+                "divergência (`held`). Exige `billing.folios.read`. Inexistente nesta conta: 404 " +
+                "`RECEIPT_REQUEST_NOT_FOUND`.",
+    )
+    fun get(
+        @PathVariable folioId: UUID,
+        @PathVariable receiptRequestId: UUID,
+    ): ReceiptRequestResponse =
+        ReceiptRequestResponse.of(receipts.get(FolioId(folioId), ReceiptRequestId(receiptRequestId)))
+}

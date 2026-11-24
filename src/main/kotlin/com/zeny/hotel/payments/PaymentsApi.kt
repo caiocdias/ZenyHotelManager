@@ -74,8 +74,10 @@ enum class PixChargeRequestStatus {
 
 /**
  * Uma cobrança Pix: a intenção, o `txid`, o valor, a validade, o "copia e cola" (o conteúdo do QR, depois que o
- * provedor criou a cobrança), a situação da intenção ([status]) e a do envio ao provedor ([requestStatus]). Só mostre
- * o QR com a intenção ainda `PENDING`. O `toString` não mostra o copia-e-cola.
+ * provedor criou a cobrança), a situação da intenção ([status]) e a do envio ao provedor ([requestStatus]). [held]: a
+ * intenção ainda `PENDING` está segurada por uma divergência de confirmação (o dinheiro chegou, mas não a confirma, à
+ * espera da conciliação): mostrar o QR de novo convidaria a um segundo pagamento. Só mostre o QR com a intenção ainda
+ * `PENDING` e não [held]. O `toString` não mostra o copia-e-cola.
  */
 data class PixChargeView(
     val intentId: PaymentIntentId,
@@ -85,9 +87,10 @@ data class PixChargeView(
     val copyAndPaste: String?,
     val status: PaymentIntentStatus,
     val requestStatus: PixChargeRequestStatus,
+    val held: Boolean = false,
 ) {
     override fun toString(): String =
-        "PixChargeView(intentId=$intentId, status=$status, requestStatus=$requestStatus, " +
+        "PixChargeView(intentId=$intentId, status=$status, requestStatus=$requestStatus, held=$held, " +
             "hasCopyAndPaste=${copyAndPaste != null})"
 }
 
