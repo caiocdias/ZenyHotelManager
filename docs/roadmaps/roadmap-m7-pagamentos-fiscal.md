@@ -79,6 +79,7 @@ Integrar os meios de pagamento e a emissão fiscal ao servidor: cobrança Pix co
 | H8 | **Decidida pelo usuário em 2026-11-21 (entrevista do `arquiteto` na sincronização), pelas opções recomendadas:** (a) o `WARN` do `EndOfDayMetrics` no primeiro boot com banco novo e os Menores dos roteiros do gate deixados pela M6 E12 entram numa **etapa nova do M7, antes da E01** (**E13**, bloco "Manutenção herdada do M6"), para as métricas de `payments` e `fiscal` (E01, E06) já nascerem tratando "hotel ainda não criado" como "sem dado" e o `m7-roteiro.sh` do gate nascer sobre a `lib-roteiro.sh` corrigida; (b) os advisories do `osv-scanner` anteriores ao M7 (`commons-lang3` 3.16.0 no buildscript, `logback-core` 1.3.16 na configuração do `ktlint`) entram na **M8 E17**, que já é dona do `opentelemetry-api` 1.62.0, para as dependências ficarem numa etapa só. Alternativas descartadas: (a) distribuir o `WARN` na E04 e os Menores no gate E12, que depende da Q-05 sem data, ou adiar tudo ao M8; (b) corrigir as três dependências na E13 ou aceitar as duas de build como risco sem etapa. | (a) só muda a organização; (b) até a M8 E17, o scanner segue com 2 Medium e 3 Low, nenhum High ou Critical. | E13, M8 E17 |
 | H9 | **Decidida pelo usuário em 2026-11-21** (entrevista do orquestrador no primeiro lote, opção recomendada): a E01 foi **dividida**. O envio de pedidos ao provedor (pedido idempotente, job com ShedLock, retry com backoff, resultado incerto com conciliação pela consulta, `retry`/`dismiss` de domínio e alerta por `notifications`) virou a etapa nova **E14**, entre a E01 e a E02; a E02 e a E03 passam a depender dela. Motivo: os critérios da E01 não cabiam em 3 fatias de até ~60 min e 12 arquivos (revisão de arquitetura do plano da E01). Alternativa descartada: uma exceção de 4 fatias na E01, com uma única revisão final sobre um diff bem maior. Na mesma entrevista, o usuário confirmou o adaptador falso (`FAKE_PSP`) na imagem de produção, só com `zeny.payments.allow-fake-provider=true` e recusando `PRODUCTION` (alternativa descartada: só em `src/test`, que obrigaria a E12 a simular o PSP de outro jeito). | Nenhum: só muda a organização. | E01, E14, E02, E03 |
 | H10 | **Decidida pelo orquestrador em 2026-11-23, por delegação do usuário** ("pode substituir a revisão humana pela opção recomendada", segundo lote), opção recomendada: a E02 foi **dividida**. A E02 fica com o lado `payments` (cobrança pela `PaymentsApi`, webhook por credencial de serviço com confirmação pela consulta, polling, expiração, `retry`/`dismiss` dos pedidos) e mantém a revisão humana do webhook; a etapa nova **E15** fica com o `billing` (recebimento Pix na conta e no sinal, turno da H4 ou "a alocar", pendência do fechamento, devolução com aprovação) e a E04 passa a depender dela. Motivo: os critérios da E02 cruzavam `payments`, `billing`, `reporting`, `endofday` e a cadeia de segurança e não cabiam em 3 fatias de até ~60 min e 12 arquivos (mesma razão da H9). Alternativa descartada: E02 inteira com 5 ou 6 fatias. Até a E15, a E02 não emite `PaymentSucceeded` com alvo do `billing` (o `PaymentSucceededListener` ainda falha de propósito, H1). | Só muda a organização; revisável pelo usuário. | E02, E15, E04 |
+| H11 | **Decidida pelo orquestrador em 2026-11-24, por delegação do usuário** ("pode substituir a revisão humana pela opção recomendada", terceiro lote; intervenção humana só para arquitetura), opção recomendada: (a) a E15 foi **dividida**. A E15 fica com o recebimento (POST e leitura da cobrança na conta, registro pelo `PaymentSucceeded` no turno da H4, "a alocar", alocação, pendência do fechamento, trava da data); a etapa nova **E16** fica com a devolução integrada (`PaymentsApi.refund`, reembolso do `billing` pelo provedor da intenção com aprovação, verificação da situação da devolução, divergências), e a E04 passa a depender dela. Motivo: os critérios cruzavam `billing`, `payments`, `reporting` e `endofday` e não cabiam em 3 fatias de até ~60 min e 12 arquivos (mesma razão da H9 e da H10). Alternativa descartada: E15 inteira com 5 fatias. (b) A **cobrança com vencimento (`cobv`) foi adiada para a E09**: o sinal de reserva usa a cobrança imediata (`cob`) com validade de até 7 dias, que a E02 já entrega; a `cobv` da API Pix do BCB pede o devedor (CPF ou CNPJ e nome) no corpo, o que levaria dado pessoal do hóspede ao PSP por um caminho que o `billing` não tem (o dono da conta é opaco), e só o PSP real diz o que ela exige (a matriz `docs/payments/provider-port-matrix.md` já a deixa para "quando houver chamador"). Alternativas descartadas: implementar a `cobv` no provedor falso sem devedor (contrato que o PSP real pode não aceitar); levar o devedor do `guests` ao `payments` agora (fluxo de dado pessoal a terceiro sem fornecedor definido). | (a) só muda a organização. (b) Sem `cobv`, o sinal não tem data de vencimento além de 7 dias nem multa ou juros; se o hotel precisar disso, a E09 reabre o ponto. Revisável pelo usuário. | E15, E16, E04, E09 |
 | D1 | Q-05: qual PSP Pix. | Sem o fornecedor não há credenciais nem documentação para o adaptador real. | E09 (bloqueada) |
 | D2 | Q-05 e Q-13: adquirente e modo de cartão (TEF com biblioteca no cliente ou Smart POS com API em nuvem). | Define qual fluxo de cartão vai para produção e o adaptador real. | E10 (bloqueada) |
 | D3 | Q-05, Q-02 e Q-03: middleware fiscal, regime tributário, município (emissor nacional ou próprio, ISS, taxa de turismo). | Sem eles não há homologação de NFS-e/NFC-e nem validação do arredondamento (RN-02). | E11 (bloqueada) |
@@ -179,9 +180,10 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E01 | Porta de pagamentos e provedor falso | #concluida | — | `PaymentProvider` neutro, ciclo de vida do `PaymentIntent` integrado e adaptador falso testado por WireMock |
 | E14 | Envio de pedidos ao provedor | #concluida | E01 | Pedido idempotente enviado por job, retry com backoff, resultado incerto conciliado pela consulta, alerta de falha |
 | E02 | Pix no provedor: cobrança, confirmação e expiração | #concluida | E01, E14 | Cobrança com QR Code, confirmação por webhook e polling, expiração, `retry`/`dismiss` dos pedidos |
-| E15 | Pix na conta: recebimento no turno e devolução | #pendente | E02 | Recebimento Pix na conta e no sinal, pagamento no turno (H4) ou "a alocar", devolução com aprovação |
+| E15 | Pix na conta: recebimento no turno | #em-andamento | E02 | Recebimento Pix na conta e no sinal, pagamento no turno (H4) ou "a alocar", pendência do fechamento |
+| E16 | Pix na conta: devolução integrada | #pendente | E15 | Devolução Pix pelo provedor da intenção, com aprovação, verificação da situação e divergências |
 | E03 | Cartão integrado e tokenização | #pendente | E01, E14 | Fluxos TEF e Smart POS, pré-autorização, captura, cancelamento e token de garantia sem PAN |
-| E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
+| E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
 | E05 | Conciliação de pagamentos | #pendente | E02, E03 | Transações do provedor × pagamentos, com divergências destacadas |
 
 **Fiscal**
@@ -548,32 +550,30 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E15 — Pix na conta: recebimento no turno e devolução — #pendente
+## E15 — Pix na conta: recebimento no turno — #em-andamento
 
-**Objetivo:** receber por Pix numa conta (QR Code na tela da recepção) e no sinal de reserva, registrar o pagamento confirmado de forma assíncrona no turno certo (H4) e devolver valores com aprovação.
+**Objetivo:** receber por Pix numa conta (QR Code na tela da recepção) e no sinal de reserva, e registrar o pagamento confirmado de forma assíncrona no turno certo (H4). A devolução integrada ficou na E16 (H11).
 
-**Por que agora:** nasceu da divisão da E02 (H10). Fecha o Pix ponta a ponta do lado do `billing`; a E04 (reembolso com aprovação) e a E05 (conciliação) partem dela.
+**Por que agora:** nasceu da divisão da E02 (H10). Fecha o recebimento Pix ponta a ponta do lado do `billing`; a E16 (devolução), a E04 (reembolso com aprovação) e a E05 (conciliação) partem dela.
 
 **Dependências:** E02.
 
 **Escopo:**
 
 - `billing`: `POST` de recebimento Pix na conta em `/api/v1` (com `Idempotency-Key`), sobre `PaymentsApi.startPixCharge`; o recebimento integrado aceita a intenção `PENDING` e guarda o pedido (conta, forma, turno, depósito) até a confirmação (handoff da M3 E08).
-- Cobrança com vencimento (`cobv`) para sinal de reserva (capacidade nova na porta e no provedor falso).
+- Sinal de reserva: o mesmo `POST`, com a marcação de depósito (RF-CTA-07), sobre a cobrança imediata com validade de até 7 dias; a cobrança com vencimento (`cobv`) foi adiada para a E09 (H11 b).
 - `PaymentSucceededListener` registra o `Payment` com `INSERT … ON CONFLICT (payment_intent_id) DO NOTHING`, em transação própria, no turno da H4: o guardado na cobrança se aberto; senão o turno aberto do mesmo operador; senão "a alocar" (intenção paga, pagamento fora da conta), visível na conta e nas pendências do fechamento; alocação por quem tem `billing.payments.receive`, no próprio turno aberto, com trilha.
 - Pendência do fechamento para o pagamento "a alocar" (`EndOfDayPendingKind` novo; a aresta `endofday → reporting` não muda).
-- Devolução integrada: o reembolso do `billing` chama `PaymentsApi.refund` do provedor da intenção original (ação sensível com step-up, RF-CTA-15); o reembolso manual continua para o `MANUAL`.
-- Trava da data (RF-FEC-05): o registro do pagamento, a alocação e a devolução carimbam por `HotelApi.lockBusinessDate()`.
-- Verificação da situação da devolução no provedor (`refundStatus`) e confirmação ou falha de devolução já em estado final como divergência, não exceção (handoff da E01); leitura HTTP da cobrança Pix para a recepção.
+- Trava da data (RF-FEC-05): o registro do pagamento e a alocação carimbam por `HotelApi.lockBusinessDate()`.
+- Leitura HTTP da cobrança Pix para a recepção, com o QR só enquanto a cobrança está `PENDING` e a marca de cobrança segurada por divergência (handoff da E02).
 
-**Fora de escopo:** caução via Pix (E04); adaptador real (E09).
+**Fora de escopo:** devolução integrada, verificação da situação da devolução e divergências de devolução (E16, H11); cobrança com vencimento, `cobv` (E09, H11 b); caução via Pix (E04); adaptador real (E09).
 
 **Critérios de aceite:**
 
-- [ ] `POST` de recebimento Pix na conta exige `Idempotency-Key` e devolve txid, copia-e-cola e vencimento.
+- [ ] `POST` de recebimento Pix na conta exige `Idempotency-Key` e devolve txid, copia-e-cola e vencimento; com a marcação de depósito, o pagamento confirmado nasce como sinal.
 - [ ] Confirmação (webhook ou polling) registra exatamente um pagamento na conta-alvo (via `PaymentSucceeded`), no turno de caixa definido pela regra H4, inclusive quando o turno guardado já fechou (teste).
 - [ ] Sem turno aberto do operador, a confirmação fica "a alocar", aparece na conta e nas pendências do fechamento, e a alocação registra o pagamento no turno de quem aloca, com trilha (teste).
-- [ ] Devolução sem aprovação → `403 APPROVAL_REQUIRED`; com aprovação, gera reembolso auditado pelo provedor da intenção; valor acima do pago → erro com `code` estável.
 - [ ] A confirmação concorrente ao avanço da data operacional nunca cai numa data já fechada (`@EndOfDayIntegrationTest`).
 - [ ] Build, testes e verificação do contrato oficiais passam.
 
@@ -588,13 +588,67 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 - Leia o handoff da M3 E08 ("Notas para o marco M7") e o da E02.
 - Trava da data (M6 E11): o registro do pagamento no `billing` carimba a data operacional por `HotelApi.lockBusinessDate()`, e os turnos de caixa também a travam. A regra do turno (H4) precisa valer também quando a confirmação chega no meio do fechamento. Teste a confirmação concorrente ao avanço no caminho `@EndOfDayIntegrationTest`, nunca no banco compartilhado.
-- `PAYMENT_REFUND_EXCEEDS_CONFIRMED` cobre hoje também "intenção não confirmada" (handoff da E01): decida antes de publicá-lo na API.
 
 **Bloqueios:** Nenhum bloqueio conhecido.
 
 **Riscos e mitigação:**
 
 - Pagamento registrado num turno já conferido: a H4 nunca muda turno fechado; o "a alocar" leva ao turno aberto de quem aloca.
+
+**Evidências e handoff:**
+
+- Plano: —
+- Commits: —
+- Revisão final: —
+- Critérios verificados: —
+- Decisões para o usuário: —
+- Notas para a próxima etapa: —
+
+---
+
+## E16 — Pix na conta: devolução integrada — #pendente
+
+**Objetivo:** devolver pelo provedor, com aprovação, um valor recebido por Pix integrado, acompanhar a situação da devolução no provedor e refleti-la na conta.
+
+**Por que agora:** nasceu da divisão da E15 (H11). Fecha o Pix ponta a ponta (RF-PAG-01, devolução; RF-CTA-15); a E04 (caução via Pix como cobrança seguida de devolução, reembolso com aprovação) parte dela.
+
+**Dependências:** E15.
+
+**Escopo:**
+
+- `payments`: `PaymentsApi.refund` (pedido de devolução da intenção, `enqueueRefund` na mesma transação e envio direto depois que ela retorna, como na cobrança) e a leitura da devolução.
+- Verificação da situação da devolução no provedor (`RefundProvider.refundStatus`) por job com cadência, que aplica `PaymentRefunds.confirm` ou `fail`; confirmação ou falha de devolução já em estado final vira divergência, não exceção (handoff da E01).
+- `billing`: o reembolso de um recebimento cuja intenção é de provedor integrado chama `PaymentsApi.refund` do provedor da intenção original (ação sensível com step-up, RF-CTA-15); a linha de reembolso na conta nasce da devolução confirmada (`PaymentRefunded`), no turno pela regra da H4; o reembolso manual continua para o `MANUAL`.
+- Trava da data (RF-FEC-05): o registro do reembolso carimba por `HotelApi.lockBusinessDate()`.
+
+**Fora de escopo:** cobrança com vencimento, `cobv` (E09, H11 b); caução via Pix (E04); estorno de cartão (E03 e E04); adaptador real (E09).
+
+**Critérios de aceite:**
+
+- [ ] Devolução sem aprovação → `403 APPROVAL_REQUIRED`; com aprovação, gera reembolso auditado pelo provedor da intenção; valor acima do pago → erro com `code` estável.
+- [ ] A devolução confirmada pelo provedor (consulta) registra exatamente um reembolso na conta, no turno pela regra da H4; a devolução recusada (`NAO_REALIZADO`) devolve o valor ao reembolsável, sem linha na conta (teste).
+- [ ] Confirmação ou falha de uma devolução já em estado final vira divergência, sem exceção e sem segundo reembolso (teste).
+- [ ] O reembolso de um recebimento `MANUAL` segue como hoje (teste de regressão).
+- [ ] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- Leia os handoffs da E01 (devoluções: `PaymentRefunds.request`/`confirm`/`fail`, trava da intenção antes da devolução), da E14 (`enqueueRefund`, `RefundRequestHandler`), da E02 (verificação pela consulta, cadência) e da E15 (pedido de recebimento, regra do turno, "a alocar").
+- `PAYMENT_REFUND_EXCEEDS_CONFIRMED` cobre hoje também "intenção não confirmada" (handoff da E01): decida antes de publicá-lo na API.
+- A linha de reembolso em `billing.payment` é imutável (RN-03): ela só nasce com a devolução confirmada; decida o que a conta mostra enquanto a devolução está em processamento e o que acontece sem turno aberto na confirmação (a regra do "a alocar" da E15).
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Devolução em processamento por muito tempo no PSP: a verificação segue a cadência e a devolução parada fica visível, sem reembolso na conta até a prova.
 
 **Evidências e handoff:**
 
@@ -672,7 +726,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** depende dos fluxos de Pix (E02) e cartão (E03) e é o que liga pagamentos integrados à recepção.
 
-**Dependências:** E02, E03, E15 (H10). Independente de E05 (podem rodar em branches separadas); conflito de edição em `api/openapi.yaml`.
+**Dependências:** E02, E03, E15 (H10), E16 (H11). Independente de E05 (podem rodar em branches separadas); conflito de edição em `api/openapi.yaml`.
 
 **Escopo:**
 
@@ -996,6 +1050,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 - D1 registrada e credenciais de homologação fora do repositório antes de começar; os testes de contrato com WireMock partem da documentação oficial do PSP.
 - O webhook real valida a origem (H3) e todo erro do PSP vira falha ou retry, nunca sucesso; se o PSP exigir mTLS, o certificado vai como Docker secret, documentado no `README.md`.
+- Cobrança com vencimento (`cobv`) do sinal de reserva (H11 b, adiada da E15): decida com o usuário se o hotel precisa dela (vencimento além de 7 dias, multa, juros) e, se sim, como o devedor (CPF ou CNPJ e nome) chega ao PSP.
 
 **Bloqueios:**
 
@@ -1194,3 +1249,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-11-21 — **H9 decidida pelo usuário** (entrevista do orquestrador no primeiro lote do M7): a E01 foi dividida e o envio de pedidos ao provedor virou a etapa nova **E14** (entre a E01 e a E02; a E02 e a E03 passam a depender dela). Os critérios de retry, backoff, alerta e conciliação antes de repetir saíram da E01 para a E14, e a E02 ganhou no escopo os endpoints de `retry`/`dismiss`. Confirmado também o `FAKE_PSP` na imagem de produção com trava. O M7 passa a ter 14 etapas. Feito pelo orquestrador a pedido do usuário; nenhuma tag de etapa não executada mudou.
 - 2026-11-23 (orquestrador, segundo lote): E01 e E14 `#concluida`; H10 decidida por delegação do usuário: a E02 foi dividida e a E15 criada (recebimento Pix na conta, turno H4, devolução com aprovação); a E04 passa a depender da E15; H4 passa a afetar a E15.
 - 2026-11-23 (orquestrador, segundo lote): E02 `#concluida`, com a revisão humana delegada pelo usuário ao orquestrador (padrão do webhook registrado como decisão revisável); fim do lote E01, E14 e E02.
+- 2026-11-24 (orquestrador, terceiro lote): H11 decidida por delegação do usuário: a E15 foi dividida e a E16 criada (devolução Pix integrada); a E04 passa a depender da E16; a `cobv` do sinal foi adiada para a E09 (nota no plano dela). O M7 passa a ter 16 etapas. Nenhuma tag de etapa não executada mudou.
