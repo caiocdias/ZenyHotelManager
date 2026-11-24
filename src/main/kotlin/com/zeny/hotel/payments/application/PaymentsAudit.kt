@@ -28,6 +28,9 @@ object PaymentsAudit {
     const val CONFIRM_REFUND = "payments.refund.confirm"
     const val FAIL_REFUND = "payments.refund.fail"
 
+    /** O pedido de devolução pela `PaymentsApi`: a devolução, a cadência e o pedido ao provedor (D1 da E16 do M7). */
+    const val ORDER_REFUND = "payments.refund.order"
+
     /** A observação do provedor aplicada a uma devolução (ator: o sistema; D3 da E16 do M7). */
     const val APPLY_REFUND = "payments.refund.apply"
 

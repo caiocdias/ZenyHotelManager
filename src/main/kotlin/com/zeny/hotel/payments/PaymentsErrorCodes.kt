@@ -22,6 +22,18 @@ object PaymentsErrorCodes {
      */
     val PAYMENT_REFUND_EXCEEDS_CONFIRMED = ErrorCode("PAYMENT_REFUND_EXCEEDS_CONFIRMED")
 
+    /**
+     * 422: a intenção não é um Pix recebido que o provedor dela devolve: provedor sem devolução de Pix (o `MANUAL`), ou
+     * intenção confirmada sem `endToEndId`.
+     */
+    val PAYMENT_REFUND_NOT_SUPPORTED = ErrorCode("PAYMENT_REFUND_NOT_SUPPORTED")
+
+    /** 422: devolução de uma intenção não confirmada (pendente, recusada ou vencida). */
+    val PAYMENT_REFUND_INTENT_NOT_CONFIRMED = ErrorCode("PAYMENT_REFUND_INTENT_NOT_CONFIRMED")
+
+    /** 422: o provedor da intenção está sem conexão (desligado ou sem credencial) para devolver. */
+    val PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED = ErrorCode("PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED")
+
     /** 404: o código não tem adaptador integrado registrado (o `MANUAL` não tem configuração). */
     val PAYMENT_PROVIDER_NOT_FOUND = ErrorCode("PAYMENT_PROVIDER_NOT_FOUND")
 

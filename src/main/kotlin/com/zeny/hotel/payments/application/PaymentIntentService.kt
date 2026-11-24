@@ -11,6 +11,7 @@ import com.zeny.hotel.payments.PaymentSucceeded
 import com.zeny.hotel.payments.PaymentsApi
 import com.zeny.hotel.payments.PixChargeRequest
 import com.zeny.hotel.payments.PixChargeView
+import com.zeny.hotel.payments.RefundView
 import com.zeny.hotel.payments.domain.PaymentIntent
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import com.zeny.hotel.shared.AuditContext
@@ -87,11 +88,11 @@ sealed interface ExpiryProof {
 /**
  * A [PaymentsApi] (H1 do M3): grava a intenção pendente, submete-a ao provedor e aplica o resultado; confirmada,
  * publica [PaymentSucceeded] na transação (o outbox o entrega depois do commit). A cobrança Pix é delegada ao
- * [PaymentPixCharges] (E02 do M7), e o vencimento com prova ([expire]) é chamado pela verificação da cobrança. Sem
- * conferir permissão; auditada.
+ * [PaymentPixCharges] (E02 do M7), a devolução de um Pix recebido ao [PaymentRefundOrders] (E16 do M7), e o
+ * vencimento com prova ([expire]) é chamado pela verificação da cobrança. Sem conferir permissão; auditada.
  */
 @Service
-@Suppress("LongParameterList") // as portas da intenção e a cobrança Pix delegada
+@Suppress("LongParameterList", "TooManyFunctions") // as portas da intenção; a cobrança Pix e a devolução delegadas
 class PaymentIntentService(
     private val store: PaymentIntentStore,
     private val providers: PaymentProviders,
@@ -102,6 +103,7 @@ class PaymentIntentService(
     private val pixCharges: PaymentPixCharges,
     private val requests: PaymentProviderRequestStore,
     private val connections: PaymentProviderConnectionSource,
+    private val refundOrders: PaymentRefundOrders,
 ) : PaymentsApi {
     @Audited(PaymentsAudit.START_INTENT)
     @Transactional
@@ -208,6 +210,15 @@ class PaymentIntentService(
     override fun sendPixCharge(intentId: PaymentIntentId): PixChargeView = pixCharges.send(intentId)
 
     override fun pixCharge(intentId: PaymentIntentId): PixChargeView? = pixCharges.pixCharge(intentId)
+
+    override fun requestRefund(
+        intentId: PaymentIntentId,
+        amount: Money,
+    ): RefundView = refundOrders.request(intentId, amount)
+
+    override fun sendRefund(refundId: UUID): RefundView = refundOrders.send(refundId)
+
+    override fun refund(refundId: UUID): RefundView? = refundOrders.refund(refundId)
 
     private fun now(): Instant = clock.instant().truncatedTo(ChronoUnit.MICROS)
 }

@@ -51,7 +51,66 @@ interface PaymentsApi {
 
     /** A cobrança Pix da intenção [intentId]; `null` se ela não existe ou não é uma cobrança Pix. */
     fun pixCharge(intentId: PaymentIntentId): PixChargeView?
+
+    /**
+     * Pede a devolução de [amount] (positivo) de um Pix recebido, a intenção [intentId] (D1 da E16 do M7): grava a
+     * devolução, a verificação dela pela consulta ao provedor e o pedido ao provedor **da intenção** (nunca o Pix
+     * escolhido agora). Nada sai para o provedor aqui: chame dentro da transação de escrita do caso de uso e, depois
+     * que ela retorna (nunca num `afterCommit`), [sendRefund]. Devolve a devolução pedida. Recusas, nesta ordem, sem
+     * gravar nada: intenção inexistente, `IllegalArgumentException` (erro de programação); provedor sem devolução de
+     * Pix (o `MANUAL`), `422 PAYMENT_REFUND_NOT_SUPPORTED`; intenção não confirmada (pendente, recusada ou vencida),
+     * `422 PAYMENT_REFUND_INTENT_NOT_CONFIRMED`; confirmada sem `endToEndId` (não é um Pix recebido),
+     * `422 PAYMENT_REFUND_NOT_SUPPORTED`; provedor da intenção sem conexão (desligado ou sem credencial),
+     * `422 PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`; acima do disponível (o confirmado menos as devoluções pedidas ou
+     * confirmadas), `422 PAYMENT_REFUND_EXCEEDS_CONFIRMED`.
+     */
+    fun requestRefund(
+        intentId: PaymentIntentId,
+        amount: Money,
+    ): RefundView
+
+    /**
+     * Envia ao provedor a devolução [refundId] pedida por [requestRefund] e a devolve relida: enviada, ainda pendente
+     * (o envio é repetido depois pelo job, com conciliação; inclusive com o provedor fora do ar), ou com o pedido
+     * recusado. Repetido, não envia de novo. **Fora de transação** (dentro de uma: `IllegalStateException`). Devolução
+     * sem pedido ao provedor: `IllegalArgumentException` (erro de programação).
+     */
+    fun sendRefund(refundId: UUID): RefundView
+
+    /** A devolução [refundId] pedida por [requestRefund]; `null` se ela não existe ou não foi pedida por aqui. */
+    fun refund(refundId: UUID): RefundView?
 }
+
+/** A situação de uma devolução: pedida ao provedor, confirmada por ele ou recusada (as duas últimas são finais). */
+enum class RefundStatus {
+    REQUESTED,
+    SUCCEEDED,
+    FAILED,
+}
+
+/** A situação do envio da devolução ao provedor: pendente (ou repetindo), enviada, recusada ou encerrada à mão. */
+enum class RefundRequestStatus {
+    PENDING,
+    SENT,
+    FAILED,
+    DISMISSED,
+}
+
+/**
+ * Uma devolução de um Pix recebido: a devolução, a intenção, o valor, a situação dela ([status]) e a do envio ao
+ * provedor ([requestStatus]), o código estável da recusa ([failureCode], só na recusada), o instante do pedido e o da
+ * confirmação ou da recusa ([settledAt]). Sem a referência enviada ao provedor.
+ */
+data class RefundView(
+    val refundId: UUID,
+    val intentId: PaymentIntentId,
+    val amount: Money,
+    val status: RefundStatus,
+    val requestStatus: RefundRequestStatus,
+    val failureCode: String?,
+    val requestedAt: Instant,
+    val settledAt: Instant?,
+)
 
 /**
  * Uma cobrança Pix nova: a finalidade e o destino opacos (como em [NewPaymentIntent]), o valor (positivo) e a validade
