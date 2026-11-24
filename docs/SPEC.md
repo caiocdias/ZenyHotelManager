@@ -2806,6 +2806,8 @@ classDiagram
 | `HousekeepingTaskCompleted` | Governança | — (sem consumidor na Fase 1) | Fato publicado para módulos futuros. O status da UH muda na mesma transação da conclusão, pela chamada da governança à API de UHs (ARCHITECTURE §6.2) |
 | `TabClosed` | Restaurante | Restaurante (listener próprio, que chama Estoque e Fiscal) | Baixa por ficha técnica; NFC-e |
 | `PaymentSucceeded` | Pagamentos | Contas | Registra pagamento na conta/comanda/parcela |
+| `PaymentFailed` | Pagamentos | — (sem consumidor ainda) | Intenção recusada pelo provedor, com código estável de falha (M7 E01) |
+| `PaymentRefunded` | Pagamentos | — (sem consumidor ainda) | Devolução confirmada pelo provedor, com o valor e o total devolvido da intenção (M7 E01) |
 | `FiscalDocumentAuthorized` / `Rejected` | Fiscal | Contas | Vínculo da nota; alerta de rejeição |
 | `BusinessDateAdvanced` | Hotel (via Fechamento) | Governança, Manutenção, Checklists | Tarefas do dia (inclusive o plano de chegadas), preventivas e rotinas geradas |
 | `StockBelowMinimum` | Estoque | Estoque (listener próprio, que chama Notificações) | Alerta ao almoxarife |

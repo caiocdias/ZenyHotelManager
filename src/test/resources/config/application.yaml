@@ -7,3 +7,13 @@ zeny:
       # operacional do banco do contexto (o compartilhado dos @IntegrationTest, inclusive), e um contexto com o relógio
       # adiantado (MutableClock) a fecharia fora de hora.
       initial-delay: PT24H
+  payments:
+    requests:
+      # O envio dos pedidos ao provedor só roda quando o teste o chama (M7 E14, como o da FNRH): solto, o job enviaria,
+      # no banco compartilhado, os pedidos de outros testes e gastaria as respostas do WireMock global.
+      initial-delay: PT24H
+    pix:
+      checks:
+        # A verificação das cobranças Pix só roda quando o teste a chama (M7 E02, como o envio): solta, ela consultaria,
+        # no banco compartilhado, as cobranças de outros testes e gastaria as respostas do WireMock global.
+        initial-delay: PT24H

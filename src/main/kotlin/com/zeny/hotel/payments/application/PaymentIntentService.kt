@@ -1,41 +1,97 @@
 package com.zeny.hotel.payments.application
 
 import com.zeny.hotel.payments.NewPaymentIntent
+import com.zeny.hotel.payments.PaymentFailed
 import com.zeny.hotel.payments.PaymentIntentId
+import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.PaymentIntentSummary
+import com.zeny.hotel.payments.PaymentProviderCode
+import com.zeny.hotel.payments.PaymentProviderEnvironment
 import com.zeny.hotel.payments.PaymentSucceeded
 import com.zeny.hotel.payments.PaymentsApi
+import com.zeny.hotel.payments.PixChargeRequest
+import com.zeny.hotel.payments.PixChargeView
 import com.zeny.hotel.payments.domain.PaymentIntent
+import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
 import com.zeny.hotel.shared.CurrentActor
+import com.zeny.hotel.shared.Money
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.UUID
 
 /** As intenções de pagamento na transação corrente. */
 interface PaymentIntentStore {
     fun intent(id: PaymentIntentId): PaymentIntent?
+
+    /** A intenção com a linha travada (`SELECT … FOR UPDATE`), relida do banco; `null` se não existe. */
+    fun intentForUpdate(id: PaymentIntentId): PaymentIntent?
+
+    /**
+     * A intenção de um provedor integrado pela referência dele (a chave de confirmação, única fora do `MANUAL`), com a
+     * linha travada; `null` se não existe.
+     */
+    fun intentForConfirmation(
+        provider: PaymentProviderCode,
+        providerReference: String,
+    ): PaymentIntent?
+
+    /**
+     * Se outra intenção, que não a [except], já foi confirmada com o [endToEndId] (D8 da E02 do M7): um pagamento Pix
+     * prova uma intenção só.
+     */
+    fun endToEndIdUsedByAnother(
+        endToEndId: String,
+        except: PaymentIntentId,
+    ): Boolean
+
+    /** A soma das devoluções confirmadas da intenção (zero se nenhuma). */
+    fun refundedAmount(id: PaymentIntentId): Money
 
     fun add(intent: PaymentIntent)
 
     fun flush()
 }
 
-/** Ações e entidades da trilha do `payments`. */
-object PaymentsAudit {
-    const val PAYMENT_INTENT = "payments.payment-intent"
-    const val START_INTENT = "payments.payment-intent.start"
+/**
+ * A prova de que uma intenção pendente venceu sem pagamento (D4 da E02 do M7): sem ela, nada vence. A margem
+ * (`zeny.payments.pix.expiry-grace`) é conferida por quem verifica; aqui, só a validade.
+ */
+sealed interface ExpiryProof {
+    /** A consulta ao provedor disse que a cobrança existe e segue sem pagamento. */
+    data object NotPaid : ExpiryProof
+
+    /**
+     * O pedido [requestId] da cobrança nunca saiu: sem a marca de escrita em curso e nunca `SENT`, conferido sob a
+     * trava da linha dele (o envio que tomar depois cai no `REQUEST_INVALID`, porque a intenção não está pendente).
+     */
+    data class NeverSent(
+        val requestId: UUID,
+    ) : ExpiryProof
+
+    /**
+     * O pedido [requestId], marcado e nunca `SENT`, e a consulta provou que a cobrança não existe no provedor (`404` do
+     * recurso consultado); vale só sem tomada vigente do pedido (nenhuma escrita no ar) e com a marca no ambiente da
+     * conexão vigente (a consulta noutro ambiente não prova nada).
+     */
+    data class NotFound(
+        val requestId: UUID,
+    ) : ExpiryProof
 }
 
 /**
  * A [PaymentsApi] (H1 do M3): grava a intenção pendente, submete-a ao provedor e aplica o resultado; confirmada,
- * publica [PaymentSucceeded] na transação (o outbox o entrega depois do commit). Sem conferir permissão; auditada.
+ * publica [PaymentSucceeded] na transação (o outbox o entrega depois do commit). A cobrança Pix é delegada ao
+ * [PaymentPixCharges] (E02 do M7), e o vencimento com prova ([expire]) é chamado pela verificação da cobrança. Sem
+ * conferir permissão; auditada.
  */
 @Service
+@Suppress("LongParameterList") // as portas da intenção e a cobrança Pix delegada
 class PaymentIntentService(
     private val store: PaymentIntentStore,
     private val providers: PaymentProviders,
@@ -43,6 +99,9 @@ class PaymentIntentService(
     private val audit: AuditContext,
     private val currentActor: CurrentActor,
     private val clock: Clock,
+    private val pixCharges: PaymentPixCharges,
+    private val requests: PaymentProviderRequestStore,
+    private val connections: PaymentProviderConnectionSource,
 ) : PaymentsApi {
     @Audited(PaymentsAudit.START_INTENT)
     @Transactional
@@ -57,6 +116,7 @@ class PaymentIntentService(
                 intent.provider,
                 currentActor.currentOrNull()?.userId,
                 now(),
+                intent.expiresAt,
             )
         audit.created(PaymentsAudit.PAYMENT_INTENT, created.id.value) { created.auditState() }
         store.add(created)
@@ -70,20 +130,89 @@ class PaymentIntentService(
             }
 
             is ProviderOutcome.Failed -> {
-                created.markFailed(outcome.reason, now())
+                if (created.markFailed(outcome.code, now())) events.publishEvent(created.failed())
             }
         }
         store.flush()
-        return created.summary()
+        return created.summary(Money.ZERO)
     }
 
     @Transactional(readOnly = true)
-    override fun intent(id: PaymentIntentId): PaymentIntentSummary? = store.intent(id)?.summary()
+    override fun intent(id: PaymentIntentId): PaymentIntentSummary? =
+        store.intent(id)?.let { it.summary(store.refundedAmount(it.id)) }
+
+    /**
+     * Vence a intenção [intentId] sem pagamento, com a [proof] (D4 da E02 do M7; ator: o sistema). Só a pendente com a
+     * validade já passada vence; senão (inclusive confirmada ou vencida por outra verificação no meio), nada muda e a
+     * resposta é `false`. Com a prova pelo pedido, trava antes a linha do pedido e depois a da intenção (a ordem do
+     * envio, que grava o pedido e só depois toca a intenção) e confere que ele ainda não saiu.
+     */
+    @Audited(PaymentsAudit.EXPIRE_INTENT)
+    @Transactional
+    fun expire(
+        intentId: PaymentIntentId,
+        proof: ExpiryProof,
+    ): Boolean {
+        val now = now()
+        val intent = if (requestAllows(proof, now)) store.intentForUpdate(intentId) else null
+        if (intent == null || !intent.expirableAt(now)) {
+            audit.noChanges()
+            return false
+        }
+        audit.track(PaymentsAudit.PAYMENT_INTENT, intent.id.value) { intent.auditState() }
+        intent.expire(now)
+        store.flush()
+        return true
+    }
+
+    /**
+     * A marca é do ambiente da conexão vigente: só aí o `404` da consulta (que sai sempre na conexão vigente) prova
+     * que a cobrança não existe. Marca de outro ambiente, ou provedor sem conexão: sem prova.
+     */
+    private fun markedInCurrentEnvironment(
+        provider: PaymentProviderCode,
+        marked: PaymentProviderEnvironment?,
+    ): Boolean = marked != null && connections.current(provider)?.environment == marked
+
+    /** Pendente e com a validade já passada em [now]. */
+    private fun PaymentIntent.expirableAt(now: Instant): Boolean =
+        status == PaymentIntentStatus.PENDING && expiresAt.let { it != null && now >= it }
+
+    /** O pedido da prova ainda não saiu (lido com a linha travada); a prova pela consulta não depende dele. */
+    private fun requestAllows(
+        proof: ExpiryProof,
+        now: Instant,
+    ): Boolean =
+        when (proof) {
+            ExpiryProof.NotPaid -> {
+                true
+            }
+
+            is ExpiryProof.NeverSent -> {
+                requests.findForUpdate(proof.requestId)?.let {
+                    it.status != ProviderRequestStatus.SENT && !it.inFlight
+                } == true
+            }
+
+            is ExpiryProof.NotFound -> {
+                requests.findForUpdate(proof.requestId)?.let { request ->
+                    request.status != ProviderRequestStatus.SENT &&
+                        request.claimedUntil.let { it == null || it < now } &&
+                        markedInCurrentEnvironment(request.provider, request.claimedEnvironment)
+                } == true
+            }
+        }
+
+    override fun startPixCharge(request: PixChargeRequest): PixChargeView = pixCharges.start(request)
+
+    override fun sendPixCharge(intentId: PaymentIntentId): PixChargeView = pixCharges.send(intentId)
+
+    override fun pixCharge(intentId: PaymentIntentId): PixChargeView? = pixCharges.pixCharge(intentId)
 
     private fun now(): Instant = clock.instant().truncatedTo(ChronoUnit.MICROS)
 }
 
-internal fun PaymentIntent.summary() =
+internal fun PaymentIntent.summary(refundedAmount: Money) =
     PaymentIntentSummary(
         id,
         purpose,
@@ -94,6 +223,8 @@ internal fun PaymentIntent.summary() =
         providerReference,
         createdAt,
         succeededAt,
+        expiresAt,
+        refundedAmount,
     )
 
 internal fun PaymentIntent.succeeded() =
@@ -107,6 +238,9 @@ internal fun PaymentIntent.succeeded() =
         providerReference,
         checkNotNull(succeededAt),
     )
+
+internal fun PaymentIntent.failed() =
+    PaymentFailed(id.value, purpose.value, target.type, target.id, checkNotNull(failureCode))
 
 /** Retrato da trilha de uma intenção: ids, valor, provedor e situação (a referência, só se existe). */
 internal fun PaymentIntent.auditState(): Map<String, Any?> =

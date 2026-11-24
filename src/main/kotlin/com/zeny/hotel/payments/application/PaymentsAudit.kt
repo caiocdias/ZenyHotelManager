@@ -1,0 +1,111 @@
+package com.zeny.hotel.payments.application
+
+import com.zeny.hotel.payments.domain.ConfirmationDiscrepancy
+import com.zeny.hotel.payments.domain.PaymentProviderRequest
+import com.zeny.hotel.payments.domain.PaymentProviderSettings
+import com.zeny.hotel.payments.domain.PaymentRefund
+
+/** Ações e entidades da trilha do `payments`. */
+object PaymentsAudit {
+    const val PAYMENT_INTENT = "payments.payment-intent"
+    const val START_INTENT = "payments.payment-intent.start"
+
+    /** A confirmação posterior de uma intenção pelo provedor (ator: o sistema; D2 da E01 do M7). */
+    const val CONFIRM_INTENT = "payments.payment-intent.confirm"
+
+    /** A intenção pendente que venceu sem pagamento (ator: o sistema; D4 da E02 do M7). */
+    const val EXPIRE_INTENT = "payments.payment-intent.expire"
+
+    /** O início de uma cobrança Pix: a intenção pendente e o pedido da cobrança (D1 da E02 do M7). */
+    const val START_PIX_CHARGE = "payments.pix-charge.start"
+
+    /** Uma observação do provedor que não casou com a intenção, gravada na confirmação. */
+    const val CONFIRMATION_DISCREPANCY = "payments.confirmation-discrepancy"
+
+    /** Uma devolução e as ações dela (ator: o sistema; D3 da E01 do M7). */
+    const val REFUND = "payments.refund"
+    const val REQUEST_REFUND = "payments.refund.request"
+    const val CONFIRM_REFUND = "payments.refund.confirm"
+    const val FAIL_REFUND = "payments.refund.fail"
+
+    /** A configuração de um provedor integrado; o id da entidade na trilha é o código do provedor. */
+    const val PROVIDER_SETTINGS = "payments.provider-settings"
+    const val UPDATE_PROVIDER_SETTINGS = "payments.provider-settings.update"
+    const val CLEAR_PROVIDER_CREDENTIALS = "payments.provider-settings.clear-credentials"
+
+    /** A geração de um segredo novo do webhook do provedor (D5 da E02 do M7); a trilha nunca leva o segredo. */
+    const val GENERATE_WEBHOOK_SECRET = "payments.provider-settings.webhook-secret"
+
+    /** Um pedido de escrita ao provedor e as ações dele (D6 e D7 da E14 do M7). */
+    const val PROVIDER_REQUEST = "payments.request"
+
+    /** O pedido enfileirado na transação de quem cria a intenção ou a devolução (ator: quem a criou, ou o sistema). */
+    const val ENQUEUE_REQUEST = "payments.request.enqueue"
+    const val RETRY_REQUEST = "payments.request.retry"
+    const val DISMISS_REQUEST = "payments.request.dismiss"
+
+    /** O resultado de um envio gravado pelo `PaymentRequestRecorder` (ator: o sistema). */
+    const val SEND_REQUEST = "payments.request.send"
+}
+
+/**
+ * O retrato da configuração de um provedor para a trilha (D7 da E01 do M7): sem `clientId` nem segredo, só se existem;
+ * do webhook (D5 da E02 do M7), só se há segredo e a geração dele, nunca o segredo, o hash nem o id da credencial. A
+ * [version] sobe a cada mudança gravada, inclusive a troca só do segredo ou só do `clientId`, que de outro modo não
+ * apareceriam.
+ */
+internal data class PaymentProviderSettingsAuditState(
+    val environment: String,
+    val clientIdSet: Boolean,
+    val secretSet: Boolean,
+    val enabled: Boolean,
+    val webhookSecretSet: Boolean,
+    val webhookSecretGeneration: Long,
+    val version: Long?,
+)
+
+internal fun PaymentProviderSettings.auditState() =
+    PaymentProviderSettingsAuditState(
+        environment = environment.name,
+        clientIdSet = clientId != null,
+        secretSet = clientSecret != null,
+        enabled = enabled,
+        webhookSecretSet = webhookSecretSet,
+        webhookSecretGeneration = webhookSecretGeneration,
+        version = version,
+    )
+
+/**
+ * O retrato de uma devolução para a trilha: a intenção, o valor, a situação e o código estável da falha. Sem a
+ * referência enviada ao provedor.
+ */
+internal fun PaymentRefund.auditState(): Map<String, Any?> =
+    mapOf(
+        "intentId" to intentId.value.toString(),
+        "amount" to amount.amount.toPlainString(),
+        "status" to status.name,
+        "failureCode" to failureCode,
+    )
+
+/** O retrato de uma divergência para a trilha: a intenção, o motivo e o valor observado. Sem o `endToEndId`. */
+internal fun ConfirmationDiscrepancy.auditState(): Map<String, Any?> =
+    mapOf(
+        "intentId" to intentId.value.toString(),
+        "kind" to kind.name,
+        "observedAmount" to observedAmount.amount.toPlainString(),
+    )
+
+/**
+ * O retrato de um pedido ao provedor para a trilha: a operação, o provedor, a situação, as tentativas, a marca de
+ * escrita em curso e o código estável da última falha. Sem a referência idempotente, o id remoto, a tomada e o
+ * ambiente.
+ */
+internal fun PaymentProviderRequest.auditState(): Map<String, Any?> =
+    mapOf(
+        "operation" to operation.name,
+        "provider" to provider.value,
+        "status" to status.name,
+        "attempts" to attempts,
+        "inFlight" to inFlight,
+        "lastFailure" to lastFailure,
+    )

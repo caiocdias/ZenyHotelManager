@@ -3,6 +3,7 @@ package com.zeny.hotel.payments
 import com.zeny.hotel.shared.Money
 import com.zeny.hotel.shared.TypedId
 import com.zeny.hotel.shared.UuidV7
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
@@ -20,13 +21,74 @@ interface PaymentsApi {
      * `SUCCEEDED`, com a referência informada ([NewPaymentIntent.reference]), e [PaymentSucceeded] fica no outbox da
      * transação de quem chama (desfeita, nada fica). Chame dentro da transação de escrita do caso de uso. Provedor
      * desconhecido: `IllegalArgumentException` (erro de programação). Valor não positivo ou referência fora do formato
-     * (até 40 letras, dígitos, `.`, `_` ou `-`, com menos de 13 dígitos: nunca um número de cartão, RNF-10):
+     * (até 40 letras, dígitos, `.`, `_` ou `-`, com menos de 13 dígitos: nunca um número de cartão, RNF-10), ou
+     * validade ([NewPaymentIntent.expiresAt]) no `MANUAL` ou que não seja depois de agora:
      * `400 PAYMENT_INTENT_INVALID`.
      */
     fun start(intent: NewPaymentIntent): PaymentIntentSummary
 
     /** A intenção; `null` se não existe. */
     fun intent(id: PaymentIntentId): PaymentIntentSummary?
+
+    /**
+     * Inicia uma cobrança Pix (D1 da E02 do M7): cria a intenção pendente no provedor Pix escolhido
+     * (`zeny.payments.pix-provider`), com o `txid` gerado pelo servidor e a validade de agora mais
+     * [PixChargeRequest.expiresIn], e enfileira a criação da cobrança no provedor. Nada sai para o provedor aqui: chame
+     * dentro da transação de escrita do caso de uso e, depois que ela retorna (nunca num `afterCommit`),
+     * [sendPixCharge]. Devolve a cobrança pendente, sem copia-e-cola. Sem provedor Pix escolhido, ou ele sem conexão
+     * (desligado ou sem credencial): `422 PAYMENT_PIX_NOT_CONFIGURED`. Validade fora de 1 minuto a 7 dias, ou valor não
+     * positivo: `400 PAYMENT_INTENT_INVALID`.
+     */
+    fun startPixCharge(request: PixChargeRequest): PixChargeView
+
+    /**
+     * Envia ao provedor a cobrança Pix da intenção [intentId] iniciada por [startPixCharge] e a devolve relida:
+     * enviada, com o copia-e-cola; ainda pendente (o envio é repetido depois pelo job, com conciliação), ou com o
+     * pedido recusado. **Fora de transação** (dentro de uma: `IllegalStateException`). Intenção sem cobrança Pix:
+     * `IllegalArgumentException` (erro de programação).
+     */
+    fun sendPixCharge(intentId: PaymentIntentId): PixChargeView
+
+    /** A cobrança Pix da intenção [intentId]; `null` se ela não existe ou não é uma cobrança Pix. */
+    fun pixCharge(intentId: PaymentIntentId): PixChargeView?
+}
+
+/**
+ * Uma cobrança Pix nova: a finalidade e o destino opacos (como em [NewPaymentIntent]), o valor (positivo) e a validade
+ * contada de agora, de 1 minuto a 7 dias.
+ */
+data class PixChargeRequest(
+    val purpose: PaymentPurpose,
+    val target: PaymentTarget,
+    val amount: Money,
+    val expiresIn: Duration,
+)
+
+/** A situação do envio da cobrança ao provedor: pendente (ou repetindo), enviada, recusada ou encerrada à mão. */
+enum class PixChargeRequestStatus {
+    PENDING,
+    SENT,
+    FAILED,
+    DISMISSED,
+}
+
+/**
+ * Uma cobrança Pix: a intenção, o `txid`, o valor, a validade, o "copia e cola" (o conteúdo do QR, depois que o
+ * provedor criou a cobrança), a situação da intenção ([status]) e a do envio ao provedor ([requestStatus]). Só mostre
+ * o QR com a intenção ainda `PENDING`. O `toString` não mostra o copia-e-cola.
+ */
+data class PixChargeView(
+    val intentId: PaymentIntentId,
+    val txid: String,
+    val amount: Money,
+    val expiresAt: Instant,
+    val copyAndPaste: String?,
+    val status: PaymentIntentStatus,
+    val requestStatus: PixChargeRequestStatus,
+) {
+    override fun toString(): String =
+        "PixChargeView(intentId=$intentId, status=$status, requestStatus=$requestStatus, " +
+            "hasCopyAndPaste=${copyAndPaste != null})"
 }
 
 /** Id de uma intenção de pagamento. */
@@ -90,16 +152,23 @@ data class PaymentTarget(
 
 private val OPAQUE_CODE = Regex("^[a-z][a-z0-9]*\\.[a-z][a-z0-9-]*$")
 
-/** Situação de uma intenção: pendente no provedor, confirmada ou recusada (as duas últimas não mudam mais). */
+/**
+ * Situação de uma intenção (D1 da E01 do M7): pendente no provedor, confirmada, recusada ou vencida sem pagamento. Só a
+ * pendente muda (`PENDING → SUCCEEDED | FAILED | EXPIRED`); as outras três são finais. A devolução não muda a situação:
+ * "devolvida parcial ou total" sai de [PaymentIntentSummary.refundedAmount].
+ */
 enum class PaymentIntentStatus {
     PENDING,
     SUCCEEDED,
     FAILED,
+    EXPIRED,
 }
 
 /**
  * Uma intenção nova: a finalidade, o destino, o valor (positivo) e o provedor. [reference] é o identificador que quem
  * opera informou no registro manual (NSU, autorização ou o identificador do Pix), opcional; nunca dado de cartão.
+ * [expiresAt] é a validade escolhida por quem cria a intenção (a de uma cobrança Pix, por exemplo), nunca a do
+ * provedor: depois dela a intenção pendente pode vencer (`EXPIRED`). Nula no `MANUAL`, que confirma na hora.
  */
 data class NewPaymentIntent(
     val purpose: PaymentPurpose,
@@ -107,9 +176,14 @@ data class NewPaymentIntent(
     val amount: Money,
     val provider: PaymentProviderCode,
     val reference: String? = null,
+    val expiresAt: Instant? = null,
 )
 
-/** Uma intenção de pagamento. [providerReference] é a referência que o provedor devolveu (no manual, a informada). */
+/**
+ * Uma intenção de pagamento. [providerReference] é a referência que o provedor devolveu (no manual, a informada).
+ * [refundedAmount] é a soma das devoluções confirmadas (zero se nenhuma): igual a [amount], a intenção está devolvida
+ * por inteiro; entre zero e [amount], em parte.
+ */
 data class PaymentIntentSummary(
     val id: PaymentIntentId,
     val purpose: PaymentPurpose,
@@ -120,4 +194,6 @@ data class PaymentIntentSummary(
     val providerReference: String?,
     val createdAt: Instant,
     val succeededAt: Instant?,
+    val expiresAt: Instant?,
+    val refundedAmount: Money,
 )

@@ -12,9 +12,9 @@ info:
     \ pedem um novo login. Ação sensível sem permissão (ou acima do limite): 403 `APPROVAL_REQUIRED`;\
     \ outro usuário aprova em `POST /api/v1/auth/approvals` e a requisição é repetida\
     \ com `X-Approval-Token`. Esquemas de segurança: `bearerAuth` (access token JWT\
-    \ de usuário, em quase toda a API) e `printAgentToken` (token opaco de serviç\
-    o, só nos caminhos do respectivo prefixo; um JWT de usuário ali, ou um token de\
-    \ serviço fora dele, é recusado com 401)."
+    \ de usuário, em quase toda a API) e `paymentsWebhookToken`, `printAgentToken`\
+    \ (token opaco de serviço, só nos caminhos do respectivo prefixo; um JWT de usuá\
+    rio ali, ou um token de serviço fora dele, é recusado com 401)."
   title: Zeny Hotel Manager API
   version: v1
 servers:
@@ -68,6 +68,8 @@ tags:
   name: audit
 - description: Canal de tempo real (SSE).
   name: stream
+- description: Provedores de pagamento integrados.
+  name: payments
 - description: "Inventário, disponibilidade em calendário e cotação por tipo de UH\
     \ e data; reservas agrupadoras e reservas; alocação de UH."
   name: reservations
@@ -8494,6 +8496,342 @@ paths:
       summary: Reativar um pacote
       tags:
       - rates
+  /api/v1/payment-provider-requests:
+    get:
+      description: "Exige `payments.integration.manage`. Paginação por cursor, do\
+        \ mais antigo ao mais novo; `status` filtra por situação. Sem a referência\
+        \ enviada ao provedor nem o id remoto."
+      operationId: listPaymentProviderRequests
+      parameters:
+      - description: Só os pedidos nesta situação.
+        in: query
+        name: status
+        required: false
+        schema:
+          type: string
+          enum:
+          - PENDING
+          - SENT
+          - FAILED
+          - DISMISSED
+      - description: Cursor opaco devolvido em `nextCursor` pela página anterior;
+          omita na primeira página.
+        in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - description: Quantidade máxima de itens na página.
+        in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 50
+          maximum: 200
+          minimum: 1
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CursorPagePaymentProviderRequestResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Listar os pedidos de escrita aos provedores de pagamento
+      tags:
+      - payments
+  /api/v1/payment-provider-requests/{id}/dismiss:
+    post:
+      description: "Exige `payments.integration.manage`. Só `FAILED` (senão 409 `PAYMENT_REQUEST_INVALID_TRANSITION`):\
+        \ passa a `DISMISSED` e não é mais enviado. Inexistente: 404 `PAYMENT_REQUEST_NOT_FOUND`."
+      operationId: dismissPaymentProviderRequest
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentProviderRequestResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Encerrar à mão um pedido ao provedor de pagamento que falhou
+      tags:
+      - payments
+  /api/v1/payment-provider-requests/{id}/retry:
+    post:
+      description: "Exige `payments.integration.manage`. Só `FAILED` (senão 409 `PAYMENT_REQUEST_INVALID_TRANSITION`):\
+        \ volta a `PENDING`, sem tentativas e já devido; com a marca de escrita em\
+        \ curso, o envio seguinte consulta o provedor antes de repetir. Inexistente:\
+        \ 404 `PAYMENT_REQUEST_NOT_FOUND`."
+      operationId: retryPaymentProviderRequest
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentProviderRequestResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Reenviar um pedido ao provedor de pagamento que falhou
+      tags:
+      - payments
+  /api/v1/payment-providers/{code}/settings:
+    get:
+      description: Exige `payments.settings.manage`. O segredo nunca volta (só `secretSet`).
+        O `ETag` vai no `If-Match` da edição e da limpeza.
+      operationId: getPaymentProviderSettings
+      parameters:
+      - description: "Código do provedor integrado (maiúsculas, dígitos e `_`, até\
+          \ 30). Sem adaptador integrado com ele, inclusive o `MANUAL`: 404 `PAYMENT_PROVIDER_NOT_FOUND`."
+        in: path
+        name: code
+        required: true
+        schema:
+          type: string
+          pattern: "^[A-Z][A-Z0-9_]{0,29}$"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentProviderSettingsResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Consultar a configuração de um provedor de pagamento
+      tags:
+      - payments
+    put:
+      description: "Exige `payments.settings.manage` e o `If-Match`. Sem `clientSecret`,\
+        \ o segredo atual é mantido; um segredo em branco é 400 no campo. Trocar de\
+        \ ambiente sem informar o segredo: 422 `PAYMENT_PROVIDER_SECRET_REQUIRED_FOR_ENVIRONMENT_CHANGE`.\
+        \ Ligar sem `clientId` ou segredo: 422 `PAYMENT_PROVIDER_SETTINGS_INCOMPLETE`.\
+        \ Ambiente que o adaptador não aceita (o provedor falso recusa `PRODUCTION`):\
+        \ 422 `PAYMENT_PROVIDER_ENVIRONMENT_NOT_ALLOWED`."
+      operationId: updatePaymentProviderSettings
+      parameters:
+      - description: "Código do provedor integrado (maiúsculas, dígitos e `_`, até\
+          \ 30). Sem adaptador integrado com ele, inclusive o `MANUAL`: 404 `PAYMENT_PROVIDER_NOT_FOUND`."
+        in: path
+        name: code
+        required: true
+        schema:
+          type: string
+          pattern: "^[A-Z][A-Z0-9_]{0,29}$"
+      - in: header
+        name: If-Match
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PaymentProviderSettingsRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentProviderSettingsResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Editar a configuração de um provedor de pagamento
+      tags:
+      - payments
+  /api/v1/payment-providers/{code}/settings/clear-credentials:
+    post:
+      description: "Exige `payments.settings.manage` e o `If-Match` (ausente: 428;\
+        \ outra versão: 412). Apaga o `clientId` e o segredo e desliga o provedor;\
+        \ mantém o ambiente. Religar exige uma nova credencial (422 `PAYMENT_PROVIDER_SETTINGS_INCOMPLETE`).\
+        \ Repetir sobre uma configuração vazia é `200` e mantém o `ETag`."
+      operationId: clearPaymentProviderCredentials
+      parameters:
+      - description: "Código do provedor integrado (maiúsculas, dígitos e `_`, até\
+          \ 30). Sem adaptador integrado com ele, inclusive o `MANUAL`: 404 `PAYMENT_PROVIDER_NOT_FOUND`."
+        in: path
+        name: code
+        required: true
+        schema:
+          type: string
+          pattern: "^[A-Z][A-Z0-9_]{0,29}$"
+      - in: header
+        name: If-Match
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentProviderSettingsResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Limpar a credencial de um provedor de pagamento
+      tags:
+      - payments
+  /api/v1/payment-providers/{code}/settings/webhook-secret:
+    post:
+      description: "Exige `payments.settings.manage` e o `If-Match` (ausente: 428;\
+        \ outra versão: 412). Gera um segredo novo (`zpw_…`) para o provedor enviar\
+        \ no `Authorization: Bearer` do webhook (`paymentsWebhookToken`), que invalida\
+        \ o anterior. O segredo vem **só nesta resposta** (`Cache-Control: no-store`):\
+        \ o servidor guarda só o hash, e a leitura da configuração mostra só `webhookSecretSet`.\
+        \ O `clear-credentials` também o apaga. Sem `Idempotency-Key`: a resposta\
+        \ guardada traria o segredo em claro; repetir gera outro (e o `If-Match` antigo\
+        \ recebe 412)."
+      operationId: generatePaymentProviderWebhookSecret
+      parameters:
+      - description: "Código do provedor integrado (maiúsculas, dígitos e `_`, até\
+          \ 30). Sem adaptador integrado com ele, inclusive o `MANUAL`: 404 `PAYMENT_PROVIDER_NOT_FOUND`."
+        in: path
+        name: code
+        required: true
+        schema:
+          type: string
+          pattern: "^[A-Z][A-Z0-9_]{0,29}$"
+      - in: header
+        name: If-Match
+        required: false
+        schema:
+          type: string
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentWebhookSecretResponse"
+          description: "Segredo gerado, com o `ETag` novo da configuração."
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Gerar o segredo do webhook de um provedor de pagamento
+      tags:
+      - payments
+  /api/v1/payment-providers/{code}/status:
+    get:
+      description: "Exige `payments.integration.manage`. Os instantes são os do ú\
+        ltimo sucesso e da última falha do provedor no ambiente atual dele, lidos\
+        \ do registro de chamadas (que não guarda texto do provedor nem dado pessoal);\
+        \ sem registro, `null`. `requests` conta os pedidos de escrita ao provedor\
+        \ por situação. Código sem adaptador integrado, inclusive o `MANUAL`: 404\
+        \ `PAYMENT_PROVIDER_NOT_FOUND`."
+      operationId: getPaymentProviderStatus
+      parameters:
+      - description: "Código do provedor integrado (maiúsculas, dígitos e `_`, até\
+          \ 30)."
+        in: path
+        name: code
+        required: true
+        schema:
+          type: string
+          pattern: "^[A-Z][A-Z0-9_]{0,29}$"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentProviderStatusResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Consultar o status da integração com um provedor de pagamento
+      tags:
+      - payments
+  /api/v1/payments/webhooks/{code}/pix:
+    post:
+      description: "Chamado pelo provedor de pagamento, com o segredo do webhook dele\
+        \ (`paymentsWebhookToken`, gerado em `/payment-providers/{code}/settings/webhook-secret`).\
+        \ Só os `txid` do corpo são lidos (o resto é ignorado): cada cobrança pendente\
+        \ do provedor com eles é verificada pela consulta ao provedor, depois da resposta;\
+        \ nada é confirmado pelo corpo. Item sem `txid`, ou com `txid` fora do padrã\
+        o de cobrança (26 a 35 letras ou dígitos), é ignorado. A resposta é `204`\
+        \ com o corpo válido, exista ou não a cobrança. Segredo ausente, errado ou\
+        \ trocado: 401 `UNAUTHENTICATED`. Segredo de outro provedor: 403 `ACCESS_DENIED`.\
+        \ Corpo ilegível, mais de 50 itens ou `txid` que não é de 1 a 35 letras ou\
+        \ dígitos: 400. Corpo acima de 16 KiB: 413 `PAYLOAD_TOO_LARGE`."
+      operationId: receivePixWebhook
+      parameters:
+      - description: Código do provedor que avisa.
+        in: path
+        name: code
+        required: true
+        schema:
+          type: string
+          pattern: "^[A-Z][A-Z0-9_]{0,29}$"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PixWebhookRequest"
+        required: true
+      responses:
+        "204":
+          description: Aviso recebido.
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      security:
+      - paymentsWebhookToken: []
+      summary: Receber o aviso de Pix do provedor
+      tags:
+      - payments
   /api/v1/permissions:
     get:
       description: "Permissões vigentes do catálogo, definido pelo sistema e não editá\
@@ -20404,6 +20742,20 @@ components:
           nullable: true
       required:
       - items
+    CursorPagePaymentProviderRequestResponse:
+      type: object
+      description: Página de resultados paginada por cursor.
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PaymentProviderRequestResponse"
+        nextCursor:
+          type: string
+          description: Cursor da próxima página; nulo quando esta é a última.
+          nullable: true
+      required:
+      - items
     CursorPagePaymentResponse:
       type: object
       description: Página de resultados paginada por cursor.
@@ -25559,6 +25911,226 @@ components:
       - pricing
       - transactionCodeId
       - updatedAt
+    PaymentProviderRequestCountsResponse:
+      type: object
+      description: "Quantos pedidos de escrita ao provedor (criar cobrança, devolver)\
+        \ há em cada situação. `0` sem pedidos."
+      properties:
+        dismissed:
+          type: integer
+          format: int64
+          description: Encerrados à mão depois de falhar.
+        failed:
+          type: integer
+          format: int64
+          description: Parados depois de falhar; esperam a repetição ou o encerramento
+            à mão.
+        inFlight:
+          type: integer
+          format: int64
+          description: "Pendentes ou parados com uma escrita em curso ou de resultado\
+            \ incerto: são conciliados com o provedor antes de qualquer reenvio."
+        pending:
+          type: integer
+          format: int64
+          description: "Na fila, esperando o envio ou a próxima tentativa."
+        sent:
+          type: integer
+          format: int64
+          description: Aceitos pelo provedor.
+      required:
+      - dismissed
+      - failed
+      - inFlight
+      - pending
+      - sent
+    PaymentProviderRequestResponse:
+      type: object
+      description: "Um pedido de escrita ao provedor de pagamento, sem a referência\
+        \ enviada nem o id remoto."
+      properties:
+        attempts:
+          type: integer
+          format: int32
+        createdAt:
+          type: string
+          format: date-time
+        id:
+          type: string
+          format: uuid
+        inFlight:
+          type: boolean
+          description: "Se há uma escrita em curso ou de resultado incerto: o envio\
+            \ consulta antes de repetir."
+        intentId:
+          type: string
+          format: uuid
+          description: A intenção de pagamento do pedido.
+        lastFailure:
+          type: string
+          description: Código estável da última falha (o nome da falha do provedor
+            ou um código local).
+          nullable: true
+        nextAttemptAt:
+          type: string
+          format: date-time
+        operation:
+          type: string
+          description: A operação. A lista pode crescer (`x-extensible-enum`).
+          x-extensible-enum:
+          - CREATE_PIX_CHARGE
+          - REFUND
+          - START_TERMINAL_OPERATION
+        provider:
+          type: string
+          description: Código do provedor integrado.
+        refundId:
+          type: string
+          format: uuid
+          description: "A devolução do pedido, quando ele é uma devolução."
+          nullable: true
+        sentAt:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          type: string
+          description: A situação. A lista pode crescer (`x-extensible-enum`).
+          x-extensible-enum:
+          - PENDING
+          - SENT
+          - FAILED
+          - DISMISSED
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+      - attempts
+      - createdAt
+      - id
+      - inFlight
+      - intentId
+      - nextAttemptAt
+      - operation
+      - provider
+      - status
+      - updatedAt
+    PaymentProviderSettingsRequest:
+      type: object
+      description: A configuração de um provedor de pagamento integrado.
+      properties:
+        clientId:
+          type: string
+          description: Identificador do cliente no provedor.
+          maxLength: 500
+          minLength: 0
+          nullable: true
+        clientSecret:
+          type: string
+          description: "Segredo do cliente no provedor. Ausente: mantém o atual. Em\
+            \ branco: 400."
+          maxLength: 500
+          minLength: 0
+          nullable: true
+          pattern: "[\\s\\S]*\\S[\\s\\S]*"
+          writeOnly: true
+        enabled:
+          type: boolean
+          description: Liga o provedor; exige `clientId` e segredo.
+        environment:
+          type: string
+          description: Ambiente do provedor. Trocá-lo exige informar o segredo de
+            novo.
+          enum:
+          - HOMOLOGATION
+          - PRODUCTION
+          example: HOMOLOGATION
+      required:
+      - enabled
+      - environment
+    PaymentProviderSettingsResponse:
+      type: object
+      description: A configuração de um provedor de pagamento integrado. Nunca traz
+        o segredo.
+      properties:
+        clientId:
+          type: string
+          description: Identificador do cliente no provedor.
+          nullable: true
+        code:
+          type: string
+          description: Código do provedor.
+          example: FAKE_PSP
+        enabled:
+          type: boolean
+        environment:
+          type: string
+          description: "Ambiente do provedor. A lista pode crescer (`x-extensible-enum`):\
+            \ trate um valor desconhecido sem falhar."
+          x-extensible-enum:
+          - HOMOLOGATION
+          - PRODUCTION
+        secretSet:
+          type: boolean
+          description: Se há um segredo gravado.
+        webhookSecretSet:
+          type: boolean
+          description: Se há um segredo do webhook gerado. O segredo em si nunca volta.
+      required:
+      - code
+      - enabled
+      - environment
+      - secretSet
+      - webhookSecretSet
+    PaymentProviderStatusResponse:
+      type: object
+      description: "O status da integração com um provedor de pagamento, no ambiente\
+        \ atual dele."
+      properties:
+        configured:
+          type: boolean
+          description: Se há `clientId` e segredo gravados.
+        enabled:
+          type: boolean
+          description: Se o provedor está ligado.
+        environment:
+          type: string
+          description: Ambiente do provedor. A lista pode crescer (`x-extensible-enum`).
+          x-extensible-enum:
+          - HOMOLOGATION
+          - PRODUCTION
+        lastFailureAt:
+          type: string
+          format: date-time
+          description: Instante da última chamada que falhou neste ambiente.
+          nullable: true
+        lastFailureOutcome:
+          type: string
+          description: "Resultado da última falha neste ambiente. A lista pode crescer\
+            \ (`x-extensible-enum`): trate um valor desconhecido sem falhar."
+          nullable: true
+          x-extensible-enum:
+          - NOT_CONFIGURED
+          - VALIDATION
+          - UNAUTHORIZED
+          - FORBIDDEN
+          - NOT_FOUND
+          - SERVER_ERROR
+          - UNAVAILABLE
+          - UNKNOWN_OUTCOME
+          - INTERNAL_ERROR
+        lastSuccessAt:
+          type: string
+          format: date-time
+          description: Instante da última chamada bem-sucedida neste ambiente.
+          nullable: true
+        requests:
+          $ref: "#/components/schemas/PaymentProviderRequestCountsResponse"
+      required:
+      - configured
+      - enabled
+      - environment
+      - requests
     PaymentResponse:
       type: object
       description: Um recebimento ou um reembolso na conta (imutável).
@@ -25694,6 +26266,17 @@ components:
       - receivedAt
       - receivedBy
       - type
+    PaymentWebhookSecretResponse:
+      type: object
+      description: "O segredo do webhook de um provedor, mostrado uma única vez."
+      properties:
+        secret:
+          type: string
+          description: "O segredo, para o provedor enviar como `Authorization: Bearer\
+            \ <segredo>` no webhook. Não se recupera depois: guarde-o agora."
+          example: zpw_…
+      required:
+      - secret
     PendingCashierShiftResponse:
       type: object
       description: Um turno de caixa aberto.
@@ -25965,6 +26548,31 @@ components:
       required:
       - data
       - name
+    PixWebhookItem:
+      type: object
+      description: Um Pix recebido. Os demais campos do provedor são ignorados.
+      properties:
+        txid:
+          type: string
+          description: "O `txid` do Pix recebido (opcional; 1 a 35 letras ou dígitos,\
+            \ como na API Pix do BCB). Só o de uma cobrança (26 a 35) é verificado;\
+            \ sem ele, ou mais curto, o item é ignorado."
+          nullable: true
+          pattern: "^[a-zA-Z0-9]{1,35}$"
+    PixWebhookRequest:
+      type: object
+      description: "O aviso de Pix recebido, no formato da API Pix do BCB. Só o `txid`\
+        \ de cada item é lido."
+      properties:
+        pix:
+          type: array
+          description: Os Pix recebidos (até 50).
+          items:
+            $ref: "#/components/schemas/PixWebhookItem"
+          maxItems: 50
+          minItems: 0
+      required:
+      - pix
     PolicySettingsDto:
       type: object
       description: "Políticas operacionais do hotel (RF-CFG-02, Portaria MTur 28/2025)."
@@ -32917,6 +33525,13 @@ components:
         \ /api/v1/auth/refresh`, válido por 15 min. Enquanto a troca de senha estiver\
         \ pendente, só `POST /api/v1/auth/password` e `POST /api/v1/auth/logout` respondem;\
         \ o resto devolve 403 `PASSWORD_CHANGE_REQUIRED`."
+      scheme: bearer
+      type: http
+    paymentsWebhookToken:
+      bearerFormat: opaque
+      description: "Token opaco de serviço do realm `payments-webhook`, enviado como\
+        \ `Authorization: Bearer …`, válido só nos caminhos `/api/v1/payments/webhooks/**`.\
+        \ Recusado com 401 `UNAUTHENTICATED`."
       scheme: bearer
       type: http
     printAgentToken:
