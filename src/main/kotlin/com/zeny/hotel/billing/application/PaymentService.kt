@@ -114,6 +114,7 @@ class PaymentService(
     private val store: BillingStore,
     private val ledger: PaymentLedger,
     private val cashier: CashierStore,
+    private val refundRequests: RefundRequestStore,
     private val payments: PaymentsApi,
     private val authorization: Authorization,
     private val currentActor: CurrentActor,
@@ -207,9 +208,9 @@ class PaymentService(
         folio.requireOpen()
         val original = ledger.payment(id)?.takeIf { it.folioId == folioId } ?: throw paymentNotFound()
         val references = PaymentReferences.of(original.method, nsu, authorizationCode)
-        val refunds = PaymentRefunds(original, ledger.refundsOf(id))
+        val refunds = PaymentRefunds(original, ledger.refundsOf(id), refundRequests.pendingAmountOf(id))
         val cumulative = refunds.requireRefundable(amount)
-        val approval = authorize(id, cumulative, approvalToken)
+        val approval = authorization.authorizeRefund(id, cumulative, approvalToken)
         val refund = refunds.refund(folio, amount, text, references, shift, operations.stamp(), approval)
         record(refund)
         store.markChanged(folio)
@@ -220,24 +221,30 @@ class PaymentService(
         audit.created(BillingAudit.PAYMENT, payment.id.value) { payment.auditState() }
         ledger.add(payment)
     }
+}
 
-    private fun authorize(
-        id: PaymentId,
-        cumulative: Money,
-        approvalToken: String?,
-    ): PostingApproval? {
-        val result =
-            authorization.requireOrApproval(
-                SensitiveAction(
-                    BillingAudit.REFUND_PAYMENT,
-                    BillingPermissions.PAYMENTS_REFUND,
-                    "billing.payment:$id",
-                    limit = LimitAmount(BillingPermissions.MAX_AMOUNT, cumulative.amount),
-                ),
-                approvalToken,
-            )
-        return (result as? SensitiveAuthorization.ByApproval)?.let { PostingApproval(it.approvalId, it.approverId) }
-    }
+/**
+ * A autorização do reembolso do recebimento [id] (ação sensível `billing.payment.refund`, `billing.payments.refund`
+ * com o limite `maxAmount` sobre o total [cumulative] reembolsado e em andamento): a permissão que cobre, ou a
+ * aprovação de superior do [approvalToken] (`403 APPROVAL_REQUIRED` sem ela). Vale para o reembolso manual e para o
+ * pedido de reembolso integrado, com a mesma ação e o mesmo recurso.
+ */
+internal fun Authorization.authorizeRefund(
+    id: PaymentId,
+    cumulative: Money,
+    approvalToken: String?,
+): PostingApproval? {
+    val result =
+        requireOrApproval(
+            SensitiveAction(
+                BillingAudit.REFUND_PAYMENT,
+                BillingPermissions.PAYMENTS_REFUND,
+                "billing.payment:$id",
+                limit = LimitAmount(BillingPermissions.MAX_AMOUNT, cumulative.amount),
+            ),
+            approvalToken,
+        )
+    return (result as? SensitiveAuthorization.ByApproval)?.let { PostingApproval(it.approvalId, it.approverId) }
 }
 
 /**

@@ -25,10 +25,10 @@ import java.sql.SQLException
 import java.util.UUID
 
 /**
- * A tabela `billing.refund_request` (E17 do M7, D1): os `CHECK`s que amarram a situação à resolução, ao código da recusa
- * e à linha de reembolso, a forma, o valor, o motivo e a aprovação; as chaves estrangeiras (conta, recebimento, turno e
- * linha de reembolso); a devolução única; os dados que não mudam; as transições da D1 e a linha que nunca é apagada. A
- * lista do `CHECK` de `status` é a de [RefundRequestState].
+ * A tabela `billing.refund_request` (E17 do M7, D1): os `CHECK`s que amarram a situação à resolução, ao código da
+ * recusa e à linha de reembolso, a forma, o valor, o motivo e a aprovação; as chaves estrangeiras (conta, recebimento,
+ * turno e linha de reembolso); a devolução única; os dados que não mudam; as transições da D1 e a linha que nunca é
+ * apagada. A lista do `CHECK` de `status` é a de [RefundRequestState].
  */
 @IntegrationTest
 @Import(IamTestConfiguration::class, MutableClockConfiguration::class)
@@ -120,7 +120,7 @@ class RefundRequestMigrationTest(
     }
 
     @Test
-    fun `the folio, the payment of the same folio, the shift and the refund line must exist, and the refund is unique`() {
+    fun `the folio, the payment, the shift and the refund line must exist, and the refund is unique`() {
         val refund = UUID.randomUUID()
         val foreign = cashPayment(billing.openFolio())
 
@@ -178,7 +178,10 @@ class RefundRequestMigrationTest(
     fun `a failed refund request frees the amount but the row is never deleted`() {
         val awaiting = insertRow("AWAITING_REFUND", null)
 
-        update(awaiting, "status = 'FAILED', settled_at = '$SETTLED', failure_code = 'X', version = version + 1") shouldBe
+        update(
+            awaiting,
+            "status = 'FAILED', settled_at = '$SETTLED', failure_code = 'X', version = version + 1",
+        ) shouldBe
             null
         listOf(owner, jdbc).forEach { client ->
             sqlStateOf {

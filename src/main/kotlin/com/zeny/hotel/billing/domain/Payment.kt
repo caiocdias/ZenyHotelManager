@@ -280,27 +280,25 @@ data class Payment(
 
 /**
  * Um recebimento com os reembolsos dele (RF-CTA-15): o reembolsável é o valor pago menos os reembolsos anteriores
- * (decisão do usuário em 2026-10-19: sempre na mesma forma do recebimento).
+ * (decisão do usuário em 2026-10-19: sempre na mesma forma do recebimento) e menos os pedidos de reembolso integrado
+ * ainda em andamento ([pending], E17 do M7: o que já foi pedido ao provedor e ainda não virou linha de reembolso).
  */
 class PaymentRefunds(
     val original: Payment,
     refunds: List<Payment>,
+    val pending: Money = Money.ZERO,
 ) {
     val refunded: Money = refunds.filter { it.refundOfId == original.id }.map { it.amount }.sum()
 
-    val refundable: Money get() = original.amount - refunded
+    val refundable: Money get() = original.amount - refunded - pending
 
     /**
      * Confere o reembolso de [amount]: só de um recebimento (`422 PAYMENT_NOT_REFUNDABLE`) e até o reembolsável
-     * (`422 REFUND_EXCEEDS_REFUNDABLE`). Devolve o total reembolsado com este, que o limite `maxAmount` confere.
+     * (`422 REFUND_EXCEEDS_REFUNDABLE`). Devolve o total reembolsado (e em andamento) com este, que o limite
+     * `maxAmount` confere.
      */
     fun requireRefundable(amount: Money): Money {
-        if (original.type != PaymentType.PAYMENT) {
-            throw BusinessRuleException(
-                BillingErrorCodes.PAYMENT_NOT_REFUNDABLE,
-                "Só um recebimento é reembolsado, nunca um reembolso.",
-            )
-        }
+        requireReceipt()
         if (amount > refundable) {
             throw BusinessRuleException(
                 BillingErrorCodes.REFUND_EXCEEDS_REFUNDABLE,
@@ -308,7 +306,17 @@ class PaymentRefunds(
                     "(R$ ${refundable.amount.toPlainString()}).",
             )
         }
-        return refunded + amount
+        return refunded + pending + amount
+    }
+
+    /** Só um recebimento é reembolsado, nunca um reembolso (`422 PAYMENT_NOT_REFUNDABLE`). */
+    fun requireReceipt() {
+        if (original.type != PaymentType.PAYMENT) {
+            throw BusinessRuleException(
+                BillingErrorCodes.PAYMENT_NOT_REFUNDABLE,
+                "Só um recebimento é reembolsado, nunca um reembolso.",
+            )
+        }
     }
 
     /**

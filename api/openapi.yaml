@@ -5296,6 +5296,176 @@ paths:
       summary: Alocar um recebimento a alocar no próprio turno
       tags:
       - billing
+  /api/v1/folios/{folioId}/refund-requests:
+    get:
+      description: "Em ordem de registro, com a situação da devolução de cada um.\
+        \ `status` filtra pela situação. Exige `billing.folios.read`. Conta inexistente:\
+        \ 404 `FOLIO_NOT_FOUND`; `status` desconhecido: 400 `VALIDATION_FAILED`; cursor\
+        \ ilegível: 400 `INVALID_CURSOR`."
+      operationId: listRefundRequests
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: Só os pedidos nesta situação.
+        in: query
+        name: status
+        required: false
+        schema:
+          type: string
+          enum:
+          - AWAITING_REFUND
+          - UNALLOCATED
+          - RECORDED
+          - FAILED
+      - description: Cursor opaco devolvido em `nextCursor` pela página anterior;
+          omita na primeira página.
+        in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - description: Quantidade máxima de itens na página.
+        in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 50
+          maximum: 200
+          minimum: 1
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CursorPageRefundRequestResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Listar os pedidos de reembolso de uma conta
+      tags:
+      - billing
+    post:
+      description: "Pede ao provedor a devolução de um recebimento que entrou por\
+        \ ele (Pix), no turno de caixa aberto do próprio usuário (sem turno: 422 `CASHIER_SHIFT_REQUIRED`).\
+        \ **Nenhum reembolso nasce agora**: a linha de reembolso só é registrada depois,\
+        \ quando o provedor confirma a devolução. Se o provedor estiver fora do ar,\
+        \ a resposta é 201 com `provider.sending` `PENDING`: o envio é repetido depois.\
+        \ Exige antes `billing.folios.read`. Recebimento inexistente ou de outra conta:\
+        \ 400 `UNKNOWN_PAYMENT` (campo `paymentId`); que não entrou por um provedor\
+        \ integrado: 422 `REFUND_REQUEST_NOT_INTEGRATED` (use o reembolso manual);\
+        \ reembolso de um reembolso: 422 `PAYMENT_NOT_REFUNDABLE`; acima do reembolsá\
+        vel (o pago menos os reembolsos registrados e os pedidos em andamento): 422\
+        \ `REFUND_EXCEEDS_REFUNDABLE`; conta encerrada: 409 `FOLIO_CLOSED`; sem provedor\
+        \ ligado: 422 `PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`. Essas regras vêm antes\
+        \ da aprovação. Ação **sensível** com o limite `maxAmount` sobre o total reembolsado\
+        \ e em andamento do recebimento: sem `billing.payments.refund`, ou acima do\
+        \ limite, 403 `APPROVAL_REQUIRED` (com `action`, `permission`, `resourceRef`\
+        \ e `limit`); repita com o `X-Approval-Token` de `POST /api/v1/auth/approvals`\
+        \ e **outra** `Idempotency-Key`."
+      operationId: requestRefund
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/IdempotencyKey"
+      - $ref: "#/components/parameters/ApprovalToken"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RequestRefundRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefundRequestResponse"
+          description: Pedido criado; a devolução está pedida ao provedor.
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Ação sensível (RF-ACS-08). `APPROVAL_REQUIRED`: sem a permissã\
+            o (ou acima do limite); o problema traz `action`, `permission`, `resourceRef`\
+            \ e, se houver, `limit`, para `POST /api/v1/auth/approvals`. Com `X-Approval-Token`:\
+            \ `APPROVAL_TOKEN_INVALID`, `APPROVAL_TOKEN_EXPIRED`, `APPROVAL_TOKEN_USED`,\
+            \ `APPROVAL_TOKEN_MISMATCH` ou `APPROVER_NOT_ALLOWED`. Também `PERMISSION_DENIED`\
+            \ e os códigos da operação."
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_IN_USE`: a requisição com esta chave ainda\
+            \ está em andamento."
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_REUSED`: a chave já foi usada com outra requisiç\
+            ão."
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Pedir o reembolso de um recebimento pelo provedor
+      tags:
+      - billing
+  /api/v1/folios/{folioId}/refund-requests/{refundRequestId}:
+    get:
+      description: "O pedido com a situação da devolução no provedor. Exige `billing.folios.read`.\
+        \ Inexistente nesta conta: 404 `REFUND_REQUEST_NOT_FOUND`."
+      operationId: getRefundRequest
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: refundRequestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefundRequestResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Consultar um pedido de reembolso
+      tags:
+      - billing
   /api/v1/folios/{id}:
     get:
       description: "Com o saldo; o `ETag` muda a cada lançamento. Exige `billing.folios.read`.\
@@ -21092,6 +21262,20 @@ components:
           nullable: true
       required:
       - items
+    CursorPageRefundRequestResponse:
+      type: object
+      description: Página de resultados paginada por cursor.
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RefundRequestResponse"
+        nextCursor:
+          type: string
+          description: Cursor da próxima página; nulo quando esta é a última.
+          nullable: true
+      required:
+      - items
     CursorPageReservationHistoryResponse:
       type: object
       description: Página de resultados paginada por cursor.
@@ -28756,6 +28940,127 @@ components:
       required:
       - amount
       - reason
+    RefundRequestProviderResponse:
+      type: object
+      description: A devolução do pedido no provedor (a situação dela e a do envio).
+      nullable: true
+      properties:
+        refundStatus:
+          type: string
+          description: "A situação da devolução no provedor: `REQUESTED` (pedida),\
+            \ `SUCCEEDED` (confirmada) ou `FAILED` (recusada). A lista pode crescer\
+            \ (`x-extensible-enum`): trate um valor desconhecido sem falhar."
+          x-extensible-enum:
+          - REQUESTED
+          - SUCCEEDED
+          - FAILED
+        sending:
+          type: string
+          description: "A situação do envio ao provedor: `PENDING` (o job repete o\
+            \ envio), `SENT`, `FAILED` ou `DISMISSED`. A lista pode crescer (`x-extensible-enum`):\
+            \ trate um valor desconhecido sem falhar."
+          x-extensible-enum:
+          - PENDING
+          - SENT
+          - FAILED
+          - DISMISSED
+      required:
+      - refundStatus
+      - sending
+    RefundRequestResponse:
+      type: object
+      description: Um pedido de reembolso integrado na conta. Sem o motivo e sem dado
+        do provedor.
+      properties:
+        amount:
+          type: string
+          format: decimal
+          description: Valor em reais (BRL) como decimal com até 2 casas.
+          example: "123.45"
+          pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        approvalId:
+          type: string
+          format: uuid
+          description: "A aprovação de superior que autorizou o pedido, se houve."
+          nullable: true
+        approvedBy:
+          type: string
+          format: uuid
+          description: "O superior que aprovou, se houve."
+          nullable: true
+        deposit:
+          type: boolean
+          description: O recebimento original é um depósito (o reembolso repete a
+            marca).
+        failureCode:
+          type: string
+          description: O código estável da recusa do provedor (só em `FAILED`).
+          nullable: true
+        folioId:
+          type: string
+          format: uuid
+        id:
+          type: string
+          format: uuid
+        method:
+          type: string
+          description: A forma do recebimento original (trate um valor desconhecido
+            sem falhar).
+          x-extensible-enum:
+          - CASH
+          - DEBIT_CARD
+          - CREDIT_CARD
+          - PIX
+          - BANK_TRANSFER
+          - OTHER
+        paymentId:
+          type: string
+          format: uuid
+          description: O recebimento original.
+        provider:
+          allOf:
+          - $ref: "#/components/schemas/RefundRequestProviderResponse"
+          nullable: true
+        refundPaymentId:
+          type: string
+          format: uuid
+          description: O reembolso registrado na conta (só em `RECORDED`).
+          nullable: true
+        requestedAt:
+          type: string
+          format: date-time
+        requestedBy:
+          type: string
+          format: uuid
+          description: Quem pediu (o turno de caixa dele recebe o reembolso).
+        settledAt:
+          type: string
+          format: date-time
+          description: Quando o provedor confirmou ou recusou a devolução (nulo enquanto
+            `AWAITING_REFUND`).
+          nullable: true
+        status:
+          type: string
+          description: "`AWAITING_REFUND` (a devolução foi pedida), `UNALLOCATED`\
+            \ (confirmada e à espera da alocação), `RECORDED` (virou o reembolso da\
+            \ conta) ou `FAILED` (o provedor recusou; o valor volta ao reembolsável).\
+            \ A lista pode crescer (`x-extensible-enum`): trate um valor desconhecido\
+            \ sem falhar."
+          x-extensible-enum:
+          - AWAITING_REFUND
+          - UNALLOCATED
+          - RECORDED
+          - FAILED
+      required:
+      - amount
+      - deposit
+      - folioId
+      - id
+      - method
+      - paymentId
+      - requestedAt
+      - requestedBy
+      - status
     RegisterPreAuthorizationRequest:
       type: object
       description: "Uma caução (pré-autorização de cartão de crédito) feita numa maquininha\
@@ -28865,6 +29170,36 @@ components:
       required:
       - amount
       - method
+    RequestRefundRequest:
+      type: object
+      description: O pedido de reembolso integrado de um recebimento que entrou pelo
+        provedor (Pix). Os três campos são exigidos.
+      properties:
+        amount:
+          type: string
+          format: decimal
+          description: Valor em reais (BRL) como decimal com até 2 casas.
+          example: "123.45"
+          nullable: true
+          pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        paymentId:
+          type: string
+          format: uuid
+          description: "O recebimento a devolver, desta conta (de outra conta: 400\
+            \ `UNKNOWN_PAYMENT`)."
+          nullable: true
+        reason:
+          type: string
+          description: Motivo (até 200 caracteres). Fica no reembolso registrado;
+            nunca na trilha nem na resposta.
+          example: Hóspede desistiu da reserva
+          maxLength: 200
+          minLength: 0
+          nullable: true
+      required:
+      - amount
+      - paymentId
+      - reason
     ReservationCancelRequest:
       type: object
       description: "O cancelamento: o motivo, uma observação opcional (texto livre\
