@@ -210,4 +210,16 @@ object BillingErrorCodes {
 
     /** 409: só um pedido de recebimento "a alocar" (`UNALLOCATED`) é alocado. */
     val RECEIPT_REQUEST_NOT_UNALLOCATED = ErrorCode("RECEIPT_REQUEST_NOT_UNALLOCATED")
+
+    /** 400: o recebimento do pedido de reembolso não existe nesta conta (campo `paymentId`; E17 do M7). */
+    val UNKNOWN_PAYMENT = ErrorCode("UNKNOWN_PAYMENT")
+
+    /** 422: o recebimento não entrou por um provedor com devolução integrada (manual): use o reembolso manual. */
+    val REFUND_REQUEST_NOT_INTEGRATED = ErrorCode("REFUND_REQUEST_NOT_INTEGRATED")
+
+    /** 404: pedido de reembolso inexistente nesta conta (E17 do M7). */
+    val REFUND_REQUEST_NOT_FOUND = ErrorCode("REFUND_REQUEST_NOT_FOUND")
+
+    /** 409: só um pedido de reembolso "a alocar" (`UNALLOCATED`) é alocado. */
+    val REFUND_REQUEST_NOT_UNALLOCATED = ErrorCode("REFUND_REQUEST_NOT_UNALLOCATED")
 }
