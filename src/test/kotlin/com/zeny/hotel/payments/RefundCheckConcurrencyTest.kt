@@ -41,7 +41,7 @@ class RefundCheckConcurrencyTest(
     @Autowired private val payments: PaymentsApi,
     @Autowired private val iam: IamTestSupport,
     @Autowired private val jdbc: JdbcClient,
-    @Autowired private val clock: MutableClock,
+    @Autowired clock: MutableClock,
     @Autowired transactions: TransactionTemplate,
     @Autowired intents: PaymentIntentStore,
     @Autowired events: RefundEvents,
