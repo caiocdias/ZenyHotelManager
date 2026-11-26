@@ -1,6 +1,6 @@
 # Roadmap — M7 Pagamentos integrados e fiscal
 
-> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-11-23
+> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-11-26
 >
 > Marco 7 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · anterior: [M6 — Operação diária e fechamento](roadmap-m6-operacao-fechamento.md) · próximo: [M8 — Restaurante, distribuição e inauguração](roadmap-m8-restaurante-distribuicao.md)
 >
@@ -182,7 +182,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E14 | Envio de pedidos ao provedor | #concluida | E01 | Pedido idempotente enviado por job, retry com backoff, resultado incerto conciliado pela consulta, alerta de falha |
 | E02 | Pix no provedor: cobrança, confirmação e expiração | #concluida | E01, E14 | Cobrança com QR Code, confirmação por webhook e polling, expiração, `retry`/`dismiss` dos pedidos |
 | E15 | Pix na conta: recebimento no turno | #concluida | E02 | Recebimento Pix na conta e no sinal, pagamento no turno (H4) ou "a alocar", pendência do fechamento |
-| E16 | Devolução Pix no provedor | #em-andamento | E15 | `PaymentsApi` de devolução, envio ao provedor, verificação da situação com cadência, evento de recusa e divergências |
+| E16 | Devolução Pix no provedor | #concluida | E15 | `PaymentsApi` de devolução, envio ao provedor, verificação da situação com cadência, evento de recusa e divergências |
 | E17 | Reembolso integrado na conta | #pendente | E16 | Reembolso do `billing` pelo provedor da intenção, com aprovação, registrado na confirmação no turno da H4 ou "a alocar" |
 | E03 | Cartão integrado e tokenização | #pendente | E01, E14 | Fluxos TEF e Smart POS, pré-autorização, captura, cancelamento e token de garantia sem PAN |
 | E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16, E17 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
@@ -633,7 +633,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E16 — Devolução Pix no provedor — #em-andamento
+## E16 — Devolução Pix no provedor — #concluida
 
 **Objetivo:** pedir pelo `payments` a devolução de um Pix confirmado, enviá-la ao provedor da intenção, acompanhar a situação dela pela consulta e publicar o resultado (confirmada ou recusada) para quem é dono do destino. O reembolso na conta, com aprovação e turno, é da E17 (H12).
 
@@ -679,25 +679,33 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- **Estado em 2026-11-26:** `#em-andamento`, **parada a pedido do usuário** no meio da Task 1 (terceiro lote do M7). Nada desta etapa foi integrado na `main`: o merge do lote levou só até a E15 (`d224c37`). O próximo orquestrador retoma pelo ledger `.superpowers/sdd/2026-11-24-m7-pagamentos-fiscal-e16/progress.md` do worktree `.worktrees/m7-pagamentos-fiscal` (git-ignorado; se tiver sumido, vale este handoff e o `git log`).
-- Plano: `docs/superpowers/plans/2026-11-24-m7-pagamentos-fiscal-e16.md`, 2 fatias. Revisão de arquitetura **aprovada com notas** na rodada 2 (`revisor-arquitetura`, opus; a rodada 0 bloqueou com 2 Importantes e a rodada 1 com 3, contradições internas criadas pela correção). A seção "Revisão de arquitetura" está no plano: não refazer.
-- Commits (`d224c37..3447f1b`):
-  - roadmap e plano: `d278169`, `92f827e`, `13dba19`, `9efbd79`, `3ecf41e`, `bea3b6f`;
-  - Task 1 (BASE `bea3b6f`), **construída e não revisada**: `5d2f03e`, `f3f7e4e`, `e3c22e8`, `3447f1b`, todos com `Soul: desenvolvedor` e árvore limpa.
-- O que falta na Task 1 (não recomeçar o que está commitado):
-  1. o desenvolvedor caiu por limite de uso do modelo e depois foi parado; ele relatou, sem eu conferir, a suíte da fatia verde no `3447f1b` (669 testes, 0 falhas), e **não terminou** o `checkOpenApi lint` nem o relatório (`task-1-report.md` no workspace pode estar incompleto). Despachar um desenvolvedor para rodar a verificação da fatia inteira no HEAD, corrigir o que aparecer e completar o relatório;
-  2. `check_test_integrity.py --base bea3b6f` (esperados dois testes do desenvolvedor alterados de propósito: `PaymentRefundsTest`, só o `refundedAt` no evento esperado, e `PixChargeHeldTest`, os tipos novos de divergência com devolução; a revisora justifica);
-  3. revisão da fatia pela `revisor-seguranca` sobre `bea3b6f..HEAD`.
-- Depois: Task 2 (verificação pela consulta, job, `failUnsent`, documentação), gate, scanner com `-L` nos dois lockfiles, testador de etapa e revisão final.
-- Revisão final: —
-- Critérios verificados: —
+- **Estado em 2026-11-26:** `#concluida` no quarto lote do M7 (retomada da parada do terceiro lote, sem recomeçar a Task 1).
+- Plano: `docs/superpowers/plans/2026-11-24-m7-pagamentos-fiscal-e16.md`, 2 fatias. Revisão de arquitetura **aprovada com notas** na rodada 2 (`revisor-arquitetura`, opus; a rodada 0 bloqueou com 2 Importantes e a rodada 1 com 3, contradições internas criadas pela correção).
+- Commits (`d224c37..3f19483` e o commit de fechamento):
+  - roadmap e plano: `d278169`, `92f827e`, `13dba19`, `9efbd79`, `3ecf41e`, `bea3b6f`, `c052239`; merge da main na branch: `6e092d6` (conteúdo nulo);
+  - Task 1 (pedir, enviar e ler a devolução pela `PaymentsApi`, eventos, `apply` com divergência, `refund_check`): `5d2f03e`, `f3f7e4e`, `e3c22e8`, `3447f1b`;
+  - Task 2 (verificação pela consulta, job `payments-refund-checks`, `failUnsent` com prova, ARCHITECTURE §12.2 e §13): `96909f4`, `fc56ac8`, `0518b90`;
+  - fim da etapa: `52c0b92` e `3f19483` (testador), `7470d3d` e `3032293` (correção da revisão final).
+- Revisão das fatias (`revisor-seguranca`, sonnet): Tasks 1 e 2 aprovadas na primeira, sem Crítico nem Importante.
+- Revisão final (`d224c37..0518b90`, opus): **aprovado com ressalvas**, 0 Crítico, 1 Importante: a prova do `404` que recusa uma devolução com pedido `DISMISSED` conferia o ambiente lido antes da consulta, e não a conexão vigente sob a trava do pedido (como a E02 faz); uma troca de ambiente na janela poderia recusar uma devolução existente no PSP e liberar o valor para uma segunda devolução. Corrigido em `7470d3d` (com teste), junto com 2 Menores (cadência da linha sem leitura; correlação pelo id do pedido) e o custo aceito que faltava na ARCHITECTURE. Testador de etapa: 5 testes novos e 3 reforçados (duas `apply` simultâneas, `Discrepancy` pela verificação, corridas verificação × `dismiss`/`retry`/envio, logs), nenhum defeito de produção. Re-revisão escopada (`0518b90..3f19483`): todos os achados resolvidos, sem quebra nova.
+- Critérios verificados:
+  - pedir e enviar cria uma única devolução no `FAKE_PSP` (WireMock) com a referência do servidor; `PAYMENT_REFUND_EXCEEDS_CONFIRMED`, `PAYMENT_REFUND_INTENT_NOT_CONFIRMED`, `PAYMENT_REFUND_NOT_SUPPORTED` e `PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED` com nada gravado: `PaymentRefundOrdersTest`;
+  - `DEVOLVIDO` confirma uma vez com um `PaymentRefunded`; `NAO_REALIZADO` recusa com `PROVIDER_NOT_DONE`, um `PaymentRefundFailed` e o valor de volta ao disponível; `EM_PROCESSAMENTO` segue pela cadência: `RefundChecksJobTest`, `RefundChecksTest`;
+  - duas verificações simultâneas geram um único evento: `RefundCheckConcurrencyTest` (também recusa × envio, verificação × `dismiss`/`retry`/envio, duas `apply`);
+  - observação contrária a estado final vira divergência, sem exceção nem segundo evento: `PaymentRefundApplyTest`, `RefundChecksTest` (pela verificação);
+  - migração sobre linhas existentes de `confirmation_discrepancy`: `RefundCheckMigrationTest` (no lugar do `PaymentsMigrationTest` que o plano citava: exige banco temporário migrado até a versão anterior; aceito pela revisão);
+  - gate `./gradlew build` no `3f19483`: BUILD SUCCESSFUL in 25m 41s, 5297 testes, 0 falhas (no `0518b90`: 23m 43s, 5289); `check-api-breaking.sh` sem `ERR` (contrato sem mudança na etapa); `check_test_integrity.py --base d224c37` sem apontamento (aviso `MERGE_IGNORADO` dos 2 merges de conteúdo nulo, justificado pela revisão); `osv-scanner` 2.7.1 (`-L` nos dois lockfiles): 431 + 74 pacotes, 0 Critical, 0 High, 2 Medium e 3 Low, todos anteriores ao M7 (H8 b), lockfiles sem mudança.
 - Decisões para o usuário (tomadas pela opção recomendada e revisáveis):
   - **H12:** E16 dividida e E17 criada (reembolso integrado na conta). Custo se errada: só organização.
   - **Devolução recusada no pedido com o provedor sem conexão** (`422 PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`) e, com o provedor desligado depois, **recusada sem envio depois de `zeny.payments.refunds.unsent-timeout` (24 h)**, só com prova de que nada saiu. Prós: o valor não fica preso para sempre. Contras: um desligamento de mais de 24 h recusa a devolução e o operador pede de novo.
-  - **`PaymentRefunded` ganha `refundedAt`** e nasce o evento `PaymentRefundFailed` com `failedAt` (ainda sem ouvinte, então sem publicação guardada no formato antigo).
+  - **Pedido `PENDING` com marca de escrita e provedor sem conexão** fica `REQUESTED`, com o valor retido, até a conexão voltar ou o pedido ser encerrado: só a consulta prova que nada saiu (custo aceito na ARCHITECTURE §12.2).
+  - **`PaymentRefunded` ganha `refundedAt`** e nasce o evento `PaymentRefundFailed` com `failedAt` (ainda sem ouvinte, então sem publicação guardada no outbox; a E17 cria os ouvintes).
   - Divergências de devolução na tabela das de cobrança, com `refund_id` (alternativa descartada: tabela própria).
-  - Daqui em diante, desenvolvedor e testador em modelo intermediário, e o mais capaz só na revisão de arquitetura e na revisão final (o limite de uso derrubou um despacho no meio).
-- Notas para a próxima etapa: as do plano ("Notas para as próximas etapas": E17, E04, E05, E09, E12).
+  - Desenvolvedor, testador e revisões de fatia em modelo intermediário; o mais capaz só na revisão de arquitetura e na revisão final (o limite de uso derrubou um despacho no terceiro lote).
+- Notas para a próxima etapa (além das do plano, "Notas para as próximas etapas"):
+  - **E17:** a criação da devolução grava duas entradas de trilha (`payments.refund.request` aninhado e `payments.refund.order`), com o mesmo retrato: decidir se o `billing` precisa de uma só; o `RefundView` do `request` sai com `settledAt` nulo; os eventos só vão ao outbox quando houver ouvinte (os testes contam por coletor `@TransactionalEventListener`).
+  - Menores que ficaram: `RefundView` montado em dois lugares; `checks.record` conta uma verificação a mais numa devolução que acabou de ficar final; a janela entre ler a conexão e `failUnsent(NoMark)` (segura para o dinheiro: o envio posterior cai em `REQUEST_INVALID`); o teste do `404` cobre só "sem conexão", não "conexão em outro ambiente"; a contagem de trilha no teste do `NotDone` não tem `count > 0` prévio; nomes qualificados inline no teste de `Discrepancy`.
+  - Não atacado pelo testador: `checkDue` × `check` e ShedLock entre instâncias; mutantes; `DISMISSED` com tomada vigente é inalcançável (`provider_request_claim_ck`). Uma rodada de teste falhou por indisponibilidade momentânea do Docker no WSL e passou na repetição.
 
 ---
 
