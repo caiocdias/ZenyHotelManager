@@ -1,5 +1,6 @@
 package com.zeny.hotel.shared.web
 
+import com.zeny.hotel.shared.ErrorCodes
 import com.zeny.hotel.shared.FieldViolation
 import com.zeny.hotel.shared.FieldViolationCodes
 import org.springframework.context.MessageSourceResolvable
@@ -21,6 +22,9 @@ import tools.jackson.databind.exc.MismatchedInputException
  */
 internal object FieldViolations {
     private const val TYPE_MISMATCH = "typeMismatch"
+
+    /** Código de restrição (nome da anotação) que o Spring dá à violação de `@NoCardNumber`. */
+    private const val NO_CARD_NUMBER = "NoCardNumber"
 
     /**
      * Início da mensagem com que o Jackson recusa o parâmetro de criador obrigatório ausente: no Kotlin, só o de tipo
@@ -83,9 +87,16 @@ internal object FieldViolations {
         return when (constraint) {
             null -> FieldViolation(field, FieldViolationCodes.INVALID_VALUE, error.defaultMessage ?: "valor inválido")
             TYPE_MISMATCH -> invalidFormat(field)
+            NO_CARD_NUMBER -> cardNumberNotAccepted(field, error)
             else -> FieldViolation(field, upperSnake(constraint), error.defaultMessage ?: "valor inválido")
         }
     }
+
+    /** A guarda de PAN no campo, com o código estável; a mensagem é a da restrição, sem o valor rejeitado. */
+    private fun cardNumberNotAccepted(
+        field: String,
+        error: MessageSourceResolvable,
+    ) = FieldViolation(field, ErrorCodes.CARD_NUMBER_NOT_ACCEPTED.value, error.defaultMessage ?: "valor inválido")
 
     /** Caminho JSON do campo a partir das referências do Jackson: `items[0].price`. */
     private fun pathOf(ex: DatabindException): String {

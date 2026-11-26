@@ -161,6 +161,11 @@ logging:
   # JSON (ECS) a partir do MDC.
   pattern:
     correlation: "[%X{traceId:-},%X{spanId:-},%X{userId:-},%X{deviceSessionId:-}] "
+  # Número de cartão (PAN) nunca em claro no log estruturado (RNF-10, ARCHITECTURE §16): o customizador passa todo
+  # membro de texto do JSON (mensagem, MDC, exceção) pela máscara. No texto, o CardNumberLogMaskingInstaller faz o mesmo.
+  structured:
+    json:
+      customizer: com.zeny.hotel.shared.infrastructure.logging.CardNumberJsonMembersCustomizer
   level:
     # O monitor de staleness do Modulith escreve três linhas INFO por minuto ("No stale
     # publications…"); publicações paradas aparecem na métrica do outbox (OutboxMetrics).

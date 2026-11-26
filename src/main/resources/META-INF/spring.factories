@@ -1,1 +1,2 @@
-org.springframework.context.ApplicationListener=com.zeny.hotel.shared.infrastructure.scheduling.ShedLockLogFilterInstaller
+org.springframework.context.ApplicationListener=com.zeny.hotel.shared.infrastructure.scheduling.ShedLockLogFilterInstaller,\
+  com.zeny.hotel.shared.infrastructure.logging.CardNumberLogMaskingInstaller

@@ -133,6 +133,9 @@ internal object Problems {
     private val DETAILS: Map<ErrorCode, String> =
         mapOf(
             ErrorCodes.VALIDATION_FAILED to "A requisição tem campos inválidos.",
+            ErrorCodes.CARD_NUMBER_NOT_ACCEPTED to
+                "Um campo parece um número de cartão, que o servidor não aceita. " +
+                "Remova-o ou, se não for, separe os dígitos de outro modo.",
             ErrorCodes.MALFORMED_REQUEST to "A requisição está malformada e não pôde ser lida.",
             ErrorCodes.INVALID_CURSOR to "Cursor de paginação inválido. Recomece da primeira página.",
             ErrorCodes.UNAUTHENTICATED to "Autentique-se para acessar este recurso.",

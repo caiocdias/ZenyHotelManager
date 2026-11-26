@@ -31,6 +31,12 @@ object ErrorCodes {
     /** 400: corpo ilegível (JSON quebrado) ou requisição que não chega a ser interpretada. */
     val MALFORMED_REQUEST = ErrorCode("MALFORMED_REQUEST")
 
+    /**
+     * 400: um campo de texto da requisição parece um número de cartão (`@NoCardNumber`, RNF-10): o servidor não recebe
+     * nem grava PAN. Vence os demais erros de validação, no problema e no campo, e a resposta nunca traz o valor.
+     */
+    val CARD_NUMBER_NOT_ACCEPTED = ErrorCode("CARD_NUMBER_NOT_ACCEPTED")
+
     /** 400: cursor de paginação inválido, adulterado ou de outra consulta. */
     val INVALID_CURSOR = ErrorCode("INVALID_CURSOR")
 
