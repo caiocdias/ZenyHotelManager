@@ -28,6 +28,9 @@ object PaymentsAudit {
     const val CONFIRM_REFUND = "payments.refund.confirm"
     const val FAIL_REFUND = "payments.refund.fail"
 
+    /** A devolução recusada porque o pedido dela ao provedor nunca saiu, com prova (ator: o sistema; D4 da E16). */
+    const val FAIL_UNSENT_REFUND = "payments.refund.fail-unsent"
+
     /** O pedido de devolução pela `PaymentsApi`: a devolução, a cadência e o pedido ao provedor (D1 da E16 do M7). */
     const val ORDER_REFUND = "payments.refund.order"
 

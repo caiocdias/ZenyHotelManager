@@ -357,6 +357,16 @@ zeny:
         interval: PT1M
         initial-delay: PT1M
         batch-size: 50
+    # Verificação das devoluções (M7 E16): o job payments-refund-checks, sob trava do ShedLock, consulta o provedor pela
+    # cadência de cada devolução pedida (a próxima em max(30 s, min(idade/10, 30 min))), as mais atrasadas primeiro, até
+    # batch-size por rodada. A devolução cujo pedido nunca saiu (sem marca de escrita, provedor sem conexão) é recusada
+    # sem consulta depois de unsent-timeout.
+    refunds:
+      unsent-timeout: PT24H
+      checks:
+        interval: PT1M
+        initial-delay: PT1M
+        batch-size: 50
   # Fila de impressão (M5 E10): tetos de conteúdo, prazos do job (confirmação, validade, retenção do conteúdo), entrega
   # (long-poll, SSE) e o job de manutenção, sob trava do ShedLock.
   printing:

@@ -17,3 +17,8 @@ zeny:
         # A verificação das cobranças Pix só roda quando o teste a chama (M7 E02, como o envio): solta, ela consultaria,
         # no banco compartilhado, as cobranças de outros testes e gastaria as respostas do WireMock global.
         initial-delay: PT24H
+    refunds:
+      checks:
+        # A verificação das devoluções só roda quando o teste a chama (M7 E16, como a das cobranças Pix): solta, ela
+        # consultaria, no banco compartilhado, as devoluções de outros testes e gastaria as respostas do WireMock.
+        initial-delay: PT24H

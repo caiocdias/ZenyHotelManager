@@ -64,6 +64,21 @@ interface RefundCheckStore {
      * `PaymentsApi` (sem cadência ou sem pedido).
      */
     fun find(refundId: UUID): RefundRecord?
+
+    /**
+     * Até [limit] devoluções pedidas com a verificação devida em [now], as mais atrasadas primeiro (D4 e D5 da E16 do
+     * M7); a devolução em estado final fica fora.
+     */
+    fun due(
+        now: Instant,
+        limit: Int,
+    ): List<UUID>
+
+    /** Faz a cadência da devolução [refundId] andar: `checks + 1` e a próxima verificação em [nextCheckAt]. */
+    fun record(
+        refundId: UUID,
+        nextCheckAt: Instant,
+    )
 }
 
 /**

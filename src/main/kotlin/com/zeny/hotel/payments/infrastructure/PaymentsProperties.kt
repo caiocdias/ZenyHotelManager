@@ -27,6 +27,7 @@ import java.util.concurrent.TimeUnit
  *   gravada, para a credencial nunca ir a um host escolhido pelo usuário.
  * - [requests]: o envio dos pedidos ao provedor (E14), com os padrões da FNRH.
  * - [pix]: a verificação das cobranças Pix (E02): a janela do aviso tardio, a margem da expiração, o polling e o job.
+ * - [refunds]: a verificação das devoluções (E16): o prazo da devolução nunca enviada e o job.
  */
 @ConfigurationProperties("zeny.payments")
 data class PaymentsProperties(
@@ -36,6 +37,7 @@ data class PaymentsProperties(
     val providers: Map<String, Provider> = emptyMap(),
     val requests: Requests = Requests(),
     val pix: Pix = Pix(),
+    val refunds: Refunds = Refunds(),
 ) {
     /**
      * A verificação das cobranças Pix (`zeny.payments.pix`, D4 a D6 da E02 do M7).
@@ -58,6 +60,22 @@ data class PaymentsProperties(
         init {
             require(!lateNoticeWindow.isNegative) { "zeny.payments.pix.late-notice-window não pode ser negativo" }
             require(!expiryGrace.isNegative) { "zeny.payments.pix.expiry-grace não pode ser negativo" }
+        }
+    }
+
+    /**
+     * A verificação das devoluções (`zeny.payments.refunds`, D4 e D5 da E16 do M7).
+     *
+     * - [unsentTimeout]: depois disso, a devolução cujo pedido ao provedor nunca saiu (sem marca, provedor sem conexão)
+     *   é recusada sem consulta, com `REQUEST_NOT_SENT`.
+     * - [checks]: o agendamento e o lote do job `payments-refund-checks`, os mesmos parâmetros do `pix.checks`.
+     */
+    data class Refunds(
+        val unsentTimeout: Duration = DEFAULT_UNSENT_TIMEOUT,
+        val checks: Checks = Checks(),
+    ) {
+        init {
+            require(unsentTimeout.isPositive) { "zeny.payments.refunds.unsent-timeout precisa ser positivo" }
         }
     }
 
@@ -133,6 +151,7 @@ data class PaymentsProperties(
         private val DEFAULT_CONNECT_TIMEOUT: Duration = Duration.ofSeconds(5)
         private val DEFAULT_READ_TIMEOUT: Duration = Duration.ofSeconds(20)
         private val DEFAULT_CLAIM_MARGIN: Duration = Duration.ofSeconds(10)
+        private val DEFAULT_UNSENT_TIMEOUT: Duration = Duration.ofHours(24)
     }
 }
 

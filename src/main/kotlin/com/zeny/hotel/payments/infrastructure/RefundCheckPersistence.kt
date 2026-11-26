@@ -13,6 +13,7 @@ import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import com.zeny.hotel.shared.Money
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Component
+import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
@@ -64,6 +65,39 @@ class JdbcRefundCheckStore(
                 )
             }.optional()
             .orElse(null)
+
+    override fun due(
+        now: Instant,
+        limit: Int,
+    ): List<UUID> =
+        jdbc
+            .sql(
+                """
+                SELECT c.refund_id
+                  FROM payments.refund_check c
+                  JOIN payments.refund f ON f.id = c.refund_id
+                 WHERE f.status = 'REQUESTED' AND c.next_check_at <= :now
+                 ORDER BY c.next_check_at, c.refund_id
+                 LIMIT :limit
+                """.trimIndent(),
+            ).param("now", now.atOffset(ZoneOffset.UTC))
+            .param("limit", limit)
+            .query(UUID::class.java)
+            .list()
+            .map { checkNotNull(it) }
+
+    override fun record(
+        refundId: UUID,
+        nextCheckAt: Instant,
+    ) {
+        jdbc
+            .sql(
+                "UPDATE payments.refund_check SET checks = checks + 1, next_check_at = :nextCheckAt " +
+                    "WHERE refund_id = :refund",
+            ).param("nextCheckAt", nextCheckAt.atOffset(ZoneOffset.UTC))
+            .param("refund", refundId)
+            .update()
+    }
 
     private fun instant(value: OffsetDateTime?) = checkNotNull(value).toInstant()
 }

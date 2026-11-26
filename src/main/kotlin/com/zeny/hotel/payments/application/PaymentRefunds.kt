@@ -2,6 +2,7 @@ package com.zeny.hotel.payments.application
 
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentIntentStatus
+import com.zeny.hotel.payments.PaymentProviderEnvironment
 import com.zeny.hotel.payments.PaymentRefundFailed
 import com.zeny.hotel.payments.PaymentRefunded
 import com.zeny.hotel.payments.domain.ConfirmationDiscrepancy
@@ -10,6 +11,7 @@ import com.zeny.hotel.payments.domain.PaymentIdentifiers
 import com.zeny.hotel.payments.domain.PaymentIntent
 import com.zeny.hotel.payments.domain.PaymentRefund
 import com.zeny.hotel.payments.domain.PaymentRefundStatus
+import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
 import com.zeny.hotel.shared.Money
@@ -55,6 +57,29 @@ sealed interface RefundOutcome {
     ) : RefundOutcome
 }
 
+/**
+ * A prova de que o pedido ao provedor de uma devolução nunca saiu, para recusá-la sem consultar (D4 da E16 do M7), no
+ * molde do [ExpiryProof]: conferida sob a trava da linha do pedido [requestId]. O prazo (`unsent-timeout`) e a falta de
+ * conexão são conferidos por quem verifica; aqui, só o pedido.
+ */
+sealed interface UnsentProof {
+    val requestId: UUID
+
+    /** O pedido está `PENDING` ou `DISMISSED` e sem a marca de escrita em curso: nada saiu, e nada mais vai sair. */
+    data class NoMark(
+        override val requestId: UUID,
+    ) : UnsentProof
+
+    /**
+     * O pedido está `DISMISSED`, marcado no [environment] em que a consulta saiu, e o provedor provou que a devolução
+     * não existe (`404` do recurso). Sem tomada vigente; a marca de outro ambiente não prova nada.
+     */
+    data class NotFound(
+        override val requestId: UUID,
+        val environment: PaymentProviderEnvironment,
+    ) : UnsentProof
+}
+
 /** As devoluções na transação corrente. */
 interface PaymentRefundStore {
     fun add(refund: PaymentRefund)
@@ -80,10 +105,12 @@ interface PaymentRefundStore {
  * impasse): duas confirmações simultâneas da mesma intenção se enfileiram, e a segunda já soma a primeira no total.
  */
 @Service
+@Suppress("TooManyFunctions", "LongParameterList") // um passo por transição; as portas da devolução
 class PaymentRefunds(
     private val intents: PaymentIntentStore,
     private val refunds: PaymentRefundStore,
     private val discrepancies: ConfirmationDiscrepancyStore,
+    private val requests: PaymentProviderRequestStore,
     private val events: ApplicationEventPublisher,
     private val audit: AuditContext,
     private val clock: Clock,
@@ -198,6 +225,59 @@ class PaymentRefunds(
                 }
             }
         }
+    }
+
+    /**
+     * Recusa a devolução [refundId] pedida e nunca enviada, com o [code] estável e a [proof] de que o pedido ao
+     * provedor não saiu (D4 da E16 do M7; ator: o sistema): trava o pedido, confere a prova, trava a intenção e a
+     * devolução (nessa ordem, a da expiração da cobrança) e a recusa, com [PaymentRefundFailed] e uma só entrada de
+     * trilha. Sem a prova, ou com a devolução já encerrada, nada muda e devolve `Unchanged`. O envio que tomar o pedido
+     * depois cai em `REQUEST_INVALID`, porque a devolução já não está pedida.
+     */
+    @Audited(PaymentsAudit.FAIL_UNSENT_REFUND)
+    @Transactional
+    fun failUnsent(
+        refundId: UUID,
+        code: String,
+        proof: UnsentProof,
+    ): RefundOutcome {
+        val at = now()
+        if (!proofHolds(refundId, proof, at)) {
+            audit.noChanges()
+            val current = requireNotNull(refunds.refund(refundId)) { "Devolução $refundId inexistente" }
+            return RefundOutcome.Unchanged(current.status)
+        }
+        val (intent, refund) = locked(refundId)
+        return if (refund.status == PaymentRefundStatus.REQUESTED) {
+            refund.fail(code, at)
+            failed(intent, refund)
+            RefundOutcome.Failed
+        } else {
+            RefundOutcome.Unchanged(refund.status)
+        }
+    }
+
+    /** O pedido da [proof] é o da devolução e ainda não saiu (lido com a linha travada). */
+    private fun proofHolds(
+        refundId: UUID,
+        proof: UnsentProof,
+        now: Instant,
+    ): Boolean {
+        val request = requests.findForUpdate(proof.requestId)
+        return request != null &&
+            request.refundId == refundId &&
+            when (proof) {
+                is UnsentProof.NoMark -> {
+                    !request.inFlight &&
+                        request.status in setOf(ProviderRequestStatus.PENDING, ProviderRequestStatus.DISMISSED)
+                }
+
+                is UnsentProof.NotFound -> {
+                    request.status == ProviderRequestStatus.DISMISSED &&
+                        request.claimedUntil.let { it == null || it < now } &&
+                        request.claimedEnvironment == proof.environment
+                }
+            }
     }
 
     /** A devolução acabou de passar a `SUCCEEDED`: grava e publica [PaymentRefunded]. */
