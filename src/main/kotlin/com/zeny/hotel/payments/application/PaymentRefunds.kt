@@ -111,6 +111,7 @@ class PaymentRefunds(
     private val refunds: PaymentRefundStore,
     private val discrepancies: ConfirmationDiscrepancyStore,
     private val requests: PaymentProviderRequestStore,
+    private val connections: PaymentProviderConnectionSource,
     private val events: ApplicationEventPublisher,
     private val audit: AuditContext,
     private val clock: Clock,
@@ -275,7 +276,9 @@ class PaymentRefunds(
                 is UnsentProof.NotFound -> {
                     request.status == ProviderRequestStatus.DISMISSED &&
                         request.claimedUntil.let { it == null || it < now } &&
-                        request.claimedEnvironment == proof.environment
+                        request.claimedEnvironment == proof.environment &&
+                        // A consulta relê a conexão ao sair: só a vigente, no ambiente da marca, prova o `404`.
+                        connections.current(request.provider)?.environment == request.claimedEnvironment
                 }
             }
     }

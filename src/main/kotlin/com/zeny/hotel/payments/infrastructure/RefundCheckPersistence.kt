@@ -89,15 +89,14 @@ class JdbcRefundCheckStore(
     override fun record(
         refundId: UUID,
         nextCheckAt: Instant,
-    ) {
+    ): Boolean =
         jdbc
             .sql(
                 "UPDATE payments.refund_check SET checks = checks + 1, next_check_at = :nextCheckAt " +
                     "WHERE refund_id = :refund",
             ).param("nextCheckAt", nextCheckAt.atOffset(ZoneOffset.UTC))
             .param("refund", refundId)
-            .update()
-    }
+            .update() == 1
 
     private fun instant(value: OffsetDateTime?) = checkNotNull(value).toInstant()
 }

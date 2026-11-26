@@ -107,7 +107,7 @@ class RefundChecks(
     /** Verifica a devolução [refundId] pela consulta ao provedor. Recusa uma transação ativa. */
     fun check(refundId: UUID): RefundCheckOutcome {
         requireNoTransaction()
-        val state = reads.execute { stateOf(refundId) } ?: return RefundCheckOutcome.NotApplicable
+        val state = reads.execute { stateOf(refundId) } ?: return withoutState(refundId)
         val outcome =
             when (val step = stepOf(state, now())) {
                 Step.Skip -> RefundCheckOutcome.NotApplicable
@@ -119,6 +119,18 @@ class RefundChecks(
         val delay = maxOf(MIN_CHECK_DELAY, minOf(age.dividedBy(AGE_DIVISOR), MAX_CHECK_DELAY))
         writes.executeWithoutResult { checks.record(refundId, now + delay) }
         return outcome
+    }
+
+    /**
+     * A devolução não existe ou não tem o que consultar (sem o pedido ao provedor, sem a intenção ou sem o `endToEndId`):
+     * uma linha de cadência órfã é adiada pelo prazo máximo, para não tomar a vez das outras a cada rodada; o log leva
+     * só o id.
+     */
+    private fun withoutState(refundId: UUID): RefundCheckOutcome {
+        val now = now()
+        val orphan = writes.execute { checks.record(refundId, now + MAX_CHECK_DELAY) } == true
+        if (orphan) log.warn("Pagamentos: cadência da devolução {} sem o que consultar; adiada", refundId)
+        return RefundCheckOutcome.NotApplicable
     }
 
     private fun requireNoTransaction() =
@@ -241,7 +253,7 @@ class RefundChecks(
         val provider = providers.refunds(state.provider) ?: return RefundCheckOutcome.NotApplicable
         return try {
             val found =
-                provider.refundStatus(state.endToEndId, state.reference, state.record.refundId.toString())
+                provider.refundStatus(state.endToEndId, state.reference, state.record.requestId.toString())
             if (matches(state, found)) {
                 observe(state, found.state)
             } else {

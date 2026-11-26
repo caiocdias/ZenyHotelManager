@@ -74,11 +74,14 @@ interface RefundCheckStore {
         limit: Int,
     ): List<UUID>
 
-    /** Faz a cadência da devolução [refundId] andar: `checks + 1` e a próxima verificação em [nextCheckAt]. */
+    /**
+     * Faz a cadência da devolução [refundId] andar: `checks + 1` e a próxima verificação em [nextCheckAt]; `false` se
+     * ela não tem linha de cadência.
+     */
     fun record(
         refundId: UUID,
         nextCheckAt: Instant,
-    )
+    ): Boolean
 }
 
 /**
