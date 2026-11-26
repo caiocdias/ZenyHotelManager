@@ -23,6 +23,7 @@ import com.zeny.hotel.reporting.application.PendingCashierShift
 import com.zeny.hotel.reporting.application.PendingFnrhSubmission
 import com.zeny.hotel.reporting.application.PendingFolio
 import com.zeny.hotel.reporting.application.PendingReceiptRequest
+import com.zeny.hotel.reporting.application.PendingRefundRequest
 import com.zeny.hotel.reporting.application.VoluntaryInspectionsReport
 import com.zeny.hotel.shared.ApiV1Controller
 import com.zeny.hotel.shared.ExtensibleEnum
@@ -105,8 +106,9 @@ class ReportsController(
             "O estado corrente, sem parâmetro de data: as contas abertas com saldo diferente de zero de reservas " +
                 "`CHECKED_OUT` (o saldo é o total lançado menos o recebido líquido, com transferências, reembolsos e " +
                 "depósitos; positivo é o que o hóspede deve), os turnos de caixa abertos de qualquer data e as " +
-                "submissões à FNRH `PENDING`, `FAILED` e `INVALID` e os recebimentos integrados (Pix) confirmados " +
-                "que esperam a alocação (`receiptRequests`). Só números, códigos e ids, sem nome de hóspede. " +
+                "submissões à FNRH `PENDING`, `FAILED` e `INVALID`, os recebimentos integrados (Pix) confirmados " +
+                "que esperam a alocação (`receiptRequests`) e os reembolsos integrados (Pix) confirmados que " +
+                "esperam a alocação (`refundRequests`). Só números, códigos e ids, sem nome de hóspede. " +
                 "Exige `reporting.pending.read`.",
     )
     fun endOfDayPending(): EndOfDayPendingResponse = EndOfDayPendingResponse.of(pending.pending())
@@ -410,6 +412,12 @@ data class EndOfDayPendingResponse(
                 "pagamento chegou e não coube em turno aberto nem em conta aberta.",
     )
     val receiptRequests: List<PendingReceiptRequestResponse>,
+    @field:Schema(
+        description =
+            "Os reembolsos integrados (Pix) já confirmados pelo provedor que esperam a alocação no turno de quem " +
+                "aloca: a devolução saiu e não coube em turno aberto nem em conta aberta.",
+    )
+    val refundRequests: List<PendingRefundRequestResponse>,
 ) {
     companion object {
         fun of(pending: EndOfDayPending) =
@@ -418,6 +426,7 @@ data class EndOfDayPendingResponse(
                 pending.cashierShifts.map(PendingCashierShiftResponse::of),
                 pending.fnrhSubmissions.map(PendingFnrhSubmissionResponse::of),
                 pending.receiptRequests.map(PendingReceiptRequestResponse::of),
+                pending.refundRequests.map(PendingRefundRequestResponse::of),
             )
     }
 }
@@ -492,6 +501,31 @@ data class PendingReceiptRequestResponse(
                 request.method,
                 request.amount,
                 request.confirmedAt,
+            )
+    }
+}
+
+@Schema(description = "Um reembolso integrado confirmado, ainda \"a alocar\".")
+data class PendingRefundRequestResponse(
+    val refundRequestId: UUID,
+    val folioId: UUID,
+    val folioNumber: String,
+    @field:Schema(description = "A forma do reembolso: `PIX`; a lista pode crescer, trate o valor desconhecido.")
+    val method: String,
+    @field:Schema(description = "O valor do reembolso.")
+    val amount: Money,
+    @field:Schema(description = "O instante em que o provedor confirmou a devolução.")
+    val settledAt: Instant,
+) {
+    companion object {
+        fun of(request: PendingRefundRequest) =
+            PendingRefundRequestResponse(
+                request.refundRequestId,
+                request.folioId,
+                request.folioNumber,
+                request.method,
+                request.amount,
+                request.settledAt,
             )
     }
 }

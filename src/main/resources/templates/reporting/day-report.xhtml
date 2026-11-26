@@ -75,5 +75,13 @@
 <td class="amount" th:text="${fmt.money(receipt.amount)}">R$ 0,00</td>
 </tr>
 </table>
+<h2>Reembolsos a alocar</h2>
+<p th:if="${document.pending.refundRequests.isEmpty()}">Nenhum.</p>
+<table class="lines" th:if="${!document.pending.refundRequests.isEmpty()}">
+<tr th:each="refund : ${document.pending.refundRequests}">
+<td th:text="|Conta ${refund.number} · ${refund.method} · confirmado em ${fmt.instant(refund.settledAt)}|">Reembolso</td>
+<td class="amount" th:text="${fmt.money(refund.amount)}">R$ 0,00</td>
+</tr>
+</table>
 </body>
 </html>

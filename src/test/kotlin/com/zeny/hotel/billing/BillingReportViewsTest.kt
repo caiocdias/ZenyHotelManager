@@ -15,6 +15,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldNotContain
@@ -231,7 +232,102 @@ class BillingReportViewsTest(
             }
         }
 
+    @Test
+    fun `the refund request view has one row per request in any status, without the reason and the version`(): Unit =
+        with(billing) {
+            val folio = openFolio()
+            val cashier =
+                iam.createUserWith(
+                    TestGrant(definition(BillingPermissions.PAYMENTS_RECEIVE), ALL),
+                    TestGrant(definition(BillingPermissions.CASHIER_OPERATE), ALL),
+                )
+            val auth = iam.asTestUser(cashier)
+            val shift = openShift(auth)
+            val payment = pay(folio, auth, mapOf("method" to "CASH", "amount" to "100.00")).expect(201)
+            val paymentId = UUID.fromString(payment["id"].asString())
+            val refundLine = refundOf(paymentId, folio, shift, cashier.id.value)
+            val awaiting = insertRefund(folio, paymentId, shift, cashier.id.value, "AWAITING_REFUND", null)
+            val unallocated = insertRefund(folio, paymentId, shift, cashier.id.value, "UNALLOCATED", null)
+            val recorded = insertRefund(folio, paymentId, shift, cashier.id.value, "RECORDED", refundLine)
+            val failed = insertRefund(folio, paymentId, shift, cashier.id.value, "FAILED", null)
+
+            val rows = rows("report_refund_requests", "folio_id", folio).associateBy { it["refund_request_id"] }
+
+            rows.keys shouldContainExactlyInAnyOrder listOf(awaiting, unallocated, recorded, failed)
+            rows.getValue(awaiting)["status"] shouldBe "AWAITING_REFUND"
+            rows.getValue(awaiting)["settled_at"] shouldBe null
+            rows.getValue(unallocated)["status"] shouldBe "UNALLOCATED"
+            rows.getValue(unallocated)["settled_at"] shouldNotBe null
+            rows.getValue(recorded)["refund_payment_id"] shouldBe refundLine
+            rows.getValue(failed)["failure_code"] shouldBe "PROVIDER_NOT_DONE"
+            rows.values.forEach {
+                it["payment_id"] shouldBe paymentId
+                it["method"] shouldBe "PIX"
+                it["deposit"] shouldBe false
+                it["amount"].toString() shouldBe "25.00"
+                it["requested_shift_id"] shouldBe shift
+                it["requested_by"] shouldBe cashier.id.value
+                it["refund_id"] shouldNotBe null
+                it.keys shouldNotContain "reason"
+                it.keys shouldNotContain "version"
+            }
+            json("report_refund_requests", "folio_id", folio) shouldNotContain "Hóspede"
+        }
+
     // --- Apoio -----------------------------------------------------------------------------------------
+
+    /** A linha de reembolso que o pedido `RECORDED` exige (o tipo e a forma do original). */
+    private fun refundOf(
+        payment: UUID,
+        folio: UUID,
+        shift: UUID,
+        by: UUID,
+    ): UUID {
+        val id = UuidV7.generate()
+        jdbc
+            .sql(
+                "INSERT INTO billing.payment (id, folio_id, payment_type, method, amount, deposit, received_at, " +
+                    "business_date, cashier_shift_id, received_by, refund_of_id, reason) " +
+                    "VALUES (:id, :folio, 'REFUND', 'CASH', 25.00, false, now(), current_date, :shift, :by, " +
+                    ":payment, 'Teste')",
+            ).param("id", id)
+            .param("folio", folio)
+            .param("shift", shift)
+            .param("by", by)
+            .param("payment", payment)
+            .update()
+        return id
+    }
+
+    @Suppress("LongParameterList") // as colunas variáveis de uma linha de teste
+    private fun insertRefund(
+        folio: UUID,
+        payment: UUID,
+        shift: UUID,
+        by: UUID,
+        status: String,
+        refundPayment: UUID?,
+    ): UUID {
+        val id = UuidV7.generate()
+        jdbc
+            .sql(
+                "INSERT INTO billing.refund_request (id, folio_id, payment_id, method, deposit, amount, reason, " +
+                    "refund_id, requested_shift_id, requested_by, requested_at, status, settled_at, failure_code, " +
+                    "refund_payment_id, version) " +
+                    "VALUES (:id, :folio, :payment, 'PIX', false, 25.00, 'Hóspede desistiu', :refund, :shift, :by, " +
+                    "now(), :status, CASE WHEN :status = 'AWAITING_REFUND' THEN NULL ELSE now() END, " +
+                    "CASE WHEN :status = 'FAILED' THEN 'PROVIDER_NOT_DONE' END, :refundPayment, 0)",
+            ).param("id", id)
+            .param("folio", folio)
+            .param("payment", payment)
+            .param("refund", UUID.randomUUID())
+            .param("shift", shift)
+            .param("by", by)
+            .param("status", status)
+            .param("refundPayment", refundPayment)
+            .update()
+        return id
+    }
 
     @Suppress("LongParameterList") // as colunas variáveis de uma linha de teste
     private fun insertRequest(
@@ -446,6 +542,25 @@ class BillingReportViewsTest(
                         "confirmed_at",
                         "payment_id",
                         "payment_intent_id",
+                    ),
+                "report_refund_requests" to
+                    listOf(
+                        "refund_request_id",
+                        "folio_id",
+                        "payment_id",
+                        "method",
+                        "deposit",
+                        "amount",
+                        "refund_id",
+                        "requested_shift_id",
+                        "requested_by",
+                        "requested_at",
+                        "approval_id",
+                        "approved_by",
+                        "status",
+                        "settled_at",
+                        "failure_code",
+                        "refund_payment_id",
                     ),
                 "report_cashier_counts" to
                     listOf(

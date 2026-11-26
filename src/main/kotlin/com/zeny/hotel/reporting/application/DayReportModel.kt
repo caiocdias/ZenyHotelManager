@@ -96,5 +96,14 @@ object DayReportModel {
                         "confirmedAt" to it.confirmedAt,
                     )
                 },
+            "refundRequests" to
+                pending.refundRequests.map {
+                    mapOf(
+                        "number" to it.folioNumber,
+                        "method" to it.method,
+                        "amount" to it.amount,
+                        "settledAt" to it.settledAt,
+                    )
+                },
         )
 }

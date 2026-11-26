@@ -66,13 +66,17 @@ enum class EndOfDayPendingKind {
 
     /** Recebimento integrado (Pix) confirmado e ainda "a alocar" (M7 E15); a referência é o id do pedido. */
     RECEIPT_UNALLOCATED,
+
+    /** Reembolso integrado (Pix) confirmado e ainda "a alocar" (M7 E17); a referência é o id do pedido. */
+    REFUND_UNALLOCATED,
 }
 
 /**
  * Uma pendência da RF-FEC-04 para o fechamento registrar (M6 E13, D3): o [kind], a [reference] opaca (um id) e o
  * [detail], só com número, código e status (`"conta <número> da reserva <código>"`, `"caixa <número> aberto em
- * <data>"`, `"FNRH <operação> <status>"`, `"recebimento <forma> a alocar da conta <número>"`). Sem saldo, sem valor,
- * sem nome de hóspede, sem nome do ponto de caixa e sem a mensagem da última falha da FNRH (RN-13).
+ * <data>"`, `"FNRH <operação> <status>"`, `"recebimento <forma> a alocar da conta <número>"`,
+ * `"reembolso <forma> a alocar da conta <número>"`). Sem saldo, sem valor, sem nome de hóspede, sem nome do ponto de
+ * caixa e sem a mensagem da última falha da FNRH (RN-13).
  */
 data class EndOfDayPendingItem(
     val kind: EndOfDayPendingKind,
@@ -115,9 +119,9 @@ interface ReportingApi {
 
     /**
      * As pendências da RF-FEC-04 **no estado corrente** (contas abertas de reservas encerradas com saldo, turnos de
-     * caixa abertos, submissões à FNRH `PENDING`, `FAILED` e `INVALID` e recebimentos integrados "a alocar"), um
-     * item por ocorrência, para o fechamento do dia registrá-las como pendência (M6 E13, D3). Lê o mesmo que
-     * `GET /api/v1/reports/end-of-day-pending`, sem conferir permissão; roda na transação de quem chama.
+     * caixa abertos, submissões à FNRH `PENDING`, `FAILED` e `INVALID`, recebimentos e reembolsos integrados
+     * "a alocar"), um item por ocorrência, para o fechamento do dia registrá-las como pendência (M6 E13, D3). Lê o
+     * mesmo que `GET /api/v1/reports/end-of-day-pending`, sem conferir permissão; roda na transação de quem chama.
      */
     fun endOfDayPendingItems(): List<EndOfDayPendingItem>
 }

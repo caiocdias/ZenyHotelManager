@@ -13,6 +13,7 @@ import com.zeny.hotel.reporting.application.PendingFnrhSubmissionRow
 import com.zeny.hotel.reporting.application.ReportingQueries
 import com.zeny.hotel.reporting.application.RoomCountsRow
 import com.zeny.hotel.reporting.application.UnallocatedReceiptRequestRow
+import com.zeny.hotel.reporting.application.UnallocatedRefundRequestRow
 import com.zeny.hotel.reporting.application.WorkOrderCountRow
 import com.zeny.hotel.reporting.domain.DailyStatisticsInput
 import com.zeny.hotel.shared.Money
@@ -295,6 +296,27 @@ class JdbcReportingQueries(
                     rs.getString("method"),
                     rs.getBigDecimal("amount"),
                     rs.getObject("confirmed_at", OffsetDateTime::class.java).toInstant(),
+                )
+            }.list()
+
+    override fun unallocatedRefundRequests(): List<UnallocatedRefundRequestRow> =
+        jdbc
+            .sql(
+                """
+                SELECT r.refund_request_id, r.folio_id, f.folio_number, r.method, r.amount, r.settled_at
+                FROM billing.report_refund_requests r
+                         JOIN billing.report_folios f ON f.folio_id = r.folio_id
+                WHERE r.status = 'UNALLOCATED'
+                ORDER BY r.settled_at, r.refund_request_id
+                """.trimIndent(),
+            ).query { rs, _ ->
+                UnallocatedRefundRequestRow(
+                    rs.uuid("refund_request_id"),
+                    rs.uuid("folio_id"),
+                    rs.getString("folio_number"),
+                    rs.getString("method"),
+                    rs.getBigDecimal("amount"),
+                    rs.getObject("settled_at", OffsetDateTime::class.java).toInstant(),
                 )
             }.list()
 

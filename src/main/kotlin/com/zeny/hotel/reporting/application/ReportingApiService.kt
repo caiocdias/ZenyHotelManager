@@ -59,6 +59,13 @@ class ReportingApiService(
                     it.receiptRequestId,
                     "recebimento ${it.method} a alocar da conta ${it.folioNumber}",
                 )
+            } +
+            current.refundRequests.map {
+                EndOfDayPendingItem(
+                    EndOfDayPendingKind.REFUND_UNALLOCATED,
+                    it.refundRequestId,
+                    "reembolso ${it.method} a alocar da conta ${it.folioNumber}",
+                )
             }
     }
 }
