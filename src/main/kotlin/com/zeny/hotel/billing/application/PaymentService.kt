@@ -295,7 +295,7 @@ internal fun PaymentRow.view() =
         payment.approval?.approvalId,
         payment.approval?.approvedBy,
         refunded,
-        refunded?.let { payment.amount - it },
+        refunded?.let { payment.amount - it - pending },
         payment.preAuthorizationId,
     )
 

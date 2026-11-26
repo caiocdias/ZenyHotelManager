@@ -58,10 +58,14 @@ interface PaymentLedger {
     fun netDeposits(folioIds: Collection<FolioId>): Map<FolioId, Money>
 }
 
-/** Um pagamento com o total já reembolsado dele (só no recebimento; nulo no reembolso). */
+/**
+ * Um pagamento com o total já reembolsado dele (só no recebimento; nulo no reembolso) e o total dos pedidos de
+ * reembolso integrado em andamento ([pending]: `AWAITING_REFUND` e `UNALLOCATED`; zero no reembolso).
+ */
 data class PaymentRow(
     val payment: Payment,
     val refunded: Money?,
+    val pending: Money,
 )
 
 /**

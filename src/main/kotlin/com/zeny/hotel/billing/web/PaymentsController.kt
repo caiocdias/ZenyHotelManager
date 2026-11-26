@@ -90,13 +90,14 @@ class PaymentsController(
             "Devolução vinculada ao recebimento, na mesma forma (no dinheiro, sai da gaveta), com motivo, no turno " +
                 "de caixa aberto do próprio usuário (sem turno: 422 `CASHIER_SHIFT_REQUIRED`), que a tira do " +
                 "esperado do turno. Exige antes `billing.folios.read` (sem ela, 403 `PERMISSION_DENIED`). Até o " +
-                "reembolsável (o pago menos os reembolsos anteriores; acima: 422 `REFUND_EXCEEDS_REFUNDABLE`); " +
+                "reembolsável (o pago menos os reembolsos anteriores e menos os pedidos de reembolso integrado em " +
+                "andamento; acima: 422 `REFUND_EXCEEDS_REFUNDABLE`); " +
                 "reembolso de um reembolso: 422 `PAYMENT_NOT_REFUNDABLE`; inexistente nesta conta: 404 " +
                 "`PAYMENT_NOT_FOUND`; conta encerrada: 409 `FOLIO_CLOSED`. Essas regras vêm antes da aprovação. " +
-                "Ação **sensível** com o limite `maxAmount` sobre o total reembolsado do pagamento (os anteriores " +
-                "mais este): sem `billing.payments.refund`, ou acima do limite, 403 `APPROVAL_REQUIRED` (com " +
-                "`action`, `permission`, `resourceRef` e `limit`); repita com o `X-Approval-Token` de " +
-                "`POST /api/v1/auth/approvals` e **outra** `Idempotency-Key`.",
+                "Ação **sensível** com o limite `maxAmount` sobre o total reembolsado e em andamento do pagamento " +
+                "(os anteriores mais este): sem `billing.payments.refund`, ou acima do limite, 403 " +
+                "`APPROVAL_REQUIRED` (com `action`, `permission`, `resourceRef` e `limit`); repita com o " +
+                "`X-Approval-Token` de `POST /api/v1/auth/approvals` e **outra** `Idempotency-Key`.",
     )
     @ApiResponse(responseCode = "201", description = "Reembolsado.")
     fun refund(

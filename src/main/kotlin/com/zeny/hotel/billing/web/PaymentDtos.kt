@@ -157,7 +157,12 @@ data class PaymentResponse(
     val approvedBy: UUID?,
     @field:Schema(description = "Só no recebimento: o total já reembolsado.")
     val refundedAmount: Money?,
-    @field:Schema(description = "Só no recebimento: o que ainda é reembolsável (o valor menos os reembolsos).")
+    @field:Schema(
+        description =
+            "Só no recebimento: o que ainda é reembolsável (o valor menos os reembolsos registrados e menos os " +
+                "pedidos de reembolso integrado em andamento, `AWAITING_REFUND` e `UNALLOCATED`; o " +
+                "`refundedAmount` continua só as linhas de reembolso registradas).",
+    )
     val refundableAmount: Money?,
     @field:Schema(description = "Só no recebimento que capturou uma caução: a caução capturada.")
     val cardPreAuthorizationId: UUID?,

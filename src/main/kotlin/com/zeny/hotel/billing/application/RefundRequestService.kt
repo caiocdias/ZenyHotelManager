@@ -2,7 +2,9 @@ package com.zeny.hotel.billing.application
 
 import com.zeny.hotel.billing.BillingErrorCodes
 import com.zeny.hotel.billing.BillingPermissions
+import com.zeny.hotel.billing.CashierShiftStatus
 import com.zeny.hotel.billing.FolioId
+import com.zeny.hotel.billing.FolioStatus
 import com.zeny.hotel.billing.PaymentId
 import com.zeny.hotel.billing.PaymentMethod
 import com.zeny.hotel.billing.RefundProviderStatus
@@ -10,12 +12,18 @@ import com.zeny.hotel.billing.RefundRequestId
 import com.zeny.hotel.billing.RefundRequestState
 import com.zeny.hotel.billing.RefundSending
 import com.zeny.hotel.billing.domain.BillingRules
+import com.zeny.hotel.billing.domain.CashierShift
+import com.zeny.hotel.billing.domain.Folio
 import com.zeny.hotel.billing.domain.Payment
 import com.zeny.hotel.billing.domain.PaymentDraft
+import com.zeny.hotel.billing.domain.PaymentReferences
 import com.zeny.hotel.billing.domain.PaymentRefunds
+import com.zeny.hotel.billing.domain.PostingStamp
 import com.zeny.hotel.billing.domain.RefundRequest
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentProviderCode
+import com.zeny.hotel.payments.PaymentRefundFailed
+import com.zeny.hotel.payments.PaymentRefunded
 import com.zeny.hotel.payments.PaymentsApi
 import com.zeny.hotel.payments.RefundView
 import com.zeny.hotel.shared.AuditContext
@@ -74,8 +82,10 @@ data class RefundRequestProvider(
  * REFUND_REQUEST_NOT_INTEGRATED`) e ter reembolsável para o valor, contando os pedidos em andamento (`422
  * REFUND_EXCEEDS_REFUNDABLE`); pede a devolução ao `payments` (`requestRefund`, que só enfileira: nada sai para o
  * provedor aqui) e grava o pedido; o envio ao provedor é do [RefundRequestSending], depois que a transação retorna.
- * Nenhuma linha em `billing.payment` nasce aqui (RN-03). **Ler** exige `billing.folios.read`; o pedido de outra conta é
- * `404`.
+ * Nenhuma linha em `billing.payment` nasce aqui (RN-03): ela nasce da devolução confirmada ([confirm], pelo
+ * `PaymentRefunded`, no turno da H4 ou "a alocar") ou da alocação ([allocate]); a recusada ([fail]) encerra o pedido
+ * `FAILED`. Todo caminho trava na mesma ordem: pedido, turno, conta e data operacional. **Ler** exige
+ * `billing.folios.read`; o pedido de outra conta é `404`.
  */
 @Service
 @Suppress("LongParameterList") // as portas do pedido
@@ -84,6 +94,7 @@ class RefundRequestService(
     private val requests: RefundRequestStore,
     private val cashier: CashierStore,
     private val ledger: PaymentLedger,
+    private val operations: BillingOperations,
     private val payments: PaymentsApi,
     private val authorization: Authorization,
     private val currentActor: CurrentActor,
@@ -140,6 +151,121 @@ class RefundRequestService(
     private fun requireIntegrated(intentId: PaymentIntentId) {
         val intent = checkNotNull(payments.intent(intentId)) { "Intenção $intentId ausente" }
         if (intent.provider == PaymentProviderCode.MANUAL) throw notIntegrated()
+    }
+
+    /**
+     * Registra a devolução confirmada pelo [event] (D5, H4; chamado pelo [RefundRequestListeners], na transação dele,
+     * como o sistema). Sem pedido da devolução, é anomalia e falha (a publicação fica `FAILED`, visível no outbox). Com
+     * pedido, travado antes de tudo: se já não aguarda a devolução (reentrega, ou já alocado), nada muda; o valor do
+     * evento precisa ser o do pedido (diferente, falha sem registrar). O turno é o guardado no pedido, se ainda
+     * aberto, senão o turno aberto de quem pediu, ambos travados; depois a conta. Com turno e conta aberta, a linha
+     * `REFUND` nasce na forma, com o motivo e a aprovação do pedido, em nome de quem pediu e com a data operacional
+     * travada, e o pedido fica `RECORDED`; sem turno, ou com a conta encerrada, o pedido fica `UNALLOCATED` ("a
+     * alocar") com o instante da confirmação, e nenhum turno fechado muda.
+     */
+    @Audited(BillingAudit.CONFIRM_REFUND)
+    @Transactional
+    fun confirm(event: PaymentRefunded) {
+        val request =
+            checkNotNull(requests.forUpdateByRefund(event.refundId)) {
+                "Devolução ${event.refundId} confirmada sem pedido de reembolso na conta ${event.targetId}"
+            }
+        if (!request.awaitingRefund) {
+            audit.noChanges()
+            return
+        }
+        check(event.amount == request.amount) {
+            "Devolução ${event.refundId} confirmada com valor diferente do pedido ${request.id}"
+        }
+        audit.track(BillingAudit.REFUND_REQUEST, request.id.value) { request.auditState() }
+        val settledAt = event.refundedAt.truncatedTo(ChronoUnit.MICROS)
+        // A ordem das travas: pedido, turno, conta e data operacional (no carimbo).
+        val shift =
+            cashier.shiftForUpdate(request.requestedShiftId)?.takeIf { it.status == CashierShiftStatus.OPEN }
+                ?: cashier.openShiftOfForUpdate(request.requestedBy)
+        val folio = checkNotNull(store.folioForUpdate(request.folioId)) { "Conta ${request.folioId} ausente" }
+        if (shift == null || folio.status != FolioStatus.OPEN) {
+            request.markUnallocated(settledAt)
+        } else {
+            val stamp = operations.stamp().copy(postedBy = request.requestedBy)
+            request.markRecorded(record(request, folio, shift, stamp).id, settledAt)
+        }
+        requests.save(request)
+    }
+
+    /**
+     * Encerra o pedido cuja devolução o provedor recusou, pelo [event] (D5): `AWAITING_REFUND → FAILED` com o código
+     * estável e o instante da recusa, sem linha na conta; o valor volta ao reembolsável. Já `FAILED` (reentrega):
+     * nada muda; em outra situação (registrado ou "a alocar"), é anomalia e falha.
+     */
+    @Audited(BillingAudit.FAIL_REFUND)
+    @Transactional
+    fun fail(event: PaymentRefundFailed) {
+        val request =
+            checkNotNull(requests.forUpdateByRefund(event.refundId)) {
+                "Devolução ${event.refundId} recusada sem pedido de reembolso na conta ${event.targetId}"
+            }
+        if (request.status == RefundRequestState.FAILED) {
+            audit.noChanges()
+            return
+        }
+        check(
+            request.awaitingRefund,
+        ) { "Devolução ${event.refundId} recusada com o pedido ${request.id} ${request.status}" }
+        audit.track(BillingAudit.REFUND_REQUEST, request.id.value) { request.auditState() }
+        request.markFailed(event.code, event.failedAt.truncatedTo(ChronoUnit.MICROS))
+        requests.save(request)
+    }
+
+    /**
+     * Aloca a linha de reembolso "a alocar" do pedido [id] (D6): `billing.payments.refund` (quem pode reembolsar aloca
+     * o reembolso já aprovado, sem novo step-up); o pedido travado, só `UNALLOCATED` (`409
+     * REFUND_REQUEST_NOT_UNALLOCATED`); o turno aberto de quem aloca travado (`422 CASHIER_SHIFT_REQUIRED`) e a conta
+     * aberta travada (`409 FOLIO_CLOSED`). A linha nasce no turno e em nome de quem aloca, com a data operacional
+     * corrente, e o pedido fica `RECORDED`.
+     */
+    @Audited(BillingAudit.ALLOCATE_REFUND)
+    @Transactional
+    fun allocate(
+        folioId: FolioId,
+        id: RefundRequestId,
+    ): RefundRequestView {
+        authorization.require(BillingPermissions.PAYMENTS_REFUND)
+        val request = requests.forUpdate(id)?.takeIf { it.folioId == folioId } ?: throw refundRequestNotFound()
+        request.requireUnallocated()
+        audit.track(BillingAudit.REFUND_REQUEST, request.id.value) { request.auditState() }
+        val shift = cashier.requireOpenShiftOf(currentActor.current().userId)
+        val folio = store.folioForUpdate(folioId) ?: throw folioNotFound()
+        folio.requireOpen()
+        request.markAllocated(record(request, folio, shift, operations.stamp()).id)
+        requests.save(request)
+        return request.view()
+    }
+
+    /**
+     * Grava a linha `REFUND` do [request] no [shift] e na conta [folio]: a forma, o depósito, o motivo e a aprovação
+     * do pedido. O reembolsável exclui o próprio pedido, que ainda conta como em andamento (senão um pedido do valor
+     * total se recusaria a si mesmo).
+     */
+    private fun record(
+        request: RefundRequest,
+        folio: Folio,
+        shift: CashierShift,
+        stamp: PostingStamp,
+    ): Payment {
+        val original = checkNotNull(ledger.payment(request.paymentId)) { "Recebimento ${request.paymentId} ausente" }
+        val refunds =
+            PaymentRefunds(
+                original,
+                ledger.refundsOf(request.paymentId),
+                requests.pendingAmountOf(request.paymentId, excluding = request.id),
+            )
+        val line =
+            refunds.refund(folio, request.amount, request.reason, PaymentReferences(), shift, stamp, request.approval)
+        audit.created(BillingAudit.PAYMENT, line.id.value) { line.auditState() }
+        ledger.add(line)
+        store.markChanged(folio)
+        return line
     }
 
     @Transactional(readOnly = true)

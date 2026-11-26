@@ -113,4 +113,25 @@ class RefundRequestsController(
         @PathVariable folioId: UUID,
         @PathVariable refundRequestId: UUID,
     ): RefundRequestResponse = RefundRequestResponse.of(refunds.get(FolioId(folioId), RefundRequestId(refundRequestId)))
+
+    @PostMapping("/{refundRequestId}/allocate")
+    @Idempotent
+    @Operation(
+        operationId = "allocateRefundRequest",
+        summary = "Alocar um reembolso a alocar no próprio turno",
+        description =
+            "Registra na conta a linha de reembolso de um pedido `UNALLOCATED` (a devolução foi confirmada quando " +
+                "quem pediu não tinha turno de caixa aberto, ou com a conta encerrada), no turno de caixa aberto e " +
+                "em nome de quem aloca, com a data operacional corrente; o pedido fica `RECORDED`. Sem corpo e sem " +
+                "nova aprovação: vale a do pedido. Exige `billing.payments.refund`. Sem turno aberto: 422 " +
+                "`CASHIER_SHIFT_REQUIRED`; pedido que não está `UNALLOCATED`: 409 " +
+                "`REFUND_REQUEST_NOT_UNALLOCATED`; conta encerrada: 409 `FOLIO_CLOSED` (reabra antes); inexistente " +
+                "nesta conta: 404 `REFUND_REQUEST_NOT_FOUND`.",
+    )
+    @ApiResponse(responseCode = "200", description = "Reembolso registrado; o pedido está `RECORDED`.")
+    fun allocate(
+        @PathVariable folioId: UUID,
+        @PathVariable refundRequestId: UUID,
+    ): RefundRequestResponse =
+        RefundRequestResponse.of(refunds.allocate(FolioId(folioId), RefundRequestId(refundRequestId)))
 }
