@@ -17,6 +17,7 @@
 - **autenticação ou autorização:** reembolso é ação sensível (step-up por aprovação de superior, RN-12) com o limite `maxAmount` sobre o total reembolsado, contando os pedidos em andamento; leitura com `billing.folios.read`; alocação com permissão (Tasks 1 e 2).
 - **cálculo de valor monetário:** reembolsável = pago − reembolsado − pedidos em andamento; a confirmação com valor diferente do pedido; o total nunca passa do pago, nem com pedidos simultâneos nem com reembolso manual e integrado misturados (Tasks 1 e 2).
 - **concorrência:** dois pedidos simultâneos do mesmo recebimento; confirmação × alocação; confirmação × fechamento de turno; confirmação × avanço da data operacional (Tasks 1, 2 e 3).
+- **dado pessoal ou segredo:** o motivo do reembolso é texto livre e pode trazer dado de pessoa: vai ao pedido e à linha de reembolso (como o manual), nunca à trilha, à view `report_*`, ao log nem à resposta do pedido (Tasks 1 e 3).
 - **migração ou escrita destrutiva de dados:** tabela nova `billing.refund_request` (mutável só pelas transições, nunca apagada) e view nova `billing.report_refund_requests` (Tasks 1 e 3).
 
 ## Global Constraints
@@ -138,7 +139,7 @@
 
 **Tamanho:** ~50 min; 7 arquivos de produção, mais a migração, o contrato e o documento.
 
-**Depende de:** Task 2 (pedidos `UNALLOCATED` gravados pela confirmação).
+**Depende de:** Task 2 (`RefundRequestService.confirm`, que grava os pedidos `UNALLOCATED` que a pendência e os testes usam).
 
 **Interfaces:**
 - Consome: `billing.refund_request` (Task 1) pela view nova; `EndOfDayPendingItem`, `EndOfDayPendingKind`.
