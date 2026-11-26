@@ -7,7 +7,6 @@ import com.zeny.hotel.payments.application.PaymentProviderConnectionSource
 import com.zeny.hotel.payments.application.PaymentProviders
 import com.zeny.hotel.payments.application.PaymentRefundStore
 import com.zeny.hotel.payments.application.PaymentRefunds
-import com.zeny.hotel.payments.application.RefundCheck
 import com.zeny.hotel.payments.application.RefundCheckRun
 import com.zeny.hotel.payments.application.RefundCheckStore
 import com.zeny.hotel.payments.application.RefundChecks
@@ -197,13 +196,15 @@ class RefundChecksJobTest(
         fixtures.refunded(done) shouldBe 1
         FakePspServed.clear()
         fixtures.dueAt(done)
+        val checksBefore = fixtures.checkRow(done).checks
 
         job.run()
 
         fixtures.queries(done) shouldBe 0
         fixtures.queries(future) shouldBe 0
         store.due(fixtures.now(), 10) shouldBe emptyList()
-        RefundCheck(done.id, fixtures.now(), 0).checks shouldBe 0
+        fixtures.checkRow(done).checks shouldBe checksBefore
+        fixtures.checkRow(future).checks shouldBe 0
     }
 
     @Test

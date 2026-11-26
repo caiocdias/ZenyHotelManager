@@ -9,6 +9,7 @@ import com.zeny.hotel.payments.application.RefundCheckOutcome
 import com.zeny.hotel.payments.application.RefundChecks
 import com.zeny.hotel.payments.application.RefundOutcome
 import com.zeny.hotel.payments.application.UnsentProof
+import com.zeny.hotel.payments.domain.ConfirmationDiscrepancyKind
 import com.zeny.hotel.payments.domain.PaymentRefundStatus
 import com.zeny.hotel.testsupport.IntegrationTest
 import com.zeny.hotel.testsupport.MutableClock
@@ -153,16 +154,48 @@ class RefundChecksTest(
     }
 
     @Test
-    fun `a dismissed request with the mark is queried, and a 404 refuses the refund`() {
+    fun `a dismissed request with the mark is queried, and a 404 refuses the refund, with no body in the log`(
+        output: CapturedOutput,
+    ) {
         val refund = fixtures.requested()
         fixtures.dismissRequest(refund, "HOMOLOGATION")
-        FakePspServed.stub("GET", refund.path, NOT_FOUND, """{"title":"Devolução não encontrada"}""")
+        FakePspServed.stub("GET", refund.path, NOT_FOUND, """{"title":"Marcador-404-7743"}""")
 
         checks.check(refund.id) shouldBe RefundCheckOutcome.Failed
 
         fixtures.queries(refund) shouldBe 1
         fixtures.row(refund) shouldBe RefundCheckTestFixtures.RefundRow(PaymentRefundStatus.FAILED, "REQUEST_DISMISSED")
         fixtures.failed(refund) shouldBe 1
+        output.all shouldNotContain "Marcador-404-7743"
+    }
+
+    @Test
+    fun `a refund that becomes final between the query and the apply yields a discrepancy, not an error`() {
+        val refund = fixtures.sent()
+        val body =
+            FakePspTestServer.refund(refund.reference, RefundCheckTestFixtures.RETURN_ID, refund.amount, "DEVOLVIDO")
+        FakePspServed.stub("GET", refund.path, 200, body, delayMs = 3000)
+        val pool =
+            java.util.concurrent.Executors
+                .newSingleThreadExecutor()
+        try {
+            val running = pool.submit<RefundCheckOutcome> { checks.check(refund.id) }
+            Thread.sleep(800) // a consulta está presa no atraso do provedor; a leitura já viu REQUESTED
+            refunds.fail(refund.id, "OPERATOR_TEST", fixtures.now())
+
+            running.get(20, java.util.concurrent.TimeUnit.SECONDS) shouldBe
+                RefundCheckOutcome.Discrepancy(ConfirmationDiscrepancyKind.REFUNDED_AFTER_FAILURE)
+        } finally {
+            pool.shutdownNow()
+        }
+
+        fixtures.row(refund).status shouldBe PaymentRefundStatus.FAILED
+        fixtures.refunded(refund) shouldBe 0
+        jdbc
+            .sql("SELECT count(*) FROM payments.confirmation_discrepancy WHERE refund_id = :id")
+            .param("id", refund.id)
+            .query(Int::class.java)
+            .single() shouldBe 1
     }
 
     @Test
@@ -202,7 +235,9 @@ class RefundChecksTest(
     }
 
     @Test
-    fun `NotDone refuses with PROVIDER_NOT_DONE and frees the amount`() {
+    fun `NotDone refuses with PROVIDER_NOT_DONE and frees the amount, with no provider text in the log`(
+        output: CapturedOutput,
+    ) {
         val refund = fixtures.sent()
         fixtures.stubStatus(refund, "NAO_REALIZADO", extra = ""","motivo":"Marcador-Motivo-5521"""")
 
@@ -210,6 +245,15 @@ class RefundChecksTest(
 
         fixtures.row(refund) shouldBe RefundCheckTestFixtures.RefundRow(PaymentRefundStatus.FAILED, "PROVIDER_NOT_DONE")
         fixtures.failed(refund) shouldBe 1
+        output.all shouldNotContain "Marcador-Motivo-5521"
+        jdbc
+            .sql(
+                "SELECT count(*) FROM audit.audit_entry WHERE entity_id = :id AND " +
+                    "(CAST(before_state AS text) LIKE '%Marcador-Motivo-5521%' OR " +
+                    "CAST(after_state AS text) LIKE '%Marcador-Motivo-5521%')",
+            ).param("id", refund.id.toString())
+            .query(Int::class.java)
+            .single() shouldBe 0
     }
 
     @Test

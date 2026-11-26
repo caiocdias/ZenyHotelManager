@@ -6,6 +6,8 @@ import com.zeny.hotel.payments.application.PaymentIntentStore
 import com.zeny.hotel.payments.application.PaymentRefunds
 import com.zeny.hotel.payments.application.RefundCheckOutcome
 import com.zeny.hotel.payments.application.RefundChecks
+import com.zeny.hotel.payments.application.RefundObservation
+import com.zeny.hotel.payments.application.RefundOutcome
 import com.zeny.hotel.payments.application.UnsentProof
 import com.zeny.hotel.payments.domain.PaymentRefundStatus
 import com.zeny.hotel.testsupport.IntegrationTest
@@ -84,6 +86,28 @@ class RefundCheckConcurrencyTest(
                 outcomes.count { it == RefundCheckOutcome.Unchanged || it == RefundCheckOutcome.NotApplicable } shouldBe
                     1
                 fixtures.row(refund).status shouldBe PaymentRefundStatus.SUCCEEDED
+                fixtures.refunded(refund) shouldBe 1
+            }
+        }
+    }
+
+    @Test
+    fun `two simultaneous applies of Refunded on the same refund give one Confirmed, one Unchanged and one event`() {
+        repeat(ROUNDS) { round ->
+            val refund = fixtures.requested()
+            val barrier = CyclicBarrier(2)
+
+            val outcomes =
+                List(2) {
+                    pool.submit<RefundOutcome> {
+                        barrier.await(WAIT_SECONDS, TimeUnit.SECONDS)
+                        refunds.apply(refund.id, RefundObservation.Refunded, fixtures.now())
+                    }
+                }.map { it.get(WAIT_SECONDS, TimeUnit.SECONDS) }
+
+            withClue("rodada ${round + 1}: $outcomes") {
+                outcomes.count { it == RefundOutcome.Confirmed } shouldBe 1
+                outcomes.count { it == RefundOutcome.Unchanged(PaymentRefundStatus.SUCCEEDED) } shouldBe 1
                 fixtures.refunded(refund) shouldBe 1
             }
         }
