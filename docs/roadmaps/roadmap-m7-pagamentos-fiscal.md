@@ -183,7 +183,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E02 | Pix no provedor: cobrança, confirmação e expiração | #concluida | E01, E14 | Cobrança com QR Code, confirmação por webhook e polling, expiração, `retry`/`dismiss` dos pedidos |
 | E15 | Pix na conta: recebimento no turno | #concluida | E02 | Recebimento Pix na conta e no sinal, pagamento no turno (H4) ou "a alocar", pendência do fechamento |
 | E16 | Devolução Pix no provedor | #concluida | E15 | `PaymentsApi` de devolução, envio ao provedor, verificação da situação com cadência, evento de recusa e divergências |
-| E17 | Reembolso integrado na conta | #em-andamento | E16 | Reembolso do `billing` pelo provedor da intenção, com aprovação, registrado na confirmação no turno da H4 ou "a alocar" |
+| E17 | Reembolso integrado na conta | #concluida | E16 | Reembolso do `billing` pelo provedor da intenção, com aprovação, registrado na confirmação no turno da H4 ou "a alocar" |
 | E03 | Cartão integrado e tokenização | #pendente | E01, E14 | Fluxos TEF e Smart POS, pré-autorização, captura, cancelamento e token de garantia sem PAN |
 | E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16, E17 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
 | E05 | Conciliação de pagamentos | #pendente | E02, E03 | Transações do provedor × pagamentos, com divergências destacadas |
@@ -709,7 +709,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E17 — Reembolso integrado na conta — #em-andamento
+## E17 — Reembolso integrado na conta — #concluida
 
 **Objetivo:** reembolsar pelo provedor, com aprovação, um recebimento integrado da conta, e registrar a linha de reembolso quando a devolução é confirmada, no turno certo (H4).
 
@@ -755,12 +755,39 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- **Estado em 2026-11-26:** `#concluida` no quarto lote do M7.
+- Plano: `docs/superpowers/plans/2026-11-26-m7-pagamentos-fiscal-e17.md`, 3 fatias. Revisão de arquitetura **aprovada com notas** na rodada 2 (`revisor-arquitetura`, opus). A rodada 0 bloqueou com 5 Importantes: risco de parsing ausente; o reembolsável com os pedidos em andamento recusaria o próprio pedido no registro; exportação das pendências sem a aba nova; áreas tocadas sem `PaymentService`/`PaymentPorts` e Task 1 acima do teto; bloquear o `/refund` manual de recebimento integrado é decisão do usuário. A rodada 1 bloqueou com 2 Importantes novos (`paymentId` no corpo pede `400 UNKNOWN_PAYMENT`, não `404`; `reason` obrigatório no schema).
+- Commits (`7f0e555..bd01c4d` e o commit de fechamento):
+  - roadmap e plano: `b23809b`, `b5782a2`, `7e5436e`, `37fdf2c`, `af267e6`, `2f7e781`;
+  - Task 1 (tabela `billing.refund_request`, pedir com step-up e limite, enviar depois da transação, ler): `6567b69`, `dbbd505`;
+  - Task 2 (`PaymentRefunded`/`PaymentRefundFailed` na conta, turno da H4, "a alocar", recusa, alocação, `refundable` com os em andamento): `034a9c4`;
+  - Task 3 (view `billing.report_refund_requests`, pendência `REFUND_UNALLOCATED`, exportação, `day-report`, trava da data, ARCHITECTURE §12.2): `6d5d15d`, `9ee4f2e` (testador: 3 testes de contrato atualizados de forma aditiva), `02f4714` (orquestrador: permissão na ARCHITECTURE);
+  - fim da etapa: `a1bae20` e `bd01c4d` (testador), `3a3540b` (correção da revisão final).
+- Revisão das fatias (`revisor-seguranca`, sonnet): Tasks 1, 2 e 3 aprovadas na primeira, sem Crítico nem Importante.
+- Revisão final (`7f0e555..02f4714`, opus): **aprovado com ressalvas**, 0 Crítico, 0 Importante; dois Menores corrigidos antes do merge em `3a3540b` (`PaymentRefunded` de pedido `FAILED` agora é anomalia visível, não silêncio; a semântica do `refundableAmount` chega ao contrato pela descrição do `PaymentResponse`). Testador de etapa: 10 testes novos (limite cumulativo com os em andamento, confirmação e recusa pelo job do `payments` com WireMock, `fail` × `allocate` e `confirm` × `fail` concorrentes, campo desconhecido no corpo, motivo fora da trilha, da leitura, da lista e do log) e o PDF do fechamento endurecido; nenhum defeito de produção. Re-revisão escopada (`02f4714..bd01c4d`): todos os achados resolvidos, sem quebra nova.
+- Critérios verificados:
+  - reembolso integrado sem aprovação → `403 APPROVAL_REQUIRED`; com aprovação, pede a devolução ao provedor da intenção, auditado (`billing.refund-request.request` com solicitante e aprovador); acima do reembolsável contando os em andamento → `422 REFUND_EXCEEDS_REFUNDABLE`; o limite `maxAmount` conta os em andamento: `RefundRequestsApiTest`, `RefundRequestAttackTest`;
+  - a devolução confirmada registra exatamente uma linha no turno da H4, inclusive com o turno guardado fechado; sem turno ou com a conta encerrada fica "a alocar", aparece na conta (`GET …/refund-requests?status=UNALLOCATED`) e nas pendências do fechamento, e a alocação registra no turno de quem aloca, com trilha: `RefundRequestConfirmationTest`, `RefundRequestAllocationTest`, `RefundRequestConcurrencyTest`, `UnallocatedRefundRequestPendingTest`, `EndOfDayUnallocatedRefundTest`, `UnallocatedRefundExportTest`;
+  - a devolução recusada não gera linha e devolve o valor ao reembolsável: `RefundRequestConfirmationTest`, `RefundRequestAttackTest` (pelo job com `NAO_REALIZADO`);
+  - o reembolso de recebimento `MANUAL` segue como hoje: `PaymentsApiTest` sem edição;
+  - a confirmação concorrente ao avanço da data nunca cai em data fechada: `RefundRequestBusinessDateConcurrencyTest` (`@EndOfDayIntegrationTest`, duas ordens forçadas);
+  - gate `./gradlew build` no `bd01c4d`: BUILD SUCCESSFUL in 25m 48s, 5348 testes, 0 falhas (no `02f4714`: 30m 20s, 5337); `check-api-breaking.sh` sem `ERR`; `check_test_integrity.py --base 7f0e555` sem apontamento; `osv-scanner` 2.7.1 (`-L` nos dois lockfiles): 431 + 74 pacotes, 0 Critical, 0 High, 2 Medium e 3 Low, anteriores ao M7 (H8 b), lockfiles sem mudança.
+- Decisões para o usuário (tomadas pela opção recomendada e revisáveis):
+  - **`/refund` manual em recebimento integrado (decisão de contrato que espera o usuário):** a E17 não mudou o comportamento publicado desde a E15 (o manual continua aceito em qualquer recebimento, agora contando os pedidos em andamento no reembolsável). Alternativas: bloquear sempre (`422`, recomendada pelo revisor de arquitetura); aceitar só quando o `payments` prova que não devolve. Vai à entrevista do fim do lote.
+  - **Contrato novo `/folios/{folioId}/refund-requests`** (irmão do `/receipt-requests`), com `paymentId` no corpo; alternativas descartadas: resposta polimórfica no `/refund`; rota aninhada em `/payments/{paymentId}`.
+  - **`paymentId` de outra conta → `400 UNKNOWN_PAYMENT`**, não o `422` da regra "Erros" da §7 (H16 do M6), para não revelar recebimento de outra conta.
+  - **Alocação do reembolso exige `billing.payments.refund`** (não `receive`), sem novo step-up.
+  - **Recebimento "a alocar" não é reembolsável direto:** o operador aloca antes.
+  - **`refundableAmount` publicado passa a descontar os pedidos em andamento** (mudança de sentido documentada no contrato).
+  - **Trilha tripla por pedido** (uma do `billing`, duas do `payments`) aceita.
+- Notas para a próxima etapa:
+  - **E03:** `refund_request_method_ck CHECK (method IN ('PIX'))` — um segundo método integrado pede migração; o estorno de cartão é outro contrato.
+  - **E04:** a caução por Pix pode usar o pedido de reembolso integrado para devolver o excedente.
+  - **E05:** pedidos `AWAITING_REFUND` parados (pedido ao provedor `FAILED`/`DISMISSED`); N+1 da lista de pedidos de reembolso (a `PaymentsApi.refund` por linha).
+  - **E12:** aviso em tempo real de pedido `UNALLOCATED`/`FAILED`; pendência para `AWAITING_REFUND` antigo.
+  - Defesa em profundidade que ficou para depois: o banco não amarra `refund_request.method`/`deposit` ao recebimento nem `refund_payment_id` ao `refund_of_id` (gatilho sugerido); a soma registrado + em andamento ≤ pago só existe na aplicação, sob a trava da conta.
+  - Menores que ficaram: o começo do `request` repete o do `/refund` manual; `@field:Schema` redundante em `refundableAmount`; comentário desatualizado em `RefundRequestAttackTest` (a confirmação depois da recusa agora falha); `makeDue` sem `WHERE` em `payments.refund_check` no teste; fixtures de `INSERT` cru repetidas em três testes; `refundRequests` vazio sem teste.
+  - Não atacado pelo testador: a anomalia pelo caminho assíncrono do Modulith (o ouvinte foi chamado direto); o `catch` de `RefundRequestSending` não é alcançável com o provedor fora do ar (o `payments` trata o `503`).
 
 ---
 
