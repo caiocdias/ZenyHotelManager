@@ -82,6 +82,7 @@ Integrar os meios de pagamento e a emissão fiscal ao servidor: cobrança Pix co
 | H11 | **Decidida pelo orquestrador em 2026-11-24, por delegação do usuário** ("pode substituir a revisão humana pela opção recomendada", terceiro lote; intervenção humana só para arquitetura), opção recomendada: (a) a E15 foi **dividida**. A E15 fica com o recebimento (POST e leitura da cobrança na conta, registro pelo `PaymentSucceeded` no turno da H4, "a alocar", alocação, pendência do fechamento, trava da data); a etapa nova **E16** fica com a devolução integrada (`PaymentsApi.refund`, reembolso do `billing` pelo provedor da intenção com aprovação, verificação da situação da devolução, divergências), e a E04 passa a depender dela. Motivo: os critérios cruzavam `billing`, `payments`, `reporting` e `endofday` e não cabiam em 3 fatias de até ~60 min e 12 arquivos (mesma razão da H9 e da H10). Alternativa descartada: E15 inteira com 5 fatias. (b) A **cobrança com vencimento (`cobv`) foi adiada para a E09**: o sinal de reserva usa a cobrança imediata (`cob`) com validade de até 7 dias, que a E02 já entrega; a `cobv` da API Pix do BCB pede o devedor (CPF ou CNPJ e nome) no corpo, o que levaria dado pessoal do hóspede ao PSP por um caminho que o `billing` não tem (o dono da conta é opaco), e só o PSP real diz o que ela exige (a matriz `docs/payments/provider-port-matrix.md` já a deixa para "quando houver chamador"). Alternativas descartadas: implementar a `cobv` no provedor falso sem devedor (contrato que o PSP real pode não aceitar); levar o devedor do `guests` ao `payments` agora (fluxo de dado pessoal a terceiro sem fornecedor definido). | (a) só muda a organização. (b) Sem `cobv`, o sinal não tem data de vencimento além de 7 dias nem multa ou juros; se o hotel precisar disso, a E09 reabre o ponto. Revisável pelo usuário. | E15, E16, E04, E09 |
 | H12 | **Decidida pelo orquestrador em 2026-11-24, por delegação do usuário** (terceiro lote), opção recomendada: a E16 foi **dividida**. A E16 fica com o lado `payments` (a devolução na `PaymentsApi`, o envio ao provedor, a verificação da situação com cadência, o evento de devolução recusada e as divergências de estado final); a etapa nova **E17** fica com o `billing` (reembolso integrado na conta com aprovação, linha de reembolso só na devolução confirmada, turno da H4, "a alocar" e pendência do fechamento), e a E04 passa a depender dela. Motivo: a conferência no código mostrou quatro fatias (API e evento; verificação e divergências; pedido de reembolso e registro no `billing`; pendência do fechamento), acima do teto de 3 (mesma razão da H9, da H10 e da H11). Alternativa descartada: E16 inteira com 4 fatias e uma única revisão final sobre um diff que cruza dois módulos. | Só muda a organização; revisável pelo usuário. | E16, E17, E04 |
 | H13 | **Decidida pelo orquestrador em 2026-11-26, por delegação do usuário** (quarto lote; intervenção humana só para arquitetura), opção recomendada: a E03 foi **dividida em três**. A E03 fica com o cartão reportado pelo cliente (TEF: intenção de cartão, reporte idempotente por NSU + terminal, marcação "não verificado"), a guarda de PAN (Luhn) nos DTOs de pagamento e no log, e a tokenização para garantia (RF-PAG-04); a etapa nova **E18** fica com o Smart POS (operação no terminal pela porta, `FAKE_PSP` de terminal, envio pelos pedidos da E14, resultado por webhook e por polling); a etapa nova **E19** fica com a pré-autorização, a captura total ou parcial com liberação da sobra e o cancelamento com aprovação, nos dois modos. A E04 passa a depender da E18 e da E19; a E05, da E18; a E10, da E18 e da E19. Motivo: a conferência no código mostrou seis mecanismos sem base no `payments` (só o esboço `TerminalProvider`), cerca de seis fatias, acima do teto de 3 (mesma razão da H9 à H12). Alternativa descartada: dividir por modo (TEF × Smart POS), que repetiria pré-autorização e cancelamento nas duas etapas. | Só muda a organização; revisável pelo usuário. | E03, E18, E19, E04, E05, E10 |
+| H14 | **Decidida pelo usuário em 2026-11-26** (entrevista do orquestrador no quarto lote, opções recomendadas, depois da revisão de arquitetura do plano da E03): (a) **contrato TEF de duas fases com divergência** — no OpenAPI: `2xx` = confirmar no TEF; `409`/`422` definitivos = desfazer; `5xx` ou timeout = repetir o mesmo reporte (idempotente por NSU + terminal) antes de decidir; a intenção TEF tem validade configurável e expira; um aprovado que chega com a intenção já final vira divergência registrada, nunca se perde sem rastro (padrão de confirmação/desfazimento do SiTef e do PayGo). Alternativas descartadas: aceitar sempre o aprovado; recusar e deixar à E05. (b) **provedor `TEF` próprio, não integrado** (como o `MANUAL`: sem credencial, ligado por configuração), com a rede/adquirente que o TEF devolveu gravada na transação de cartão (anulável), para a E05 conciliar o "não verificado" pela fonte de transações do adquirente. Alternativa descartada: o código do adquirente com `mode = TEF`, que exige saber o adquirente antes da Q-05. (c) **reembolso manual de recebimento integrado** (pendência da E17): aceito só quando o `payments` prova que não devolve por ele (`PAYMENT_REFUND_NOT_SUPPORTED`, como o cartão TEF até a E19, ou `PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`) e sem pedido integrado em andamento; senão `422` apontando para `/refund-requests`. Alternativas descartadas: bloquear sempre (deixaria o TEF sem reembolso até a E19); manter como está. A regra (c) entra na E03. (d) Por organização (orquestrador, I10 da mesma revisão): a tokenização saiu da E03 para a etapa nova **E20**. | (a) e (b) mudam o contrato com os clientes TEF; (c) muda o comportamento do `POST …/refund` publicado. | E03, E05, E17, E19, E20 |
 | D1 | Q-05: qual PSP Pix. | Sem o fornecedor não há credenciais nem documentação para o adaptador real. | E09 (bloqueada) |
 | D2 | Q-05 e Q-13: adquirente e modo de cartão (TEF com biblioteca no cliente ou Smart POS com API em nuvem). | Define qual fluxo de cartão vai para produção e o adaptador real. | E10 (bloqueada) |
 | D3 | Q-05, Q-02 e Q-03: middleware fiscal, regime tributário, município (emissor nacional ou próprio, ISS, taxa de turismo). | Sem eles não há homologação de NFS-e/NFC-e nem validação do arredondamento (RN-02). | E11 (bloqueada) |
@@ -185,8 +186,9 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E15 | Pix na conta: recebimento no turno | #concluida | E02 | Recebimento Pix na conta e no sinal, pagamento no turno (H4) ou "a alocar", pendência do fechamento |
 | E16 | Devolução Pix no provedor | #concluida | E15 | `PaymentsApi` de devolução, envio ao provedor, verificação da situação com cadência, evento de recusa e divergências |
 | E17 | Reembolso integrado na conta | #concluida | E16 | Reembolso do `billing` pelo provedor da intenção, com aprovação, registrado na confirmação no turno da H4 ou "a alocar" |
-| E03 | Cartão TEF, guarda de PAN e tokenização | #em-andamento | E01, E14 | Cartão reportado pelo cliente (TEF) com "não verificado", guarda de PAN e token de garantia sem PAN (H13) |
+| E03 | Cartão TEF e guarda de PAN | #em-andamento | E01, E14 | Cartão reportado pelo cliente (TEF) em duas fases com "não verificado", guarda de PAN e reembolso manual só sem devolução pelo provedor (H13, H14) |
 | E18 | Cartão Smart POS pelo provedor | #pendente | E03 | Operação no terminal pela porta, resultado por webhook e polling (H13) |
+| E20 | Token de cartão para garantia | #pendente | E03 | Token do provedor para garantia de reserva, sem PAN (RF-PAG-04, H14 d) |
 | E19 | Pré-autorização, captura e cancelamento de cartão | #pendente | E03, E18 | Pré-autorização, captura parcial com liberação da sobra e cancelamento com aprovação nos dois modos (H13) |
 | E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16, E17, E18, E19 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
 | E05 | Conciliação de pagamentos | #pendente | E02, E03, E18 | Transações do provedor × pagamentos, com divergências destacadas |
@@ -211,7 +213,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
-| E12 | Gate do marco M7 | #pendente | E04, E05, E09, E10, E11, E13 | Definição global de pronto verificada ponta a ponta em homologação |
+| E12 | Gate do marco M7 | #pendente | E04, E05, E09, E10, E11, E13, E20 | Definição global de pronto verificada ponta a ponta em homologação |
 
 ---
 
@@ -794,9 +796,9 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E03 — Cartão TEF, guarda de PAN e tokenização — #em-andamento
+## E03 — Cartão TEF e guarda de PAN — #em-andamento
 
-**Objetivo:** receber cartão integrado pelo modo TEF da ARCHITECTURE §12 — o servidor cria a intenção de cartão e o cliente desktop/PDV executa a transação e reporta o resultado —, rejeitar qualquer campo que pareça número de cartão nos DTOs de pagamento e no log, e tokenizar cartão para garantia de reserva, sem que o servidor jamais receba número de cartão ou CVV. O Smart POS ficou na E18 e a pré-autorização, a captura e o cancelamento, na E19 (H13).
+**Objetivo:** receber cartão integrado pelo modo TEF da ARCHITECTURE §12 — o servidor cria a intenção de cartão e o cliente desktop/PDV executa a transação e reporta o resultado — em duas fases (H14 a), e rejeitar e mascarar qualquer campo que pareça número de cartão nos DTOs de pagamento e no log, sem que o servidor jamais receba número de cartão ou CVV. O Smart POS ficou na E18, a pré-autorização, a captura e o cancelamento na E19 (H13), e a tokenização na E20 (H14 d).
 
 **Por que agora:** a caução (E04), o PDV (M8) e as etapas E18 e E19 dependem do modelo de transação de cartão e da guarda PCI desta etapa. A decisão TEF × Smart POS ainda está aberta (D2), então os dois modos ficam prontos atrás da porta.
 
@@ -806,15 +808,17 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 - `CardTransaction` (modo, terminal, tipo, NSU, autorização, bandeira, 4 últimos) e `CardToken` (token do provedor, bandeira, 4 últimos, titular, validade).
 - TEF: endpoint para criar o `PaymentIntent` de cartão e endpoint para o cliente reportar o resultado da venda (idempotente por NSU + terminal), com o pagamento marcado como "não verificado" até a conciliação (ARCHITECTURE §12); o registro na conta segue o pedido de recebimento neutro da E15 (forma de cartão no `CHECK` de `method`).
-- Tokenização (RF-PAG-04): endpoint que recebe só o token gerado pelo componente do provedor e o associa a um titular/reserva.
+- Provedor `TEF` próprio, não integrado, com a rede/adquirente gravada (H14 b); contrato de duas fases, validade da intenção TEF e divergência do aprovado tardio (H14 a).
+- Reembolso manual de recebimento integrado só quando o provedor não devolve (H14 c).
 - Guardas PCI: validação que rejeita qualquer campo com sequência que pareça PAN (Luhn, 13–19 dígitos) nos DTOs de pagamento, e máscara no log.
 
-**Fora de escopo:** Smart POS (E18, H13); pré-autorização, captura e cancelamento (E19, H13); caução e renovação (E04); biblioteca TEF nos clientes; adaptador real (E10).
+**Fora de escopo:** Smart POS (E18, H13); pré-autorização, captura e cancelamento (E19, H13); tokenização (E20, H14 d); caução e renovação (E04); biblioteca TEF nos clientes; adaptador real (E10).
 
 **Critérios de aceite:**
 
 - [ ] TEF: o cliente reporta o resultado de um `PaymentIntent` de cartão; o reporte repetido com o mesmo NSU + terminal não gera segundo pagamento; o pagamento fica marcado como "não verificado" até a conciliação.
-- [ ] Tokenização grava só token, bandeira, 4 últimos, titular e validade.
+- [ ] Reporte de aprovado com a intenção já final vira divergência registrada, sem `409` (H14 a); a intenção TEF expira pela validade (teste).
+- [ ] Reembolso manual de recebimento integrado só passa quando o provedor não devolve e sem pedido em andamento; senão `422` (H14 c, teste).
 - [ ] Qualquer DTO de pagamento com campo que passe no Luhn com 13–19 dígitos é rejeitado com `code` estável e nada é gravado nem logado em claro (teste).
 - [ ] Build, testes e verificação do contrato oficiais passam.
 
@@ -887,6 +891,56 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 **Riscos e mitigação:**
 
 - Resultado incerto do terminal: só a consulta prova; reenvio só com a mesma referência idempotente (ARCHITECTURE §12).
+
+**Evidências e handoff:**
+
+- Plano: —
+- Commits: —
+- Revisão final: —
+- Critérios verificados: —
+- Decisões para o usuário: —
+- Notas para a próxima etapa: —
+
+---
+
+## E20 — Token de cartão para garantia — #pendente
+
+**Objetivo:** guardar o token gerado pelo componente do provedor para garantia de reserva (RF-PAG-04), sem PAN nem CVV, e associá-lo a um titular/reserva (H14 d).
+
+**Por que agora:** saiu da E03 (H14 d, I10 da revisão de arquitetura do plano da E03). A cobrança sobre o token e a ligação com a garantia da reserva vêm depois (E04 ou M8).
+
+**Dependências:** E03.
+
+**Escopo:**
+
+- `CardToken` (token do provedor, bandeira, 4 últimos, titular, validade) no `payments`, com dono opaco ou pela reserva (decidir a aresta `reservations → payments` no plano).
+- Endpoint que recebe só o token e o associa; leitura sem o token do provedor.
+- Cifragem de campo do token e do titular, com a ARCHITECTURE §8.3 e a pendência de rotação da M8 E15 atualizadas; retenção do titular (LGPD).
+
+**Fora de escopo:** cobrança sobre o token; adaptador real (E10).
+
+**Critérios de aceite:**
+
+- [ ] Tokenização grava só token, bandeira, 4 últimos, titular e validade; a resposta nunca traz o token do provedor (teste).
+- [ ] Corpo com PAN → recusado pela guarda da E03 (teste).
+- [ ] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- Leia a revisão de arquitetura do plano da E03 (I9, Menores 5 e 10: §8.3, rotação, `ownerType`, token de uso único que não serve para garantia).
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Token de uso único do provedor não serve para garantia: conferir o tipo de token na E10.
 
 **Evidências e handoff:**
 
@@ -1417,7 +1471,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** é o critério de conclusão do marco; o gate final de M8 (inauguração) exige este gate concluído.
 
-**Dependências:** E04, E05, E09, E10, E11, E13 (que cobrem transitivamente todas as demais).
+**Dependências:** E04, E05, E09, E10, E11, E13, E20 (H14 d; as demais cobrem transitivamente o resto).
 
 **Escopo:**
 
@@ -1482,3 +1536,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-11-24 (orquestrador, terceiro lote): H12 decidida por delegação do usuário: a E16 foi dividida (fica com a devolução no `payments`) e a E17 criada (reembolso integrado na conta, no `billing`); a E04 passa a depender da E17. O M7 passa a ter 17 etapas. Nenhuma tag de etapa não executada mudou.
 - 2026-11-26 (orquestrador, terceiro lote): lote encerrado a pedido do usuário com a E16 `#em-andamento` (plano aprovado, Task 1 construída e não revisada, só na branch); merge local na `main` até a E15.
 - 2026-11-26 (orquestrador, quarto lote): E16 e E17 `#concluida`; H13 decidida por delegação do usuário: a E03 foi dividida (fica com TEF, guarda de PAN e tokenização) e as etapas novas E18 (Smart POS) e E19 (pré-autorização, captura e cancelamento) criadas; a E04 passa a depender da E18 e da E19, a E05 da E18 e a E10 da E18 e da E19. O M7 passa a ter 19 etapas. Nenhuma tag de etapa não executada mudou.
+- 2026-11-26 (orquestrador, quarto lote): **H14 decidida pelo usuário** (contrato TEF de duas fases com divergência; provedor `TEF` próprio com o adquirente gravado; reembolso manual de recebimento integrado só quando o provedor não devolve, regra que entra na E03); a tokenização saiu da E03 para a etapa nova E20 (H14 d), e o gate E12 passa a depender dela. O M7 passa a ter 20 etapas. Nenhuma tag de etapa não executada mudou.
