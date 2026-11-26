@@ -679,12 +679,25 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
+- **Estado em 2026-11-26:** `#em-andamento`, **parada a pedido do usuário** no meio da Task 1 (terceiro lote do M7). Nada desta etapa foi integrado na `main`: o merge do lote levou só até a E15 (`d224c37`). O próximo orquestrador retoma pelo ledger `.superpowers/sdd/2026-11-24-m7-pagamentos-fiscal-e16/progress.md` do worktree `.worktrees/m7-pagamentos-fiscal` (git-ignorado; se tiver sumido, vale este handoff e o `git log`).
+- Plano: `docs/superpowers/plans/2026-11-24-m7-pagamentos-fiscal-e16.md`, 2 fatias. Revisão de arquitetura **aprovada com notas** na rodada 2 (`revisor-arquitetura`, opus; a rodada 0 bloqueou com 2 Importantes e a rodada 1 com 3, contradições internas criadas pela correção). A seção "Revisão de arquitetura" está no plano: não refazer.
+- Commits (`d224c37..3447f1b`):
+  - roadmap e plano: `d278169`, `92f827e`, `13dba19`, `9efbd79`, `3ecf41e`, `bea3b6f`;
+  - Task 1 (BASE `bea3b6f`), **construída e não revisada**: `5d2f03e`, `f3f7e4e`, `e3c22e8`, `3447f1b`, todos com `Soul: desenvolvedor` e árvore limpa.
+- O que falta na Task 1 (não recomeçar o que está commitado):
+  1. o desenvolvedor caiu por limite de uso do modelo e depois foi parado; ele relatou, sem eu conferir, a suíte da fatia verde no `3447f1b` (669 testes, 0 falhas), e **não terminou** o `checkOpenApi lint` nem o relatório (`task-1-report.md` no workspace pode estar incompleto). Despachar um desenvolvedor para rodar a verificação da fatia inteira no HEAD, corrigir o que aparecer e completar o relatório;
+  2. `check_test_integrity.py --base bea3b6f` (esperados dois testes do desenvolvedor alterados de propósito: `PaymentRefundsTest`, só o `refundedAt` no evento esperado, e `PixChargeHeldTest`, os tipos novos de divergência com devolução; a revisora justifica);
+  3. revisão da fatia pela `revisor-seguranca` sobre `bea3b6f..HEAD`.
+- Depois: Task 2 (verificação pela consulta, job, `failUnsent`, documentação), gate, scanner com `-L` nos dois lockfiles, testador de etapa e revisão final.
 - Revisão final: —
 - Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- Decisões para o usuário (tomadas pela opção recomendada e revisáveis):
+  - **H12:** E16 dividida e E17 criada (reembolso integrado na conta). Custo se errada: só organização.
+  - **Devolução recusada no pedido com o provedor sem conexão** (`422 PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`) e, com o provedor desligado depois, **recusada sem envio depois de `zeny.payments.refunds.unsent-timeout` (24 h)**, só com prova de que nada saiu. Prós: o valor não fica preso para sempre. Contras: um desligamento de mais de 24 h recusa a devolução e o operador pede de novo.
+  - **`PaymentRefunded` ganha `refundedAt`** e nasce o evento `PaymentRefundFailed` com `failedAt` (ainda sem ouvinte, então sem publicação guardada no formato antigo).
+  - Divergências de devolução na tabela das de cobrança, com `refund_id` (alternativa descartada: tabela própria).
+  - Daqui em diante, desenvolvedor e testador em modelo intermediário, e o mais capaz só na revisão de arquitetura e na revisão final (o limite de uso derrubou um despacho no meio).
+- Notas para a próxima etapa: as do plano ("Notas para as próximas etapas": E17, E04, E05, E09, E12).
 
 ---
 
@@ -1334,3 +1347,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-11-24 (orquestrador, terceiro lote): H11 decidida por delegação do usuário: a E15 foi dividida e a E16 criada (devolução Pix integrada); a E04 passa a depender da E16; a `cobv` do sinal foi adiada para a E09 (nota no plano dela). O M7 passa a ter 16 etapas. Nenhuma tag de etapa não executada mudou.
 - 2026-11-24 (orquestrador, terceiro lote): E15 `#concluida` (recebimento Pix na conta pelo pedido de recebimento neutro, turno da H4, "a alocar" e pendência do fechamento).
 - 2026-11-24 (orquestrador, terceiro lote): H12 decidida por delegação do usuário: a E16 foi dividida (fica com a devolução no `payments`) e a E17 criada (reembolso integrado na conta, no `billing`); a E04 passa a depender da E17. O M7 passa a ter 17 etapas. Nenhuma tag de etapa não executada mudou.
+- 2026-11-26 (orquestrador, terceiro lote): lote encerrado a pedido do usuário com a E16 `#em-andamento` (plano aprovado, Task 1 construída e não revisada, só na branch); merge local na `main` até a E15.
