@@ -122,9 +122,9 @@ class RefundChecks(
     }
 
     /**
-     * A devolução não existe ou não tem o que consultar (sem o pedido ao provedor, sem a intenção ou sem o `endToEndId`):
-     * uma linha de cadência órfã é adiada pelo prazo máximo, para não tomar a vez das outras a cada rodada; o log leva
-     * só o id.
+     * A devolução não existe ou não tem o que consultar (sem o pedido ao provedor, a intenção ou o `endToEndId`): uma
+     * linha de cadência órfã é adiada pelo prazo máximo, para não tomar a vez das outras a cada rodada; o log leva só
+     * o id.
      */
     private fun withoutState(refundId: UUID): RefundCheckOutcome {
         val now = now()
