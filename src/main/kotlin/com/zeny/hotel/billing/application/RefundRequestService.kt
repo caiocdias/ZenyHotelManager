@@ -156,12 +156,12 @@ class RefundRequestService(
     /**
      * Registra a devolução confirmada pelo [event] (D5, H4; chamado pelo [RefundRequestListeners], na transação dele,
      * como o sistema). Sem pedido da devolução, é anomalia e falha (a publicação fica `FAILED`, visível no outbox). Com
-     * pedido, travado antes de tudo: se já não aguarda a devolução (reentrega, ou já alocado), nada muda; o valor do
-     * evento precisa ser o do pedido (diferente, falha sem registrar). O turno é o guardado no pedido, se ainda
-     * aberto, senão o turno aberto de quem pediu, ambos travados; depois a conta. Com turno e conta aberta, a linha
-     * `REFUND` nasce na forma, com o motivo e a aprovação do pedido, em nome de quem pediu e com a data operacional
-     * travada, e o pedido fica `RECORDED`; sem turno, ou com a conta encerrada, o pedido fica `UNALLOCATED` ("a
-     * alocar") com o instante da confirmação, e nenhum turno fechado muda.
+     * pedido, travado antes de tudo: se já não aguarda a devolução (reentrega, ou já alocado), nada muda, salvo o
+     * pedido `FAILED`, que é anomalia e falha; o valor do evento precisa ser o do pedido (diferente, falha sem
+     * registrar). O turno é o guardado no pedido, se ainda aberto, senão o turno aberto de quem pediu, ambos travados;
+     * depois a conta. Com turno e conta aberta, a linha `REFUND` nasce na forma, com o motivo e a aprovação do pedido,
+     * em nome de quem pediu e com a data operacional travada, e o pedido fica `RECORDED`; sem turno, ou com a conta
+     * encerrada, o pedido fica `UNALLOCATED` ("a alocar") com o instante da confirmação, e nenhum turno fechado muda.
      */
     @Audited(BillingAudit.CONFIRM_REFUND)
     @Transactional
@@ -170,6 +170,10 @@ class RefundRequestService(
             checkNotNull(requests.forUpdateByRefund(event.refundId)) {
                 "Devolução ${event.refundId} confirmada sem pedido de reembolso na conta ${event.targetId}"
             }
+        // Devolução confirmada de um pedido já recusado: o dinheiro saiu e o valor ficou liberado; anomalia visível.
+        check(request.status != RefundRequestState.FAILED) {
+            "Devolução ${event.refundId} confirmada com o pedido ${request.id} já recusado"
+        }
         if (!request.awaitingRefund) {
             audit.noChanges()
             return

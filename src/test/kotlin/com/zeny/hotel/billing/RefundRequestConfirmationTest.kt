@@ -202,6 +202,23 @@ class RefundRequestConfirmationTest(
     }
 
     @Test
+    fun `a confirmation of a request already FAILED is an anomaly and fails, while a recorded one stays silent`() {
+        val (folio, payment) = refunds.paidPix(secret)
+        val manager = refunds.manager()
+        val refused = results.ask(folio, payment, "30.00", manager)
+        results.refuseByProvider(refused) shouldBe "COMPLETED"
+
+        shouldThrow<IllegalStateException> { results.listeners.on(results.refundedEventOf(refused)) }
+
+        results.row(refused).status shouldBe "FAILED"
+        results.refundLines(folio).shouldBeEmpty()
+        val recorded = results.ask(folio, payment, "40.00", manager)
+        results.confirmByProvider(recorded) shouldBe "COMPLETED"
+        results.listeners.on(results.refundedEventOf(recorded))
+        results.refundLines(folio).size shouldBe 1
+    }
+
+    @Test
     fun `an event without a request or with another amount fails, and one of another target is ignored`() {
         val (folio, payment) = refunds.paidPix(secret)
         val request = results.ask(folio, payment, "40.00", refunds.manager())

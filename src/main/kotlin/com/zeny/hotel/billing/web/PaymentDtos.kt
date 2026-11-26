@@ -111,7 +111,12 @@ data class RefundPaymentRequest(
     val authorizationCode: String? = null,
 )
 
-@Schema(description = "Um recebimento ou um reembolso na conta (imutável).")
+@Schema(
+    description =
+        "Um recebimento ou um reembolso na conta (imutável). No recebimento, `refundedAmount` é só o total das " +
+            "linhas de reembolso registradas e `refundableAmount` é o valor menos esse total e menos os pedidos de " +
+            "reembolso integrado em andamento (`AWAITING_REFUND` e `UNALLOCATED`).",
+)
 data class PaymentResponse(
     val id: UUID,
     val folioId: UUID,

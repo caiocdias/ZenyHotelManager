@@ -26617,7 +26617,10 @@ components:
       - requests
     PaymentResponse:
       type: object
-      description: Um recebimento ou um reembolso na conta (imutável).
+      description: "Um recebimento ou um reembolso na conta (imutável). No recebimento,\
+        \ `refundedAmount` é só o total das linhas de reembolso registradas e `refundableAmount`\
+        \ é o valor menos esse total e menos os pedidos de reembolso integrado em\
+        \ andamento (`AWAITING_REFUND` e `UNALLOCATED`)."
       properties:
         amount:
           type: string
