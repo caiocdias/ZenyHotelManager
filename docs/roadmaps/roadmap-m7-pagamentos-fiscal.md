@@ -184,7 +184,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E15 | Pix na conta: recebimento no turno | #concluida | E02 | Recebimento Pix na conta e no sinal, pagamento no turno (H4) ou "a alocar", pendência do fechamento |
 | E16 | Devolução Pix no provedor | #concluida | E15 | `PaymentsApi` de devolução, envio ao provedor, verificação da situação com cadência, evento de recusa e divergências |
 | E17 | Reembolso integrado na conta | #concluida | E16 | Reembolso do `billing` pelo provedor da intenção, com aprovação, registrado na confirmação no turno da H4 ou "a alocar" |
-| E03 | Cartão integrado e tokenização | #pendente | E01, E14 | Fluxos TEF e Smart POS, pré-autorização, captura, cancelamento e token de garantia sem PAN |
+| E03 | Cartão integrado e tokenização | #em-andamento | E01, E14 | Fluxos TEF e Smart POS, pré-autorização, captura, cancelamento e token de garantia sem PAN |
 | E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16, E17 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
 | E05 | Conciliação de pagamentos | #pendente | E02, E03 | Transações do provedor × pagamentos, com divergências destacadas |
 
@@ -791,7 +791,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E03 — Cartão integrado e tokenização — #pendente
+## E03 — Cartão integrado e tokenização — #em-andamento
 
 **Objetivo:** suportar cartão integrado nos dois modos da ARCHITECTURE §12 — TEF, em que o cliente executa a transação e reporta o resultado, e Smart POS, em que o servidor envia o pedido ao terminal pela API do adquirente — com venda, pré-autorização, captura e cancelamento, e tokenização de cartão para garantia de reserva, sem que o servidor jamais receba número de cartão ou CVV.
 
