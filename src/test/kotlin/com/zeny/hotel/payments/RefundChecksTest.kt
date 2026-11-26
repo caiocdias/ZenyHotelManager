@@ -180,7 +180,20 @@ class RefundChecksTest(
                 .newSingleThreadExecutor()
         try {
             val running = pool.submit<RefundCheckOutcome> { checks.check(refund.id) }
-            Thread.sleep(800) // a consulta está presa no atraso do provedor; a leitura já viu REQUESTED
+            // A consulta chegou ao WireMock (e está presa no atraso dele): a leitura já viu a devolução REQUESTED.
+            org.awaitility.Awaitility
+                .await()
+                .atMost(Duration.ofSeconds(10))
+                .untilAsserted {
+                    FakePspTestServer.server.verify(
+                        1,
+                        com.github.tomakehurst.wiremock.client.WireMock
+                            .getRequestedFor(
+                                com.github.tomakehurst.wiremock.client.WireMock
+                                    .urlEqualTo(refund.path),
+                            ),
+                    )
+                }
             refunds.fail(refund.id, "OPERATOR_TEST", fixtures.now())
 
             running.get(20, java.util.concurrent.TimeUnit.SECONDS) shouldBe
