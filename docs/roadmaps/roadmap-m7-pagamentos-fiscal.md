@@ -183,7 +183,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E02 | Pix no provedor: cobrança, confirmação e expiração | #concluida | E01, E14 | Cobrança com QR Code, confirmação por webhook e polling, expiração, `retry`/`dismiss` dos pedidos |
 | E15 | Pix na conta: recebimento no turno | #concluida | E02 | Recebimento Pix na conta e no sinal, pagamento no turno (H4) ou "a alocar", pendência do fechamento |
 | E16 | Devolução Pix no provedor | #concluida | E15 | `PaymentsApi` de devolução, envio ao provedor, verificação da situação com cadência, evento de recusa e divergências |
-| E17 | Reembolso integrado na conta | #pendente | E16 | Reembolso do `billing` pelo provedor da intenção, com aprovação, registrado na confirmação no turno da H4 ou "a alocar" |
+| E17 | Reembolso integrado na conta | #em-andamento | E16 | Reembolso do `billing` pelo provedor da intenção, com aprovação, registrado na confirmação no turno da H4 ou "a alocar" |
 | E03 | Cartão integrado e tokenização | #pendente | E01, E14 | Fluxos TEF e Smart POS, pré-autorização, captura, cancelamento e token de garantia sem PAN |
 | E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16, E17 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
 | E05 | Conciliação de pagamentos | #pendente | E02, E03 | Transações do provedor × pagamentos, com divergências destacadas |
@@ -709,7 +709,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E17 — Reembolso integrado na conta — #pendente
+## E17 — Reembolso integrado na conta — #em-andamento
 
 **Objetivo:** reembolsar pelo provedor, com aprovação, um recebimento integrado da conta, e registrar a linha de reembolso quando a devolução é confirmada, no turno certo (H4).
 
