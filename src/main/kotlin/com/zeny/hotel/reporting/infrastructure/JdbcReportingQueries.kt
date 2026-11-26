@@ -12,6 +12,7 @@ import com.zeny.hotel.reporting.application.OutOfOrderCountsRow
 import com.zeny.hotel.reporting.application.PendingFnrhSubmissionRow
 import com.zeny.hotel.reporting.application.ReportingQueries
 import com.zeny.hotel.reporting.application.RoomCountsRow
+import com.zeny.hotel.reporting.application.UnallocatedReceiptRequestRow
 import com.zeny.hotel.reporting.application.WorkOrderCountRow
 import com.zeny.hotel.reporting.domain.DailyStatisticsInput
 import com.zeny.hotel.shared.Money
@@ -273,6 +274,27 @@ class JdbcReportingQueries(
                     rs.getInt("attempts"),
                     rs.getString("last_failure"),
                     rs.getObject("created_at", OffsetDateTime::class.java).toInstant(),
+                )
+            }.list()
+
+    override fun unallocatedReceiptRequests(): List<UnallocatedReceiptRequestRow> =
+        jdbc
+            .sql(
+                """
+                SELECT r.receipt_request_id, r.folio_id, f.folio_number, r.method, r.amount, r.confirmed_at
+                FROM billing.report_receipt_requests r
+                         JOIN billing.report_folios f ON f.folio_id = r.folio_id
+                WHERE r.status = 'UNALLOCATED'
+                ORDER BY r.confirmed_at, r.receipt_request_id
+                """.trimIndent(),
+            ).query { rs, _ ->
+                UnallocatedReceiptRequestRow(
+                    rs.uuid("receipt_request_id"),
+                    rs.uuid("folio_id"),
+                    rs.getString("folio_number"),
+                    rs.getString("method"),
+                    rs.getBigDecimal("amount"),
+                    rs.getObject("confirmed_at", OffsetDateTime::class.java).toInstant(),
                 )
             }.list()
 

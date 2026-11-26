@@ -22,3 +22,4 @@ UHs ativas [[${document.panel.rooms.active}]], ocupadas [[${document.panel.rooms
 Contas abertas com saldo: [[${document.pending.folios.size()}]]
 Caixas abertos: [[${document.pending.cashierShifts.size()}]]
 Envios a FNRH pendentes: [[${document.pending.fnrhSubmissions.size()}]]
+Recebimentos a alocar: [[${document.pending.receiptRequests.size()}]]

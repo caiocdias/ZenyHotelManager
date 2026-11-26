@@ -172,7 +172,15 @@ fun DayPanel.toDocument(baseName: String) =
     )
 
 fun EndOfDayPending.toDocument(baseName: String) =
-    ReportDocument(baseName, listOf(foliosSheet(folios), shiftsSheet(cashierShifts), fnrhSheet(fnrhSubmissions)))
+    ReportDocument(
+        baseName,
+        listOf(
+            foliosSheet(folios),
+            shiftsSheet(cashierShifts),
+            fnrhSheet(fnrhSubmissions),
+            receiptRequestsSheet(receiptRequests),
+        ),
+    )
 
 private fun foliosSheet(folios: List<PendingFolio>) =
     ReportSheet(
@@ -246,6 +254,31 @@ private fun fnrhSheet(submissions: List<PendingFnrhSubmission>) =
                     it.attempts,
                     it.lastFailure,
                     it.createdAt,
+                )
+            },
+        ),
+    )
+
+private fun receiptRequestsSheet(requests: List<PendingReceiptRequest>) =
+    ReportSheet(
+        "Recebimentos a alocar",
+        ReportTable(
+            listOf(
+                column("receiptRequestId", "Pedido", TEXT),
+                column("folioId", "Conta", TEXT),
+                column("folioNumber", "Número da conta", TEXT),
+                column("method", "Forma", TEXT),
+                column("amount", "Valor", DECIMAL),
+                column("confirmedAt", "Confirmado em", INSTANT),
+            ),
+            requests.map {
+                listOf(
+                    it.receiptRequestId.toString(),
+                    it.folioId.toString(),
+                    it.folioNumber,
+                    it.method,
+                    it.amount.amount,
+                    it.confirmedAt,
                 )
             },
         ),

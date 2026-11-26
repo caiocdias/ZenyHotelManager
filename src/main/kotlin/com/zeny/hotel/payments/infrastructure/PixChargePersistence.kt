@@ -10,6 +10,7 @@ import com.zeny.hotel.payments.application.PixCharge
 import com.zeny.hotel.payments.application.PixChargeCheck
 import com.zeny.hotel.payments.application.PixChargeRecord
 import com.zeny.hotel.payments.application.PixChargeStore
+import com.zeny.hotel.payments.domain.ConfirmationDiscrepancyKind
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Component
@@ -61,6 +62,16 @@ class JdbcPixChargeStore(
             .param("createdAt", charge.createdAt.atOffset(ZoneOffset.UTC))
             .update()
     }
+
+    override fun held(intentId: PaymentIntentId): Boolean =
+        jdbc
+            .sql(
+                "SELECT EXISTS (SELECT 1 FROM payments.confirmation_discrepancy " +
+                    "WHERE intent_id = :intent AND kind IN (:kinds))",
+            ).param("intent", intentId.value)
+            .param("kinds", ConfirmationDiscrepancyKind.HOLDING_PENDING.map { it.name })
+            .query(Boolean::class.java)
+            .single()
 
     override fun checkOf(intentId: PaymentIntentId): PixChargeCheck? =
         jdbc

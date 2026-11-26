@@ -5087,6 +5087,215 @@ paths:
       summary: Reembolsar um pagamento
       tags:
       - billing
+  /api/v1/folios/{folioId}/receipt-requests:
+    get:
+      description: "Em ordem de registro, com a cobrança de cada um. `status` filtra\
+        \ pela situação (a lista `UNALLOCATED` é o que chegou e espera a alocação).\
+        \ Exige `billing.folios.read`. Conta inexistente: 404 `FOLIO_NOT_FOUND`; `status`\
+        \ desconhecido: 400 `VALIDATION_FAILED`; cursor ilegível: 400 `INVALID_CURSOR`."
+      operationId: listReceiptRequests
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: Só os pedidos nesta situação.
+        in: query
+        name: status
+        required: false
+        schema:
+          type: string
+          enum:
+          - AWAITING_PAYMENT
+          - UNALLOCATED
+          - RECORDED
+      - description: Cursor opaco devolvido em `nextCursor` pela página anterior;
+          omita na primeira página.
+        in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - description: Quantidade máxima de itens na página.
+        in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 50
+          maximum: 200
+          minimum: 1
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CursorPageReceiptRequestResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Listar os pedidos de recebimento de uma conta
+      tags:
+      - billing
+    post:
+      description: "Cria a cobrança Pix no provedor (`txid`, copia e cola, validade)\
+        \ e o pedido de recebimento, no turno de caixa aberto do próprio usuário (sem\
+        \ turno: 422 `CASHIER_SHIFT_REQUIRED`). **Nenhum pagamento nasce agora**:\
+        \ o pagamento só existe confirmado, registrado depois pelo servidor. Se o\
+        \ provedor estiver fora do ar, a resposta é 201 sem `copyAndPaste` e com `requestStatus`\
+        \ `PENDING`: o envio é repetido depois e a leitura (`GET`) mostra o copia\
+        \ e cola. `deposit` marca o sinal. Exige `billing.payments.receive`. Conta\
+        \ inexistente: 404 `FOLIO_NOT_FOUND`; encerrada: 409 `FOLIO_CLOSED`; forma\
+        \ que não é `PIX`: 422 `RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`; sem provedor\
+        \ Pix ligado: 422 `PAYMENT_PIX_NOT_CONFIGURED`; valor fora de 0,01 a 1.000.000,00:\
+        \ 400 `PAYMENT_INVALID`."
+      operationId: requestReceipt
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RequestReceiptRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReceiptRequestResponse"
+          description: Pedido criado; a cobrança Pix está pendente.
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_IN_USE`: a requisição com esta chave ainda\
+            \ está em andamento."
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_REUSED`: a chave já foi usada com outra requisiç\
+            ão."
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Pedir um recebimento Pix na conta
+      tags:
+      - billing
+  /api/v1/folios/{folioId}/receipt-requests/{receiptRequestId}:
+    get:
+      description: "O pedido com a cobrança Pix. O `copyAndPaste` só vem com a cobranç\
+        a `PENDING` e não segurada por divergência (`held`). Exige `billing.folios.read`.\
+        \ Inexistente nesta conta: 404 `RECEIPT_REQUEST_NOT_FOUND`."
+      operationId: getReceiptRequest
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: receiptRequestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReceiptRequestResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Consultar um pedido de recebimento
+      tags:
+      - billing
+  /api/v1/folios/{folioId}/receipt-requests/{receiptRequestId}/allocate:
+    post:
+      description: "Registra na conta o pagamento de um pedido `UNALLOCATED` (o pagamento\
+        \ chegou quando quem pediu não tinha turno de caixa aberto, ou com a conta\
+        \ encerrada), no turno de caixa aberto e em nome de quem aloca, com a data\
+        \ operacional corrente; o pedido fica `RECORDED`. Sem corpo. Exige `billing.payments.receive`.\
+        \ Sem turno aberto: 422 `CASHIER_SHIFT_REQUIRED`; pedido que não está `UNALLOCATED`:\
+        \ 409 `RECEIPT_REQUEST_NOT_UNALLOCATED`; conta encerrada: 409 `FOLIO_CLOSED`\
+        \ (reabra antes); inexistente nesta conta: 404 `RECEIPT_REQUEST_NOT_FOUND`."
+      operationId: allocateReceiptRequest
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: receiptRequestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReceiptRequestResponse"
+          description: Pagamento registrado; o pedido está `RECORDED`.
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_IN_USE`: a requisição com esta chave ainda\
+            \ está em andamento."
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_REUSED`: a chave já foi usada com outra requisiç\
+            ão."
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Alocar um recebimento a alocar no próprio turno
+      tags:
+      - billing
   /api/v1/folios/{id}:
     get:
       description: "Com o saldo; o `ETag` muda a cada lançamento. Exige `billing.folios.read`.\
@@ -10403,8 +10612,9 @@ paths:
         \ saldo diferente de zero de reservas `CHECKED_OUT` (o saldo é o total lanç\
         ado menos o recebido líquido, com transferências, reembolsos e depósitos;\
         \ positivo é o que o hóspede deve), os turnos de caixa abertos de qualquer\
-        \ data e as submissões à FNRH `PENDING`, `FAILED` e `INVALID`. Só números,\
-        \ códigos e ids, sem nome de hóspede. Exige `reporting.pending.read`."
+        \ data e as submissões à FNRH `PENDING`, `FAILED` e `INVALID` e os recebimentos\
+        \ integrados (Pix) confirmados que esperam a alocação (`receiptRequests`).\
+        \ Só números, códigos e ids, sem nome de hóspede. Exige `reporting.pending.read`."
       operationId: getEndOfDayPending
       responses:
         "200":
@@ -20868,6 +21078,20 @@ components:
           nullable: true
       required:
       - items
+    CursorPageReceiptRequestResponse:
+      type: object
+      description: Página de resultados paginada por cursor.
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReceiptRequestResponse"
+        nextCursor:
+          type: string
+          description: Cursor da próxima página; nulo quando esta é a última.
+          nullable: true
+      required:
+      - items
     CursorPageReservationHistoryResponse:
       type: object
       description: Página de resultados paginada por cursor.
@@ -22121,10 +22345,18 @@ components:
             de zero.
           items:
             $ref: "#/components/schemas/PendingFolioResponse"
+        receiptRequests:
+          type: array
+          description: "Os recebimentos integrados (Pix) já confirmados que esperam\
+            \ a alocação no turno de quem recebe: o pagamento chegou e não coube em\
+            \ turno aberto nem em conta aberta."
+          items:
+            $ref: "#/components/schemas/PendingReceiptRequestResponse"
       required:
       - cashierShifts
       - fnrhSubmissions
       - folios
+      - receiptRequests
     EndOfDayRunResponse:
       type: object
       description: "Uma execução do fechamento do dia (RN-21: uma por data operacional),\
@@ -26492,6 +26724,39 @@ components:
       - roomTypeId
       - status
       - total
+    PendingReceiptRequestResponse:
+      type: object
+      description: "Um recebimento integrado confirmado, ainda \"a alocar\"."
+      properties:
+        amount:
+          type: string
+          format: decimal
+          description: Valor em reais (BRL) como decimal com até 2 casas.
+          example: "123.45"
+          pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        confirmedAt:
+          type: string
+          format: date-time
+          description: O instante em que o pagamento foi confirmado.
+        folioId:
+          type: string
+          format: uuid
+        folioNumber:
+          type: string
+        method:
+          type: string
+          description: "A forma do recebimento: `PIX`; a lista pode crescer, trate\
+            \ o valor desconhecido."
+        receiptRequestId:
+          type: string
+          format: uuid
+      required:
+      - amount
+      - confirmedAt
+      - folioId
+      - folioNumber
+      - method
+      - receiptRequestId
     PermissionResponse:
       type: object
       description: Uma permissão do catálogo.
@@ -28217,6 +28482,124 @@ components:
       - reservationCode
       - reservationId
       - status
+    ReceiptRequestPixResponse:
+      type: object
+      description: O Pix de um pedido de recebimento (só quando a forma é `PIX`).
+      nullable: true
+      properties:
+        chargeStatus:
+          type: string
+          description: "A situação da cobrança no `payments`: `PENDING`, `SUCCEEDED`,\
+            \ `FAILED` ou `EXPIRED`. A lista pode crescer (`x-extensible-enum`): trate\
+            \ um valor desconhecido sem falhar. O vencimento não muda o pedido: lê\
+            -se aqui."
+          x-extensible-enum:
+          - PENDING
+          - SUCCEEDED
+          - FAILED
+          - EXPIRED
+        copyAndPaste:
+          type: string
+          description: "O Pix copia e cola (o conteúdo do QR), da chave do recebedor.\
+            \ Só vem com a cobrança `PENDING` e não segurada por divergência (`held`)\
+            \ e depois de o provedor criá-la; paga, vencida, recusada ou segurada,\
+            \ nunca. Nunca vai à trilha nem ao log."
+          nullable: true
+        expiresAt:
+          type: string
+          format: date-time
+          description: Até quando a cobrança pode ser paga.
+        held:
+          type: boolean
+          description: "A cobrança pendente está segurada por uma divergência de confirmaç\
+            ão (o dinheiro já chegou, à espera da conciliação): não mostre o QR."
+        requestStatus:
+          type: string
+          description: "A situação do envio ao provedor: `PENDING` (o job repete o\
+            \ envio), `SENT`, `FAILED` ou `DISMISSED`. A lista pode crescer (`x-extensible-enum`):\
+            \ trate um valor desconhecido sem falhar."
+          x-extensible-enum:
+          - PENDING
+          - SENT
+          - FAILED
+          - DISMISSED
+        txid:
+          type: string
+          description: O identificador da cobrança no provedor (`txid`).
+      required:
+      - chargeStatus
+      - expiresAt
+      - held
+      - requestStatus
+      - txid
+    ReceiptRequestResponse:
+      type: object
+      description: "Um pedido de recebimento na conta, neutro quanto à forma."
+      properties:
+        amount:
+          type: string
+          format: decimal
+          description: Valor em reais (BRL) como decimal com até 2 casas.
+          example: "123.45"
+          pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        confirmedAt:
+          type: string
+          format: date-time
+          description: Quando o pagamento foi confirmado (nulo enquanto `AWAITING_PAYMENT`).
+          nullable: true
+        deposit:
+          type: boolean
+        folioId:
+          type: string
+          format: uuid
+        id:
+          type: string
+          format: uuid
+        method:
+          type: string
+          description: A forma do recebimento (trate um valor desconhecido sem falhar).
+          x-extensible-enum:
+          - CASH
+          - DEBIT_CARD
+          - CREDIT_CARD
+          - PIX
+          - BANK_TRANSFER
+          - OTHER
+        paymentId:
+          type: string
+          format: uuid
+          description: O pagamento registrado na conta (só em `RECORDED`).
+          nullable: true
+        pix:
+          allOf:
+          - $ref: "#/components/schemas/ReceiptRequestPixResponse"
+          nullable: true
+        requestedAt:
+          type: string
+          format: date-time
+        requestedBy:
+          type: string
+          format: uuid
+          description: Quem pediu (o turno de caixa dele recebe o pagamento).
+        status:
+          type: string
+          description: "`AWAITING_PAYMENT` (a cobrança foi pedida), `UNALLOCATED`\
+            \ (o pagamento chegou e espera a alocação) ou `RECORDED` (virou o pagamento\
+            \ da conta). A lista pode crescer (`x-extensible-enum`): trate um valor\
+            \ desconhecido sem falhar."
+          x-extensible-enum:
+          - AWAITING_PAYMENT
+          - UNALLOCATED
+          - RECORDED
+      required:
+      - amount
+      - deposit
+      - folioId
+      - id
+      - method
+      - requestedAt
+      - requestedBy
+      - status
     ReceivePaymentRequest:
       type: object
       description: "Um recebimento na conta, registrado manualmente (RF-PAG-03). **Nunca**\
@@ -28440,6 +28823,48 @@ components:
           minItems: 0
       required:
       - answers
+    RequestReceiptRequest:
+      type: object
+      description: "O pedido de recebimento Pix na conta (E15 do M7). Entrada estrita:\
+        \ campo desconhecido, texto onde se espera número ou booleano, e número onde\
+        \ se espera texto são `400 VALIDATION_FAILED` com o campo."
+      properties:
+        amount:
+          type: string
+          format: decimal
+          description: Valor em reais (BRL) como decimal com até 2 casas.
+          example: "123.45"
+          nullable: true
+          pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        deposit:
+          type: boolean
+          description: "Marca o recebimento como depósito (sinal antes da chegada,\
+            \ RF-CTA-07)."
+        expiresInMinutes:
+          type: integer
+          format: int32
+          description: "Validade da cobrança em minutos, inteiro de 1 a 10080 (padrã\
+            o 30)."
+          example: 30
+          maximum: 10080
+          minimum: 1
+          nullable: true
+        method:
+          type: string
+          description: "A forma do recebimento. Só `PIX` tem cobrança integrada: outra\
+            \ forma é 422 `RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`."
+          enum:
+          - CASH
+          - DEBIT_CARD
+          - CREDIT_CARD
+          - PIX
+          - BANK_TRANSFER
+          - OTHER
+          - CITY_LEDGER
+          nullable: true
+      required:
+      - amount
+      - method
     ReservationCancelRequest:
       type: object
       description: "O cancelamento: o motivo, uma observação opcional (texto livre\

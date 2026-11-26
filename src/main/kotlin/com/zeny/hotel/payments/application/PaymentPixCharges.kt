@@ -1,6 +1,7 @@
 package com.zeny.hotel.payments.application
 
 import com.zeny.hotel.payments.PaymentIntentId
+import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentProviderEnvironment
 import com.zeny.hotel.payments.PaymentsErrorCodes
@@ -71,6 +72,12 @@ interface PixChargeStore {
 
     /** Grava o copia-e-cola da cobrança; um por intenção (o segundo lança). */
     fun add(charge: PixCharge)
+
+    /**
+     * Se a intenção tem uma divergência que segura a intenção pendente (`HOLDING_PENDING` dos tipos de divergência: o
+     * dinheiro chegou, mas não a confirma, à espera da conciliação).
+     */
+    fun held(intentId: PaymentIntentId): Boolean
 
     /** A cadência da intenção; `null` se não há. */
     fun checkOf(intentId: PaymentIntentId): PixChargeCheck?
@@ -188,7 +195,7 @@ class PaymentPixCharges(
     private fun view(intentId: PaymentIntentId): PixChargeView? {
         val intent = intents.intent(intentId)
         val charge = intent?.let { charges.find(intentId) }
-        return charge?.let { intent.view(it.txid, it.copyAndPaste, it.requestStatus) }
+        return charge?.let { intent.view(it.txid, it.copyAndPaste, it.requestStatus, charges.held(intentId)) }
     }
 
     private fun configuredProvider(): PaymentProviderCode {
@@ -219,6 +226,7 @@ class PaymentPixCharges(
         txid: String,
         copyAndPaste: String?,
         requestStatus: ProviderRequestStatus,
+        held: Boolean = false,
     ) = PixChargeView(
         intentId = id,
         txid = txid,
@@ -227,6 +235,8 @@ class PaymentPixCharges(
         copyAndPaste = copyAndPaste,
         status = status,
         requestStatus = PixChargeRequestStatus.valueOf(requestStatus.name),
+        // Só a pendente é segurada: a divergência de uma intenção já concluída não muda o que se mostra.
+        held = held && status == PaymentIntentStatus.PENDING,
     )
 
     private companion object {

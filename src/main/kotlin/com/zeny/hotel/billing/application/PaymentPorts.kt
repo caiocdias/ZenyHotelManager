@@ -5,9 +5,12 @@ import com.zeny.hotel.billing.CashierShiftId
 import com.zeny.hotel.billing.FolioId
 import com.zeny.hotel.billing.PaymentId
 import com.zeny.hotel.billing.PaymentMethod
+import com.zeny.hotel.billing.ReceiptRequestId
+import com.zeny.hotel.billing.ReceiptRequestStatus
 import com.zeny.hotel.billing.domain.CardPreAuthorization
 import com.zeny.hotel.billing.domain.Payment
 import com.zeny.hotel.billing.domain.PreAuthorizationRelease
+import com.zeny.hotel.billing.domain.ReceiptRequest
 import com.zeny.hotel.shared.Money
 import java.time.Instant
 import java.util.UUID
@@ -15,6 +18,12 @@ import java.util.UUID
 /** Os pagamentos e reembolsos, só inseridos e lidos (RN-03, M3 E08). */
 interface PaymentLedger {
     fun add(payment: Payment)
+
+    /**
+     * Grava o recebimento de uma intenção de pagamento só se a intenção ainda não tem um (`payment_intent_uk`, com
+     * `ON CONFLICT … DO NOTHING`); `false` se já tinha, e nada é gravado.
+     */
+    fun addIfAbsent(payment: Payment): Boolean
 
     fun payment(id: PaymentId): Payment?
 
@@ -102,3 +111,31 @@ data class CardPreAuthorizationRow(
     val release: PreAuthorizationRelease?,
     val captureIds: List<PaymentId>,
 )
+
+/**
+ * Os pedidos de recebimento na conta (E15 do M7, `billing.receipt_request`), na transação corrente: linhas de fluxo
+ * mutáveis (a situação), nunca apagadas.
+ */
+interface ReceiptRequestStore {
+    fun add(request: ReceiptRequest)
+
+    /** O pedido, sem trava; `null` se não existe. */
+    fun find(id: ReceiptRequestId): ReceiptRequest?
+
+    /** O pedido com a linha travada (`SELECT … FOR UPDATE`); `null` se não existe. */
+    fun forUpdate(id: ReceiptRequestId): ReceiptRequest?
+
+    /** O pedido da intenção de pagamento [intentId] com a linha travada; `null` se a intenção não tem pedido. */
+    fun forUpdateByIntent(intentId: UUID): ReceiptRequest?
+
+    /** Os pedidos da conta em ordem de registro (id UUIDv7), depois de [afterId], só da [status] se informada. */
+    fun page(
+        folioId: FolioId,
+        status: ReceiptRequestStatus?,
+        afterId: UUID?,
+        limit: Int,
+    ): List<ReceiptRequest>
+
+    /** Grava a situação, a confirmação e o pagamento do pedido lido com [forUpdate] e avança a versão. */
+    fun save(request: ReceiptRequest)
+}

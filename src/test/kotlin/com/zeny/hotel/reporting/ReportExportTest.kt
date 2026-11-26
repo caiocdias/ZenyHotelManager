@@ -392,6 +392,12 @@ class ReportExportTest(
                     ),
                     integers = setOf("attempts"),
                 ),
+                Sheet(
+                    "Recebimentos a alocar",
+                    list(body, "receiptRequests"),
+                    listOf("receiptRequestId", "folioId", "folioNumber", "method", "amount", "confirmedAt"),
+                    decimals = setOf("amount"),
+                ),
             )
         }
     }

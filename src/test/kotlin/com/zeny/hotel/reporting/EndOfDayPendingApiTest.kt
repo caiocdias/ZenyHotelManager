@@ -276,7 +276,7 @@ class EndOfDayPendingApiTest(
 
         val body = with(iam) { pending().ok() }
 
-        body.propertyNames().toSet() shouldBe setOf("folios", "cashierShifts", "fnrhSubmissions")
+        body.propertyNames().toSet() shouldBe setOf("folios", "cashierShifts", "fnrhSubmissions", "receiptRequests")
         body["folios"].values().forEach {
             it.propertyNames().toSet() shouldBe
                 setOf("folioId", "folioNumber", "reservationId", "reservationCode", "departure", "balance")
@@ -285,6 +285,11 @@ class EndOfDayPendingApiTest(
         body["cashierShifts"].values().forEach {
             it.propertyNames().toSet() shouldBe
                 setOf("shiftId", "shiftNumber", "cashPointName", "operatorId", "openedOn", "openedAt")
+        }
+        body["receiptRequests"].values().forEach {
+            it.propertyNames().toSet() shouldBe
+                setOf("receiptRequestId", "folioId", "folioNumber", "method", "amount", "confirmedAt")
+            it["amount"].isString shouldBe true
         }
         body["fnrhSubmissions"].values().forEach {
             it.propertyNames().toSet() shouldBe
