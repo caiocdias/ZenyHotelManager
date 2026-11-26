@@ -17,6 +17,7 @@ import com.zeny.hotel.testsupport.pdfText
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.context.ApplicationContext
@@ -76,8 +77,8 @@ class EndOfDayUnallocatedRefundTest(
                         .asString(),
                 )
             }
-        val unallocated = insertRequest(folio, payment, shift, operator.id.value, "UNALLOCATED")
-        val awaiting = insertRequest(folio, payment, shift, operator.id.value, "AWAITING_REFUND")
+        val unallocated = insertRequest(folio, payment, shift, operator.id.value, "UNALLOCATED", "75.00")
+        val awaiting = insertRequest(folio, payment, shift, operator.id.value, "AWAITING_REFUND", "33.33")
         with(billing) {
             call(
                 POST,
@@ -112,6 +113,9 @@ class EndOfDayUnallocatedRefundTest(
             text shouldContain "Conta $number"
             text shouldContain "PIX"
             text shouldContain "R$ 75,00"
+            // O pedido que ainda espera a devolução (valor distinto) não aparece no PDF, nem o motivo livre.
+            text shouldNotContain "33,33"
+            text shouldNotContain "Hóspede desistiu"
         } finally {
             EndOfDayTestRuns.settle(context)
         }
@@ -123,13 +127,14 @@ class EndOfDayUnallocatedRefundTest(
         shift: UUID,
         by: UUID,
         status: String,
+        amount: String,
     ): UUID {
         val id = UuidV7.generate()
         jdbc
             .sql(
                 "INSERT INTO billing.refund_request (id, folio_id, payment_id, method, deposit, amount, reason, " +
                     "refund_id, requested_shift_id, requested_by, requested_at, status, settled_at, version) " +
-                    "VALUES (:id, :folio, :payment, 'PIX', false, 75.00, 'Hóspede desistiu', :refund, :shift, :by, " +
+                    "VALUES (:id, :folio, :payment, 'PIX', false, :amount, 'Hóspede desistiu', :refund, :shift, :by, " +
                     "now(), :status, CASE WHEN :status = 'AWAITING_REFUND' THEN NULL ELSE now() END, 0)",
             ).param("id", id)
             .param("folio", folio)
@@ -138,6 +143,7 @@ class EndOfDayUnallocatedRefundTest(
             .param("shift", shift)
             .param("by", by)
             .param("status", status)
+            .param("amount", amount.toBigDecimal())
             .update()
         return id
     }
