@@ -7,11 +7,17 @@ import com.zeny.hotel.shared.NoCardNumber
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldNotBeEmpty
+import jakarta.validation.Valid
 import org.junit.jupiter.api.Test
 import org.springframework.web.bind.annotation.RequestBody
+import java.lang.reflect.AnnotatedArrayType
+import java.lang.reflect.AnnotatedParameterizedType
+import java.lang.reflect.AnnotatedType
+import java.lang.reflect.AnnotatedWildcardType
 import java.lang.reflect.Field
 import java.lang.reflect.GenericArrayType
 import java.lang.reflect.Modifier
+import java.lang.reflect.Parameter
 import java.lang.reflect.ParameterizedType
 import java.lang.reflect.Type
 import java.lang.reflect.TypeVariable
@@ -30,15 +36,18 @@ class CardNumberGuardArchitectureTest {
             .importPackages("com.zeny.hotel")
             .map { it.reflect() }
 
-    private fun bodyTypes(packagePrefix: String): Set<Class<*>> =
+    private fun bodyParameters(packagePrefix: String): List<Parameter> =
         productionClasses
             .filter { it.packageName == packagePrefix }
             .flatMap { controller ->
                 (controller.declaredMethods.toList() + controller.methods)
                     .flatMap { it.parameters.toList() }
                     .filter { it.isAnnotationPresent(RequestBody::class.java) }
-                    .map { it.type }
-            }.toSet()
+            }
+
+    /** Os tipos do corpo, abrindo `List<X>`, arrays, curingas e variáveis de tipo (não só o tipo cru). */
+    private fun bodyTypes(packagePrefix: String): Set<Class<*>> =
+        bodyParameters(packagePrefix).flatMap { referencedClasses(it.parameterizedType) }.toSet()
 
     private fun closure(roots: Collection<Class<*>>): Set<Class<*>> {
         val seen = linkedSetOf<Class<*>>()
@@ -46,10 +55,8 @@ class CardNumberGuardArchitectureTest {
         while (queue.isNotEmpty()) {
             val type = queue.removeFirst()
             if (!type.name.startsWith("com.zeny.hotel") || type.isEnum || !seen.add(type)) continue
-            type.declaredFields
-                .filterNot { Modifier.isStatic(it.modifiers) }
-                .flatMap { referencedClasses(it.genericType) }
-                .forEach(queue::add)
+            instanceFields(type).flatMap { referencedClasses(it.genericType) }.forEach(queue::add)
+            type.permittedSubclasses?.forEach(queue::add)
         }
         return seen
     }
@@ -65,19 +72,36 @@ class CardNumberGuardArchitectureTest {
                     type.actualTypeArguments.flatMap(::referencedClasses)
             }
 
+            is WildcardType -> {
+                type.upperBounds.flatMap(::referencedClasses)
+            }
+
+            is TypeVariable<*> -> {
+                type.bounds.flatMap(::referencedClasses)
+            }
+
+            is GenericArrayType -> {
+                referencedClasses(type.genericComponentType)
+            }
+
             else -> {
                 emptyList()
             }
         }
 
+    /** Os campos de instância do tipo e das superclasses do projeto (o Jackson e o validador leem a hierarquia). */
     private fun instanceFields(type: Class<*>): List<Field> =
-        type.declaredFields.filterNot { Modifier.isStatic(it.modifiers) || it.isSynthetic }
+        generateSequence(type) { it.superclass }
+            .takeWhile { it.name.startsWith("com.zeny.hotel") }
+            .flatMap { it.declaredFields.toList() }
+            .filterNot { Modifier.isStatic(it.modifiers) || it.isSynthetic }
+            .toList()
 
     /** Texto, coleção de texto ou mapa para texto: os tipos que o validador aceita. */
     private fun isTextual(type: Type): Boolean =
         when (type) {
             is Class<*> -> {
-                isText(type)
+                isText(type) || (type.isArray && isText(type.componentType))
             }
 
             is ParameterizedType -> {
@@ -181,6 +205,97 @@ class CardNumberGuardArchitectureTest {
             is ParameterizedType -> type.actualTypeArguments.any(::hasOpaqueTypeArgument)
             else -> false
         }
+
+    @Test
+    fun `every request body parameter of the guarded controllers carries @Valid`() {
+        GUARDED_PACKAGES
+            .flatMap { bodyParameters(it) }
+            .filterNot { it.isAnnotationPresent(Valid::class.java) }
+            .map { "${it.declaringExecutable.declaringClass.name}.${it.declaringExecutable.name}(${it.name})" }
+            .shouldBeEmptyListing()
+    }
+
+    @Test
+    fun `every field that leads to a guarded request type cascades validation with @Valid`() {
+        val reachesGuard = { type: Class<*> ->
+            closure(listOf(type)).any { t ->
+                instanceFields(t).any { it.isAnnotationPresent(NoCardNumber::class.java) }
+            }
+        }
+        val roots = GUARDED_PACKAGES.flatMap { bodyTypes(it) } + GUARDED_FRONTDESK_TYPES
+        GUARDED_PACKAGES.flatMap { bodyParameters(it) }.shouldNotBeEmpty()
+        closure(roots)
+            .flatMap { type ->
+                instanceFields(type).flatMap { field ->
+                    leaves(field.annotatedType, field.isAnnotationPresent(Valid::class.java))
+                        .filter { (leaf, valid) ->
+                            !valid && leaf is Class<*> && leaf.name.startsWith("com.zeny.hotel") &&
+                                !leaf.isEnum && reachesGuard(leaf)
+                        }.map { "${type.name}.${field.name}: ${it.first.typeName}" }
+                }
+            }.shouldBeEmptyListing()
+    }
+
+    @Test
+    fun `no guarded request carries an untyped container the guard cannot see through`() {
+        val roots =
+            GUARDED_PACKAGES.flatMap { bodyParameters(it) }.map { it.parameterizedType } +
+                GUARDED_FRONTDESK_TYPES
+        val rootProblems = roots.filter(::isUntyped).map { "body: ${it.typeName}" }
+        val fieldProblems =
+            closure(roots.flatMap(::referencedClasses)).flatMap { type ->
+                instanceFields(type)
+                    .filter { isUntyped(it.genericType) }
+                    .map { "${type.name}.${it.name}: ${it.genericType.typeName}" }
+            }
+        (rootProblems + fieldProblems).shouldBeEmptyListing()
+    }
+
+    /** `Any`, `JsonNode`, coleção ou mapa sem tipo (ou de `Any`) e variável de tipo: o texto dentro escapa. */
+    private fun isUntyped(type: Type): Boolean =
+        when (type) {
+            is Class<*> -> {
+                type == Any::class.java || type.name.endsWith(".JsonNode") ||
+                    (
+                        (Iterable::class.java.isAssignableFrom(type) || Map::class.java.isAssignableFrom(type)) &&
+                            type.typeParameters.isNotEmpty()
+                    ) ||
+                    (type.isArray && isUntyped(type.componentType))
+            }
+
+            is ParameterizedType -> {
+                type.actualTypeArguments.any(::isUntyped)
+            }
+
+            is WildcardType -> {
+                type.upperBounds.any(::isUntyped)
+            }
+
+            is GenericArrayType -> {
+                isUntyped(type.genericComponentType)
+            }
+
+            is TypeVariable<*> -> {
+                true
+            }
+
+            else -> {
+                false
+            }
+        }
+
+    private fun leaves(
+        annotated: AnnotatedType,
+        inheritedValid: Boolean,
+    ): List<Pair<Type, Boolean>> {
+        val valid = inheritedValid || annotated.isAnnotationPresent(Valid::class.java)
+        return when (annotated) {
+            is AnnotatedParameterizedType -> annotated.annotatedActualTypeArguments.flatMap { leaves(it, valid) }
+            is AnnotatedArrayType -> leaves(annotated.annotatedGenericComponentType, valid)
+            is AnnotatedWildcardType -> annotated.annotatedUpperBounds.flatMap { leaves(it, valid) }
+            else -> listOf(annotated.type to valid)
+        }
+    }
 
     /** Falha listando todos os itens (o `shouldBeEmpty` mostra só o primeiro). */
     private fun List<String>.shouldBeEmptyListing() = withClue(joinToString("\n", "\n")) { shouldBeEmpty() }
