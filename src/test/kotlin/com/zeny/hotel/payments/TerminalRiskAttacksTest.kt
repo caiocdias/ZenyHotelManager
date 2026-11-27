@@ -213,30 +213,7 @@ class TerminalRiskAttacksTest(
                             .withFixedDelay(QUERY_DELAY_MS),
                     ),
                 )
-                val barrier = CyclicBarrier(2)
-                val pool = Executors.newFixedThreadPool(2)
-                val verification: TerminalCheckOutcome
-                val expired: Boolean
-                try {
-                    val a =
-                        pool.submit(
-                            Callable {
-                                barrier.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                                checks.check(sent.intentId)
-                            },
-                        )
-                    val b =
-                        pool.submit(
-                            Callable {
-                                barrier.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                                expirations.expire(sent.intentId, ExpiryProof.NotPaid)
-                            },
-                        )
-                    verification = a.get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                    expired = b.get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                } finally {
-                    pool.shutdownNow()
-                }
+                val (verification, expired) = raceCheckAndExpire(sent.intentId)
 
                 val status = support.intent(sent.intentId).status
                 val sales = support.cardTransactions(sent.intentId)
@@ -263,6 +240,31 @@ class TerminalRiskAttacksTest(
                     }
                 }
             }
+        }
+    }
+
+    /** A verificação e a expiração da mesma intenção, soltas juntas por uma barreira. */
+    private fun raceCheckAndExpire(intentId: PaymentIntentId): Pair<TerminalCheckOutcome, Boolean> {
+        val barrier = CyclicBarrier(2)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val check =
+                pool.submit(
+                    Callable {
+                        barrier.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                        checks.check(intentId)
+                    },
+                )
+            val expire =
+                pool.submit(
+                    Callable {
+                        barrier.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                        expirations.expire(intentId, ExpiryProof.NotPaid)
+                    },
+                )
+            return check.get(TIMEOUT_SECONDS, TimeUnit.SECONDS) to expire.get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        } finally {
+            pool.shutdownNow()
         }
     }
 
