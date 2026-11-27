@@ -24,7 +24,8 @@ internal fun ordersOf(tree: JsonNode?): List<TerminalOperationStatus>? {
 /**
  * A order da resposta, pela situação dela (mapeamento fechado): `created` e `at_terminal` são `PENDING` (um pagamento
  * recusado dentro dela não decide nada, mas um pagamento `processed` numa order não `processed` é ambíguo);
- * `processed` com exatamente um pagamento `processed` é `APPROVED`; `failed` é `DECLINED`; `canceled` e `expired`
+ * `processed` com exatamente um pagamento `processed` (tentativas anteriores recusadas ou falhas não contam) é
+ * `APPROVED`; `failed` é `DECLINED`; `canceled` e `expired`
  * são `CANCELED`. Qualquer outra situação (inclusive `refunded` e `action_required`), campo fora do formato,
  * aprovada sem pagamento ou pagamento sem aprovada: `null`.
  */
@@ -47,7 +48,7 @@ private fun approvalOf(
     val processed = payments.filter { it.text("status") == "processed" }
     val approved = state == TerminalOperationState.APPROVED
     return when {
-        approved && payments.size == 1 && processed.size == 1 -> paymentOf(processed.single())?.let(::Approval)
+        approved && processed.size == 1 -> paymentOf(processed.single())?.let(::Approval)
         approved || processed.isNotEmpty() -> null
         else -> Approval(null)
     }

@@ -189,6 +189,7 @@ class FakePspTerminalWireTest {
         )
         calls.single().operation shouldBe "startOperation"
         calls.single().outcome shouldBe "SUCCESS"
+        calls.single().remoteRef shouldBe orderId
     }
 
     @Test
@@ -271,6 +272,25 @@ class FakePspTerminalWireTest {
             }
         }
     }
+
+    @Test
+    fun `an approved order with an earlier rejected attempt is still approved by its single processed payment`() {
+        val earlier = """{"id":"PAY01REJECTED","amount":"50.00","status":"rejected"},"""
+        val body = order("processed", "processed").replace("\"payments\":[", "\"payments\":[$earlier")
+        stubGet(orderId, body)
+
+        val status = provider.operation(orderId, correlation)
+
+        status.state shouldBe TerminalOperationState.APPROVED
+        status.payment.shouldNotBeNull().paymentId shouldBe "PAY01J9ABCDEFG0123456"
+        // Dois pagamentos `processed` na mesma order seguem ambíguos.
+        val twice = order("processed", "processed").replace("\"payments\":[", "\"payments\":[" + paymentOf("PAY02"))
+        FakePspTestServer.reset()
+        stubGet(orderId, twice)
+        unknown { provider.operation(orderId, correlation) }
+    }
+
+    private fun paymentOf(id: String) = """{"id":"$id","amount":"50.00","status":"processed"},"""
 
     @Test
     fun `an unknown status or an inconsistent approval is an unknown outcome`() {
