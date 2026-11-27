@@ -10,9 +10,12 @@ import io.kotest.matchers.collections.shouldNotBeEmpty
 import org.junit.jupiter.api.Test
 import org.springframework.web.bind.annotation.RequestBody
 import java.lang.reflect.Field
+import java.lang.reflect.GenericArrayType
 import java.lang.reflect.Modifier
 import java.lang.reflect.ParameterizedType
 import java.lang.reflect.Type
+import java.lang.reflect.TypeVariable
+import java.lang.reflect.WildcardType
 
 /**
  * A guarda de número de cartão (E21 do M7, RNF-10): todo texto de um corpo de request de pagamento ou de conta é
@@ -144,6 +147,40 @@ class CardNumberGuardArchitectureTest {
                     .map { "${type.name}.${it.name}" }
             }.shouldBeEmptyListing()
     }
+
+    @Test
+    fun `no request body type reached by the guard has a wildcard or a type variable that hides a nested type`() {
+        val roots = GUARDED_PACKAGES.flatMap { bodyTypes(it) } + GUARDED_FRONTDESK_TYPES
+        closure(roots)
+            .flatMap { type ->
+                instanceFields(type)
+                    .filter { hasOpaqueTypeArgument(it.genericType) }
+                    .map { "${type.name}.${it.name}: ${it.genericType}" }
+            }.shouldBeEmptyListing()
+    }
+
+    @Test
+    fun `no controller of a guarded package hides in a subpackage the prefix filter skips`() {
+        GUARDED_PACKAGES
+            .flatMap { prefix ->
+                productionClasses
+                    .filter { it.packageName.startsWith("$prefix.") }
+                    .filter { type ->
+                        (type.declaredMethods.toList() + type.methods)
+                            .flatMap { it.parameters.toList() }
+                            .any { it.isAnnotationPresent(RequestBody::class.java) }
+                    }.map { it.name }
+            }.shouldBeEmptyListing()
+    }
+
+    private fun hasOpaqueTypeArgument(type: Type): Boolean =
+        when (type) {
+            is WildcardType -> true
+            is TypeVariable<*> -> true
+            is GenericArrayType -> hasOpaqueTypeArgument(type.genericComponentType)
+            is ParameterizedType -> type.actualTypeArguments.any(::hasOpaqueTypeArgument)
+            else -> false
+        }
 
     /** Falha listando todos os itens (o `shouldBeEmpty` mostra só o primeiro). */
     private fun List<String>.shouldBeEmptyListing() = withClue(joinToString("\n", "\n")) { shouldBeEmpty() }
