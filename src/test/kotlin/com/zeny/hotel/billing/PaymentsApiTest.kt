@@ -705,10 +705,21 @@ class PaymentsApiTest(
                         .map { it.substringBefore(':').lowercase() }
                         .toSet()
                 withClue(
-                    "além da bandeira e dos últimos 4, só o vínculo e o schema da caução (E09)",
+                    "além da bandeira e dos últimos 4, só o vínculo e o schema da caução (E09) e o cartão TEF " +
+                        "(E03: modo, terminal, adquirente, NSU, autorização, valor, resultado e recusa, sem número)",
                 ) {
                     keys.filter { it.startsWith("card") } shouldContainExactlyInAnyOrder
-                        listOf("cardbrand", "cardlast4", "cardpreauthorizationid", "cardpreauthorizationresponse")
+                        listOf(
+                            "cardbrand",
+                            "cardlast4",
+                            "cardpreauthorizationid",
+                            "cardpreauthorizationresponse",
+                            "card",
+                            "cardrequest",
+                            "cardresponse",
+                            "cardresultrequest",
+                            "cardresultresponse",
+                        )
                 }
                 keys.filter { key -> key == "pan" || SECRET_CARD_KEYS.any { key.contains(it) } } shouldBe emptyList()
             }
