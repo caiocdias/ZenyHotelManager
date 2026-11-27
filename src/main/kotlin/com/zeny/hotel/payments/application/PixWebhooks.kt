@@ -3,9 +3,7 @@ package com.zeny.hotel.payments.application
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.infrastructure.PaymentsProperties
-import com.zeny.hotel.shared.ErrorCodes
 import com.zeny.hotel.shared.ExceptionClasses
-import com.zeny.hotel.shared.PermissionDeniedException
 import com.zeny.hotel.shared.ServicePrincipal
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Qualifier
@@ -24,8 +22,9 @@ import java.util.concurrent.RejectedExecutionException
  * O aviso do webhook Pix de um provedor (D5 da E02 do M7; H3): só um gatilho autenticado, nunca a prova do pagamento.
  * Orquestrador **sem transação**:
  *
- * 1. o principal do realm `payments-webhook` precisa ser a credencial do webhook do provedor do caminho; outro
- *    provedor, credencial que já não existe ou outro realm: `403 ACCESS_DENIED`, sem marcar nada;
+ * 1. o principal do realm `payments-webhook` precisa ser a credencial do webhook do provedor do caminho
+ *    ([requireWebhookOwner], comum ao webhook do terminal); outro provedor, credencial que já não existe ou outro
+ *    realm: `403 ACCESS_DENIED`, sem marcar nada;
  * 2. os txids fora do padrão de cobrança (1 a 25 caracteres, do Pix recebido sem cobrança) são ignorados, e os
  *    repetidos contam uma vez; numa transação própria, a cadência das intenções do provedor com esses txids
  *    que estão `PENDING`, ou `EXPIRED` há no máximo `zeny.payments.pix.late-notice-window` e sem a divergência
@@ -67,7 +66,7 @@ class PixWebhooks(
         check(!TransactionSynchronizationManager.isActualTransactionActive()) {
             "O aviso do webhook Pix não pode rodar dentro de uma transação."
         }
-        requireOwner(principal, code)
+        settings.requireWebhookOwner(principal, code)
         // O txid do Pix recebido vai de 1 a 35 (API Pix do BCB); só o de uma cobrança (26 a 35) é nosso.
         val unique = txids.filter(ProviderIds::isTxid).toSet()
         if (unique.isEmpty()) return
@@ -77,15 +76,6 @@ class PixWebhooks(
                 charges.markRequested(code, unique, now, now - properties.pix.lateNoticeWindow)
             }
         marked.forEach(::dispatch)
-    }
-
-    private fun requireOwner(
-        principal: ServicePrincipal,
-        code: PaymentProviderCode,
-    ) {
-        if (principal.realm != REALM || settings.webhookProviderOf(principal.id) != code) {
-            throw PermissionDeniedException(ErrorCodes.ACCESS_DENIED, "Esta credencial não vale para este provedor.")
-        }
     }
 
     private fun dispatch(intentId: PaymentIntentId) {
@@ -125,7 +115,10 @@ class PixWebhooks(
         /** O nome do realm do webhook dos provedores de pagamento. */
         const val REALM = "payments-webhook"
 
-        /** O executor qualificado das verificações disparadas pelo webhook. */
+        /**
+         * O executor qualificado das verificações disparadas pelos webhooks do Pix e do terminal (2 threads, fila de
+         * 50): uma rajada de um empurra o outro para o job.
+         */
         const val CHECKS_EXECUTOR = "paymentsPixChecksExecutor"
     }
 }

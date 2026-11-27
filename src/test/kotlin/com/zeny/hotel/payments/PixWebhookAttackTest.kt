@@ -10,6 +10,8 @@ import com.zeny.hotel.testsupport.IntegrationTest
 import com.zeny.hotel.testsupport.MutableClockConfiguration
 import io.kotest.assertions.assertSoftly
 import io.kotest.assertions.withClue
+import io.kotest.matchers.collections.shouldBeIn
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -44,8 +46,8 @@ import java.util.concurrent.Executor
  * O webhook Pix sob ataque (Review Focus 2 e 3 da E02 do M7): sem `Authorization`, com segredo errado, anterior à
  * troca, sem o prefixo ou com um JWT de usuário, `401`; com o segredo de outro provedor, `403`; em todos, nenhuma
  * consulta ao provedor e nenhuma trilha. Corpo malformado, com 51 itens ou txid fora do padrão, `400` sem eco; acima
- * de 16 KiB, `413`; txid desconhecido, `204` sem consulta. O realm `payments-webhook` só cobre o controller do webhook,
- * e o contrato leva o esquema `paymentsWebhookToken` só na operação dele.
+ * de 16 KiB, `413`; txid desconhecido, `204` sem consulta. O realm `payments-webhook` só cobre os controllers dos
+ * webhooks (Pix e terminal), e o contrato leva o esquema `paymentsWebhookToken` só nas operações deles.
  */
 @IntegrationTest
 @Import(IamTestConfiguration::class, MutableClockConfiguration::class, IntegratedProvidersTestConfiguration::class)
@@ -242,7 +244,9 @@ class PixWebhookAttackTest(
                     .any { it.startsWith(realm.pathPrefix) }
             }
         covered.shouldNotBeEmpty()
-        covered.forEach { (_, handler) -> handler.beanType.simpleName shouldBe "PixWebhookController" }
+        covered.forEach { (_, handler) ->
+            handler.beanType.simpleName shouldBeIn setOf("PixWebhookController", "TerminalWebhookController")
+        }
         val parser = PathPatternParser()
         val samples = listOf(realm.pathPrefix.trimEnd('/'), realm.pathPrefix + "x", realm.pathPrefix + "x/y")
         mappings.filterNot { it in covered }.forEach { (info, handler) ->
@@ -275,7 +279,8 @@ class PixWebhookAttackTest(
                     "$method $path".takeIf { SCHEME in schemes.orEmpty() }?.also { schemes shouldBe listOf(SCHEME) }
                 }
             }
-        withScheme shouldBe listOf("post /api/v1/payments/webhooks/{code}/pix")
+        withScheme shouldContainExactlyInAnyOrder
+            listOf("post /api/v1/payments/webhooks/{code}/pix", "post /api/v1/payments/webhooks/{code}/terminal")
         doc["info"]["description"].asString().contains(SCHEME) shouldBe true
     }
 

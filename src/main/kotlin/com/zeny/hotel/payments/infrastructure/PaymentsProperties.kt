@@ -263,10 +263,12 @@ class PaymentsConfiguration {
         with(properties.requests) { PaymentRetryPolicy(maxAttempts, initialBackoff, maxBackoff) }
 
     /**
-     * Onde rodam as verificações que o webhook Pix dispara (D5 da E02 do M7): [PIX_CHECK_THREADS] threads e fila de
-     * [PIX_CHECK_QUEUE]; o excedente é recusado (`RejectedExecutionException`), e o [PixWebhooks] o deixa marcado
-     * para o job. Bean com `defaultCandidate = false` (convenção da ARCHITECTURE §13, como o `endOfDayExecutor`): um
-     * `Executor` comum no contexto tiraria o `applicationTaskExecutor` dos ouvintes assíncronos do Modulith. Quem o usa
+     * Onde rodam as verificações que os webhooks do Pix (D5 da E02 do M7) e do terminal (D1 da E22) disparam:
+     * [PIX_CHECK_THREADS] threads e fila de [PIX_CHECK_QUEUE], as mesmas para os dois (uma rajada de um empurra o
+     * outro para o job); o excedente é recusado (`RejectedExecutionException`), e o [PixWebhooks] ou o
+     * [com.zeny.hotel.payments.application.TerminalWebhooks] o deixa marcado para o job. Bean com
+     * `defaultCandidate = false` (convenção da ARCHITECTURE §13, como o `endOfDayExecutor`): um `Executor` comum no
+     * contexto tiraria o `applicationTaskExecutor` dos ouvintes assíncronos do Modulith. Quem o usa
      * pede pelo nome. As threads não herdam o contexto de segurança de quem enfileira: o que a verificação grava é do
      * ator sistema.
      */

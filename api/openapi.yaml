@@ -9355,6 +9355,48 @@ paths:
       summary: Receber o aviso de Pix do provedor
       tags:
       - payments
+  /api/v1/payments/webhooks/{code}/terminal:
+    post:
+      description: "Chamado pelo provedor de pagamento, com o segredo do webhook dele\
+        \ (`paymentsWebhookToken`, o mesmo do Pix, gerado em `/payment-providers/{code}/settings/webhook-secret`).\
+        \ Só o `data.id` do corpo é lido (o resto é ignorado): a operação de terminal\
+        \ pendente do provedor com essa order é verificada pela consulta da order\
+        \ ao provedor, depois da resposta; nada é confirmado pelo corpo. Corpo sem\
+        \ `data`, com `data` nulo ou sem `data.id`, ou com id fora do formato de order\
+        \ (`ORD` mais letras maiúsculas ou dígitos), é ignorado. A resposta é `204`\
+        \ com o corpo válido, exista ou não a operação. Segredo ausente, errado ou\
+        \ trocado: 401 `UNAUTHENTICATED`. Segredo de outro provedor: 403 `ACCESS_DENIED`.\
+        \ Corpo ilegível ou `data.id` que não é texto de 1 a 40 letras ou dígitos:\
+        \ 400. Corpo acima de 16 KiB: 413 `PAYLOAD_TOO_LARGE`."
+      operationId: receiveTerminalWebhook
+      parameters:
+      - description: Código do provedor que avisa.
+        in: path
+        name: code
+        required: true
+        schema:
+          type: string
+          pattern: "^[A-Z][A-Z0-9_]{0,29}$"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TerminalWebhookRequest"
+        required: true
+      responses:
+        "204":
+          description: Aviso recebido.
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      security:
+      - paymentsWebhookToken: []
+      summary: Receber o aviso de order do terminal do provedor
+      tags:
+      - payments
   /api/v1/permissions:
     get:
       description: "Permissões vigentes do catálogo, definido pelo sistema e não editá\
@@ -33414,6 +33456,27 @@ components:
       - okCount
       - templateId
       - templateName
+    TerminalWebhookData:
+      type: object
+      description: A order do aviso. Os demais campos do provedor são ignorados.
+      nullable: true
+      properties:
+        id:
+          type: string
+          description: "O id da order avisada (opcional; 1 a 40 letras ou dígitos).\
+            \ Só o de uma order do formato do adquirente (`ORD` mais letras maiúsculas\
+            \ ou dígitos) é verificado; fora dele, o aviso é ignorado."
+          nullable: true
+          pattern: "^[A-Za-z0-9]{1,40}$"
+    TerminalWebhookRequest:
+      type: object
+      description: "O aviso de order recebido, no formato da notificação do provedor.\
+        \ Só o `data.id` é lido."
+      properties:
+        data:
+          allOf:
+          - $ref: "#/components/schemas/TerminalWebhookData"
+          nullable: true
     TokenResponse:
       type: object
       properties:
