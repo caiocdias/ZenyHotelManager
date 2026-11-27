@@ -237,7 +237,7 @@ class CardPayments(
             throw InvalidInputException(
                 PaymentsErrorCodes.PAYMENT_INTENT_INVALID,
                 message,
-                listOf(FieldViolation("expiresIn", PaymentsErrorCodes.PAYMENT_INTENT_INVALID.value, message)),
+                listOf(FieldViolation("expiresInMinutes", PaymentsErrorCodes.PAYMENT_INTENT_INVALID.value, message)),
             )
         }
     }

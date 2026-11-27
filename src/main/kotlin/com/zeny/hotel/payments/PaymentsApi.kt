@@ -213,6 +213,7 @@ data class CardReport private constructor(
         private val REFERENCE = Regex("^[A-Z0-9]{1,20}$")
         private val BRAND = Regex("^[A-Z][A-Z ]{0,19}$")
         private val LAST4 = Regex("^[0-9]{4}$")
+        private val DIGIT_RUN = Regex("[0-9]{13}")
         private val DECLINE_CODE = Regex("^[0-9A-Z]{1,6}$")
 
         @Suppress("LongParameterList", "CyclomaticComplexMethod") // um campo, uma conferência
@@ -238,7 +239,9 @@ data class CardReport private constructor(
                     "declineCode" to declineCode,
                 )
             texts.forEach { (field, text) ->
-                if (text != null && CardNumbers.looksLikeCardNumber(text)) throw notAccepted(field)
+                if (text != null && (CardNumbers.looksLikeCardNumber(text) || longDigitRun(field, text))) {
+                    throw notAccepted(field)
+                }
             }
             val report =
                 CardReport(
@@ -255,6 +258,12 @@ data class CardReport private constructor(
             report.checkFormats()
             return report
         }
+
+        /** Dígitos demais no terminal e no adquirente: um PAN com o CVV colado (sem Luhn) não é gravado. */
+        private fun longDigitRun(
+            field: String,
+            text: String,
+        ): Boolean = (field == "terminalId" || field == "acquirer") && DIGIT_RUN.containsMatchIn(text)
 
         private fun normalized(value: String?): String? = value?.trim()?.uppercase()?.ifEmpty { null }
 

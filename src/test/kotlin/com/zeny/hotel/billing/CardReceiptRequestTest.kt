@@ -165,7 +165,9 @@ class CardReceiptRequestTest(
             val pixWithCard = cardBody("PIX")
             request(folio, cashier.auth, pixWithCard).problem(422, "RECEIPT_REQUEST_METHOD_NOT_SUPPORTED")
             request(folio, cashier.auth, cardBody("CASH")).problem(422, "RECEIPT_REQUEST_METHOD_NOT_SUPPORTED")
-            request(folio, cashier.auth, cardBody(expiresInMinutes = 61)).problem(400, "PAYMENT_INTENT_INVALID")
+            val badValidity =
+                request(folio, cashier.auth, cardBody(expiresInMinutes = 61)).problem(400, "PAYMENT_INTENT_INVALID")
+            badValidity["errors"][0]["field"].asString() shouldBe "expiresInMinutes"
             val badMode = cardBody() + ("card" to mapOf("mode" to "POS"))
             request(folio, cashier.auth, badMode).problem(400, "VALIDATION_FAILED")
             val unknown = cardBody() + ("card" to mapOf("mode" to "TEF", "pan" to "4111111111111111"))
@@ -380,6 +382,41 @@ class CardReceiptRequestTest(
             statusOfIntent(second) shouldBe "PENDING"
             receipts.awaitListener(receipts.intentOf(first)) shouldBe "COMPLETED"
             receipts.paymentsOf(folio).size shouldBe 1
+        }
+
+    @Test
+    fun `an approved report that contradicts a recorded decline of the same NSU is a 409 with nothing written`(): Unit =
+        with(billing) {
+            val folio = openFolio()
+            val cashier = receipts.cashier()
+            openShift(cashier.auth)
+            val request = cardRequest(folio, cashier)
+            val declined =
+                mapOf(
+                    "terminalId" to "T-01",
+                    "nsu" to "NSUDECL1",
+                    "amount" to ReceiptRequestFixtures.AMOUNT,
+                    "approved" to false,
+                    "declineCode" to "51",
+                )
+            report(folio, request, cashier.auth, declined).expect(200)["outcome"].asString() shouldBe "DECLINED"
+            val rows = "SELECT count(*) FROM payments.card_transaction WHERE intent_id = :id"
+            val before =
+                jdbc
+                    .sql(rows)
+                    .param("id", receipts.intentOf(request))
+                    .query(Long::class.java)
+                    .single()
+
+            report(folio, request, cashier.auth, approved(nsu = "NSUDECL1")).problem(409, "CARD_REPORT_CONFLICT")
+
+            jdbc
+                .sql(rows)
+                .param("id", receipts.intentOf(request))
+                .query(Long::class.java)
+                .single() shouldBe before
+            statusOfIntent(request) shouldBe "FAILED"
+            receipts.paymentsOf(folio) shouldBe emptyList()
         }
 
     @Test

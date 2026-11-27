@@ -154,11 +154,14 @@ class ReceiptRequestsController(
                 "a confirmar. `422 CARD_AMOUNT_MISMATCH`, `400 VALIDATION_FAILED`, `400 PAYMENT_INTENT_INVALID` e " +
                 "`400 CARD_NUMBER_NOT_ACCEPTED`: nada foi gravado, desfaça a venda. `409 CARD_REPORT_CONFLICT`: o " +
                 "terminal e o NSU já estão gravados com outros dados ou para outro pedido: **não desfaça**, repita o " +
-                "reporte original ou escale. `409 CONCURRENT_UPDATE`, `5xx` e timeout: repita o mesmo reporte (a " +
-                "`Idempotency-Key` e o NSU o tornam seguro). `403` e `404`: o reporte não pertence a esta conta ou " +
-                "operador: desfaça a venda. `409 RECEIPT_REQUEST_NOT_CARD` (o " +
-                "pedido não é de cartão): não confirme e escale. Repetir o mesmo reporte, mesmo com o pedido já " +
-                "registrado, devolve o mesmo `outcome`. Qualquer outro " +
+                "reporte original ou escale. `409 CONCURRENT_UPDATE`: repita o mesmo reporte (a mesma " +
+                "`Idempotency-Key` serve). `5xx` e timeout: repita o mesmo reporte com uma `Idempotency-Key` nova (o " +
+                "`5xx` fica guardado sob a chave; o NSU e o terminal tornam a repetição segura). `403`: não " +
+                "confirme; " +
+                "peça a um operador com `billing.payments.receive` que repita o mesmo reporte, ou escale (a venda " +
+                "pode já estar gravada). `404`: o pedido não é desta conta: desfaça a venda. " +
+                "`409 RECEIPT_REQUEST_NOT_CARD` (o pedido não é de cartão): não confirme e escale. Repetir o mesmo " +
+                "reporte, mesmo com o pedido já registrado, devolve o mesmo `outcome`. Qualquer outro " +
                 "código, ou um `outcome` desconhecido: não confirme; repita o mesmo reporte ou escale. Exige " +
                 "`billing.payments.receive` (qualquer operador com a permissão reporta; a trilha registra quem). Não " +
                 "depende de a conta estar aberta nem de haver turno: o pagamento aprovado fica \"a alocar\" se " +
