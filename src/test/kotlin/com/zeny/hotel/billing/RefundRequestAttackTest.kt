@@ -155,7 +155,7 @@ class RefundRequestAttackTest(
     }
 
     @Test
-    fun `a manual refund under a finite limit also counts the requests in progress`() {
+    fun `a manual refund of an integrated Pix with a request in progress is refused by form before the limit`() {
         val (folio, payment) = refunds.paidPix(secret)
         val manager = limited("100.00")
         refunds.request(folio, payment, "60.00", manager.auth).status shouldBe 201
@@ -168,8 +168,8 @@ class RefundRequestAttackTest(
                 mapOf("amount" to "60.00", "reason" to "Maquininha"),
             )
 
-        val required = with(billing) { manual.problem(403, "APPROVAL_REQUIRED") }
-        required["limit"]["amount"].asString().toBigDecimal().compareTo("120.00".toBigDecimal()) shouldBe 0
+        // H14 c: a conferência da forma vem antes do limite e da aprovação.
+        with(billing) { manual.problem(422, "REFUND_REQUIRES_PROVIDER") }
         refunds.refundRows(payment) shouldBe 1L
     }
 
