@@ -140,7 +140,7 @@ class CardTransactionMigrationTest(
     }
 
     @Test
-    fun `terminal and acquirer with 13 or more digits in a row are refused by the database, up to 12 are accepted`() {
+    fun `terminal and acquirer with 13 or more digits in total, any separator, are refused, up to 12 are accepted`() {
         val long = "1234567890123"
         val withDigits = "T-123456789012"
         assertSoftly {
@@ -168,8 +168,20 @@ class CardTransactionMigrationTest(
                 withClue("$role: terminal with 12 digits and more after a separator") {
                     insert(client, intent(client), terminal = withDigits) shouldBe 1
                 }
-                withClue("$role: terminal split into groups below 13 digits") {
-                    insert(client, intent(client), terminal = "123456789012-1234567890") shouldBe 1
+                withClue("$role: terminal with 22 digits split by a separator") {
+                    sqlStateOf { insert(client, intent(client), terminal = "123456789012-1234567890") } shouldBe
+                        CHECK_VIOLATION
+                }
+                withClue("$role: terminal with 13 digits in total split by underscores") {
+                    sqlStateOf { insert(client, intent(client), terminal = "4111_1111_1111_1") } shouldBe
+                        CHECK_VIOLATION
+                }
+                withClue("$role: acquirer with 13 digits in total split by underscores") {
+                    sqlStateOf { insert(client, intent(client), acquirer = "4111_1111_1111_1") } shouldBe
+                        CHECK_VIOLATION
+                }
+                withClue("$role: terminal with 12 digits in total split by a separator") {
+                    insert(client, intent(client), terminal = "123456-123456") shouldBe 1
                 }
                 withClue("$role: acquirer with 12 digits") {
                     insert(client, intent(client), acquirer = "123456789012") shouldBe 1

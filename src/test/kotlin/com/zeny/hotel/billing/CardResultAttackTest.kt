@@ -267,7 +267,7 @@ class CardResultAttackTest(
 
             call(POST, path, asUser(outsider.id.value), body, key).problem(403, "PERMISSION_DENIED")
             rows(request) shouldBe 0L
-            // O 403 não fica guardado de modo que impeça a repetição: nem com a chave nova, nem com a mesma.
+            // O 403 não impede a repetição por um operador autorizado: nem com a chave nova, nem com a mesma chave.
             call(POST, path, cashier.auth, body, UuidV7.generate().toString())
                 .expect(200)["outcome"]
                 .asString() shouldBe "RECORDED"
@@ -300,7 +300,7 @@ class CardResultAttackTest(
 
             withClue("100.00 of 150.00") { refund("100.00").status shouldBe 201 }
             val over = refund("100.00")
-            withClue(over.getContentAsString(Charsets.UTF_8)) { over.status shouldBe 422 }
+            over.problem(422, "REFUND_EXCEEDS_REFUNDABLE")
         }
     }
 
