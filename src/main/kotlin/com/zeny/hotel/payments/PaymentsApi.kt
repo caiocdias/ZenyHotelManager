@@ -1,5 +1,9 @@
 package com.zeny.hotel.payments
 
+import com.zeny.hotel.shared.CardNumbers
+import com.zeny.hotel.shared.ErrorCodes
+import com.zeny.hotel.shared.FieldViolation
+import com.zeny.hotel.shared.InvalidInputException
 import com.zeny.hotel.shared.Money
 import com.zeny.hotel.shared.TypedId
 import com.zeny.hotel.shared.UuidV7
@@ -79,6 +83,245 @@ interface PaymentsApi {
 
     /** A devolução [refundId] pedida por [requestRefund]; `null` se ela não existe ou não foi pedida por aqui. */
     fun refund(refundId: UUID): RefundView?
+
+    /**
+     * Inicia uma intenção de cartão no terminal TEF (D3 da E03 do M7): cria a intenção `PENDING` do provedor `TEF`,
+     * próprio e não integrado (sem credencial, sem pedido ao provedor), com a validade de agora mais
+     * [CardIntentRequest.expiresIn] (padrão `zeny.payments.tef.intent-validity`). Chame dentro da transação de escrita
+     * do caso de uso. Cartão TEF desligado: `422 PAYMENT_TEF_NOT_ENABLED`; validade fora de 1 a 60 minutos ou valor
+     * não positivo: `400 PAYMENT_INTENT_INVALID`.
+     */
+    fun startCardIntent(request: CardIntentRequest): CardIntentView
+
+    /**
+     * Aplica o resultado que o terminal TEF reportou para a intenção [intentId] (D3 da E03 do M7; o **contrato de duas
+     * fases**: o cliente só confirma a venda no terminal depois de a resposta dizer que ela foi gravada). Escrita
+     * idempotente por terminal e NSU normalizados (maiúsculas, sem espaços nas pontas): o mesmo reporte de novo devolve
+     * o mesmo resultado, sem segundo evento. Aprovado numa intenção `PENDING`: grava a transação, a intenção passa a
+     * `SUCCEEDED` (sem `providerReference`: o NSU fica só na transação) e [PaymentSucceeded] vai para o outbox
+     * ([CardReportOutcome.RECORDED]). Recusado numa intenção `PENDING`: grava a recusa e a intenção passa a `FAILED`
+     * com `TEF_DECLINED` ([CardReportOutcome.DECLINED]); recusado de novo, ou com a intenção já final, não grava nada.
+     * Recusas, sem gravar nada: valor diferente do da intenção, `422 CARD_AMOUNT_MISMATCH`; o terminal e o NSU já
+     * gravados com outros dados ou para outra intenção (inclusive a corrida entre dois reportes), `409
+     * CARD_REPORT_CONFLICT`. Intenção inexistente ou que não é do `TEF`: `IllegalArgumentException` (erro de
+     * programação).
+     */
+    fun reportCardResult(
+        intentId: PaymentIntentId,
+        report: CardReport,
+    ): CardReportOutcome
+
+    /** As transações de cartão da intenção [intentId], da mais antiga à mais nova (uma intenção pode ter várias). */
+    fun cardTransactions(intentId: PaymentIntentId): List<CardTransactionView>
+}
+
+/** Como o cartão é passado: no terminal TEF do hotel (a E18 acrescenta o POS inteligente). */
+enum class CardMode {
+    TEF,
+}
+
+/** O tipo da transação de cartão: a venda (a E19 acrescenta os dela). */
+enum class CardTransactionKind {
+    SALE,
+}
+
+/** De onde veio a transação: o reporte do cliente (a E18 acrescenta a do provedor). */
+enum class CardTransactionSource {
+    CLIENT_REPORT,
+}
+
+/** O resultado que o terminal deu à venda. */
+enum class CardResult {
+    APPROVED,
+    DECLINED,
+}
+
+/**
+ * O que o reporte fez, para o cliente decidir o que fazer no terminal: [RECORDED] a venda foi gravada e confirmou a
+ * intenção; [DISCREPANCY] aprovada depois de a intenção já estar final, gravada para a conciliação sem pagamento;
+ * [DECLINED] recusa (nada a confirmar).
+ */
+enum class CardReportOutcome {
+    RECORDED,
+    DISCREPANCY,
+    DECLINED,
+}
+
+/**
+ * Uma intenção de cartão nova: a finalidade e o destino opacos (como em [NewPaymentIntent]), o valor (positivo), o
+ * modo e a validade de 1 a 60 minutos contada de agora ([expiresIn]; nula, a padrão do TEF).
+ */
+data class CardIntentRequest(
+    val purpose: PaymentPurpose,
+    val target: PaymentTarget,
+    val amount: Money,
+    val mode: CardMode = CardMode.TEF,
+    val expiresIn: Duration? = null,
+)
+
+/** A intenção de cartão criada: o id, o valor, o modo, a situação e a validade. */
+data class CardIntentView(
+    val intentId: PaymentIntentId,
+    val amount: Money,
+    val mode: CardMode,
+    val status: PaymentIntentStatus,
+    val expiresAt: Instant,
+)
+
+/**
+ * O resultado de uma venda de cartão reportado pelo terminal TEF (RNF-10: nunca o número do cartão nem o CVV; só o
+ * terminal, o adquirente, o NSU, a autorização, a bandeira, os 4 últimos dígitos, o valor e o resultado). Montado só
+ * por [invoke], que normaliza (sem espaços nas pontas; maiúsculas no adquirente, no NSU, na autorização, na bandeira
+ * e no código de recusa; vazio vira nulo) e confere os formatos, **recusando o texto que parece um número de cartão**
+ * ([CardNumbers.looksLikeCardNumber], a defesa no domínio da guarda da E21): `400 CARD_NUMBER_NOT_ACCEPTED`. Fora dos
+ * formatos (os do M3: NSU e autorização com até 20 letras e dígitos e no máximo 12 dígitos; bandeira só de letras e
+ * espaços, até 20; 4 últimos exatos; terminal `[A-Za-z0-9_-]{1,32}`; adquirente `[A-Z0-9_]{1,30}`; código de recusa
+ * `[0-9A-Z]{1,6}`), o aprovado sem NSU ou com código de recusa, ou valor não positivo: `400 PAYMENT_INTENT_INVALID`
+ * com o campo. O `toString` não mostra o NSU nem a autorização.
+ */
+@Suppress("LongParameterList") // os dados do reporte do terminal
+data class CardReport private constructor(
+    val terminalId: String,
+    val acquirer: String?,
+    val nsu: String?,
+    val authorizationCode: String?,
+    val brand: String?,
+    val last4: String?,
+    val amount: Money,
+    val approved: Boolean,
+    val declineCode: String?,
+) {
+    override fun toString(): String = "CardReport(terminalId=$terminalId, approved=$approved)"
+
+    companion object {
+        private const val MAX_REFERENCE_DIGITS = 12
+        private val TERMINAL = Regex("^[A-Za-z0-9_-]{1,32}$")
+        private val ACQUIRER = Regex("^[A-Z0-9_]{1,30}$")
+        private val REFERENCE = Regex("^[A-Z0-9]{1,20}$")
+        private val BRAND = Regex("^[A-Z][A-Z ]{0,19}$")
+        private val LAST4 = Regex("^[0-9]{4}$")
+        private val DECLINE_CODE = Regex("^[0-9A-Z]{1,6}$")
+
+        @Suppress("LongParameterList", "CyclomaticComplexMethod") // um campo, uma conferência
+        operator fun invoke(
+            terminalId: String,
+            acquirer: String? = null,
+            nsu: String? = null,
+            authorizationCode: String? = null,
+            brand: String? = null,
+            last4: String? = null,
+            amount: Money,
+            approved: Boolean,
+            declineCode: String? = null,
+        ): CardReport {
+            val texts =
+                mapOf(
+                    "terminalId" to terminalId,
+                    "acquirer" to acquirer,
+                    "nsu" to nsu,
+                    "authorizationCode" to authorizationCode,
+                    "brand" to brand,
+                    "last4" to last4,
+                    "declineCode" to declineCode,
+                )
+            texts.forEach { (field, text) ->
+                if (text != null && CardNumbers.looksLikeCardNumber(text)) throw notAccepted(field)
+            }
+            val report =
+                CardReport(
+                    terminalId.trim(),
+                    normalized(acquirer),
+                    normalized(nsu),
+                    normalized(authorizationCode),
+                    normalized(brand)?.replace(Regex(" +"), " "),
+                    normalized(last4),
+                    amount,
+                    approved,
+                    normalized(declineCode),
+                )
+            report.checkFormats()
+            return report
+        }
+
+        private fun normalized(value: String?): String? = value?.trim()?.uppercase()?.ifEmpty { null }
+
+        private fun CardReport.checkFormats() {
+            ensure("terminalId", TERMINAL.matches(terminalId), "O terminal usa até 32 letras, dígitos, `_` ou `-`.")
+            ensure(
+                "acquirer",
+                acquirer == null || ACQUIRER.matches(acquirer),
+                "O adquirente usa letras, dígitos e `_`.",
+            )
+            ensure("nsu", isReference(nsu), "O NSU aceita até 20 letras e dígitos, com no máximo 12 dígitos.")
+            ensure(
+                "authorizationCode",
+                isReference(authorizationCode),
+                "A autorização aceita até 20 letras e dígitos, com no máximo 12 dígitos.",
+            )
+            ensure("brand", brand == null || BRAND.matches(brand), "A bandeira usa só letras e espaços (até 20).")
+            ensure("last4", last4 == null || LAST4.matches(last4), "Informe exatamente os 4 últimos dígitos.")
+            ensure("amount", amount.isPositive(), "O valor da venda precisa ser positivo.")
+            ensure(
+                "declineCode",
+                declineCode == null || DECLINE_CODE.matches(declineCode),
+                "O código de recusa usa até 6 letras e dígitos.",
+            )
+            ensure("nsu", !approved || nsu != null, "A venda aprovada informa o NSU.")
+            ensure("declineCode", !approved || declineCode == null, "A venda aprovada não tem código de recusa.")
+        }
+
+        private fun isReference(value: String?): Boolean =
+            value == null || (REFERENCE.matches(value) && value.count(Char::isDigit) <= MAX_REFERENCE_DIGITS)
+
+        private fun ensure(
+            field: String,
+            valid: Boolean,
+            message: String,
+        ) {
+            if (!valid) {
+                throw InvalidInputException(
+                    PaymentsErrorCodes.PAYMENT_INTENT_INVALID,
+                    message,
+                    listOf(FieldViolation(field, PaymentsErrorCodes.PAYMENT_INTENT_INVALID.value, message)),
+                )
+            }
+        }
+
+        private fun notAccepted(field: String): InvalidInputException {
+            val message = "O valor parece um número de cartão, que o servidor não aceita."
+            return InvalidInputException(
+                ErrorCodes.CARD_NUMBER_NOT_ACCEPTED,
+                message,
+                listOf(FieldViolation(field, ErrorCodes.CARD_NUMBER_NOT_ACCEPTED.value, message)),
+            )
+        }
+    }
+}
+
+/**
+ * Uma transação de cartão gravada (D2 da E03 do M7): o terminal, o adquirente, o NSU e a autorização (só quando o
+ * terminal os deu), a bandeira, os 4 últimos dígitos, o valor, o resultado, o que o reporte fez ([outcome]) e o código
+ * de recusa. O `toString` não mostra o NSU nem a autorização.
+ */
+data class CardTransactionView(
+    val id: UUID,
+    val intentId: PaymentIntentId,
+    val mode: CardMode,
+    val kind: CardTransactionKind,
+    val source: CardTransactionSource,
+    val terminalId: String,
+    val acquirer: String?,
+    val nsu: String?,
+    val authorizationCode: String?,
+    val brand: String?,
+    val last4: String?,
+    val amount: Money,
+    val result: CardResult,
+    val outcome: CardReportOutcome,
+    val declineCode: String?,
+    val reportedAt: Instant,
+) {
+    override fun toString(): String = "CardTransactionView(id=$id, intentId=$intentId, outcome=$outcome)"
 }
 
 /** A situação de uma devolução: pedida ao provedor, confirmada por ele ou recusada (as duas últimas são finais). */
@@ -184,6 +427,12 @@ value class PaymentProviderCode(
 
         /** Registro manual (RF-PAG-03): confirma na hora, com a referência informada por quem opera. */
         val MANUAL = PaymentProviderCode("MANUAL")
+
+        /**
+         * Cartão no terminal TEF do hotel (M7 E03): provedor próprio e **não integrado** (sem credencial nem pedido ao
+         * provedor); o resultado vem do reporte do cliente ([PaymentsApi.reportCardResult]).
+         */
+        val TEF = PaymentProviderCode("TEF")
     }
 }
 

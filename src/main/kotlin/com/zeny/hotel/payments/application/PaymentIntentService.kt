@@ -1,5 +1,10 @@
 package com.zeny.hotel.payments.application
 
+import com.zeny.hotel.payments.CardIntentRequest
+import com.zeny.hotel.payments.CardIntentView
+import com.zeny.hotel.payments.CardReport
+import com.zeny.hotel.payments.CardReportOutcome
+import com.zeny.hotel.payments.CardTransactionView
 import com.zeny.hotel.payments.NewPaymentIntent
 import com.zeny.hotel.payments.PaymentFailed
 import com.zeny.hotel.payments.PaymentIntentId
@@ -88,7 +93,8 @@ sealed interface ExpiryProof {
 /**
  * A [PaymentsApi] (H1 do M3): grava a intenção pendente, submete-a ao provedor e aplica o resultado; confirmada,
  * publica [PaymentSucceeded] na transação (o outbox o entrega depois do commit). A cobrança Pix é delegada ao
- * [PaymentPixCharges] (E02 do M7), a devolução de um Pix recebido ao [PaymentRefundOrders] (E16 do M7), e o
+ * [PaymentPixCharges] (E02 do M7), a devolução de um Pix recebido ao [PaymentRefundOrders] (E16 do M7), o cartão TEF
+ * ao [CardPayments] (E03 do M7), e o
  * vencimento com prova ([expire]) é chamado pela verificação da cobrança. Sem conferir permissão; auditada.
  */
 @Service
@@ -104,6 +110,7 @@ class PaymentIntentService(
     private val requests: PaymentProviderRequestStore,
     private val connections: PaymentProviderConnectionSource,
     private val refundOrders: PaymentRefundOrders,
+    private val cardPayments: CardPayments,
 ) : PaymentsApi {
     @Audited(PaymentsAudit.START_INTENT)
     @Transactional
@@ -219,6 +226,16 @@ class PaymentIntentService(
     override fun sendRefund(refundId: UUID): RefundView = refundOrders.send(refundId)
 
     override fun refund(refundId: UUID): RefundView? = refundOrders.refund(refundId)
+
+    override fun startCardIntent(request: CardIntentRequest): CardIntentView = cardPayments.start(request)
+
+    override fun reportCardResult(
+        intentId: PaymentIntentId,
+        report: CardReport,
+    ): CardReportOutcome = cardPayments.report(intentId, report)
+
+    override fun cardTransactions(intentId: PaymentIntentId): List<CardTransactionView> =
+        cardPayments.transactions(intentId)
 
     private fun now(): Instant = clock.instant().truncatedTo(ChronoUnit.MICROS)
 }

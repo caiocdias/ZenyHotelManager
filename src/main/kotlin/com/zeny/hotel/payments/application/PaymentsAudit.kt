@@ -19,6 +19,13 @@ object PaymentsAudit {
     /** O início de uma cobrança Pix: a intenção pendente e o pedido da cobrança (D1 da E02 do M7). */
     const val START_PIX_CHARGE = "payments.pix-charge.start"
 
+    /** O início de uma intenção de cartão no terminal TEF (D3 da E03 do M7). */
+    const val START_CARD_INTENT = "payments.card.start"
+
+    /** O resultado de uma venda de cartão reportado pelo terminal TEF; a entidade é a transação (D3 da E03 do M7). */
+    const val CARD_REPORT = "payments.card.report"
+    const val CARD_TRANSACTION = "payments.card-transaction"
+
     /** Uma observação do provedor que não casou com a intenção, gravada na confirmação. */
     const val CONFIRMATION_DISCREPANCY = "payments.confirmation-discrepancy"
 

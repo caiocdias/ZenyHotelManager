@@ -1,0 +1,239 @@
+package com.zeny.hotel.payments.application
+
+import com.zeny.hotel.payments.CardIntentRequest
+import com.zeny.hotel.payments.CardIntentView
+import com.zeny.hotel.payments.CardReport
+import com.zeny.hotel.payments.CardReportOutcome
+import com.zeny.hotel.payments.CardTransactionKind
+import com.zeny.hotel.payments.CardTransactionView
+import com.zeny.hotel.payments.PaymentIntentId
+import com.zeny.hotel.payments.PaymentIntentStatus
+import com.zeny.hotel.payments.PaymentProviderCode
+import com.zeny.hotel.payments.PaymentsErrorCodes
+import com.zeny.hotel.payments.domain.CardTransaction
+import com.zeny.hotel.payments.domain.PaymentIntent
+import com.zeny.hotel.payments.domain.PaymentIntentTransitionException
+import com.zeny.hotel.payments.infrastructure.PaymentsProperties
+import com.zeny.hotel.shared.AuditContext
+import com.zeny.hotel.shared.Audited
+import com.zeny.hotel.shared.BusinessRuleException
+import com.zeny.hotel.shared.ConflictException
+import com.zeny.hotel.shared.CurrentActor
+import com.zeny.hotel.shared.FieldViolation
+import com.zeny.hotel.shared.InvalidInputException
+import org.springframework.context.ApplicationEventPublisher
+import org.springframework.dao.DuplicateKeyException
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+
+/** As transações de cartão (`payments.card_transaction`, *append-only*), na transação corrente. */
+interface CardTransactionStore {
+    /**
+     * Grava a transação. O terminal e o NSU já gravados (o índice único parcial, inclusive na corrida entre duas
+     * transações): `DuplicateKeyException`.
+     */
+    fun add(transaction: CardTransaction)
+
+    /** A transação do terminal e do NSU (normalizados) no [kind]; `null` se não há. */
+    fun find(
+        terminalId: String,
+        nsu: String,
+        kind: CardTransactionKind,
+    ): CardTransaction?
+
+    /** As transações da intenção, da mais antiga à mais nova. */
+    fun ofIntent(intentId: PaymentIntentId): List<CardTransaction>
+}
+
+/**
+ * O cartão no terminal TEF (D3 da E03 do M7), atrás da [com.zeny.hotel.payments.PaymentsApi]: [start] cria a intenção
+ * `PENDING` do provedor `TEF` e [report] aplica o resultado que o terminal deu, idempotente por terminal e NSU. O
+ * reporte trava a intenção (a ordem do envio e da confirmação do resto do módulo: a intenção primeiro) e decide pela
+ * situação dela; a confirmação de cartão não passa pelo `ProviderObservations` do Pix. Não confere permissão. Nada de
+ * texto do cliente em log, trilha ou evento.
+ */
+@Service
+@Suppress("LongParameterList", "TooManyFunctions") // as portas do cartão e os passos do reporte
+class CardPayments(
+    private val intents: PaymentIntentStore,
+    private val transactions: CardTransactionStore,
+    private val providers: PaymentProviders,
+    private val properties: PaymentsProperties,
+    private val events: ApplicationEventPublisher,
+    private val audit: AuditContext,
+    private val currentActor: CurrentActor,
+    private val clock: Clock,
+) {
+    /**
+     * Inicia a intenção de cartão: TEF desligado, `422 PAYMENT_TEF_NOT_ENABLED`; validade fora de 1 a 60 minutos,
+     * `400 PAYMENT_INTENT_INVALID`. Grava a intenção `PENDING` pelo domínio, pelo provedor `TEF` (que não tem nada a
+     * pedir), com a validade de agora mais a pedida (ou a padrão).
+     */
+    @Audited(PaymentsAudit.START_CARD_INTENT)
+    @Transactional
+    fun start(request: CardIntentRequest): CardIntentView {
+        if (!properties.tef.enabled) {
+            throw BusinessRuleException(
+                PaymentsErrorCodes.PAYMENT_TEF_NOT_ENABLED,
+                "O cartão no terminal TEF não está ligado.",
+            )
+        }
+        val validity = request.expiresIn ?: properties.tef.intentValidity
+        requireValidity(validity)
+        val now = now()
+        val intent =
+            PaymentIntent.start(
+                request.purpose,
+                request.target,
+                request.amount,
+                PaymentProviderCode.TEF,
+                currentActor.currentOrNull()?.userId,
+                now,
+                now + validity,
+            )
+        audit.created(PaymentsAudit.PAYMENT_INTENT, intent.id.value) { intent.auditState() }
+        intents.add(intent)
+        when (val outcome = providers.of(PaymentProviderCode.TEF).start(intent, null)) {
+            is ProviderOutcome.Pending -> intent.markPending(outcome.reference)
+            else -> error("O provedor TEF só deixa a intenção pendente")
+        }
+        intents.flush()
+        return CardIntentView(
+            intent.id,
+            intent.amount,
+            request.mode,
+            intent.status,
+            checkNotNull(intent.expiresAt),
+        )
+    }
+
+    /**
+     * Aplica o [report] do terminal à intenção [intentId] (ver [com.zeny.hotel.payments.PaymentsApi.reportCardResult]).
+     * Trava a intenção; confere o valor; com o terminal e o NSU já gravados, repete o resultado (mesma intenção, mesmos
+     * dados) ou recusa com `409 CARD_REPORT_CONFLICT`; senão aplica pela situação da intenção. O `23505` da corrida
+     * entre dois reportes do mesmo par (duas intenções) também é o `409 CARD_REPORT_CONFLICT`, nunca um `500`.
+     */
+    @Audited(PaymentsAudit.CARD_REPORT)
+    @Transactional
+    fun report(
+        intentId: PaymentIntentId,
+        report: CardReport,
+    ): CardReportOutcome {
+        val intent = requireNotNull(intents.intentForUpdate(intentId)) { "Intenção $intentId inexistente" }
+        require(intent.provider == PaymentProviderCode.TEF) { "A intenção $intentId não é de cartão TEF" }
+        if (report.amount != intent.amount) {
+            throw BusinessRuleException(
+                PaymentsErrorCodes.CARD_AMOUNT_MISMATCH,
+                "O valor da venda no terminal não é o valor da cobrança.",
+            )
+        }
+        val known = report.nsu?.let { transactions.find(report.terminalId, it, CardTransactionKind.SALE) }
+        return when {
+            known != null -> repeated(intent, known, report)
+            report.approved -> approved(intent, report)
+            else -> declined(intent, report)
+        }
+    }
+
+    /** As transações de cartão da intenção [intentId], da mais antiga à mais nova. */
+    @Transactional(readOnly = true)
+    fun transactions(intentId: PaymentIntentId): List<CardTransactionView> =
+        transactions.ofIntent(intentId).map(CardTransaction::view)
+
+    /** O mesmo reporte de novo devolve o mesmo resultado, sem trilha nem evento; qualquer outro, conflito. */
+    private fun repeated(
+        intent: PaymentIntent,
+        known: CardTransaction,
+        report: CardReport,
+    ): CardReportOutcome {
+        if (known.intentId != intent.id || !known.repeatedBy(report)) throw conflict()
+        audit.noChanges()
+        return known.outcome
+    }
+
+    private fun approved(
+        intent: PaymentIntent,
+        report: CardReport,
+    ): CardReportOutcome {
+        if (intent.status != PaymentIntentStatus.PENDING) return approvedOnFinalIntent(intent, report)
+        val now = now()
+        record(transactionOf(intent, report, CardReportOutcome.RECORDED, now))
+        audit.track(PaymentsAudit.PAYMENT_INTENT, intent.id.value) { intent.auditState() }
+        // O NSU fica só na transação: a referência da intenção (índice único do provedor) vai nula.
+        if (intent.markSucceeded(null, now)) events.publishEvent(intent.succeeded())
+        intents.flush()
+        return CardReportOutcome.RECORDED
+    }
+
+    /**
+     * O ponto de extensão do aprovado numa intenção que já está final (`EXPIRED`, `FAILED` ou `SUCCEEDED` por outro
+     * NSU): na E03 Task 2, vira a transação `DISCREPANCY` e a divergência para a conciliação, sem segundo pagamento.
+     * Até lá, a transição inválida (`409 PAYMENT_INTENT_INVALID_TRANSITION`) recusa sem gravar.
+     */
+    private fun approvedOnFinalIntent(
+        intent: PaymentIntent,
+        @Suppress("UnusedParameter") report: CardReport,
+    ): CardReportOutcome = throw PaymentIntentTransitionException(intent.status, PaymentIntentStatus.SUCCEEDED)
+
+    private fun declined(
+        intent: PaymentIntent,
+        report: CardReport,
+    ): CardReportOutcome {
+        if (intent.status != PaymentIntentStatus.PENDING) {
+            // Recusa repetida, ou com a intenção já final: não há o que gravar nem mudar.
+            audit.noChanges()
+            return CardReportOutcome.DECLINED
+        }
+        val now = now()
+        record(transactionOf(intent, report, CardReportOutcome.DECLINED, now))
+        audit.track(PaymentsAudit.PAYMENT_INTENT, intent.id.value) { intent.auditState() }
+        if (intent.markFailed(DECLINED_CODE, now)) events.publishEvent(intent.failed())
+        intents.flush()
+        return CardReportOutcome.DECLINED
+    }
+
+    private fun transactionOf(
+        intent: PaymentIntent,
+        report: CardReport,
+        outcome: CardReportOutcome,
+        now: Instant,
+    ) = CardTransaction.of(intent.id, report, outcome, currentActor.currentOrNull()?.userId, now)
+
+    /** Grava a transação e a põe na trilha; a corrida no índice do terminal e do NSU é o conflito. */
+    private fun record(transaction: CardTransaction) {
+        try {
+            transactions.add(transaction)
+        } catch (_: DuplicateKeyException) {
+            throw conflict()
+        }
+        audit.created(PaymentsAudit.CARD_TRANSACTION, transaction.id) { transaction.auditState() }
+    }
+
+    private fun conflict() =
+        ConflictException(
+            PaymentsErrorCodes.CARD_REPORT_CONFLICT,
+            "O terminal e o NSU já foram reportados com outros dados ou para outra cobrança.",
+        )
+
+    private fun requireValidity(validity: Duration) {
+        if (validity !in PaymentsProperties.MIN_TEF_VALIDITY..PaymentsProperties.MAX_TEF_VALIDITY) {
+            val message = "A validade da cobrança no cartão vai de 1 a 60 minutos."
+            throw InvalidInputException(
+                PaymentsErrorCodes.PAYMENT_INTENT_INVALID,
+                message,
+                listOf(FieldViolation("expiresIn", PaymentsErrorCodes.PAYMENT_INTENT_INVALID.value, message)),
+            )
+        }
+    }
+
+    private fun now(): Instant = clock.instant().truncatedTo(ChronoUnit.MICROS)
+
+    private companion object {
+        /** O código estável da falha da intenção recusada pelo terminal (nunca o código do adquirente). */
+        const val DECLINED_CODE = "TEF_DECLINED"
+    }
+}

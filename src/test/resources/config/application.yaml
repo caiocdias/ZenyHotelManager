@@ -8,6 +8,9 @@ zeny:
       # adiantado (MutableClock) a fecharia fora de hora.
       initial-delay: PT24H
   payments:
+    tef:
+      # O cartão TEF fica ligado em todos os testes (M7 E03); o desligado é testado com a propriedade trocada.
+      enabled: true
     requests:
       # O envio dos pedidos ao provedor só roda quando o teste o chama (M7 E14, como o da FNRH): solto, o job enviaria,
       # no banco compartilhado, os pedidos de outros testes e gastaria as respostas do WireMock global.
