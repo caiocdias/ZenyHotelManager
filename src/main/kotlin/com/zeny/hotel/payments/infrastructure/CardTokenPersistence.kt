@@ -29,6 +29,7 @@ import java.util.UUID
  * do provedor não é lido de volta), e a leitura travada e a da trilha nem ele. A remoção e o expurgo apagam os dois.
  */
 @Component
+@Suppress("TooManyFunctions") // a porta inteira do token: a gravação, as leituras, as transições e o expurgo
 class JdbcCardTokenStore(
     private val jdbc: JdbcClient,
     private val cipher: FieldCipher,

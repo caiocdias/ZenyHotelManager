@@ -71,7 +71,7 @@ interface CardTokenStore {
      */
     fun activeOfOwnerForUpdate(owner: CardTokenOwner): List<CardToken>
 
-    /** Grava (ou limpa, com `null`) o prazo de expurgo pelo fim do dono do token ativo [id]. Chame com a linha travada. */
+    /** Grava (ou limpa, com `null`) o prazo de expurgo pelo fim do dono do token ativo [id], com a linha travada. */
     fun setPurgeAfter(
         id: CardTokenId,
         purgeAfter: Instant?,
@@ -111,7 +111,7 @@ interface CardTokenStore {
  * log, trilha ou exceção.
  */
 @Service
-@Suppress("LongParameterList") // as portas do token
+@Suppress("LongParameterList", "TooManyFunctions") // as portas do token; o registro, a remoção e a retenção
 class CardTokens(
     private val store: CardTokenStore,
     private val providers: PaymentProviders,

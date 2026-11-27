@@ -101,9 +101,7 @@ class ReservationCardTokenRetentionTest(
         reservationsApi.assignRoom(ReservationId(checkedOut), RoomId(rooms.first()))
         reservationsApi.checkIn(
             ReservationId(checkedOut),
-            CheckIn(
-                listOf(CheckInGuest(GuestId(guest), primary = true, travelReason = "LAZER", transportMode = "AUTOMOVEL")),
-            ),
+            CheckIn(listOf(CheckInGuest(GuestId(guest), primary = true, travelReason = TRAVEL, transportMode = CAR))),
         )
 
         val cancelledAt = endNow { with(support.billing) { support.cancel(cancelled).expect(200) } }
@@ -176,13 +174,10 @@ class ReservationCardTokenRetentionTest(
         arrival: LocalDate,
         departure: LocalDate,
         holder: UUID = support.guest(),
-    ): UUID =
-        UUID.fromString(
-            support
-                .created(support.booking(holder, support.reservation(type, plan, arrival, departure)))["reservations"][0]
-                .get("id")
-                .asString(),
-        )
+    ): UUID {
+        val booking = support.created(support.booking(holder, support.reservation(type, plan, arrival, departure)))
+        return UUID.fromString(booking["reservations"][0]["id"].asString())
+    }
 
     /** Um hóspede com a data de nascimento, que o check-in exige. */
     private fun guest(): UUID =
@@ -277,6 +272,8 @@ class ReservationCardTokenRetentionTest(
 
     private companion object {
         const val SCHEDULE = "payments.card-token.schedule-purge"
+        const val TRAVEL = "LAZER"
+        const val CAR = "AUTOMOVEL"
         const val RETENTION_AFTER_END_DAYS = 30L
         const val PRICED_DAYS = 10L
         const val TIMEOUT_SECONDS = 30L
