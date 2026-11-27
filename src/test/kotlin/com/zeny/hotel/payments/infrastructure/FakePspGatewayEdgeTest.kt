@@ -99,7 +99,14 @@ class FakePspGatewayEdgeTest {
 
     @Test
     fun `an unknown host is UNAVAILABLE even for a write`() {
-        connection = connectionTo("http://psp-que-nao-existe.invalid/psp/v2")
+        // Prazos largos: a resolução de DNS de um host inexistente pode levar vários segundos (WSL); o teste ataca o
+        // resultado da falha de resolução, não o prazo de leitura.
+        connection =
+            connectionTo(
+                "http://psp-que-nao-existe.invalid/psp/v2",
+                connectTimeout = Duration.ofSeconds(30),
+                readTimeout = Duration.ofSeconds(30),
+            )
 
         for ((name, operation) in operations) {
             calls.clear()
@@ -158,13 +165,14 @@ class FakePspGatewayEdgeTest {
         fun connectionTo(
             baseUrl: String,
             connectTimeout: Duration = Duration.ofSeconds(2),
+            readTimeout: Duration = Duration.ofSeconds(2),
         ) = PaymentProviderConnection(
             environment = PaymentProviderEnvironment.HOMOLOGATION,
             baseUrl = URI.create(baseUrl),
             clientId = FakePspTestServer.CLIENT_ID,
             clientSecret = FakePspTestServer.CLIENT_SECRET,
             connectTimeout = connectTimeout,
-            readTimeout = Duration.ofSeconds(2),
+            readTimeout = readTimeout,
         )
     }
 }
