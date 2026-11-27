@@ -187,7 +187,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E15 | Pix na conta: recebimento no turno | #concluida | E02 | Recebimento Pix na conta e no sinal, pagamento no turno (H4) ou "a alocar", pendência do fechamento |
 | E16 | Devolução Pix no provedor | #concluida | E15 | `PaymentsApi` de devolução, envio ao provedor, verificação da situação com cadência, evento de recusa e divergências |
 | E17 | Reembolso integrado na conta | #concluida | E16 | Reembolso do `billing` pelo provedor da intenção, com aprovação, registrado na confirmação no turno da H4 ou "a alocar" |
-| E21 | Guarda de PAN nos DTOs e no log | #em-andamento | — | Recusa de sequência que pareça número de cartão nos DTOs de pagamento e máscara no log, nos dois formatos (H15) |
+| E21 | Guarda de PAN nos DTOs e no log | #concluida | — | Recusa de sequência que pareça número de cartão nos DTOs de pagamento e máscara no log, nos dois formatos (H15) |
 | E03 | Cartão TEF | #pendente | E01, E14, E21 | Cartão reportado pelo cliente (TEF) em duas fases com "não verificado" e reembolso manual só sem devolução pelo provedor (H13, H14, H15) |
 | E18 | Cartão Smart POS pelo provedor | #pendente | E03 | Operação no terminal pela porta, resultado por webhook e polling (H13) |
 | E20 | Token de cartão para garantia | #pendente | E03 | Token do provedor para garantia de reserva, sem PAN (RF-PAG-04, H14 d) |
@@ -798,7 +798,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E21 — Guarda de PAN nos DTOs e no log — #em-andamento
+## E21 — Guarda de PAN nos DTOs e no log — #concluida
 
 **Objetivo:** rejeitar, com `code` estável, qualquer campo de DTO de pagamento com sequência que pareça número de cartão (Luhn, 13–19 dígitos, inclusive o PAN seguido de CVV ou validade) e mascará-la no log, nos dois formatos (texto no `local`, ECS no `prod`), inclusive na exceção (RNF-10, H15).
 
@@ -839,12 +839,29 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- **Estado em 2026-11-27:** `#concluida` no quarto lote do M7.
+- Plano: `docs/superpowers/plans/2026-11-26-m7-pagamentos-fiscal-e21.md`, 2 fatias. Revisão de arquitetura **aprovada com notas** na rodada 2 (`revisor-arquitetura`, opus). A rodada 0 bloqueou com 6 Importantes (troca "só do código" nos testes do M3 impossível; precedência sem valer para erro de leitura do corpo; descrições publicadas desatualizadas; alternativa do erro sem registro; teste da máscara sem provar a instalação; caução do check-in fora da cobertura) e a rodada 1 com 1 (cobrir o `frontdesk.web` inteiro anteciparia a decisão de escopo do usuário).
+- Commits (`d8529ff..1ba4ffa` e o commit de fechamento):
+  - roadmap e plano: `d8529ff`, `170aa3b`, `a8bcf1d`, `71327b0`, `e5c752e`;
+  - Task 1 (`CardNumbers`, `@NoCardNumber`, `CARD_NUMBER_NOT_ACCEPTED` com precedência, máscara no ECS e no texto): `49dcd90`, `2241ab2` (correção: varredor linear no lugar do prefixo quadrático e da regex que estourava a pilha; validador estrito);
+  - Task 2 (anotação em 35 propriedades de `billing.web`, `payments.web` e no `CheckInPreAuthorizationRequest`, teste de arquitetura, contrato e §7/§8.3/§16): `c7e2d85`;
+  - fim da etapa: `c9e30ab` e `1ba4ffa` (testador), `a2afbab` (correção da revisão final).
+- Revisão das fatias (`revisor-seguranca`, sonnet): Task 1 limpa depois de 1 rodada (1 Importante: custo quadrático em entrada não confiável); Task 2 aprovada na primeira.
+- Revisão final (`d8529ff..c7e2d85`, opus): **aprovado com ressalvas**, 0 Crítico, 2 Importantes, corrigidos: um PAN precedido de um grupo de dígitos ("parcela 1 4111 1111 1111 1111") escapava da recusa e era gravado → janelas canônicas a partir de qualquer grupo; o teste de arquitetura não travava o `@Valid` → travas no `@RequestBody` e na cascata. Menores corrigidos: CVV depois do PAN mascarado no log; membros estruturais do ECS (`traceId`, `spanId`, `@timestamp`) preservados; descrições do check-in e do walk-in. Testador de etapa: bordas da regra, cascata de validação, brechas do teste de arquitetura, ECS com o profile `prod`, causa aninhada, precedência em DTO real e pelo caminho do webhook; nenhum defeito de produção. Re-revisão escopada (`c7e2d85..1ba4ffa`): todos resolvidos, sem quebra nova.
+- Critérios verificados:
+  - DTO de pagamento com campo que passa no Luhn com 13–19 dígitos é recusado com `400 CARD_NUMBER_NOT_ACCEPTED`, sem eco, nada gravado nem logado em claro: `CardNumberGuardApiTest`, `CardNumberGuardPrecedenceApiTest`, `CardNumberGuardValidationTest`, `CardNumbersTest`, `CardNumbersEdgeTest`, `CardNumbersWindowsTest`;
+  - toda propriedade de texto dos DTOs de request de `billing.web`, `payments.web` e do `CheckInPreAuthorizationRequest` está coberta, com `@Valid` em cascata: `CardNumberGuardArchitectureTest`;
+  - o log mascara mensagem, MDC e exceção (com causas) no ECS e no texto: `CardNumberLogMaskingTest`, `CardNumberLogMaskingProdTest`;
+  - gate `./gradlew build` no `1ba4ffa`: BUILD SUCCESSFUL in 33m 19s, 5454 testes, 0 falhas (no `c7e2d85`: 28m 57s, 5402); `check-api-breaking.sh` sem `ERR`; `check_test_integrity.py --base d8529ff` sem apontamento; `osv-scanner` 2.7.1 (`-L` nos dois lockfiles): 431 + 74 pacotes, 0 Critical, 0 High, 2 Medium e 3 Low, anteriores ao M7 (H8 b), lockfiles sem mudança.
+- Decisões para o usuário (tomadas pela opção recomendada e revisáveis):
+  - **H15:** a guarda de PAN saiu da E03 para esta etapa. Custo se errada: só organização.
+  - **Erro:** `CARD_NUMBER_NOT_ACCEPTED` no nível do problema, com precedência entre as violações de validação (alternativa descartada: `VALIDATION_FAILED` no problema e o código só no campo). Os testes do M3 que esperavam `PAYMENT_INVALID`/`PRE_AUTHORIZATION_INVALID` para um PAN válido mudaram caso a caso pelo Luhn.
+  - **Custos aceitos** (ARCHITECTURE §7 e §16): cerca de 1 em 10 sequências de 13 a 19 dígitos que não são cartão (CNPJ sem máscara, telefone com DDI, lista de grupos de 4 dígitos) é recusada num texto livre; o PAN com dígitos colados no primeiro ou no último grupo escapa; separadores fora de espaço e hífen não são detectados (a guarda protege de acidente, não de evasão); no texto do `local`, `%xEx`/`%rEx`/`%X` não são mascarados; o PAN truncado abaixo de 13 dígitos no DEBUG do Spring sai em claro (só com esse logger em DEBUG; `prod` em INFO).
+  - **Para a entrevista do fim do lote:** estender a recusa ao texto livre de `reservations`, `guests` e da recepção; a mensagem única de recusa também nas credenciais do provedor (um segredo não se reescreve); o `IdempotencyFilter` guarda por 24 h um SHA-256 sem chave do corpo (anterior ao M7; PCI pede hash com chave para PAN).
+- Notas para a próxima etapa:
+  - **E03, E18, E19, E20 e o PDV do M8:** todo DTO de request novo nos pacotes da lista leva `@NoCardNumber` e `@Valid` em cascata (o teste de arquitetura acusa); o M8 acrescenta `pos.web`; os tipos de domínio de cartão chamam `CardNumbers.looksLikeCardNumber` no `init`.
+  - **E04:** acrescentar à lista do `frontdesk.web` os tipos de pagamento novos e estender as travas de `@Valid` aos tipos que os carregam (`CheckInRequest`, `WalkInRequest`); o walk-in não tem teste de API da guarda.
+  - O `traceId` vindo do cliente (W3C) sai sem máscara no ECS (só o que o cliente injeta de propósito).
 
 ---
 
@@ -1588,3 +1605,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-11-26 (orquestrador, quarto lote): E16 e E17 `#concluida`; H13 decidida por delegação do usuário: a E03 foi dividida (fica com TEF, guarda de PAN e tokenização) e as etapas novas E18 (Smart POS) e E19 (pré-autorização, captura e cancelamento) criadas; a E04 passa a depender da E18 e da E19, a E05 da E18 e a E10 da E18 e da E19. O M7 passa a ter 19 etapas. Nenhuma tag de etapa não executada mudou.
 - 2026-11-26 (orquestrador, quarto lote): **H14 decidida pelo usuário** (contrato TEF de duas fases com divergência; provedor `TEF` próprio com o adquirente gravado; reembolso manual de recebimento integrado só quando o provedor não devolve, regra que entra na E03); a tokenização saiu da E03 para a etapa nova E20 (H14 d), e o gate E12 passa a depender dela. O M7 passa a ter 20 etapas. Nenhuma tag de etapa não executada mudou.
 - 2026-11-26 (orquestrador, quarto lote): H15 decidida por delegação do usuário: a guarda de PAN saiu da E03 para a etapa nova E21, antes dela; a E03 volta a `#pendente` até a E21 fechar. O M7 passa a ter 21 etapas. Nenhuma tag de etapa não executada mudou.
+- 2026-11-27 (orquestrador, quarto lote): E21 `#concluida` (guarda de PAN nos DTOs e no log).
