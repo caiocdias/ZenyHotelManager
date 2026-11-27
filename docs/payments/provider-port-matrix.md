@@ -76,6 +76,7 @@ Notas para as etapas seguintes:
 - O id remoto da order (`ORD` + letras maiúsculas e dígitos) é um formato próprio do `CHECK` do `remote_ref` desde a `V2026_11_27_1300` (E18), nas duas tabelas; como os outros, nunca é gravado com cara de número de cartão.
 - A devolução de cartão é pelo id da order, não por `endToEndId`. A API documenta só o reembolso total (corpo vazio), e o reembolso parcial pode ser recusado (`unsupported_partially_refunds`): a E19 decide entre uma variante para cartão e uma capacidade própria.
 - Cancelar a order (`created` ou `at_terminal`) não tem operação na porta: entra na E19, junto com a captura e a renovação da pré-autorização.
+- Volume de consultas (E10): a verificação consulta cada order pela cadência (30 s a 30 min) e segue consultando a intenção confirmada a cada 30 min por 1 dia (cerca de 48 consultas por venda, inclusive com `polling-enabled=false`), além do aprovado tardio da vencida; a cota e o limite de taxa do `GET /v1/orders/{id}` no adquirente real ficam para a E10 conferir.
 
 ## Formatos
 

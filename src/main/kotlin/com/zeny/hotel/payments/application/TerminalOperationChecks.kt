@@ -375,15 +375,24 @@ class TerminalOperationChecks(
             record(state, startedAt, TerminalCheckOutcome.NotApplicable, served = false)
             return TerminalCheckOutcome.NotApplicable
         }
-        val outcome =
-            try {
-                observed(state, terminal.operation(orderId, state.requestId.toString()), expiryDue)
-            } catch (e: PaymentProviderException) {
-                queryFailed(state, e.failure, startedAt)
-            }
+        val outcome = consulted(state, terminal, orderId, expiryDue, startedAt)
         record(state, startedAt, outcome, served = outcome !is TerminalCheckOutcome.QueryFailed)
         return outcome
     }
+
+    /** Consulta a order [orderId] e aplica o que ela diz, sem a cadência (quem chama a grava). */
+    private fun consulted(
+        state: OperationState,
+        terminal: TerminalProvider,
+        orderId: String,
+        expiryDue: Boolean,
+        startedAt: Instant,
+    ): TerminalCheckOutcome =
+        try {
+            observed(state, terminal.operation(orderId, state.requestId.toString()), expiryDue)
+        } catch (e: PaymentProviderException) {
+            queryFailed(state, e.failure, startedAt)
+        }
 
     /**
      * O pedido marcado e nunca `SENT`, além da margem (D6): busca a order pela referência. Nenhuma prova que não existe
@@ -408,7 +417,7 @@ class TerminalOperationChecks(
                     }
 
                     matching != null -> {
-                        foundOrder(state, matching)
+                        foundOrder(state, terminal, matching, startedAt)
                     }
 
                     else -> {
@@ -426,25 +435,40 @@ class TerminalOperationChecks(
 
     /**
      * A busca achou a order: o pedido a grava pela conciliação (a tomada do [PaymentRequestSender], que nunca reenvia
-     * para uma intenção vencida) e, gravada, ela é aplicada como a consulta, já vencida além da margem. Se o pedido não
-     * a gravou (as tentativas se esgotaram com a marca, e a conciliação só toma pedido pendente), a order aprovada
-     * segura a intenção ([TerminalHoldReason.ORDER_NOT_RECORDED]: a venda existe e espera a conciliação); a pendente
-     * espera.
+     * para uma intenção vencida) e, gravada, ela é aplicada como a consulta, já vencida além da margem; gravada com
+     * outro id (a busca da conciliação achou outra order), é a gravada que se consulta. Se o pedido não a gravou: com
+     * ele `FAILED` e a marca presente (as tentativas se esgotaram, e a conciliação só toma pedido pendente), a order
+     * aprovada segura a intenção ([TerminalHoldReason.ORDER_NOT_RECORDED]: a venda existe e espera a conciliação); em
+     * qualquer outro caso (a conciliação tomada por outra execução, a segunda busca sem prova, o provedor sem conexão),
+     * é passageiro e espera a verificação seguinte.
      */
     private fun foundOrder(
         state: OperationState,
+        terminal: TerminalProvider,
         order: TerminalOperationStatus,
+        startedAt: Instant,
     ): TerminalCheckOutcome {
         sender.send(state.requestId)
         val recorded = reads.execute { stateOf(state.intentId) }
-        if (recorded != null && recorded.sent && recorded.remoteRef == order.orderId) {
-            return observed(recorded, order, expiryDue = true)
-        }
-        log.warn("Pagamentos: order da intenção {} achada pela busca e não gravada no pedido", state.intentId)
-        return if (order.state == TerminalOperationState.APPROVED) {
-            held(state, TerminalHoldReason.ORDER_NOT_RECORDED)
-        } else {
-            TerminalCheckOutcome.StillPending
+        val recordedId = recorded?.remoteRef
+        return when {
+            recorded != null && recorded.sent && recordedId == order.orderId -> {
+                observed(recorded, order, expiryDue = true)
+            }
+
+            recorded != null && recorded.sent && recordedId != null -> {
+                consulted(recorded, terminal, recordedId, expiryDue = true, startedAt)
+            }
+
+            else -> {
+                log.warn("Pagamentos: order da intenção {} achada pela busca e não gravada no pedido", state.intentId)
+                val exhausted = recorded?.requestStatus == ProviderRequestStatus.FAILED && recorded.inFlight
+                if (exhausted && order.state == TerminalOperationState.APPROVED) {
+                    held(state, TerminalHoldReason.ORDER_NOT_RECORDED)
+                } else {
+                    TerminalCheckOutcome.StillPending
+                }
+            }
         }
     }
 

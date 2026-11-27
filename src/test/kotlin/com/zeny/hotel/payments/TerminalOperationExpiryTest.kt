@@ -1,5 +1,9 @@
 package com.zeny.hotel.payments
 
+import com.github.tomakehurst.wiremock.client.WireMock.aResponse
+import com.github.tomakehurst.wiremock.client.WireMock.get
+import com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo
+import com.github.tomakehurst.wiremock.stubbing.Scenario
 import com.zeny.hotel.iam.IamTestConfiguration
 import com.zeny.hotel.iam.IamTestSupport
 import com.zeny.hotel.payments.TerminalCheckTestSupport.Companion.newPaymentId
@@ -35,8 +39,10 @@ import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.context.TestPropertySource
 import org.springframework.transaction.PlatformTransactionManager
+import java.sql.Timestamp
 import java.time.Clock
 import java.time.Duration
+import java.util.UUID
 
 /**
  * A expiração com prova e o aprovado tardio da operação de terminal (D6 e Review Focus 2 da E18 do M7), com o relógio
@@ -306,6 +312,73 @@ class TerminalOperationExpiryTest(
     }
 
     @Test
+    fun `an approved order found while the request reconciliation is taken by another waits and confirms later`() {
+        val marked = markedWithoutSent()
+        clock.advance(Duration.ofMinutes(4))
+        // Outra execução tomou a conciliação do pedido agora: o envio volta sem gravar a order, de passagem.
+        jdbc
+            .sql(
+                "UPDATE payments.provider_request SET claim_token = :token, claimed_until = :until " +
+                    "WHERE payment_intent_id = :id",
+            ).param("token", UUID.randomUUID())
+            .param("until", Timestamp.from(support.now() + Duration.ofMinutes(10)))
+            .param("id", marked.intentId.value)
+            .update() shouldBe 1
+        TerminalOperationTestSupport.stubSearch(
+            marked.reference,
+            order(marked.orderId, marked.reference, "processed", payment()),
+        )
+
+        checks.check(marked.intentId) shouldBe TerminalCheckOutcome.StillPending
+
+        support.row(marked.intentId).heldReason shouldBe null
+        support.intent(marked.intentId).status shouldBe PaymentIntentStatus.PENDING
+        requests.find(support.requestId(marked.intentId))?.status shouldBe ProviderRequestStatus.PENDING
+
+        // Liberada a tomada, a verificação seguinte grava a order e confirma.
+        jdbc
+            .sql(
+                "UPDATE payments.provider_request SET claim_token = NULL, claimed_until = NULL " +
+                    "WHERE payment_intent_id = :id",
+            ).param("id", marked.intentId.value)
+            .update() shouldBe 1
+
+        checks.check(marked.intentId) shouldBe TerminalCheckOutcome.Confirmed
+
+        support.intent(marked.intentId).status shouldBe PaymentIntentStatus.SUCCEEDED
+        support.cardTransactions(marked.intentId).single().outcome shouldBe CardReportOutcome.RECORDED
+    }
+
+    @Test
+    fun `when the request records another order id than the one found, the recorded order is queried`() {
+        val marked = markedWithoutSent()
+        clock.advance(Duration.ofMinutes(4))
+        val recordedId = TerminalCheckTestSupport.newOrderId()
+        // A nossa busca acha uma order; a da conciliação do pedido, logo depois, acha outra (e é ela que fica gravada).
+        listOf(marked.orderId to SEARCH_STARTED, recordedId to SEARCH_SECOND).forEach { (id, state) ->
+            FakePspTestServer.server.stubFor(
+                get(urlEqualTo("$ORDERS?external_reference=${marked.reference}"))
+                    .inScenario(SEARCH_SCENARIO)
+                    .whenScenarioStateIs(state)
+                    .willSetStateTo(SEARCH_SECOND)
+                    .willReturn(
+                        aResponse()
+                            .withHeader("Content-Type", "application/json")
+                            .withBody("""{"data":[${order(id, marked.reference, "at_terminal")}]}"""),
+                    ),
+            )
+        }
+        support.stubOrder(recordedId, order(recordedId, marked.reference, "processed", payment()))
+
+        checks.check(marked.intentId) shouldBe TerminalCheckOutcome.Confirmed
+
+        requests.find(support.requestId(marked.intentId))?.remoteRef shouldBe recordedId
+        support.row(marked.intentId).heldReason shouldBe null
+        support.queries(recordedId) shouldBe 1
+        support.intent(marked.intentId).status shouldBe PaymentIntentStatus.SUCCEEDED
+    }
+
+    @Test
     fun `an approved order found for a request that can no longer record it holds the intent`() {
         val marked = markedWithoutSent()
         // As tentativas do pedido se esgotaram com a marca: a conciliação só toma pedido pendente.
@@ -398,5 +471,11 @@ class TerminalOperationExpiryTest(
     private fun due(id: PaymentIntentId) {
         support.parkOthers(id)
         support.dueNow(id)
+    }
+
+    private companion object {
+        const val SEARCH_SCENARIO = "busca da order"
+        const val SEARCH_STARTED = Scenario.STARTED
+        const val SEARCH_SECOND = "segunda busca"
     }
 }
