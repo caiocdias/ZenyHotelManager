@@ -8,14 +8,18 @@ import com.zeny.hotel.iam.IamTestSupport
 import com.zeny.hotel.payments.TerminalOperationTestSupport.Companion.ORDERS
 import com.zeny.hotel.payments.TerminalOperationTestSupport.Companion.ORDER_ID
 import com.zeny.hotel.payments.application.PaymentIntentStore
+import com.zeny.hotel.payments.application.PaymentProviderException
 import com.zeny.hotel.payments.application.PaymentProviderRequestStore
 import com.zeny.hotel.payments.application.PaymentRequestSender
 import com.zeny.hotel.payments.application.PaymentRequests
+import com.zeny.hotel.payments.application.ProviderFailure
 import com.zeny.hotel.payments.application.RequestSendOutcome
+import com.zeny.hotel.payments.application.TerminalOperationRequestHandler
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import com.zeny.hotel.testsupport.IntegrationTest
 import com.zeny.hotel.testsupport.MutableClock
 import com.zeny.hotel.testsupport.MutableClockConfiguration
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.AfterEach
@@ -56,6 +60,7 @@ class TerminalOperationReconciliationTest(
     @Autowired private val requests: PaymentRequests,
     @Autowired private val sender: PaymentRequestSender,
     @Autowired private val requestStore: PaymentProviderRequestStore,
+    @Autowired private val handler: TerminalOperationRequestHandler,
 ) : FakePspIntegrationTest() {
     private val support = TerminalOperationTestSupport(payments, jdbc)
     private val pool: ExecutorService = Executors.newFixedThreadPool(2)
@@ -232,6 +237,36 @@ class TerminalOperationReconciliationTest(
                     ProviderRequestStatus.PENDING
                 support.creations(emptyRef) shouldBe 1
                 support.creations(orderRef) shouldBe 1
+            }
+        }
+    }
+
+    @Test
+    fun `the resend of a marked request whose intent closed after the search keeps the mark and calls nothing`() {
+        // A busca achou zero orders com a intenção ainda aberta e, antes do reenvio, a intenção venceu ou foi fechada
+        // (a verificação fecha intenções em concorrência com o job): o reenvio não pode limpar a marca.
+        listOf("expired", "failed").forEach { closing ->
+            withClue(closing) {
+                val started = support.start(expiresIn = Duration.ofMinutes(2))
+                val reference = support.reference(started.intentId)
+                val requestId = support.requestId(started.intentId)
+                uncertainSend(started, reference)
+                if (closing == "failed") {
+                    transactions.execute {
+                        checkNotNull(intents.intentForUpdate(started.intentId)).markFailed("SMART_POS_DECLINED", now())
+                        intents.flush()
+                    }
+                } else {
+                    clock.advance(Duration.ofMinutes(3))
+                }
+                val marked = checkNotNull(requestStore.find(requestId))
+                marked.inFlight shouldBe true
+
+                val e = shouldThrow<PaymentProviderException> { handler.send(marked) }
+
+                e.failure shouldBe ProviderFailure.UNKNOWN_OUTCOME
+                support.creations(reference) shouldBe 1
+                requestStore.find(requestId)?.inFlight shouldBe true
             }
         }
     }

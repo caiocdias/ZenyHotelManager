@@ -11,7 +11,8 @@ import java.time.Clock
  * O início da operação no terminal da intenção (`START_TERMINAL_OPERATION`, D4 da E18 do M7): pelo provedor da intenção
  * ([PaymentProviders.terminals], nunca a seleção `card-provider`, RF-PAG-06), com a referência do pedido (a da
  * intenção), o id do terminal **gravado na criação da intenção** (mesmo que a configuração tenha sido repontada) e o
- * valor da intenção. Só sai com a intenção ainda `PENDING` e não vencida (`REQUEST_INVALID` antes de qualquer chamada).
+ * valor da intenção. Só sai com a intenção ainda `PENDING` e não vencida (antes de qualquer chamada: `REQUEST_INVALID`,
+ * ou `UNKNOWN_OUTCOME` com a marca de escrita em curso, que ela mantém).
  * O id remoto do pedido é o id da order.
  *
  * A conciliação busca as orders da referência do pedido ([TerminalProvider.operationsByReference]) e só aceita
@@ -32,7 +33,7 @@ class TerminalOperationRequestHandler(
 
     override fun send(request: PaymentProviderRequest): ProviderWriteResult {
         val intent = intentOf(request)
-        if (!acceptsOrder(intent)) throw LocalRequestFailure(LocalRequestFailure.REQUEST_INVALID)
+        if (!acceptsOrder(intent)) throw refusal(request)
         val terminal = terminalRefOf(request)
         val created =
             capability(request).startOperation(
@@ -66,6 +67,19 @@ class TerminalOperationRequestHandler(
         intent: PaymentIntent,
     ) = externalReference == request.idempotencyReference && terminalRef == terminal && amount == intent.amount
 
+    /**
+     * A recusa do envio a uma intenção que já não pode receber a order. Sem a marca, nada saiu: `REQUEST_INVALID`, a
+     * falha local. Com a marca (o reenvio depois de a busca não achar nada, e a intenção fechou ou venceu nesse meio),
+     * uma escrita anterior pode existir: `UNKNOWN_OUTCOME`, que mantém a marca para a conciliação seguinte e a
+     * verificação (a falha local a apagaria).
+     */
+    private fun refusal(request: PaymentProviderRequest): RuntimeException =
+        if (request.inFlight) {
+            PaymentProviderException(ProviderFailure.UNKNOWN_OUTCOME, null, SEND_OPERATION)
+        } else {
+            LocalRequestFailure(LocalRequestFailure.REQUEST_INVALID)
+        }
+
     /** A intenção ainda pode receber a order: `PENDING` e com a validade por vir. */
     private fun acceptsOrder(intent: PaymentIntent): Boolean {
         val expiresAt = intent.expiresAt
@@ -82,4 +96,9 @@ class TerminalOperationRequestHandler(
 
     private fun capability(request: PaymentProviderRequest): TerminalProvider =
         providers.terminals(request.provider) ?: throw LocalRequestFailure(LocalRequestFailure.CAPABILITY_MISSING)
+
+    private companion object {
+        /** A operação da porta, no texto fixo da falha. */
+        const val SEND_OPERATION = "startOperation"
+    }
 }

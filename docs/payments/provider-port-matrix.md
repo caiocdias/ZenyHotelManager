@@ -56,7 +56,7 @@ Mapeamento fechado, **pela situação da order**:
 | Situação da order | `TerminalOperationState` | Final |
 |---|---|---|
 | `created`, `at_terminal` | `PENDING` (uma recusa de pagamento dentro dela não decide nada) | não |
-| `processed`, com exatamente um pagamento `processed` (tentativas `rejected` ou `failed` anteriores na mesma order não contam) | `APPROVED`, com o `TerminalPayment` | sim |
+| `processed`, com exatamente um pagamento `processed` (tentativas `rejected` ou `failed` anteriores na mesma order não contam; qualquer outra situação de pagamento, como `in_process`, `refunded` ou `action_required`, torna a resposta `UNKNOWN_OUTCOME`) | `APPROVED`, com o `TerminalPayment` | sim |
 | `failed` | `DECLINED` | sim |
 | `canceled`, `expired` | `CANCELED` | sim |
 | qualquer outra (inclusive `refunded` e `action_required`) | `UNKNOWN_OUTCOME` | — |

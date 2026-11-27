@@ -132,13 +132,16 @@ class JdbcPaymentIntegrationLog(
 
         /**
          * Os formatos que a tabela aceita: `txid`, `endToEndId`, id de devolução do servidor, `rtrId` e o id da order
-         * do terminal (`ORD…`, nunca com cara de número de cartão).
+         * do terminal (`ORD…`); em qualquer deles, nunca um valor com cara de número de cartão.
          */
         fun isRemoteRef(value: String): Boolean =
-            ProviderIds.isTxid(value) ||
-                PaymentIdentifiers.isEndToEndId(value) ||
-                ProviderIds.isServerReference(value) ||
-                ProviderIds.isReturnId(value) ||
-                (ProviderIds.isOrderId(value) && !CardNumbers.looksLikeCardNumber(value))
+            (
+                ProviderIds.isTxid(value) ||
+                    PaymentIdentifiers.isEndToEndId(value) ||
+                    ProviderIds.isServerReference(value) ||
+                    ProviderIds.isReturnId(value) ||
+                    ProviderIds.isOrderId(value)
+            ) &&
+                !CardNumbers.looksLikeCardNumber(value)
     }
 }

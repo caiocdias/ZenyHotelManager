@@ -293,6 +293,20 @@ class FakePspTerminalWireTest {
     private fun paymentOf(id: String) = """{"id":"$id","amount":"50.00","status":"processed"},"""
 
     @Test
+    fun `an approved order with another payment that is neither rejected nor failed is an unknown outcome`() {
+        listOf("in_process", "refunded", "action_required", "whatever").forEach { other ->
+            val extra = """{"id":"PAY02OTHER","amount":"50.00","status":"$other"},"""
+            FakePspTestServer.reset()
+            stubGet(orderId, order("processed", "processed").replace("\"payments\":[", "\"payments\":[$extra"))
+            withClue(other) { unknown { provider.operation(orderId, correlation) } }
+        }
+        val failed = """{"id":"PAY02FAILED","amount":"50.00","status":"failed"},"""
+        FakePspTestServer.reset()
+        stubGet(orderId, order("processed", "processed").replace("\"payments\":[", "\"payments\":[$failed"))
+        provider.operation(orderId, correlation).state shouldBe TerminalOperationState.APPROVED
+    }
+
+    @Test
     fun `an unknown status or an inconsistent approval is an unknown outcome`() {
         val bodies =
             listOf(

@@ -24,8 +24,8 @@ internal fun ordersOf(tree: JsonNode?): List<TerminalOperationStatus>? {
 /**
  * A order da resposta, pela situação dela (mapeamento fechado): `created` e `at_terminal` são `PENDING` (um pagamento
  * recusado dentro dela não decide nada, mas um pagamento `processed` numa order não `processed` é ambíguo);
- * `processed` com exatamente um pagamento `processed` (tentativas anteriores recusadas ou falhas não contam) é
- * `APPROVED`; `failed` é `DECLINED`; `canceled` e `expired`
+ * `processed` com exatamente um pagamento `processed` (tentativas anteriores recusadas ou falhas não contam; qualquer
+ * outra situação de pagamento a torna ambígua) é `APPROVED`; `failed` é `DECLINED`; `canceled` e `expired`
  * são `CANCELED`. Qualquer outra situação (inclusive `refunded` e `action_required`), campo fora do formato,
  * aprovada sem pagamento ou pagamento sem aprovada: `null`.
  */
@@ -46,13 +46,19 @@ private fun approvalOf(
 ): Approval? {
     val payments = paymentsOf(tree) ?: return null
     val processed = payments.filter { it.text("status") == "processed" }
+    // Numa order aprovada, além do único pagamento `processed`, só tentativas recusadas ou falhas não contam; qualquer
+    // outra situação de pagamento (`in_process`, `refunded`, `action_required`, texto qualquer) é ambígua.
+    val othersSettled = payments.all { it.text("status") in APPROVED_ORDER_PAYMENT_STATES }
     val approved = state == TerminalOperationState.APPROVED
     return when {
-        approved && processed.size == 1 -> paymentOf(processed.single())?.let(::Approval)
+        approved && processed.size == 1 && othersSettled -> paymentOf(processed.single())?.let(::Approval)
         approved || processed.isNotEmpty() -> null
         else -> Approval(null)
     }
 }
+
+/** As situações de pagamento aceitas numa order `processed`: o único aprovado e as tentativas recusadas ou falhas. */
+private val APPROVED_ORDER_PAYMENT_STATES = setOf("processed", "rejected", "failed")
 
 @Suppress("ReturnCount") // cada campo ausente é uma saída
 private fun statusOf(

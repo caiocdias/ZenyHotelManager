@@ -28,11 +28,15 @@ import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import com.zeny.hotel.payments.infrastructure.fake.FakePspPaymentProvider
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.CurrentActor
+import com.zeny.hotel.shared.Money
+import com.zeny.hotel.shared.UuidV7
 import com.zeny.hotel.testsupport.IntegrationTest
 import com.zeny.hotel.testsupport.MutableClock
 import com.zeny.hotel.testsupport.MutableClockConfiguration
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -74,6 +78,7 @@ class TerminalOperationSendTest(
     @Autowired private val properties: PaymentsProperties,
     @Autowired private val audit: AuditContext,
     @Autowired private val currentActor: CurrentActor,
+    @Autowired private val terminalOperations: TerminalOperations,
 ) : FakePspIntegrationTest() {
     private val support = TerminalOperationTestSupport(payments, jdbc)
 
@@ -215,6 +220,30 @@ class TerminalOperationSendTest(
         resender.send(support.requestId(started.intentId)) shouldBe RequestSendOutcome.Sent(ORDER_ID)
 
         support.creations(reference) shouldBe 1
+    }
+
+    @Test
+    fun `starting the terminal operation outside a transaction is refused and records nothing`() {
+        val request =
+            CardIntentRequest(
+                PaymentPurpose("test.payment"),
+                PaymentTarget("test.target", UuidV7.generate()),
+                Money.of(TerminalOperationTestSupport.AMOUNT),
+                CardMode.SMART_POS,
+                null,
+                TerminalOperationTestSupport.ALIAS,
+            )
+
+        val refused = shouldThrow<IllegalStateException> { terminalOperations.start(request, Duration.ofMinutes(5)) }
+
+        // Recusado pela própria operação, antes de qualquer gravação (não por um efeito colateral sem transação).
+        refused.message.orEmpty() shouldContain "transação"
+
+        jdbc
+            .sql("SELECT count(*) FROM payments.payment_intent WHERE target_id = :target")
+            .param("target", request.target.id)
+            .query(Long::class.java)
+            .single() shouldBe 0L
     }
 
     /** As referências remotas gravadas no registro de integração para as chamadas do pedido [requestId]. */
