@@ -6,6 +6,7 @@ import com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo
 import com.github.tomakehurst.wiremock.stubbing.Scenario
 import com.zeny.hotel.iam.IamTestConfiguration
 import com.zeny.hotel.iam.IamTestSupport
+import com.zeny.hotel.payments.TerminalCheckTestSupport.Companion.newOrderId
 import com.zeny.hotel.payments.TerminalCheckTestSupport.Companion.newPaymentId
 import com.zeny.hotel.payments.TerminalCheckTestSupport.Companion.order
 import com.zeny.hotel.payments.TerminalCheckTestSupport.Companion.payment
@@ -458,12 +459,12 @@ class TerminalOperationExpiryTest(
             sent.orderId,
             order(sent.orderId, sent.reference, "processed", payment(), payment(newPaymentId())),
         )
-        clock.advance(Duration.ofHours(23))
+        clock.advance(Duration.ofHours(22))
 
         checks.check(sent.intentId) shouldBe TerminalCheckOutcome.QueryFailed(ProviderFailure.UNKNOWN_OUTCOME)
         support.row(sent.intentId).heldReason shouldBe null
 
-        clock.advance(Duration.ofMinutes(40))
+        clock.advance(Duration.ofMinutes(70))
 
         checks.check(sent.intentId) shouldBe TerminalCheckOutcome.Held(TerminalHoldReason.UNKNOWN_STATE)
 
@@ -478,18 +479,102 @@ class TerminalOperationExpiryTest(
     fun `a refunded order seen after the intent expired is held at the end of the late notice window`() {
         val sent = expiredWithOrder()
         support.stubOrder(sent.orderId, order(sent.orderId, sent.reference, "refunded", payment()))
-        clock.advance(Duration.ofHours(23))
+        clock.advance(Duration.ofHours(22))
 
         checks.check(sent.intentId) shouldBe TerminalCheckOutcome.QueryFailed(ProviderFailure.UNKNOWN_OUTCOME)
         support.row(sent.intentId).heldReason shouldBe null
 
-        clock.advance(Duration.ofMinutes(40))
+        clock.advance(Duration.ofMinutes(70))
 
         checks.check(sent.intentId) shouldBe TerminalCheckOutcome.Held(TerminalHoldReason.UNKNOWN_STATE)
 
         payments.terminalOperation(sent.intentId)?.held shouldBe true
         support.intent(sent.intentId).status shouldBe PaymentIntentStatus.EXPIRED
         support.cardTransactions(sent.intentId).shouldBeEmpty()
+    }
+
+    @Test
+    fun `an unknown answer holds a succeeded intent from two cadences before the end of the window`() {
+        val sent = support.sent()
+        support.stubOrder(sent.orderId, order(sent.orderId, sent.reference, "processed", payment()))
+        checks.check(sent.intentId) shouldBe TerminalCheckOutcome.Confirmed
+        support.stubOrder(
+            sent.orderId,
+            order(sent.orderId, sent.reference, "processed", payment(), payment(newPaymentId())),
+        )
+        // A zona começa em fim da janela - 2 x 30 min: uma consulta cai nela mesmo com a cadência atrasada pelo job.
+        clock.advance(Duration.ofHours(22) + Duration.ofMinutes(59))
+
+        checks.check(sent.intentId) shouldBe TerminalCheckOutcome.QueryFailed(ProviderFailure.UNKNOWN_OUTCOME)
+        support.row(sent.intentId).heldReason shouldBe null
+
+        clock.advance(Duration.ofMinutes(20))
+
+        checks.check(sent.intentId) shouldBe TerminalCheckOutcome.Held(TerminalHoldReason.UNKNOWN_STATE)
+        support.row(sent.intentId).heldReason shouldBe "UNKNOWN_STATE"
+        support.intent(sent.intentId).status shouldBe PaymentIntentStatus.SUCCEEDED
+    }
+
+    @Test
+    fun `an unknown answer holds an expired intent from two cadences before the end of the window`() {
+        val sent = expiredWithOrder()
+        support.stubOrder(sent.orderId, order(sent.orderId, sent.reference, "refunded", payment()))
+        clock.advance(Duration.ofHours(22) + Duration.ofMinutes(59))
+
+        checks.check(sent.intentId) shouldBe TerminalCheckOutcome.QueryFailed(ProviderFailure.UNKNOWN_OUTCOME)
+        support.row(sent.intentId).heldReason shouldBe null
+
+        clock.advance(Duration.ofMinutes(20))
+
+        checks.check(sent.intentId) shouldBe TerminalCheckOutcome.Held(TerminalHoldReason.UNKNOWN_STATE)
+        support.intent(sent.intentId).status shouldBe PaymentIntentStatus.EXPIRED
+    }
+
+    @Test
+    fun `an exhausted request whose search finds two orders or one that does not match holds the intent`() {
+        val cases =
+            mapOf(
+                "duas orders" to { m: TerminalCheckTestSupport.Sent ->
+                    arrayOf(
+                        order(m.orderId, m.reference, "at_terminal"),
+                        order(newOrderId(), m.reference, "at_terminal"),
+                    )
+                },
+                "uma order de outro valor" to { m: TerminalCheckTestSupport.Sent ->
+                    arrayOf(order(m.orderId, m.reference, "at_terminal", amount = "51.00"))
+                },
+            )
+        cases.forEach { (name, found) ->
+            withClue(name) {
+                val marked = markedWithoutSent()
+                exhaustRequest(marked)
+                clock.advance(Duration.ofMinutes(4))
+                TerminalOperationTestSupport.stubSearch(marked.reference, *found(marked))
+
+                checks.check(marked.intentId) shouldBe TerminalCheckOutcome.Held(TerminalHoldReason.ORDER_NOT_RECORDED)
+
+                support.row(marked.intentId).heldReason shouldBe "ORDER_NOT_RECORDED"
+                support.intent(marked.intentId).status shouldBe PaymentIntentStatus.PENDING
+                support.cardTransactions(marked.intentId).shouldBeEmpty()
+                payments.terminalOperation(marked.intentId)?.held shouldBe true
+            }
+        }
+    }
+
+    @Test
+    fun `a pending request whose search finds two orders keeps waiting without holding`() {
+        val marked = markedWithoutSent()
+        clock.advance(Duration.ofMinutes(4))
+        TerminalOperationTestSupport.stubSearch(
+            marked.reference,
+            order(marked.orderId, marked.reference, "at_terminal"),
+            order(newOrderId(), marked.reference, "at_terminal"),
+        )
+
+        checks.check(marked.intentId) shouldBe TerminalCheckOutcome.StillPending
+
+        support.row(marked.intentId).heldReason shouldBe null
+        support.intent(marked.intentId).status shouldBe PaymentIntentStatus.PENDING
     }
 
     @Test
@@ -545,6 +630,16 @@ class TerminalOperationExpiryTest(
         FakePspServed.await("POST", ORDERS)
         requests.find(support.requestId(started.intentId))?.inFlight shouldBe true
         return TerminalCheckTestSupport.Sent(started.intentId, reference, orderId)
+    }
+
+    /** As tentativas do pedido se esgotaram com a marca: a conciliação só toma pedido pendente. */
+    private fun exhaustRequest(marked: TerminalCheckTestSupport.Sent) {
+        jdbc
+            .sql(
+                "UPDATE payments.provider_request SET status = 'FAILED', last_failure = 'UNKNOWN_OUTCOME', " +
+                    "claim_token = NULL, claimed_until = NULL WHERE payment_intent_id = :id",
+            ).param("id", marked.intentId.value)
+            .update() shouldBe 1
     }
 
     private fun failRequestLocally(intentId: PaymentIntentId) {

@@ -89,13 +89,15 @@ data class TerminalCheckRun(
  *   (`zeny.payments.smart-pos.expiry-grace`): vence ([ExpiryProof.NotPaid]).
  * - Resposta que não se entende (`UNKNOWN_OUTCOME`): nada gravado; a intenção segue consultada na cadência máxima, sem
  *   vencer, e só fica segura ([TerminalHoldReason.UNKNOWN_STATE]) ao fim da janela: a pendente depois da validade
- *   mais a `late-notice-window`; a vencida ou a confirmada na última consulta dentro da janela do aviso tardio.
+ *   mais a `late-notice-window`; a vencida ou a confirmada a partir de dois intervalos da cadência máxima antes do
+ *   fim da janela do aviso tardio.
  * - Pedido nunca marcado nem enviado e vencido além da margem: vence sem consultar ([ExpiryProof.NeverSent]). Marcado
  *   e nunca `SENT`, além da margem e com a marca no ambiente atual: busca a order pela referência; nenhuma prova que
  *   não existe ([ExpiryProof.NotFound]); exatamente uma que casa é gravada no pedido (pela conciliação do
  *   [PaymentRequestSender]) e aplicada como a consulta (a que o pedido esgotado ou dispensado não consegue gravar
- *   segura a intenção, [TerminalHoldReason.ORDER_NOT_RECORDED]); duas, ou uma que não casa, esperam; a busca que não
- *   se entende segue a regra da resposta desconhecida.
+ *   segura a intenção, [TerminalHoldReason.ORDER_NOT_RECORDED]); duas, ou uma que não casa, esperam, e com o pedido
+ *   esgotado ou dispensado seguram a intenção do mesmo modo; a busca que não se entende segue a regra da resposta
+ *   desconhecida.
  * - Intenção `EXPIRED` com a order enviada e a última vista não final, dentro da `late-notice-window`: segue
  *   consultada (com ou sem aviso, com o polling ligado ou não), e o aprovado vira divergência (RNF-02: o aprovado
  *   tardio não depende do webhook); a order final sem pagamento encerra as consultas.
@@ -423,7 +425,7 @@ class TerminalOperationChecks(
 
                     else -> {
                         log.warn("Pagamentos: busca da order da intenção {} sem resultado que casa", state.intentId)
-                        TerminalCheckOutcome.StillPending
+                        unmatchedSearch(state)
                     }
                 }
             } catch (e: PaymentProviderException) {
@@ -433,6 +435,18 @@ class TerminalOperationChecks(
         record(state, startedAt, outcome, served = outcome !is TerminalCheckOutcome.QueryFailed)
         return outcome
     }
+
+    /**
+     * A busca achou duas orders, ou uma que não casa com a intenção: com o pedido esgotado ou dispensado (nenhuma
+     * conciliação o toma mais, e ele não gravou order nenhuma) a intenção fica segura
+     * ([TerminalHoldReason.ORDER_NOT_RECORDED]); senão, a verificação seguinte repete a busca.
+     */
+    private fun unmatchedSearch(state: OperationState): TerminalCheckOutcome =
+        if (state.inFlight && state.requestStatus in EXHAUSTED) {
+            held(state, TerminalHoldReason.ORDER_NOT_RECORDED)
+        } else {
+            TerminalCheckOutcome.StillPending
+        }
 
     /**
      * A busca achou a order: o pedido a grava pela conciliação (a tomada do [PaymentRequestSender], que nunca reenvia
@@ -543,9 +557,10 @@ class TerminalOperationChecks(
     /**
      * A consulta falhou. A resposta que não se entende segura a intenção ([TerminalHoldReason.UNKNOWN_STATE]) quando
      * ela seguiu assim até o fim da janela: a pendente além da validade mais a `late-notice-window`; a vencida ou a
-     * confirmada na última consulta antes de a `late-notice-window` do vencimento ou da confirmação acabar (a próxima,
-     * na cadência máxima, já cairia fora dela, e o job a largaria sem rastro). O resto só vai ao log, com a falha
-     * estável.
+     * confirmada a partir de dois intervalos da cadência máxima antes de a `late-notice-window` do vencimento ou da
+     * confirmação acabar ([HOLD_ZONE]): com o job rodando, pelo menos uma consulta cai nessa zona, mesmo com a
+     * cadência atrasada pelo próprio job, em vez de a última cair antes dela e a próxima fora da janela, onde o job
+     * largaria a intenção sem rastro. O resto só vai ao log, com a falha estável.
      */
     private fun queryFailed(
         state: OperationState,
@@ -556,8 +571,8 @@ class TerminalOperationChecks(
         val holdFrom =
             when (state.status) {
                 PaymentIntentStatus.PENDING -> state.expiresAt?.plus(window)
-                PaymentIntentStatus.EXPIRED -> state.expiredAt?.plus(window)?.minus(MAX_CHECK_DELAY)
-                PaymentIntentStatus.SUCCEEDED -> state.succeededAt?.plus(window)?.minus(MAX_CHECK_DELAY)
+                PaymentIntentStatus.EXPIRED -> state.expiredAt?.plus(window)?.minus(HOLD_ZONE)
+                PaymentIntentStatus.SUCCEEDED -> state.succeededAt?.plus(window)?.minus(HOLD_ZONE)
                 PaymentIntentStatus.FAILED -> null
             }
         val unknownTooLong = failure == ProviderFailure.UNKNOWN_OUTCOME && holdFrom != null && now >= holdFrom
@@ -623,6 +638,9 @@ class TerminalOperationChecks(
         val MIN_CHECK_DELAY: Duration = Duration.ofSeconds(30)
         val MAX_CHECK_DELAY: Duration = Duration.ofMinutes(30)
         const val AGE_DIVISOR = 10L
+
+        /** A zona final da janela em que a resposta desconhecida segura a intenção: duas cadências máximas. */
+        val HOLD_ZONE: Duration = MAX_CHECK_DELAY.multipliedBy(2)
 
         /** O pedido que nenhuma conciliação toma mais (ela só toma o pendente). */
         val EXHAUSTED = setOf(ProviderRequestStatus.FAILED, ProviderRequestStatus.DISMISSED)
