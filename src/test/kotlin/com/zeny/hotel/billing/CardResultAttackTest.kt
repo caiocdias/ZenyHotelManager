@@ -42,7 +42,7 @@ import java.util.concurrent.TimeUnit
 @Import(IamTestConfiguration::class, MutableClockConfiguration::class)
 @Suppress("LongParameterList", "TooManyFunctions") // os beans do apoio; um cenário por ataque
 class CardResultAttackTest(
-    @Autowired private val iam: IamTestSupport,
+    @Autowired iam: IamTestSupport,
     @Autowired private val jdbc: JdbcClient,
     @Autowired mockMvc: MockMvc,
     @Autowired jsonMapper: JsonMapper,
