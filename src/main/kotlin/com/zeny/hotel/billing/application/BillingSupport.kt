@@ -92,6 +92,7 @@ object BillingAudit {
     const val REQUEST_RECEIPT = "billing.receipt-request.request"
     const val CONFIRM_RECEIPT = "billing.receipt-request.confirm"
     const val ALLOCATE_RECEIPT = "billing.receipt-request.allocate"
+    const val REPORT_CARD_RESULT = "billing.receipt-request.card-result"
     const val REQUEST_REFUND = "billing.refund-request.request"
     const val CONFIRM_REFUND = "billing.refund-request.confirm"
     const val FAIL_REFUND = "billing.refund-request.fail"

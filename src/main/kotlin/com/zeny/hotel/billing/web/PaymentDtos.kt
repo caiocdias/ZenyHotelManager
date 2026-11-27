@@ -180,6 +180,13 @@ data class PaymentResponse(
     val refundableAmount: Money?,
     @field:Schema(description = "Só no recebimento que capturou uma caução: a caução capturada.")
     val cardPreAuthorizationId: UUID?,
+    @field:Schema(
+        description =
+            "Só no recebimento por cartão no terminal TEF: o modo, o terminal, o adquirente e a verificação da venda " +
+                "(`UNVERIFIED`: reportada pelo cliente e ainda não conciliada).",
+        nullable = true,
+    )
+    val card: CardResponse?,
 ) {
     companion object {
         fun of(view: PaymentView) =
@@ -208,6 +215,7 @@ data class PaymentResponse(
                 view.refunded,
                 view.refundable,
                 view.preAuthorizationId?.value,
+                view.card?.let(CardResponse::of),
             )
     }
 }

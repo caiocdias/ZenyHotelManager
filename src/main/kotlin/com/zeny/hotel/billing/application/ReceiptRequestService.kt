@@ -2,6 +2,9 @@ package com.zeny.hotel.billing.application
 
 import com.zeny.hotel.billing.BillingErrorCodes
 import com.zeny.hotel.billing.BillingPermissions
+import com.zeny.hotel.billing.CardMode
+import com.zeny.hotel.billing.CardReportOutcome
+import com.zeny.hotel.billing.CardVerification
 import com.zeny.hotel.billing.CashierShiftStatus
 import com.zeny.hotel.billing.FolioId
 import com.zeny.hotel.billing.FolioStatus
@@ -13,7 +16,10 @@ import com.zeny.hotel.billing.ReceiptRequestId
 import com.zeny.hotel.billing.ReceiptRequestStatus
 import com.zeny.hotel.billing.domain.Payment
 import com.zeny.hotel.billing.domain.PaymentDraft
+import com.zeny.hotel.billing.domain.PaymentReferences
 import com.zeny.hotel.billing.domain.ReceiptRequest
+import com.zeny.hotel.payments.CardIntentRequest
+import com.zeny.hotel.payments.CardReport
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.PaymentSucceeded
@@ -25,6 +31,7 @@ import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
 import com.zeny.hotel.shared.Authorization
 import com.zeny.hotel.shared.BusinessRuleException
+import com.zeny.hotel.shared.ConflictException
 import com.zeny.hotel.shared.CurrentActor
 import com.zeny.hotel.shared.CursorPage
 import com.zeny.hotel.shared.Money
@@ -39,6 +46,8 @@ import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+import com.zeny.hotel.payments.CardMode as PaymentsCardMode
+import com.zeny.hotel.payments.CardReportOutcome as PaymentsCardReportOutcome
 
 /**
  * Um pedido de recebimento lido, com a cobrança Pix dele ([pix], nula se a forma não é Pix). O copia-e-cola só vem
@@ -58,6 +67,19 @@ data class ReceiptRequestView(
     val paymentId: PaymentId?,
     val paymentIntentId: UUID,
     val pix: ReceiptRequestPix?,
+    val card: CardInfo? = null,
+)
+
+/**
+ * O cartão de um pedido de recebimento ou de um pagamento (E03 do M7): o modo, o terminal e o adquirente da venda
+ * reportada e a [verification] dela (`UNVERIFIED` enquanto reportada só pelo cliente; nula antes de haver venda
+ * gravada). Sem NSU, autorização nem dado do cartão.
+ */
+data class CardInfo(
+    val mode: CardMode,
+    val terminalId: String?,
+    val acquirer: String?,
+    val verification: CardVerification?,
 )
 
 /** A cobrança Pix de um pedido de recebimento, como o `billing` a mostra. O `toString` não mostra o copia-e-cola. */
@@ -84,7 +106,7 @@ data class ReceiptRequestPix(
  * de outra conta é `404`.
  */
 @Service
-@Suppress("LongParameterList") // as portas do pedido
+@Suppress("LongParameterList", "TooManyFunctions") // as portas do pedido; um passo por caso de uso
 class ReceiptRequestService(
     private val store: BillingStore,
     private val receipts: ReceiptRequestStore,
@@ -109,14 +131,10 @@ class ReceiptRequestService(
         amount: Money,
         deposit: Boolean,
         expiresInMinutes: Int?,
+        card: CardMode? = null,
     ): ReceiptRequestView {
         authorization.require(BillingPermissions.PAYMENTS_RECEIVE)
-        if (method != PaymentMethod.PIX.name) {
-            throw BusinessRuleException(
-                BillingErrorCodes.RECEIPT_REQUEST_METHOD_NOT_SUPPORTED,
-                "Esta forma de pagamento ainda não tem cobrança integrada; use PIX.",
-            )
-        }
+        val form = requestedForm(method, card)
         PaymentDraft.requireAmount("amount", amount)
         val validity = Duration.ofMinutes((expiresInMinutes ?: DEFAULT_EXPIRES_IN_MINUTES).toLong())
         val userId = currentActor.current().userId
@@ -124,20 +142,31 @@ class ReceiptRequestService(
         val shift = cashier.requireOpenShiftOf(userId)
         val folio = store.folioForUpdate(folioId) ?: throw folioNotFound()
         folio.requireOpen()
+        val purpose = if (deposit) BillingPaymentIntents.FOLIO_DEPOSIT else BillingPaymentIntents.FOLIO_PAYMENT
+        val target = PaymentTarget(BillingPaymentIntents.FOLIO_TARGET, folio.id.value)
+        // Cartão: a intenção TEF (a validade de 1 a 60 minutos é do `payments`); Pix: a cobrança, que só enfileira.
         val charge =
-            payments.startPixCharge(
-                PixChargeRequest(
-                    if (deposit) BillingPaymentIntents.FOLIO_DEPOSIT else BillingPaymentIntents.FOLIO_PAYMENT,
-                    PaymentTarget(BillingPaymentIntents.FOLIO_TARGET, folio.id.value),
-                    amount,
-                    validity,
-                ),
-            )
+            if (card == null) payments.startPixCharge(PixChargeRequest(purpose, target, amount, validity)) else null
+        val intentId =
+            if (card == null) {
+                checkNotNull(charge).intentId
+            } else {
+                payments
+                    .startCardIntent(
+                        CardIntentRequest(
+                            purpose,
+                            target,
+                            amount,
+                            PaymentsCardMode.valueOf(card.name),
+                            expiresInMinutes?.let { Duration.ofMinutes(it.toLong()) },
+                        ),
+                    ).intentId
+            }
         val receipt =
             ReceiptRequest.request(
                 folio.id,
-                PaymentMethod.PIX,
-                charge.intentId.value,
+                form,
+                intentId.value,
                 amount,
                 deposit,
                 shift,
@@ -148,6 +177,85 @@ class ReceiptRequestService(
         receipts.add(receipt)
         return receipt.view(charge)
     }
+
+    /**
+     * A forma do pedido: `PIX` sem `card`, ou `CREDIT_CARD`/`DEBIT_CARD` com `card`; qualquer outra combinação é
+     * `422 RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`.
+     */
+    private fun requestedForm(
+        method: String,
+        card: CardMode?,
+    ): PaymentMethod {
+        val form = PaymentMethod.entries.firstOrNull { it.name == method }
+        val supported =
+            (form == PaymentMethod.PIX && card == null) || (form in PaymentReferences.CARD_METHODS && card != null)
+        if (!supported || form == null) {
+            throw BusinessRuleException(
+                BillingErrorCodes.RECEIPT_REQUEST_METHOD_NOT_SUPPORTED,
+                "Use PIX, ou CREDIT_CARD ou DEBIT_CARD com o subobjeto `card` (modo TEF); as outras formas ainda " +
+                    "não têm cobrança integrada.",
+            )
+        }
+        return form
+    }
+
+    /**
+     * Aplica o resultado de uma venda de cartão que o terminal TEF reportou para o pedido [id] da conta [folioId] (D4
+     * da E03 do M7, o contrato de duas fases): `billing.payments.receive`; o pedido tem de ser de cartão (`409
+     * RECEIPT_REQUEST_NOT_CARD`) e aguardar o pagamento (`409 RECEIPT_REQUEST_NOT_AWAITING`). Não depende da conta nem
+     * do turno: o pagamento aprovado é registrado depois, pela regra H4 (turno aberto de quem pediu e conta aberta,
+     * senão "a alocar"). Nada é gravado no `billing` aqui; o `payments` grava a venda e confirma a intenção.
+     */
+    @Audited(BillingAudit.REPORT_CARD_RESULT)
+    @Transactional
+    fun reportCardResult(
+        folioId: FolioId,
+        id: ReceiptRequestId,
+        report: CardReport,
+    ): CardReportOutcome {
+        authorization.require(BillingPermissions.PAYMENTS_RECEIVE)
+        val receipt = receipts.find(id)?.takeIf { it.folioId == folioId } ?: throw receiptRequestNotFound()
+        requireAwaitingCard(receipt)
+        audit.noChanges()
+        return CardReportOutcome.valueOf(
+            payments.reportCardResult(PaymentIntentId(receipt.paymentIntentId), report).name,
+        )
+    }
+
+    private fun requireAwaitingCard(receipt: ReceiptRequest) {
+        val refusal =
+            when {
+                !receipt.isCard -> {
+                    BillingErrorCodes.RECEIPT_REQUEST_NOT_CARD to
+                        "O pedido de recebimento não é de cartão: não recebe o resultado de um terminal."
+                }
+
+                !receipt.awaitingPayment -> {
+                    BillingErrorCodes.RECEIPT_REQUEST_NOT_AWAITING to
+                        "O pedido de recebimento já não aguarda o pagamento."
+                }
+
+                else -> {
+                    return
+                }
+            }
+        throw ConflictException(refusal.first, refusal.second)
+    }
+
+    /** O recebimento do pedido: no cartão, com as referências da venda aprovada que o `payments` gravou. */
+    private fun draftOf(receipt: ReceiptRequest): PaymentDraft {
+        if (!receipt.isCard) return receipt.draft()
+        val sale =
+            checkNotNull(recordedSale(receipt.paymentIntentId)) {
+                "Pedido ${receipt.id} de cartão confirmado sem venda aprovada gravada"
+            }
+        return receipt.draft(PaymentReferences(sale.nsu, sale.authorizationCode, sale.brand, sale.last4))
+    }
+
+    private fun recordedSale(intentId: UUID) =
+        payments
+            .cardTransactions(PaymentIntentId(intentId))
+            .firstOrNull { it.outcome == PaymentsCardReportOutcome.RECORDED }
 
     /**
      * Registra o pagamento confirmado pelo [event] (D4, H4; chamado pelo [PaymentSucceededListener], na transação dele,
@@ -189,7 +297,7 @@ class ReceiptRequestService(
             receipt.markUnallocated(confirmedAt)
         } else {
             val stamp = operations.stamp().copy(postedBy = receipt.requestedBy)
-            val payment = record(Payment.receive(folio, receipt.draft(), shift, receipt.paymentIntentId, stamp))
+            val payment = record(Payment.receive(folio, draftOf(receipt), shift, receipt.paymentIntentId, stamp))
             receipt.markRecorded(payment.id, confirmedAt)
             store.markChanged(folio)
         }
@@ -216,7 +324,7 @@ class ReceiptRequestService(
         val folio = store.folioForUpdate(folioId) ?: throw folioNotFound()
         folio.requireOpen()
         val payment =
-            record(Payment.receive(folio, receipt.draft(), shift, receipt.paymentIntentId, operations.stamp()))
+            record(Payment.receive(folio, draftOf(receipt), shift, receipt.paymentIntentId, operations.stamp()))
         receipt.markAllocated(payment.id)
         receipts.save(receipt)
         store.markChanged(folio)
@@ -265,7 +373,8 @@ class ReceiptRequestService(
     @Transactional(readOnly = true)
     fun reread(id: ReceiptRequestId): ReceiptRequestView = (receipts.find(id) ?: throw receiptRequestNotFound()).view()
 
-    private fun ReceiptRequest.view(): ReceiptRequestView = view(payments.pixCharge(PaymentIntentId(paymentIntentId)))
+    private fun ReceiptRequest.view(): ReceiptRequestView =
+        view(if (isCard) null else payments.pixCharge(PaymentIntentId(paymentIntentId)))
 
     private fun ReceiptRequest.view(charge: PixChargeView?): ReceiptRequestView =
         ReceiptRequestView(
@@ -281,7 +390,14 @@ class ReceiptRequestService(
             paymentId,
             paymentIntentId,
             charge?.let(::pixOf),
+            if (isCard) cardOf(paymentIntentId) else null,
         )
+
+    /** O cartão do pedido: o modo sempre; o terminal, o adquirente e a verificação só com a venda gravada. */
+    private fun cardOf(intentId: UUID): CardInfo {
+        val sale = recordedSale(intentId) ?: return CardInfo(CardMode.TEF, null, null, null)
+        return CardInfo(CardMode.valueOf(sale.mode.name), sale.terminalId, sale.acquirer, CardVerification.UNVERIFIED)
+    }
 
     /** A cobrança sem o copia-e-cola se ela já não é pagável (paga, vencida, recusada ou segurada). */
     private fun pixOf(charge: PixChargeView): ReceiptRequestPix =

@@ -1,14 +1,21 @@
 package com.zeny.hotel.billing.web
 
+import com.zeny.hotel.billing.CardMode
+import com.zeny.hotel.billing.CardReportOutcome
+import com.zeny.hotel.billing.CardVerification
 import com.zeny.hotel.billing.PaymentMethod
 import com.zeny.hotel.billing.ReceiptChargeSending
 import com.zeny.hotel.billing.ReceiptChargeStatus
 import com.zeny.hotel.billing.ReceiptRequestStatus
+import com.zeny.hotel.billing.application.CardInfo
 import com.zeny.hotel.billing.application.ReceiptRequestPix
 import com.zeny.hotel.billing.application.ReceiptRequestView
+import com.zeny.hotel.payments.CardReport
 import com.zeny.hotel.shared.ExtensibleEnum
 import com.zeny.hotel.shared.Money
+import com.zeny.hotel.shared.NoCardNumber
 import io.swagger.v3.oas.annotations.media.Schema
+import jakarta.validation.Valid
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotNull
@@ -32,8 +39,8 @@ private const val MAX_EXPIRES_IN_MINUTES = 10080L
 data class RequestReceiptRequest(
     @field:Schema(
         description =
-            "A forma do recebimento. Só `PIX` tem cobrança integrada: outra forma é 422 " +
-                "`RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`.",
+            "A forma do recebimento: `PIX` (sem `card`) ou `CREDIT_CARD`/`DEBIT_CARD` (com `card`, no terminal TEF). " +
+                "Outra forma, ou a combinação errada com `card`, é 422 `RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`.",
     )
     @field:NotNull
     val method: PaymentMethodRequest?,
@@ -46,7 +53,9 @@ data class RequestReceiptRequest(
     @field:Schema(description = "Marca o recebimento como depósito (sinal antes da chegada, RF-CTA-07).")
     val deposit: Boolean = false,
     @field:Schema(
-        description = "Validade da cobrança em minutos, inteiro de 1 a 10080 (padrão 30).",
+        description =
+            "Validade da cobrança em minutos, inteiro de 1 a 10080 (padrão 30). No cartão, de 1 a 60 (padrão a do " +
+                "terminal TEF); fora disso, 400 `PAYMENT_INTENT_INVALID`.",
         minimum = "1",
         maximum = "10080",
         example = "30",
@@ -54,6 +63,119 @@ data class RequestReceiptRequest(
     @field:Min(1)
     @field:Max(MAX_EXPIRES_IN_MINUTES)
     val expiresInMinutes: Int? = null,
+    @field:Schema(
+        description =
+            "Só no cartão (`CREDIT_CARD`/`DEBIT_CARD`, obrigatório nele): como o cartão é passado. Hoje só `TEF`.",
+        nullable = true,
+    )
+    @field:Valid
+    val card: CardRequest? = null,
+)
+
+@Schema(description = "Como o cartão de um pedido de recebimento é passado.")
+data class CardRequest(
+    @field:Schema(description = "O modo: `TEF` (o terminal do hotel).")
+    @field:NotNull
+    val mode: CardMode?,
+)
+
+@Schema(description = "O cartão de um pedido de recebimento ou de um pagamento (sem NSU, autorização nem número).")
+data class CardResponse(
+    @field:Schema(description = "Como o cartão foi passado (trate um valor desconhecido sem falhar).")
+    @field:ExtensibleEnum
+    val mode: CardMode,
+    @field:Schema(description = "O terminal que reportou a venda (nulo antes de haver venda gravada).", nullable = true)
+    val terminalId: String?,
+    @field:Schema(description = "O adquirente informado pelo terminal, se houve.", nullable = true)
+    val acquirer: String?,
+    @field:Schema(
+        description =
+            "`UNVERIFIED`: a venda foi reportada pelo cliente e ainda não foi conciliada com a fonte do adquirente. " +
+                "Nulo antes de haver venda gravada. A lista pode crescer (`x-extensible-enum`): trate um valor " +
+                "desconhecido sem falhar.",
+        nullable = true,
+    )
+    @field:ExtensibleEnum
+    val verification: CardVerification?,
+) {
+    companion object {
+        fun of(card: CardInfo) = CardResponse(card.mode, card.terminalId, card.acquirer, card.verification)
+    }
+}
+
+@Schema(
+    description =
+        "O resultado de uma venda de cartão no terminal TEF. **Nunca** envie o número do cartão nem o CVV (PCI-DSS, " +
+            "RNF-10): só os dados da transação.",
+)
+data class CardResultRequest(
+    @field:Schema(description = "O terminal que passou a venda (`[A-Za-z0-9_-]`, até 32; guardado em maiúsculas).")
+    @field:NotNull
+    @field:NoCardNumber
+    val terminalId: String?,
+    @field:Schema(description = "O adquirente (`[A-Za-z0-9_]`, até 30), se o terminal informa.", nullable = true)
+    @field:NoCardNumber
+    val acquirer: String? = null,
+    @field:Schema(
+        description =
+            "NSU da venda: até 20 letras e dígitos, com no máximo 12 dígitos. Obrigatório na venda aprovada.",
+        nullable = true,
+    )
+    @field:NoCardNumber
+    val nsu: String? = null,
+    @field:Schema(
+        description = "Código de autorização (até 20 letras e dígitos, no máximo 12 dígitos).",
+        nullable = true,
+    )
+    @field:NoCardNumber
+    val authorizationCode: String? = null,
+    @field:Schema(description = "A bandeira (só letras e espaços, até 20).", nullable = true)
+    @field:NoCardNumber
+    val brand: String? = null,
+    @field:Schema(description = "Exatamente os 4 últimos dígitos (nunca o número completo).", nullable = true)
+    @field:NoCardNumber
+    val last4: String? = null,
+    @field:Schema(description = "O valor da venda: tem de ser o do pedido.", example = "150.00")
+    @field:NotNull
+    val amount: Money?,
+    @field:Schema(description = "Se o terminal aprovou a venda.")
+    @field:NotNull
+    val approved: Boolean?,
+    @field:Schema(
+        description = "O código de recusa do terminal (até 6 letras e dígitos), só na recusa.",
+        nullable = true,
+    )
+    @field:NoCardNumber
+    val declineCode: String? = null,
+) {
+    /** O reporte conferido e normalizado (a defesa no domínio do número de cartão e dos formatos). */
+    fun toReport(): CardReport =
+        CardReport(
+            checkNotNull(terminalId),
+            acquirer,
+            nsu,
+            authorizationCode,
+            brand,
+            last4,
+            checkNotNull(amount),
+            checkNotNull(approved),
+            declineCode,
+        )
+}
+
+@Schema(description = "O que o reporte do terminal fez.")
+data class CardResultResponse(
+    @field:Schema(
+        description =
+            "`RECORDED`: a venda foi gravada e o pagamento será registrado na conta: o cliente pode confirmar a " +
+                "venda " +
+                "no terminal. `DISCREPANCY`: aprovada depois de a cobrança já estar final: gravada para a " +
+                "conciliação, " +
+                "sem pagamento: desfaça a venda no terminal se ainda puder. `DECLINED`: recusa, nada a confirmar. A " +
+                "lista pode crescer (`x-extensible-enum`): trate um valor desconhecido como não confirmar.",
+    )
+    @field:ExtensibleEnum
+    val outcome: CardReportOutcome,
 )
 
 @Schema(description = "O Pix de um pedido de recebimento (só quando a forma é `PIX`).")
@@ -136,6 +258,8 @@ data class ReceiptRequestResponse(
     val paymentId: UUID?,
     @field:Schema(description = "O Pix do pedido (nulo se a forma não é Pix).", nullable = true)
     val pix: ReceiptRequestPixResponse?,
+    @field:Schema(description = "O cartão do pedido (nulo se a forma não é cartão).", nullable = true)
+    val card: CardResponse?,
 ) {
     companion object {
         fun of(view: ReceiptRequestView) =
@@ -151,6 +275,7 @@ data class ReceiptRequestResponse(
                 view.confirmedAt,
                 view.paymentId?.value,
                 view.pix?.let(ReceiptRequestPixResponse::of),
+                view.card?.let(CardResponse::of),
             )
     }
 }
@@ -182,6 +307,7 @@ internal class StrictReceiptRequestBody : ValueDeserializer<RequestReceiptReques
             body.field("amount") { money(parser, it) },
             body.field("deposit") { flag(parser, it) } ?: false,
             body.field("expiresInMinutes") { integer(parser, it) },
+            body.field("card") { card(parser, it) },
         )
     }
 
@@ -223,6 +349,24 @@ internal class StrictReceiptRequestBody : ValueDeserializer<RequestReceiptReques
             throw invalid(parser, field.first, "inteiro")
         }
 
+    @Suppress("ThrowsCount") // um erro de formato por campo do subobjeto
+    private fun card(
+        parser: JsonParser,
+        field: Pair<String, JsonNode>,
+    ): CardRequest {
+        val node = field.second
+        if (!node.isObject) throw invalid(parser, field.first, "objeto")
+        node.propertyNames().forEach { name ->
+            if (name != "mode") throw invalid(parser, "${field.first}.$name", "campo desconhecido")
+        }
+        val mode =
+            node.get("mode")?.takeUnless { it.isNull }?.let { value ->
+                CardMode.entries.singleOrNull { value.isString && it.name == value.asString() }
+                    ?: throw invalid(parser, "${field.first}.mode", "modo desconhecido")
+            }
+        return CardRequest(mode)
+    }
+
     /** Erro de formato do campo [field]: o caminho dele vai no problema; a mensagem não leva o valor. */
     private fun invalid(
         parser: JsonParser,
@@ -234,6 +378,6 @@ internal class StrictReceiptRequestBody : ValueDeserializer<RequestReceiptReques
             .also { it.prependPath(RequestReceiptRequest::class.java, field) }
 
     private companion object {
-        val FIELDS = setOf("method", "amount", "deposit", "expiresInMinutes")
+        val FIELDS = setOf("method", "amount", "deposit", "expiresInMinutes", "card")
     }
 }

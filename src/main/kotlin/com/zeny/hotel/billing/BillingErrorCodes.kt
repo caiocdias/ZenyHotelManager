@@ -223,4 +223,16 @@ object BillingErrorCodes {
 
     /** 409: só um pedido de reembolso "a alocar" (`UNALLOCATED`) é alocado. */
     val REFUND_REQUEST_NOT_UNALLOCATED = ErrorCode("REFUND_REQUEST_NOT_UNALLOCATED")
+
+    /**
+     * 422: o reembolso manual de um recebimento integrado (Pix de um provedor com conexão, ou com pedido de reembolso
+     * em andamento) é recusado: a devolução vai pelo pedido de reembolso integrado (`/refund-requests`, H14 c).
+     */
+    val REFUND_REQUIRES_PROVIDER = ErrorCode("REFUND_REQUIRES_PROVIDER")
+
+    /** 409: o `card-result` é só de um pedido de recebimento por cartão. */
+    val RECEIPT_REQUEST_NOT_CARD = ErrorCode("RECEIPT_REQUEST_NOT_CARD")
+
+    /** 409: o `card-result` é só de um pedido que ainda aguarda o pagamento (`AWAITING_PAYMENT`). */
+    val RECEIPT_REQUEST_NOT_AWAITING = ErrorCode("RECEIPT_REQUEST_NOT_AWAITING")
 }

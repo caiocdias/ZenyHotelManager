@@ -117,3 +117,23 @@ enum class RefundSending {
     FAILED,
     DISMISSED,
 }
+
+/** Como o cartão é passado (o espelho do `CardMode` do `payments`; a lista pode crescer). */
+enum class CardMode {
+    TEF,
+}
+
+/**
+ * Se a venda de cartão foi conferida contra a fonte do adquirente (E03 do M7, H14 b): [UNVERIFIED] é a venda reportada
+ * pelo cliente e ainda não conciliada. A lista pode crescer (a E05 acrescenta a conferida).
+ */
+enum class CardVerification {
+    UNVERIFIED,
+}
+
+/** O que o reporte do terminal fez (o espelho do `CardReportOutcome` do `payments`; a lista pode crescer). */
+enum class CardReportOutcome {
+    RECORDED,
+    DISCREPANCY,
+    DECLINED,
+}

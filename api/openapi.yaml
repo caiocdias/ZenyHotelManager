@@ -5146,17 +5146,21 @@ paths:
       tags:
       - billing
     post:
-      description: "Cria a cobrança Pix no provedor (`txid`, copia e cola, validade)\
-        \ e o pedido de recebimento, no turno de caixa aberto do próprio usuário (sem\
-        \ turno: 422 `CASHIER_SHIFT_REQUIRED`). **Nenhum pagamento nasce agora**:\
-        \ o pagamento só existe confirmado, registrado depois pelo servidor. Se o\
-        \ provedor estiver fora do ar, a resposta é 201 sem `copyAndPaste` e com `requestStatus`\
-        \ `PENDING`: o envio é repetido depois e a leitura (`GET`) mostra o copia\
-        \ e cola. `deposit` marca o sinal. Exige `billing.payments.receive`. Conta\
-        \ inexistente: 404 `FOLIO_NOT_FOUND`; encerrada: 409 `FOLIO_CLOSED`; forma\
-        \ que não é `PIX`: 422 `RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`; sem provedor\
-        \ Pix ligado: 422 `PAYMENT_PIX_NOT_CONFIGURED`; valor fora de 0,01 a 1.000.000,00:\
-        \ 400 `PAYMENT_INVALID`."
+      description: "No `PIX`, cria a cobrança no provedor (`txid`, copia e cola, validade);\
+        \ em `CREDIT_CARD` ou `DEBIT_CARD`, com `card: {mode: TEF}`, cria a intenç\
+        ão no terminal do hotel (sem cobrança a enviar: o terminal passa a venda e\
+        \ o cliente a reporta em `card-result`). O pedido de recebimento nasce no\
+        \ turno de caixa aberto do próprio usuário (sem turno: 422 `CASHIER_SHIFT_REQUIRED`).\
+        \ **Nenhum pagamento nasce agora**: o pagamento só existe confirmado, registrado\
+        \ depois pelo servidor. Se o provedor estiver fora do ar, a resposta é 201\
+        \ sem `copyAndPaste` e com `requestStatus` `PENDING`: o envio é repetido depois\
+        \ e a leitura (`GET`) mostra o copia e cola. `deposit` marca o sinal. Exige\
+        \ `billing.payments.receive`. Conta inexistente: 404 `FOLIO_NOT_FOUND`; encerrada:\
+        \ 409 `FOLIO_CLOSED`; outra forma, ou `card` fora do cartão ou ausente nele:\
+        \ 422 `RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`; sem provedor Pix ligado: 422\
+        \ `PAYMENT_PIX_NOT_CONFIGURED`; cartão TEF desligado: 422 `PAYMENT_TEF_NOT_ENABLED`;\
+        \ validade do cartão fora de 1 a 60 minutos: 400 `PAYMENT_INTENT_INVALID`;\
+        \ valor fora de 0,01 a 1.000.000,00: 400 `PAYMENT_INVALID`."
       operationId: requestReceipt
       parameters:
       - in: path
@@ -5178,7 +5182,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ReceiptRequestResponse"
-          description: Pedido criado; a cobrança Pix está pendente.
+          description: Pedido criado; a cobrança Pix ou a intenção do cartão está
+            pendente.
           headers:
             Idempotent-Replayed:
               $ref: "#/components/headers/IdempotentReplayed"
@@ -5202,7 +5207,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: "Erro no formato RFC 9457, com `code` estável."
-      summary: Pedir um recebimento Pix na conta
+      summary: Pedir um recebimento Pix ou por cartão na conta
       tags:
       - billing
   /api/v1/folios/{folioId}/receipt-requests/{receiptRequestId}:
@@ -5295,6 +5300,82 @@ paths:
                 $ref: "#/components/schemas/Problem"
           description: "Erro no formato RFC 9457, com `code` estável."
       summary: Alocar um recebimento a alocar no próprio turno
+      tags:
+      - billing
+  /api/v1/folios/{folioId}/receipt-requests/{receiptRequestId}/card-result:
+    post:
+      description: "**Contrato de duas fases**: o cliente só confirma a venda no terminal\
+        \ depois de a resposta dizer que ela foi gravada. Decida pelo `outcome` e\
+        \ pelo `code`, nunca só pelo status HTTP. `200 RECORDED`: a venda foi gravada\
+        \ e o pagamento será registrado na conta pela regra do turno: confirme no\
+        \ terminal. `200 DISCREPANCY`: aprovada depois de a cobrança já estar vencida\
+        \ ou final, gravada para a conciliação, sem pagamento: desfaça a venda no\
+        \ terminal se ainda puder. `200 DECLINED`: recusa, nada a confirmar. `422\
+        \ CARD_AMOUNT_MISMATCH`, `400 VALIDATION_FAILED`, `400 PAYMENT_INTENT_INVALID`\
+        \ e `400 CARD_NUMBER_NOT_ACCEPTED`: nada foi gravado, desfaça a venda. `409\
+        \ CARD_REPORT_CONFLICT`: o terminal e o NSU já estão gravados com outros dados\
+        \ ou para outro pedido: **não desfaça**, repita o reporte original ou escale.\
+        \ `409 CONCURRENT_UPDATE`, `5xx` e timeout: repita o mesmo reporte (a `Idempotency-Key`\
+        \ e o NSU o tornam seguro). `403` e `404`: o reporte não pertence a esta conta\
+        \ ou operador: desfaça a venda. `409 RECEIPT_REQUEST_NOT_CARD` e `409 RECEIPT_REQUEST_NOT_AWAITING`\
+        \ (o pedido não é de cartão ou já saiu de `AWAITING_PAYMENT`): não confirme\
+        \ e escale. Qualquer outro código, ou um `outcome` desconhecido: não confirme;\
+        \ repita o mesmo reporte ou escale. Exige `billing.payments.receive` (qualquer\
+        \ operador com a permissão reporta; a trilha registra quem). Não depende de\
+        \ a conta estar aberta nem de haver turno: o pagamento aprovado fica \"a alocar\"\
+        \ se preciso. **Nunca** envie o número do cartão nem o CVV."
+      operationId: reportCardResult
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: receiptRequestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CardResultRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CardResultResponse"
+          description: "O reporte foi aplicado: veja o `outcome`."
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_IN_USE`: a requisição com esta chave ainda\
+            \ está em andamento."
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_REUSED`: a chave já foi usada com outra requisiç\
+            ão."
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Reportar o resultado de uma venda de cartão no terminal TEF
       tags:
       - billing
   /api/v1/folios/{folioId}/refund-requests:
@@ -18642,6 +18723,122 @@ components:
       - registeredAt
       - registeredBy
       - status
+    CardRequest:
+      type: object
+      description: Como o cartão de um pedido de recebimento é passado.
+      nullable: true
+      properties:
+        mode:
+          type: string
+          description: "O modo: `TEF` (o terminal do hotel)."
+          enum:
+          - TEF
+          nullable: true
+      required:
+      - mode
+    CardResponse:
+      type: object
+      description: "O cartão de um pedido de recebimento ou de um pagamento (sem NSU,\
+        \ autorização nem número)."
+      nullable: true
+      properties:
+        acquirer:
+          type: string
+          description: "O adquirente informado pelo terminal, se houve."
+          nullable: true
+        mode:
+          type: string
+          description: Como o cartão foi passado (trate um valor desconhecido sem
+            falhar).
+          x-extensible-enum:
+          - TEF
+        terminalId:
+          type: string
+          description: O terminal que reportou a venda (nulo antes de haver venda
+            gravada).
+          nullable: true
+        verification:
+          type: string
+          description: "`UNVERIFIED`: a venda foi reportada pelo cliente e ainda nã\
+            o foi conciliada com a fonte do adquirente. Nulo antes de haver venda\
+            \ gravada. A lista pode crescer (`x-extensible-enum`): trate um valor\
+            \ desconhecido sem falhar."
+          nullable: true
+          x-extensible-enum:
+          - UNVERIFIED
+      required:
+      - mode
+    CardResultRequest:
+      type: object
+      description: "O resultado de uma venda de cartão no terminal TEF. **Nunca**\
+        \ envie o número do cartão nem o CVV (PCI-DSS, RNF-10): só os dados da transaç\
+        ão."
+      properties:
+        acquirer:
+          type: string
+          description: "O adquirente (`[A-Za-z0-9_]`, até 30), se o terminal informa."
+          nullable: true
+        amount:
+          type: string
+          format: decimal
+          description: Valor em reais (BRL) como decimal com até 2 casas.
+          example: "123.45"
+          nullable: true
+          pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        approved:
+          type: boolean
+          description: Se o terminal aprovou a venda.
+          nullable: true
+        authorizationCode:
+          type: string
+          description: "Código de autorização (até 20 letras e dígitos, no máximo\
+            \ 12 dígitos)."
+          nullable: true
+        brand:
+          type: string
+          description: "A bandeira (só letras e espaços, até 20)."
+          nullable: true
+        declineCode:
+          type: string
+          description: "O código de recusa do terminal (até 6 letras e dígitos), só\
+            \ na recusa."
+          nullable: true
+        last4:
+          type: string
+          description: Exatamente os 4 últimos dígitos (nunca o número completo).
+          nullable: true
+        nsu:
+          type: string
+          description: "NSU da venda: até 20 letras e dígitos, com no máximo 12 dí\
+            gitos. Obrigatório na venda aprovada."
+          nullable: true
+        terminalId:
+          type: string
+          description: "O terminal que passou a venda (`[A-Za-z0-9_-]`, até 32; guardado\
+            \ em maiúsculas)."
+          nullable: true
+      required:
+      - amount
+      - approved
+      - terminalId
+    CardResultResponse:
+      type: object
+      description: O que o reporte do terminal fez.
+      properties:
+        outcome:
+          type: string
+          description: "`RECORDED`: a venda foi gravada e o pagamento será registrado\
+            \ na conta: o cliente pode confirmar a venda no terminal. `DISCREPANCY`:\
+            \ aprovada depois de a cobrança já estar final: gravada para a conciliaç\
+            ão, sem pagamento: desfaça a venda no terminal se ainda puder. `DECLINED`:\
+            \ recusa, nada a confirmar. A lista pode crescer (`x-extensible-enum`):\
+            \ trate um valor desconhecido como não confirmar."
+          x-extensible-enum:
+          - RECORDED
+          - DISCREPANCY
+          - DECLINED
+      required:
+      - outcome
     CashCountRequest:
       type: object
       description: O valor declarado de uma forma de pagamento na contagem do fechamento.
@@ -26651,6 +26848,10 @@ components:
           type: string
           format: date
           description: Data operacional do registro (RN-01).
+        card:
+          allOf:
+          - $ref: "#/components/schemas/CardResponse"
+          nullable: true
         cardBrand:
           type: string
           nullable: true
@@ -28837,6 +29038,10 @@ components:
           description: Valor em reais (BRL) como decimal com até 2 casas.
           example: "123.45"
           pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        card:
+          allOf:
+          - $ref: "#/components/schemas/CardResponse"
+          nullable: true
         confirmedAt:
           type: string
           format: date-time
@@ -29259,6 +29464,10 @@ components:
           example: "123.45"
           nullable: true
           pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        card:
+          allOf:
+          - $ref: "#/components/schemas/CardRequest"
+          nullable: true
         deposit:
           type: boolean
           description: "Marca o recebimento como depósito (sinal antes da chegada,\
@@ -29267,15 +29476,17 @@ components:
           type: integer
           format: int32
           description: "Validade da cobrança em minutos, inteiro de 1 a 10080 (padrã\
-            o 30)."
+            o 30). No cartão, de 1 a 60 (padrão a do terminal TEF); fora disso, 400\
+            \ `PAYMENT_INTENT_INVALID`."
           example: 30
           maximum: 10080
           minimum: 1
           nullable: true
         method:
           type: string
-          description: "A forma do recebimento. Só `PIX` tem cobrança integrada: outra\
-            \ forma é 422 `RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`."
+          description: "A forma do recebimento: `PIX` (sem `card`) ou `CREDIT_CARD`/`DEBIT_CARD`\
+            \ (com `card`, no terminal TEF). Outra forma, ou a combinação errada com\
+            \ `card`, é 422 `RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`."
           enum:
           - CASH
           - DEBIT_CARD

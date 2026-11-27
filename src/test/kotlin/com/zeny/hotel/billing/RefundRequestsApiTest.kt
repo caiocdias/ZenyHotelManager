@@ -228,7 +228,7 @@ class RefundRequestsApiTest(
     }
 
     @Test
-    fun `a manual refund counts the requests in progress and the one that fits still passes`() {
+    fun `a manual refund of an integrated Pix with a request in progress is refused whatever the amount`() {
         val (folio, payment) = refunds.paidPix(secret)
         val manager = refunds.manager()
         refunds.request(folio, payment, "100.00", manager.auth).status shouldBe 201
@@ -241,10 +241,12 @@ class RefundRequestsApiTest(
                 mapOf("amount" to amount, "reason" to "Devolvido no maquininha"),
             )
 
-        with(billing) { manual("50.01").problem(422, "REFUND_EXCEEDS_REFUNDABLE") }
-        val ok = manual("50.00")
-        withClue(ok.getContentAsString(Charsets.UTF_8)) { ok.status shouldBe 201 }
-        with(billing) { manual("0.01").problem(422, "REFUND_EXCEEDS_REFUNDABLE") }
+        // H14 c: a forma vem antes do reembolsável; o limite cumulativo do manual deixa de ser alcançável.
+        with(billing) {
+            manual("50.01").problem(422, "REFUND_REQUIRES_PROVIDER")
+            manual("50.00").problem(422, "REFUND_REQUIRES_PROVIDER")
+        }
+        refunds.refundRows(payment) shouldBe 1L
     }
 
     @Test
