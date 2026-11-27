@@ -92,6 +92,7 @@ class CardTransactionMigrationTest(
                 "mode" to { c: JdbcClient -> insert(c, intent(c), mode = "SMART_POS") },
                 "kind" to { c: JdbcClient -> insert(c, intent(c), kind = "REFUND") },
                 "source" to { c: JdbcClient -> insert(c, intent(c), source = "PROVIDER") },
+                "terminal lowercase" to { c: JdbcClient -> insert(c, intent(c), terminal = "t-01") },
                 "terminal with space" to { c: JdbcClient -> insert(c, intent(c), terminal = "T 1") },
                 "terminal too long" to { c: JdbcClient -> insert(c, intent(c), terminal = "T".repeat(33)) },
                 "acquirer lowercase" to { c: JdbcClient -> insert(c, intent(c), acquirer = "stone") },

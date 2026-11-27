@@ -33,7 +33,7 @@ class CardReportTest {
     fun `the report is normalized`() {
         val report =
             CardReport(
-                terminalId = " T-01 ",
+                terminalId = " t-01 ",
                 acquirer = " stone ",
                 nsu = " ab12 ",
                 authorizationCode = " x9 ",
@@ -44,6 +44,7 @@ class CardReportTest {
             )
 
         report.terminalId shouldBe "T-01"
+        report(terminalId = "t-01").terminalId shouldBe "T-01"
         report.acquirer shouldBe "STONE"
         report.nsu shouldBe "AB12"
         report.authorizationCode shouldBe "X9"

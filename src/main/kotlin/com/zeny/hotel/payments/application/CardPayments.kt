@@ -125,13 +125,14 @@ class CardPayments(
     ): CardReportOutcome {
         val intent = requireNotNull(intents.intentForUpdate(intentId)) { "Intenção $intentId inexistente" }
         require(intent.provider == PaymentProviderCode.TEF) { "A intenção $intentId não é de cartão TEF" }
-        if (report.amount != intent.amount) {
+        // O par já gravado vem antes do valor: o replay de uma venda registrada nunca manda desfazê-la.
+        val known = report.nsu?.let { transactions.find(report.terminalId, it, CardTransactionKind.SALE) }
+        if (known == null && report.amount != intent.amount) {
             throw BusinessRuleException(
                 PaymentsErrorCodes.CARD_AMOUNT_MISMATCH,
                 "O valor da venda no terminal não é o valor da cobrança.",
             )
         }
-        val known = report.nsu?.let { transactions.find(report.terminalId, it, CardTransactionKind.SALE) }
         return when {
             known != null -> repeated(intent, known, report)
             report.approved -> approved(intent, report)

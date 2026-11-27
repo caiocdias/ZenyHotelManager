@@ -115,6 +115,8 @@ class PaymentIntentService(
     @Audited(PaymentsAudit.START_INTENT)
     @Transactional
     override fun start(intent: NewPaymentIntent): PaymentIntentSummary {
+        // O TEF só abre por startCardIntent (a chave de ligar e a validade); aqui, erro de programação.
+        require(intent.provider != PaymentProviderCode.TEF) { "O provedor TEF só abre por startCardIntent" }
         val provider = providers.of(intent.provider)
         val reference = PaymentIntent.reference(intent.reference)
         val created =

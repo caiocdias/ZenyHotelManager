@@ -241,6 +241,63 @@ class CardPaymentsTest(
     }
 
     @Test
+    fun `a replay of a RECORDED report with another amount is a conflict, never an amount mismatch`() {
+        val intent = support.intent()
+        val nsu = support.newNsu()
+        payments.reportCardResult(intent, support.approved(nsu = nsu)) shouldBe CardReportOutcome.RECORDED
+
+        conflictOf { payments.reportCardResult(intent, support.approved(nsu = nsu, amount = "149.99")) } shouldBe
+            PaymentsErrorCodes.CARD_REPORT_CONFLICT
+
+        support.transactionCount(intent) shouldBe 1
+        support.publications(PaymentSucceeded::class.java, intent) shouldBe 1
+    }
+
+    @Test
+    fun `the same pair against another intent of another amount is a conflict, never an amount mismatch`() {
+        val first = support.intent()
+        val other = support.intent(amount = "80.00")
+        val nsu = support.newNsu()
+        payments.reportCardResult(first, support.approved(nsu = nsu))
+
+        conflictOf { payments.reportCardResult(other, support.approved(nsu = nsu, amount = "80.00")) } shouldBe
+            PaymentsErrorCodes.CARD_REPORT_CONFLICT
+        conflictOf { payments.reportCardResult(other, support.approved(nsu = nsu)) } shouldBe
+            PaymentsErrorCodes.CARD_REPORT_CONFLICT
+
+        support.transactionCount(other) shouldBe 0
+        payments.intent(other).shouldNotBeNull().status shouldBe PaymentIntentStatus.PENDING
+    }
+
+    @Test
+    fun `the terminal is the same in lower and upper case`() {
+        val intent = support.intent()
+        val nsu = support.newNsu()
+        payments.reportCardResult(intent, support.approved(nsu = nsu, terminal = "t-01")) shouldBe
+            CardReportOutcome.RECORDED
+
+        payments.reportCardResult(intent, support.approved(nsu = nsu, terminal = "T-01")) shouldBe
+            CardReportOutcome.RECORDED
+
+        payments.cardTransactions(intent).single().terminalId shouldBe "T-01"
+        support.transactionCount(intent) shouldBe 1
+    }
+
+    @Test
+    fun `the generic start refuses the TEF provider, which only startCardIntent opens`() {
+        shouldThrow<IllegalArgumentException> {
+            payments.start(
+                NewPaymentIntent(
+                    PaymentPurpose("test.payment"),
+                    PaymentTarget("test.target", UuidV7.generate()),
+                    Money.of(AMOUNT),
+                    PaymentProviderCode.TEF,
+                ),
+            )
+        }
+    }
+
+    @Test
     fun `an amount different from the intent is refused with CARD_AMOUNT_MISMATCH and nothing is written`() {
         val intent = support.intent()
 

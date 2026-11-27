@@ -171,13 +171,14 @@ data class CardIntentView(
 /**
  * O resultado de uma venda de cartão reportado pelo terminal TEF (RNF-10: nunca o número do cartão nem o CVV; só o
  * terminal, o adquirente, o NSU, a autorização, a bandeira, os 4 últimos dígitos, o valor e o resultado). Montado só
- * por [invoke], que normaliza (sem espaços nas pontas; maiúsculas no adquirente, no NSU, na autorização, na bandeira
- * e no código de recusa; vazio vira nulo) e confere os formatos, **recusando o texto que parece um número de cartão**
- * ([CardNumbers.looksLikeCardNumber], a defesa no domínio da guarda da E21): `400 CARD_NUMBER_NOT_ACCEPTED`. Fora dos
- * formatos (os do M3: NSU e autorização com até 20 letras e dígitos e no máximo 12 dígitos; bandeira só de letras e
- * espaços, até 20; 4 últimos exatos; terminal `[A-Za-z0-9_-]{1,32}`; adquirente `[A-Z0-9_]{1,30}`; código de recusa
- * `[0-9A-Z]{1,6}`), o aprovado sem NSU ou com código de recusa, ou valor não positivo: `400 PAYMENT_INTENT_INVALID`
- * com o campo. O `toString` não mostra o NSU nem a autorização.
+ * por [invoke], que normaliza (sem espaços nas pontas; maiúsculas no terminal, no adquirente, no NSU, na autorização,
+ * na bandeira e no código de recusa; vazio vira nulo) e confere os formatos, **recusando o texto que parece um número
+ * de cartão** ([CardNumbers.looksLikeCardNumber], a defesa no domínio da guarda da E21):
+ * `400 CARD_NUMBER_NOT_ACCEPTED`. Fora dos formatos (os do M3: NSU e autorização com até 20 letras e dígitos e no
+ * máximo 12 dígitos; bandeira só de letras e espaços, até 20; 4 últimos exatos; terminal `[A-Z0-9_-]{1,32}`;
+ * adquirente `[A-Z0-9_]{1,30}`; código de recusa `[0-9A-Z]{1,6}`), o aprovado sem NSU ou com código de recusa, ou
+ * valor não positivo:
+ * `400 PAYMENT_INTENT_INVALID` com o campo. O `toString` não mostra o NSU nem a autorização.
  */
 @Suppress("LongParameterList") // os dados do reporte do terminal
 data class CardReport private constructor(
@@ -195,7 +196,7 @@ data class CardReport private constructor(
 
     companion object {
         private const val MAX_REFERENCE_DIGITS = 12
-        private val TERMINAL = Regex("^[A-Za-z0-9_-]{1,32}$")
+        private val TERMINAL = Regex("^[A-Z0-9_-]{1,32}$")
         private val ACQUIRER = Regex("^[A-Z0-9_]{1,30}$")
         private val REFERENCE = Regex("^[A-Z0-9]{1,20}$")
         private val BRAND = Regex("^[A-Z][A-Z ]{0,19}$")
@@ -229,7 +230,7 @@ data class CardReport private constructor(
             }
             val report =
                 CardReport(
-                    terminalId.trim(),
+                    terminalId.trim().uppercase(),
                     normalized(acquirer),
                     normalized(nsu),
                     normalized(authorizationCode),
