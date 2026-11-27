@@ -83,9 +83,9 @@ class TerminalOperations(
      * Inicia a intenção Smart POS de [request], com a [validity] (já conferida por quem chama): confere o provedor de
      * cartão escolhido com conexão (senão `422 PAYMENT_CARD_PROVIDER_NOT_CONFIGURED`) e o apelido (senão `422
      * CARD_TERMINAL_UNKNOWN`); grava a intenção pendente com a referência do servidor, a operação (com o id do terminal
-     * resolvido agora) e o pedido, e nada sai para o provedor. Nos recusados nada é gravado.
+     * resolvido agora) e o pedido, e nada sai para o provedor. Nos recusados nada é gravado. Roda na transação (e na
+     * trilha `payments.card.start`) de [CardPayments.start], que a chama.
      */
-    @Transactional
     fun start(
         request: CardIntentRequest,
         validity: Duration,
