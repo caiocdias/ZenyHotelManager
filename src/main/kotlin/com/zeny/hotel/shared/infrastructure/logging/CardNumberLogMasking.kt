@@ -61,7 +61,9 @@ class MaskedWhitespaceThrowableConverter : ExtendedWhitespaceThrowableProxyConve
  * estruturada do Boot), então o registro é feito depois, nos eventos do Boot, como listener de
  * `META-INF/spring.factories` (como o `ShedLockLogFilterInstaller`): registra as palavras no registro de padrões (de
  * fornecedores) do contexto e reinicia os encoders de padrão já criados, para que releiam os conversores.
- * Idempotente; sem Logback no classpath, não faz nada.
+ * Idempotente; sem Logback no classpath, não faz nada. Limitação: não cobre um appender dentro de um
+ * `AsyncAppender` nem um appender criado depois da instalação sem reset do contexto; o Boot não faz nenhum dos dois
+ * hoje.
  */
 class CardNumberLogMaskingInstaller :
     ApplicationListener<ApplicationEvent>,

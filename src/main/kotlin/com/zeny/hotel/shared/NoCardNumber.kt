@@ -24,15 +24,28 @@ annotation class NoCardNumber(
     val payload: Array<KClass<out Payload>> = [],
 )
 
-/** Valida [NoCardNumber]: nulo passa; texto e coleção de texto passam se nenhum elemento parece um PAN. */
+/**
+ * Valida [NoCardNumber]: nulo passa; texto, coleção, `Array` e valores de `Map` de texto passam se nenhum texto
+ * parece um PAN. Qualquer outro tipo (ou elemento que não é texto, como uma coleção aninhada) falha alto com
+ * [IllegalStateException], para o uso errado da anotação aparecer nos testes em vez de passar em silêncio.
+ */
 class NoCardNumberValidator : ConstraintValidator<NoCardNumber, Any?> {
     override fun isValid(
         value: Any?,
         context: ConstraintValidatorContext?,
     ): Boolean =
         when (value) {
+            null -> true
+            is Iterable<*> -> value.all(::isText)
+            is Array<*> -> value.all(::isText)
+            is Map<*, *> -> value.values.all(::isText)
+            else -> isText(value)
+        }
+
+    private fun isText(value: Any?): Boolean =
+        when (value) {
+            null -> true
             is CharSequence -> !CardNumbers.looksLikeCardNumber(value.toString())
-            is Iterable<*> -> value.all { it !is CharSequence || !CardNumbers.looksLikeCardNumber(it.toString()) }
-            else -> true
+            else -> error("@NoCardNumber só vale para texto, coleção, array ou mapa de texto: ${value.javaClass.name}")
         }
 }

@@ -25,35 +25,70 @@ object CardNumbers {
     private const val MASK_CHAR = '*'
     private const val DECIMAL_BASE = 10
 
-    /** Dígitos, e mais grupos de dígitos separados por um único espaço ou hífen; o início não pode seguir um dígito. */
-    private val CANDIDATE = Regex("""(?<!\d)\d+(?:[ -]\d+)*""")
-    private val GROUP = Regex("""\d+""")
-
-    /** Se o texto tem um PAN pela regra da recusa (o candidato inteiro ou um prefixo de grupos inteiros). */
-    fun looksLikeCardNumber(text: String): Boolean =
-        CANDIDATE.findAll(text).any { candidate ->
-            val groups = GROUP.findAll(candidate.value).map { it.value }.toList()
-            var prefix = ""
-            groups.any { group ->
-                prefix += group
-                prefix.length in MIN_DIGITS..MAX_DIGITS && isLuhnValid(prefix)
+    /**
+     * Os candidatos do texto, cada um como a lista dos intervalos (no texto) dos seus grupos de dígitos: dígitos, e
+     * mais grupos separados por um único espaço ou hífen; o início não pode seguir um dígito. Um varredor à mão, não
+     * uma regex com repetição de grupos: a regex estoura a pilha com centenas de milhares de grupos (entrada não
+     * confiável).
+     */
+    private fun candidates(text: String): Sequence<List<IntRange>> =
+        sequence {
+            var i = 0
+            while (i < text.length) {
+                if (!text[i].isAsciiDigit()) {
+                    i++
+                    continue
+                }
+                val groups = ArrayList<IntRange>()
+                while (true) {
+                    var end = i
+                    while (end < text.length && text[end].isAsciiDigit()) end++
+                    groups += i until end
+                    i = end
+                    val joins =
+                        end + 1 < text.length && (text[end] == ' ' || text[end] == '-') &&
+                            text[end + 1].isAsciiDigit()
+                    if (!joins) break
+                    i = end + 1
+                }
+                yield(groups)
             }
         }
+
+    private fun Char.isAsciiDigit() = this in '0'..'9'
+
+    /** Se o texto tem um PAN pela regra da recusa (o candidato inteiro ou um prefixo de grupos inteiros). */
+    fun looksLikeCardNumber(text: String): Boolean = candidates(text).any { hasCardPrefix(text, it) }
+
+    /**
+     * Se algum prefixo de grupos inteiros do candidato é um PAN. Para no primeiro prefixo acima de [MAX_DIGITS]
+     * (nenhum maior volta a casar), então o custo é linear mesmo com centenas de milhares de grupos.
+     */
+    private fun hasCardPrefix(
+        text: String,
+        groups: List<IntRange>,
+    ): Boolean {
+        val prefix = StringBuilder()
+        return groups
+            .asSequence()
+            .takeWhile { prefix.length + (it.last - it.first + 1) <= MAX_DIGITS }
+            .any { group ->
+                prefix.append(text, group.first, group.last + 1)
+                prefix.length >= MIN_DIGITS && isLuhnValid(prefix.toString())
+            }
+    }
 
     /** O texto com os dígitos dos PANs trocados por `*`, menos os 4 últimos de cada um; separadores ficam. */
     fun mask(text: String): String {
         var result: StringBuilder? = null
-        for (candidate in CANDIDATE.findAll(text)) {
-            val groups = GROUP.findAll(candidate.value).toList()
-            val hidden = hiddenDigits(groups.map { it.value })
+        for (groups in candidates(text)) {
+            val hidden = hiddenDigits(groups.map { text.substring(it.first, it.last + 1) })
             if (hidden.isEmpty()) continue
             val builder = result ?: StringBuilder(text).also { result = it }
             var index = 0
             for (group in groups) {
-                for (offset in group.value.indices) {
-                    if (index in hidden) {
-                        builder.setCharAt(candidate.range.first + group.range.first + offset, MASK_CHAR)
-                    }
+                for (position in group) {
+                    if (index in hidden) builder.setCharAt(position, MASK_CHAR)
                     index++
                 }
             }

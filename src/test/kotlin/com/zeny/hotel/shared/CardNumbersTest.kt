@@ -4,8 +4,10 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldStartWith
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import java.util.concurrent.TimeUnit
 
 /** A detecção de número de cartão (PAN) da guarda dos DTOs e da máscara dos logs (M7 E21, D1). */
 class CardNumbersTest {
@@ -93,5 +95,23 @@ class CardNumbersTest {
     fun `the mask masks every card number in a text`() {
         CardNumbers.mask("de 4111111111111111 para 5555 5555 5555 4444") shouldBe
             "de ************1111 para **** **** **** 4444"
+    }
+
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    fun `a pathological input with a huge number of groups is checked in linear time`() {
+        val text = "1 ".repeat(200_000)
+
+        CardNumbers.looksLikeCardNumber(text) shouldBe false
+        CardNumbers.mask(text).length shouldBe text.length
+    }
+
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    fun `a pathological input with a huge run of digits is checked in linear time`() {
+        val text = "1".repeat(2_000_000)
+
+        CardNumbers.looksLikeCardNumber(text) shouldBe false
+        CardNumbers.mask(text) shouldBe text
     }
 }
