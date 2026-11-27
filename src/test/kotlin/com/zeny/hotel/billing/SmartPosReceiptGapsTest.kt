@@ -2,7 +2,6 @@ package com.zeny.hotel.billing
 
 import com.zeny.hotel.billing.application.PaymentSucceededListener
 import com.zeny.hotel.billing.application.ReceiptRequestCharges
-import com.zeny.hotel.billing.application.ReceiptRequestService
 import com.zeny.hotel.iam.IamTestConfiguration
 import com.zeny.hotel.iam.IamTestSupport
 import com.zeny.hotel.payments.CARD_PROVIDER_FAKE_PSP
@@ -58,10 +57,9 @@ import java.util.concurrent.Executor
 class SmartPosReceiptGapsTest(
     @Autowired private val iam: IamTestSupport,
     @Autowired private val jdbc: JdbcClient,
-    @Autowired private val payments: PaymentsApi,
+    @Autowired payments: PaymentsApi,
     @Autowired private val checks: TerminalOperationChecks,
-    @Autowired private val service: ReceiptRequestService,
-    @Autowired private val clock: MutableClock,
+    @Autowired clock: MutableClock,
     @Autowired mockMvc: MockMvc,
     @Autowired jsonMapper: JsonMapper,
     @Autowired listener: PaymentSucceededListener,
