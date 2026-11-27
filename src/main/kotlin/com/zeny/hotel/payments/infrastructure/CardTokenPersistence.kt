@@ -26,7 +26,7 @@ import java.util.UUID
 /**
  * Os tokens de cartão por SQL, na transação corrente (D1 da E20 do M7): o token do provedor e o titular são cifrados
  * pelo [FieldCipher] antes de sair do processo e nunca são gravados em claro; a leitura decifra só o titular (o token
- * do provedor não é lido de volta). A remoção e o expurgo apagam os dois.
+ * do provedor não é lido de volta), e a leitura travada e a da trilha nem ele. A remoção e o expurgo apagam os dois.
  */
 @Component
 class JdbcCardTokenStore(
@@ -66,11 +66,19 @@ class JdbcCardTokenStore(
             .optional()
             .orElse(null)
 
+    override fun findWithoutHolder(id: CardTokenId): CardToken? =
+        jdbc
+            .sql("$SELECT WHERE id = :id")
+            .param("id", id.value)
+            .query { rs, _ -> rs.cardToken(withHolder = false) }
+            .optional()
+            .orElse(null)
+
     override fun findForUpdate(id: CardTokenId): CardToken? =
         jdbc
             .sql("$SELECT WHERE id = :id FOR UPDATE")
             .param("id", id.value)
-            .query { rs, _ -> rs.cardToken() }
+            .query { rs, _ -> rs.cardToken(withHolder = false) }
             .optional()
             .orElse(null)
 
@@ -117,7 +125,8 @@ class JdbcCardTokenStore(
             .query { rs, _ -> CardTokenId(checkNotNull(rs.getObject("id", UUID::class.java))) }
             .list()
 
-    private fun ResultSet.cardToken(): CardToken {
+    /** O token da linha; o titular só é decifrado com [withHolder] e no `ACTIVE`. */
+    private fun ResultSet.cardToken(withHolder: Boolean = true): CardToken {
         val status = CardTokenStatus.valueOf(getString("status"))
         return CardToken(
             CardTokenId(checkNotNull(getObject("id", UUID::class.java))),
@@ -129,7 +138,9 @@ class JdbcCardTokenStore(
             PaymentProviderEnvironment.valueOf(getString("environment")),
             getString("brand"),
             getString("last4"),
-            getString("holder_ciphertext")?.takeIf { status == CardTokenStatus.ACTIVE }?.let(cipher::decrypt),
+            getString("holder_ciphertext")
+                ?.takeIf { withHolder && status == CardTokenStatus.ACTIVE }
+                ?.let(cipher::decrypt),
             getInt("expiry_month"),
             getInt("expiry_year"),
             status,

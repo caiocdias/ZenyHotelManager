@@ -222,8 +222,9 @@ enum class CardTokenStatus {
  * componente do provedor gerou, a bandeira, os 4 últimos dígitos, o titular e a validade). Montado só por [invoke],
  * que normaliza (bandeira em maiúsculas e o titular sem espaços nas pontas, com um só espaço entre as palavras) e
  * confere, **recusando o que parece um número de cartão** com `400 CARD_NUMBER_NOT_ACCEPTED` no campo, sem eco: o
- * token que, com `_`, `.` e `:` trocados por espaço, passa no [CardNumbers.looksLikeCardNumber], ou que é só de dígitos
- * com 13 ou mais; e o titular, a bandeira ou os 4 últimos que passam nele. Depois, fora dos formatos — token
+ * token que, com `_`, `.` e `:` trocados por espaço, passa no [CardNumbers.looksLikeCardNumber] ou tem uma sequência
+ * contígua de 13 ou mais dígitos (o PAN com o CVV ou a validade colados; a regra falha fechada no token); e o titular,
+ * a bandeira ou os 4 últimos que passam nele. Depois, fora dos formatos — token
  * `^[A-Za-z0-9_.:-]{8,255}$`; bandeira `^[A-Z][A-Z ]{0,19}$`; 4 últimos exatos; titular de 1 a 100 letras, espaços e
  * `.'-` (qualquer dígito é recusado); mês de 1 a 12; ano de 2000 a 2099 —, `400 PAYMENT_CARD_TOKEN_INVALID` com o
  * campo. Se o cartão já venceu é conferido no registro, no fuso do hotel. O `toString` não mostra o token nem o
@@ -260,9 +261,11 @@ data class NewCardToken private constructor(
     }
 
     companion object {
-        private const val MIN_PAN_DIGITS = 13
         private val TOKEN = Regex("^[A-Za-z0-9_.:-]{8,255}$")
         private val TOKEN_SEPARATORS = Regex("[_.:]")
+
+        /** 13 ou mais dígitos seguidos: um PAN, com ou sem o CVV ou a validade colados (falha fechada). */
+        private val PAN_DIGIT_RUN = Regex("[0-9]{13,}")
         private val BRAND = Regex("^[A-Z][A-Z ]{0,19}$")
         private val LAST4 = Regex("^[0-9]{4}$")
         private val HOLDER = Regex("^[\\p{L} .'-]{1,100}$")
@@ -293,16 +296,18 @@ data class NewCardToken private constructor(
             )
         }
 
-        /** O token que parece um PAN com os separadores dele, ou só de dígitos com 13 ou mais; o PAN nos outros. */
+        /**
+         * O token que parece um PAN com os separadores dele, ou com uma sequência contígua de 13 ou mais dígitos depois
+         * de trocar `_`, `.` e `:` por espaço; o PAN nos outros.
+         */
         private fun refuseCardNumbers(
             token: String,
             brand: String,
             last4: String,
             holderName: String,
         ) {
-            if (CardNumbers.looksLikeCardNumber(token.replace(TOKEN_SEPARATORS, " ")) ||
-                (token.length >= MIN_PAN_DIGITS && token.all { it in '0'..'9' })
-            ) {
+            val spaced = token.replace(TOKEN_SEPARATORS, " ")
+            if (CardNumbers.looksLikeCardNumber(spaced) || PAN_DIGIT_RUN.containsMatchIn(spaced)) {
                 throw cardNumberNotAccepted("token")
             }
             mapOf("brand" to brand, "last4" to last4, "holderName" to holderName).forEach { (field, text) ->

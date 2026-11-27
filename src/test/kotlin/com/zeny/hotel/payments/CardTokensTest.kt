@@ -158,6 +158,16 @@ class CardTokensTest(
     }
 
     @Test
+    fun `a card number followed by the CVV inside the token is refused as a card number`() {
+        refusedAsCardNumber("tok_4111111111111111123")
+    }
+
+    @Test
+    fun `a card number followed by the expiry inside the token is refused as a card number`() {
+        refusedAsCardNumber("tok_41111111111111111228")
+    }
+
+    @Test
     fun `the other formats are refused with PAYMENT_CARD_TOKEN_INVALID and the field`() {
         val owner = support.owner()
         val invalid =
@@ -260,6 +270,16 @@ class CardTokensTest(
         shouldThrow<ConflictException> { payments.removeCardToken(owner, view.id) }.code shouldBe
             PaymentsErrorCodes.CARD_TOKEN_NOT_ACTIVE
         support.trail("payments.card-token.remove", view.id) shouldHaveSize 1
+    }
+
+    /** O [token] com uma sequência contígua de 13 ou mais dígitos é recusado como PAN, sem eco e sem gravar. */
+    private fun refusedAsCardNumber(token: String) {
+        val owner = support.owner()
+        val refused = shouldThrow<InvalidInputException> { support.newCardToken(owner, token = token) }
+        refused.code shouldBe ErrorCodes.CARD_NUMBER_NOT_ACCEPTED
+        refused.violations.single().field shouldBe "token"
+        refused.message shouldNotContain token
+        support.rows(owner) shouldBe 0
     }
 
     private companion object {

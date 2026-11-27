@@ -131,6 +131,27 @@ class CardTokenPurgeJobTest(
     }
 
     @Test
+    fun `a token whose holder does not decrypt is purged and does not stop the others`() {
+        val unreadable = registerExpiringThisMonth(support.owner())
+        val healthy = registerExpiringThisMonth(support.owner())
+        // A chave do titular saiu do anel (a rotação da M8 E15): o cifrado tem o formato do banco, mas não decifra.
+        jdbc
+            .sql("UPDATE payments.card_token SET holder_ciphertext = :holder WHERE id = :id")
+            .param("holder", UNREADABLE_CIPHERTEXT)
+            .param("id", unreadable.id.value)
+            .update() shouldBe 1
+        advanceTo(maxOf(ceilingOf(unreadable), ceilingOf(healthy)))
+        purgeOthers(listOf(unreadable.id, healthy.id))
+
+        job.run()
+
+        status(unreadable.id) shouldBe CardTokenStatus.PURGED
+        status(healthy.id) shouldBe CardTokenStatus.PURGED
+        support.row(unreadable.id).holder.shouldBeNull()
+        trail(unreadable.id) shouldHaveSize 1
+    }
+
+    @Test
     fun `the job is scheduled by the card token properties, locked by name and deferred in tests`() {
         val method = CardTokenPurgeJob::class.java.getMethod("run")
         val scheduled = AnnotatedElementUtils.findMergedAnnotation(method, Scheduled::class.java).shouldNotBeNull()
@@ -172,6 +193,13 @@ class CardTokenPurgeJobTest(
             .forEach { tokens.purge(it) }
     }
 
+    private fun status(id: CardTokenId): CardTokenStatus =
+        jdbc
+            .sql("SELECT status FROM payments.card_token WHERE id = :id")
+            .param("id", id.value)
+            .query { rs, _ -> CardTokenStatus.valueOf(rs.getString(1)) }
+            .single()
+
     private fun trail(id: CardTokenId): List<TrailRow> =
         jdbc
             .sql(
@@ -188,5 +216,6 @@ class CardTokenPurgeJobTest(
 
     private companion object {
         const val RETENTION_DAYS = 30L
+        const val UNREADABLE_CIPHERTEXT = "v1:retired-key:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
     }
 }

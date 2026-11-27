@@ -41,15 +41,25 @@ data class NewCardTokenRow(
 
 /**
  * Os tokens de cartão (`payments.card_token`) na transação corrente. Quem grava cifra o token e o titular em campo;
- * quem lê decifra só o titular, e só do token ativo (o token do provedor nunca é lido de volta nesta etapa).
+ * quem lê decifra só o titular, e só do token ativo (o token do provedor nunca é lido de volta nesta etapa); a leitura
+ * travada e a da trilha não decifram nada.
  */
 interface CardTokenStore {
     fun add(row: NewCardTokenRow)
 
-    /** O token; `null` se não existe. */
+    /** O token, com o titular decifrado se ativo; `null` se não existe. */
     fun find(id: CardTokenId): CardToken?
 
-    /** O token com a linha travada (`SELECT … FOR UPDATE`), relido do banco; `null` se não existe. */
+    /**
+     * O token **sem o titular** (nada é decifrado: um cifrado cuja chave saiu do anel não impede a trilha); `null` se
+     * não existe.
+     */
+    fun findWithoutHolder(id: CardTokenId): CardToken?
+
+    /**
+     * O token com a linha travada (`SELECT … FOR UPDATE`), relido do banco, **sem o titular** (nada é decifrado: um
+     * cifrado que não decifra não impede a remoção nem o expurgo); `null` se não existe.
+     */
     fun findForUpdate(id: CardTokenId): CardToken?
 
     /** Os tokens do [owner], do mais novo ao mais antigo. */
@@ -129,7 +139,7 @@ class CardTokens(
         if (token.status != CardTokenStatus.ACTIVE) {
             throw ConflictException(PaymentsErrorCodes.CARD_TOKEN_NOT_ACTIVE, "O token de cartão já foi removido.")
         }
-        audit.track(PaymentsAudit.CARD_TOKEN, id.value) { store.find(id)?.auditState() }
+        audit.track(PaymentsAudit.CARD_TOKEN, id.value) { store.findWithoutHolder(id)?.auditState() }
         store.end(id, CardTokenStatus.REMOVED, now(), currentActor.currentOrNull()?.userId)
         return checkNotNull(store.find(id)).view()
     }
@@ -157,7 +167,7 @@ class CardTokens(
             audit.noChanges()
             return false
         }
-        audit.track(PaymentsAudit.CARD_TOKEN, id.value) { store.find(id)?.auditState() }
+        audit.track(PaymentsAudit.CARD_TOKEN, id.value) { store.findWithoutHolder(id)?.auditState() }
         store.end(id, CardTokenStatus.PURGED, now, null)
         return true
     }

@@ -21,9 +21,9 @@ import java.util.UUID
 /**
  * A migração do token de cartão (D1 da E20 do M7): `payments.card_token` guarda só o token e o titular cifrados (no
  * formato do `FieldCipher`), a bandeira, os 4 últimos, a validade, o dono, o provedor e o ambiente; os `CHECK`s de
- * formato e de coerência (`ACTIVE` ⇔ cifrados presentes e sem fim); o trigger que recusa mudar o dono, o provedor, o
- * ambiente, a bandeira, os 4 últimos, a validade e a criação e voltar a `ACTIVE`; nenhum `DELETE` (nem pelo dono) e
- * nenhuma coluna de PAN nem de CVV (RNF-10).
+ * formato e de coerência (`ACTIVE` ⇔ cifrados presentes, sem fim e sem quem encerrou); o trigger que recusa mudar o
+ * dono, o provedor, o ambiente, a bandeira, os 4 últimos, a validade e a criação e voltar a `ACTIVE`; nenhum `DELETE`
+ * (nem pelo dono) e nenhuma coluna de PAN nem de CVV (RNF-10).
  */
 @IntegrationTest
 class CardTokenMigrationTest(
@@ -67,6 +67,7 @@ class CardTokenMigrationTest(
                 "active without token" to { c: JdbcClient -> insert(c, token = null) },
                 "active without holder" to { c: JdbcClient -> insert(c, holder = null) },
                 "active with end" to { c: JdbcClient -> insert(c, endedAt = true) },
+                "active with end actor" to { c: JdbcClient -> insert(c, endedBy = true) },
                 "removed with token" to { c: JdbcClient ->
                     insert(c, status = "REMOVED", holder = null, endedAt = true)
                 },
@@ -190,14 +191,16 @@ class CardTokenMigrationTest(
         year: Int = 2030,
         status: String = "ACTIVE",
         endedAt: Boolean = false,
+        endedBy: Boolean = false,
     ): Int =
         client
             .sql(
                 """
                 INSERT INTO payments.card_token (id, owner_type, owner_id, provider, environment, token_ciphertext,
-                    holder_ciphertext, brand, last4, expiry_month, expiry_year, status, created_at, ended_at)
+                    holder_ciphertext, brand, last4, expiry_month, expiry_year, status, created_at, ended_at, ended_by)
                 VALUES (:id, :ownerType, gen_random_uuid(), :provider, :environment, :token, :holder, :brand, :last4,
-                    :month, :year, :status, now(), CASE WHEN :ended THEN now() END)
+                    :month, :year, :status, now(), CASE WHEN :ended THEN now() END,
+                    CASE WHEN :endedBy THEN gen_random_uuid() END)
                 """.trimIndent(),
             ).param("id", id)
             .param("ownerType", ownerType)
@@ -211,6 +214,7 @@ class CardTokenMigrationTest(
             .param("year", year)
             .param("status", status)
             .param("ended", endedAt)
+            .param("endedBy", endedBy)
             .update()
 
     private fun sqlStateOf(statement: () -> Unit): String? =
