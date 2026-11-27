@@ -156,8 +156,9 @@ class ReceiptRequestsController(
                 "terminal e o NSU já estão gravados com outros dados ou para outro pedido: **não desfaça**, repita o " +
                 "reporte original ou escale. `409 CONCURRENT_UPDATE`, `5xx` e timeout: repita o mesmo reporte (a " +
                 "`Idempotency-Key` e o NSU o tornam seguro). `403` e `404`: o reporte não pertence a esta conta ou " +
-                "operador: desfaça a venda. `409 RECEIPT_REQUEST_NOT_CARD` e `409 RECEIPT_REQUEST_NOT_AWAITING` (o " +
-                "pedido não é de cartão ou já saiu de `AWAITING_PAYMENT`): não confirme e escale. Qualquer outro " +
+                "operador: desfaça a venda. `409 RECEIPT_REQUEST_NOT_CARD` (o " +
+                "pedido não é de cartão): não confirme e escale. Repetir o mesmo reporte, mesmo com o pedido já " +
+                "registrado, devolve o mesmo `outcome`. Qualquer outro " +
                 "código, ou um `outcome` desconhecido: não confirme; repita o mesmo reporte ou escale. Exige " +
                 "`billing.payments.receive` (qualquer operador com a permissão reporta; a trilha registra quem). Não " +
                 "depende de a conta estar aberta nem de haver turno: o pagamento aprovado fica \"a alocar\" se " +

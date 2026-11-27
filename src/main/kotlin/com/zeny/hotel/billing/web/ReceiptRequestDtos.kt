@@ -103,9 +103,12 @@ data class CardResponse(
     }
 }
 
+@JsonDeserialize(using = StrictCardResultBody::class)
 @Schema(
     description =
-        "O resultado de uma venda de cartão no terminal TEF. **Nunca** envie o número do cartão nem o CVV (PCI-DSS, " +
+        "O resultado de uma venda de cartão no terminal TEF. Entrada estrita: campo desconhecido, número onde se " +
+            "espera texto e texto ou número onde se espera booleano são `400 VALIDATION_FAILED` com o campo. " +
+            "**Nunca** envie o número do cartão nem o CVV (PCI-DSS, " +
             "RNF-10): só os dados da transação.",
 )
 data class CardResultRequest(
@@ -379,5 +382,88 @@ internal class StrictReceiptRequestBody : ValueDeserializer<RequestReceiptReques
 
     private companion object {
         val FIELDS = setOf("method", "amount", "deposit", "expiresInMinutes", "card")
+    }
+}
+
+/**
+ * Lê o corpo do `card-result` sem a leniência do Jackson do projeto, no molde de [StrictReceiptRequestBody]: campo
+ * desconhecido, texto que não é texto JSON, `amount` que não é texto decimal de [Money] e `approved` que não é
+ * `true` ou `false` (sem coerção de 0/1 nem de texto) são erro de formato **do campo** (`400 VALIDATION_FAILED`, sem
+ * repetir o valor). Campo ausente ou `null` fica sem valor (a validação exige `terminalId`, `amount` e `approved`).
+ */
+internal class StrictCardResultBody : ValueDeserializer<CardResultRequest>() {
+    override fun deserialize(
+        parser: JsonParser,
+        context: DeserializationContext,
+    ): CardResultRequest {
+        val body = context.readTree(parser)
+        if (!body.isObject) {
+            return context.handleUnexpectedToken(CardResultRequest::class.java, parser) as CardResultRequest
+        }
+        body.propertyNames().forEach { name ->
+            if (name !in FIELDS) throw invalid(parser, name, "campo desconhecido")
+        }
+        return CardResultRequest(
+            terminalId = body.field("terminalId") { text(parser, it) },
+            acquirer = body.field("acquirer") { text(parser, it) },
+            nsu = body.field("nsu") { text(parser, it) },
+            authorizationCode = body.field("authorizationCode") { text(parser, it) },
+            brand = body.field("brand") { text(parser, it) },
+            last4 = body.field("last4") { text(parser, it) },
+            amount = body.field("amount") { money(parser, it) },
+            approved = body.field("approved") { flag(parser, it) },
+            declineCode = body.field("declineCode") { text(parser, it) },
+        )
+    }
+
+    private fun <T> JsonNode.field(
+        name: String,
+        read: (Pair<String, JsonNode>) -> T,
+    ): T? = get(name)?.takeUnless { it.isNull }?.let { read(name to it) }
+
+    private fun text(
+        parser: JsonParser,
+        field: Pair<String, JsonNode>,
+    ): String = if (field.second.isString) field.second.asString() else throw invalid(parser, field.first, "texto")
+
+    private fun money(
+        parser: JsonParser,
+        field: Pair<String, JsonNode>,
+    ): Money =
+        try {
+            if (field.second.isString) Money.of(field.second.asString()) else null
+        } catch (_: IllegalArgumentException) {
+            null
+        } ?: throw invalid(parser, field.first, "valor monetário inválido")
+
+    private fun flag(
+        parser: JsonParser,
+        field: Pair<String, JsonNode>,
+    ): Boolean =
+        if (field.second.isBoolean) field.second.asBoolean() else throw invalid(parser, field.first, "booleano")
+
+    /** Erro de formato do campo [field]: o caminho dele vai no problema; a mensagem não leva o valor. */
+    private fun invalid(
+        parser: JsonParser,
+        field: String,
+        reason: String,
+    ): MismatchedInputException =
+        MismatchedInputException
+            .from(parser, CardResultRequest::class.java, "Campo inválido ($reason)")
+            .also { it.prependPath(CardResultRequest::class.java, field) }
+
+    private companion object {
+        val FIELDS =
+            setOf(
+                "terminalId",
+                "acquirer",
+                "nsu",
+                "authorizationCode",
+                "brand",
+                "last4",
+                "amount",
+                "approved",
+                "declineCode",
+            )
     }
 }

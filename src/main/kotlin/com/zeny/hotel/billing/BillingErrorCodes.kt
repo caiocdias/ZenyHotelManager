@@ -232,7 +232,4 @@ object BillingErrorCodes {
 
     /** 409: o `card-result` é só de um pedido de recebimento por cartão. */
     val RECEIPT_REQUEST_NOT_CARD = ErrorCode("RECEIPT_REQUEST_NOT_CARD")
-
-    /** 409: o `card-result` é só de um pedido que ainda aguarda o pagamento (`AWAITING_PAYMENT`). */
-    val RECEIPT_REQUEST_NOT_AWAITING = ErrorCode("RECEIPT_REQUEST_NOT_AWAITING")
 }

@@ -15,6 +15,7 @@ import com.zeny.hotel.testsupport.asUser
 import io.kotest.assertions.withClue
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -215,7 +216,14 @@ class CardReceiptRequestTest(
             val replay = report(folio, request, cashier.auth, body, key)
             replay.status shouldBe 200
             replay.expect(200)["outcome"].asString() shouldBe "RECORDED"
-            report(folio, request, cashier.auth, body).problem(409, "RECEIPT_REQUEST_NOT_AWAITING")
+            // O pedido já está RECORDED: o `payments` decide, e o mesmo reporte com outra chave é o mesmo resultado.
+            val again = report(folio, request, cashier.auth, body)
+            withClue(again.getContentAsString(Charsets.UTF_8)) { again.status shouldBe 200 }
+            again.expect(200)["outcome"].asString() shouldBe "RECORDED"
+            // Um NSU novo aprovado numa intenção já confirmada é divergência, sem segundo pagamento.
+            val other = report(folio, request, cashier.auth, approved())
+            withClue(other.getContentAsString(Charsets.UTF_8)) { other.status shouldBe 200 }
+            other.expect(200)["outcome"].asString() shouldBe "DISCREPANCY"
             receipts.paymentsOf(folio).size shouldBe 1
         }
 
@@ -245,15 +253,37 @@ class CardReceiptRequestTest(
                 }
 
             responses.forEach { response ->
-                // O reporte seguinte espera a trava da intenção: o mesmo resultado, ou o pedido já confirmado.
-                withClue(response.getContentAsString(Charsets.UTF_8)) {
-                    (response.status in listOf(200, 409)) shouldBe
-                        true
-                }
+                withClue(response.getContentAsString(Charsets.UTF_8)) { response.status shouldBe 200 }
+                response.expect(200)["outcome"].asString() shouldBe "RECORDED"
             }
-            responses.count { it.status == 200 } shouldBe responses.count { it.status == 200 }.coerceAtLeast(1)
             receipts.awaitListener(receipts.intentOf(request)) shouldBe "COMPLETED"
             receipts.paymentsOf(folio).size shouldBe 1
+        }
+
+    @Test
+    fun `the card-result body is strict about unknown fields and the type of approved`(): Unit =
+        with(billing) {
+            val folio = openFolio()
+            val cashier = receipts.cashier()
+            openShift(cashier.auth)
+            val request = cardRequest(folio, cashier)
+
+            val extra = report(folio, request, cashier.auth, approved() + ("pan" to "4111111111111111"))
+            extra.problem(400, "VALIDATION_FAILED")
+            extra.getContentAsString(Charsets.UTF_8).let {
+                it shouldContain "\"pan\""
+                it shouldNotContain "4111111111111111"
+            }
+            listOf<Any>(1, 0, "true", "false").forEach { value ->
+                withClue("approved=$value") {
+                    report(folio, request, cashier.auth, approved() + ("approved" to value))
+                        .problem(400, "VALIDATION_FAILED")
+                }
+            }
+            report(folio, request, cashier.auth, approved() + ("nsu" to 123456)).problem(400, "VALIDATION_FAILED")
+            report(folio, request, cashier.auth, approved() + ("amount" to 150)).problem(400, "VALIDATION_FAILED")
+            statusOfIntent(request) shouldBe "PENDING"
+            receipts.paymentsOf(folio) shouldBe emptyList()
         }
 
     @Test

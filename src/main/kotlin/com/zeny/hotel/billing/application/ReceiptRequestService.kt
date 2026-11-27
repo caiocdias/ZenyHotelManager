@@ -202,8 +202,10 @@ class ReceiptRequestService(
     /**
      * Aplica o resultado de uma venda de cartão que o terminal TEF reportou para o pedido [id] da conta [folioId] (D4
      * da E03 do M7, o contrato de duas fases): `billing.payments.receive`; o pedido tem de ser de cartão (`409
-     * RECEIPT_REQUEST_NOT_CARD`) e aguardar o pagamento (`409 RECEIPT_REQUEST_NOT_AWAITING`). Não depende da conta nem
-     * do turno: o pagamento aprovado é registrado depois, pela regra H4 (turno aberto de quem pediu e conta aberta,
+     * RECEIPT_REQUEST_NOT_CARD`). A situação do pedido não é conferida: o `payments` decide sempre, pelo terminal e
+     * o NSU, o replay (o mesmo `outcome`, mesmo com o pedido já registrado), a divergência (aprovado numa intenção já
+     * final) ou o `409 CARD_REPORT_CONFLICT`. Não depende da conta nem do turno: o pagamento aprovado é
+     * registrado depois, pela regra H4 (turno aberto de quem pediu e conta aberta,
      * senão "a alocar"). Nada é gravado no `billing` aqui; o `payments` grava a venda e confirma a intenção.
      */
     @Audited(BillingAudit.REPORT_CARD_RESULT)
@@ -215,31 +217,21 @@ class ReceiptRequestService(
     ): CardReportOutcome {
         authorization.require(BillingPermissions.PAYMENTS_RECEIVE)
         val receipt = receipts.find(id)?.takeIf { it.folioId == folioId } ?: throw receiptRequestNotFound()
-        requireAwaitingCard(receipt)
+        requireCard(receipt)
         audit.noChanges()
         return CardReportOutcome.valueOf(
             payments.reportCardResult(PaymentIntentId(receipt.paymentIntentId), report).name,
         )
     }
 
-    private fun requireAwaitingCard(receipt: ReceiptRequest) {
-        val refusal =
-            when {
-                !receipt.isCard -> {
-                    BillingErrorCodes.RECEIPT_REQUEST_NOT_CARD to
-                        "O pedido de recebimento não é de cartão: não recebe o resultado de um terminal."
-                }
-
-                !receipt.awaitingPayment -> {
-                    BillingErrorCodes.RECEIPT_REQUEST_NOT_AWAITING to
-                        "O pedido de recebimento já não aguarda o pagamento."
-                }
-
-                else -> {
-                    return
-                }
-            }
-        throw ConflictException(refusal.first, refusal.second)
+    /** Só o pedido de cartão recebe o resultado de um terminal (`409 RECEIPT_REQUEST_NOT_CARD`). */
+    private fun requireCard(receipt: ReceiptRequest) {
+        if (!receipt.isCard) {
+            throw ConflictException(
+                BillingErrorCodes.RECEIPT_REQUEST_NOT_CARD,
+                "O pedido de recebimento não é de cartão: não recebe o resultado de um terminal.",
+            )
+        }
     }
 
     /** O recebimento do pedido: no cartão, com as referências da venda aprovada que o `payments` gravou. */
