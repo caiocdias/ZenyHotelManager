@@ -11,6 +11,7 @@ import com.zeny.hotel.payments.PaymentProviderEnvironment
 import com.zeny.hotel.payments.PaymentsErrorCodes
 import com.zeny.hotel.payments.cardTokenInvalid
 import com.zeny.hotel.payments.domain.CardToken
+import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
 import com.zeny.hotel.shared.BusinessRuleException
@@ -64,13 +65,24 @@ interface CardTokenStore {
         endedAt: Instant,
         endedBy: UserId?,
     )
+
+    /**
+     * Até [limit] tokens ativos que passaram do teto (D3 da E20 do M7): a validade (`ano × 12 + mês`) anterior ao mês
+     * de corte [ceilingCutoff] ([CardToken.ceilingCutoff]), os de validade mais antiga primeiro. Sem trava: quem
+     * expurga trava e confere de novo.
+     */
+    fun dueForPurge(
+        ceilingCutoff: Int,
+        limit: Int,
+    ): List<CardTokenId>
 }
 
 /**
- * O token de cartão para garantia (D2 da E20 do M7), atrás da [com.zeny.hotel.payments.PaymentsApi]: [register] guarda
- * o token conferido com o provedor de cartão escolhido e o ambiente da conexão dele, [ofOwner] lista e [remove] apaga o
- * token e o titular sob a trava da linha. Sem chamada ao provedor e sem conferir permissão; o dono é opaco. Nada do
- * token nem do titular vai a log, trilha ou exceção.
+ * O token de cartão para garantia (D2 e D3 da E20 do M7), atrás da [com.zeny.hotel.payments.PaymentsApi]: [register]
+ * guarda o token conferido com o provedor de cartão escolhido e o ambiente da conexão dele, [ofOwner] lista e [remove]
+ * apaga o token e o titular sob a trava da linha; [purge] expurga, sob a mesma trava, o token ativo que passou do teto
+ * da retenção (o job `payments-card-token-purge` seleciona os devidos por [dueForPurge]). Sem chamada ao provedor e
+ * sem conferir permissão; o dono é opaco. Nada do token nem do titular vai a log, trilha ou exceção.
  */
 @Service
 @Suppress("LongParameterList") // as portas do token
@@ -79,6 +91,7 @@ class CardTokens(
     private val providers: PaymentProviders,
     private val connections: PaymentProviderConnectionSource,
     private val hotel: HotelApi,
+    private val properties: PaymentsProperties,
     private val audit: AuditContext,
     private val currentActor: CurrentActor,
     private val clock: Clock,
@@ -119,6 +132,34 @@ class CardTokens(
         audit.track(PaymentsAudit.CARD_TOKEN, id.value) { store.find(id)?.auditState() }
         store.end(id, CardTokenStatus.REMOVED, now(), currentActor.currentOrNull()?.userId)
         return checkNotNull(store.find(id)).view()
+    }
+
+    /** Até [limit] tokens ativos que passaram do teto agora, no fuso do hotel (sem trava; [purge] confere de novo). */
+    @Transactional(readOnly = true)
+    fun dueForPurge(limit: Int): List<CardTokenId> =
+        store.dueForPurge(CardToken.ceilingCutoff(now(), hotel.timezone(), properties.cardTokens.retention), limit)
+
+    /**
+     * Expurga o token [id] (D3 da E20 do M7; ator: o sistema): trava a linha e, se ele ainda está `ACTIVE` e já passou
+     * do teto (o fim da validade no fuso do hotel mais `zeny.payments.card-tokens.retention`), o encerra como
+     * `PURGED`, com o token e o titular apagados, e devolve `true`. Senão (inexistente, removido ou expurgado no meio,
+     * ou ainda no prazo), nada muda, nada vai à trilha e a resposta é `false`.
+     */
+    @Audited(PaymentsAudit.PURGE_CARD_TOKEN)
+    @Transactional
+    fun purge(id: CardTokenId): Boolean {
+        val now = now()
+        val token = store.findForUpdate(id)
+        if (token == null ||
+            token.status != CardTokenStatus.ACTIVE ||
+            now < token.ceiling(hotel.timezone(), properties.cardTokens.retention)
+        ) {
+            audit.noChanges()
+            return false
+        }
+        audit.track(PaymentsAudit.CARD_TOKEN, id.value) { store.find(id)?.auditState() }
+        store.end(id, CardTokenStatus.PURGED, now, null)
+        return true
     }
 
     /** O cartão vale até o fim do mês da validade no fuso do hotel; vencido, `400 PAYMENT_CARD_TOKEN_INVALID`. */

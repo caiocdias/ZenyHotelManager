@@ -7,6 +7,7 @@ import com.zeny.hotel.payments.CardTokenView
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentProviderEnvironment
 import com.zeny.hotel.shared.UserId
+import java.time.Duration
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
@@ -34,6 +35,15 @@ class CardToken(
     val endedAt: Instant?,
     val endedBy: UserId?,
 ) {
+    /**
+     * O teto da retenção (D3 da E20 do M7): o fim da validade do cartão no fuso do hotel ([validUntil]) mais a
+     * [retention]. A partir dele, o token ativo é expurgado.
+     */
+    fun ceiling(
+        zone: ZoneId,
+        retention: Duration,
+    ): Instant = validUntil(expiryYear, expiryMonth, zone) + retention
+
     fun view(): CardTokenView =
         CardTokenView(
             id,
@@ -69,5 +79,20 @@ class CardToken(
                 .atDay(1)
                 .atStartOfDay(zone)
                 .toInstant()
+
+        /**
+         * O mês de corte do expurgo pelo teto em [now], como `ano × 12 + mês` (a expressão do índice de
+         * `payments.card_token`): o token cuja validade, na mesma conta, é **menor** que ele já passou do [ceiling]. É
+         * o mês, no fuso [zone], de `now − retention`, porque `validUntil + retention ≤ now` vale se e só se o início
+         * do mês seguinte ao da validade não passa de `now − retention`, isto é, se a validade é anterior ao mês desse
+         * instante.
+         */
+        fun ceilingCutoff(
+            now: Instant,
+            zone: ZoneId,
+            retention: Duration,
+        ): Int = YearMonth.from((now - retention).atZone(zone)).let { it.year * MONTHS_PER_YEAR + it.monthValue }
+
+        private const val MONTHS_PER_YEAR = 12
     }
 }

@@ -103,6 +103,20 @@ class JdbcCardTokenStore(
         check(updated == 1) { "O token de cartão $id não estava ativo" }
     }
 
+    override fun dueForPurge(
+        ceilingCutoff: Int,
+        limit: Int,
+    ): List<CardTokenId> =
+        jdbc
+            .sql(
+                "SELECT id FROM payments.card_token WHERE status = 'ACTIVE' " +
+                    "AND (expiry_year * 12 + expiry_month) < :cutoff " +
+                    "ORDER BY (expiry_year * 12 + expiry_month), created_at, id LIMIT :limit",
+            ).param("cutoff", ceilingCutoff)
+            .param("limit", limit)
+            .query { rs, _ -> CardTokenId(checkNotNull(rs.getObject("id", UUID::class.java))) }
+            .list()
+
     private fun ResultSet.cardToken(): CardToken {
         val status = CardTokenStatus.valueOf(getString("status"))
         return CardToken(

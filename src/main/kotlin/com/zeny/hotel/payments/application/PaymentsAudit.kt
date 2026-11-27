@@ -68,6 +68,9 @@ object PaymentsAudit {
     const val CARD_TOKEN = "payments.card-token"
     const val REGISTER_CARD_TOKEN = "payments.card-token.register"
     const val REMOVE_CARD_TOKEN = "payments.card-token.remove"
+
+    /** O expurgo do token que passou do teto da retenção (ator: o sistema; D3 da E20 do M7). */
+    const val PURGE_CARD_TOKEN = "payments.card-token.purge"
 }
 
 /**

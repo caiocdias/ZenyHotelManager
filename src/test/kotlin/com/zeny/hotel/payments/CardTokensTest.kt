@@ -11,6 +11,8 @@ import com.zeny.hotel.shared.InvalidInputException
 import com.zeny.hotel.shared.NotFoundException
 import com.zeny.hotel.shared.UuidV7
 import com.zeny.hotel.testsupport.IntegrationTest
+import com.zeny.hotel.testsupport.MutableClock
+import com.zeny.hotel.testsupport.MutableClockConfiguration
 import io.kotest.assertions.assertSoftly
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
@@ -29,7 +31,6 @@ import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.context.TestPropertySource
-import java.time.Instant
 import java.time.YearMonth
 
 /**
@@ -39,10 +40,11 @@ import java.time.YearMonth
  * nunca o titular; o PAN no token (com qualquer separador da regra) ou no titular é `CARD_NUMBER_NOT_ACCEPTED`, os
  * outros formatos e o cartão vencido no fuso do hotel são `PAYMENT_CARD_TOKEN_INVALID` com o campo, e sem provedor de
  * cartão é `PAYMENT_CARD_PROVIDER_NOT_CONFIGURED`, sem gravar nada; a remoção apaga o token e o titular, e a de outro
- * dono e a repetida são recusadas com `code` estável.
+ * dono e a repetida são recusadas com `code` estável. O relógio é o controlado (o contexto é o do
+ * `CardTokenConcurrencyTest`, que o adianta).
  */
 @IntegrationTest
-@Import(IamTestConfiguration::class)
+@Import(IamTestConfiguration::class, MutableClockConfiguration::class)
 @TestPropertySource(properties = [CARD_PROVIDER_FAKE_PSP])
 @ExtendWith(OutputCaptureExtension::class)
 class CardTokensTest(
@@ -51,6 +53,7 @@ class CardTokensTest(
     @Autowired private val jdbc: JdbcClient,
     @Autowired private val cipher: FieldCipher,
     @Autowired private val hotel: HotelApi,
+    @Autowired private val clock: MutableClock,
 ) : FakePspIntegrationTest() {
     private val support = CardTokenTestSupport(jdbc)
 
@@ -66,7 +69,7 @@ class CardTokensTest(
         val owner = support.owner()
         val token = support.newToken()
         val logStart = output.all.length
-        val before = Instant.now()
+        val before = clock.instant()
 
         val view = payments.registerCardToken(support.newCardToken(owner, token = token))
 
@@ -192,7 +195,7 @@ class CardTokensTest(
     @Test
     fun `an expired card in the hotel time zone is refused and one valid until the end of this month is accepted`() {
         val owner = support.owner()
-        val thisMonth = YearMonth.now(hotel.timezone())
+        val thisMonth = YearMonth.from(clock.instant().atZone(hotel.timezone()))
         val lastMonth = thisMonth.minusMonths(1)
 
         val refused =
