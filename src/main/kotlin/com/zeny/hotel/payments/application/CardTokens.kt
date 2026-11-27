@@ -66,6 +66,18 @@ interface CardTokenStore {
     fun ofOwner(owner: CardTokenOwner): List<CardToken>
 
     /**
+     * Os tokens `ACTIVE` do [owner] com as linhas travadas (`SELECT … FOR UPDATE`, em ordem de id), **sem o titular**:
+     * um token encerrado por outra transação enquanto a trava esperava não volta (o banco confere a situação de novo).
+     */
+    fun activeOfOwnerForUpdate(owner: CardTokenOwner): List<CardToken>
+
+    /** Grava (ou limpa, com `null`) o prazo de expurgo pelo fim do dono do token ativo [id]. Chame com a linha travada. */
+    fun setPurgeAfter(
+        id: CardTokenId,
+        purgeAfter: Instant?,
+    )
+
+    /**
      * Encerra o token ativo [id] como [status] (`REMOVED` ou `PURGED`) em [endedAt], por [endedBy] (nulo: o sistema),
      * apagando o token e o titular. Chame com a linha travada e conferida.
      */
@@ -77,11 +89,13 @@ interface CardTokenStore {
     )
 
     /**
-     * Até [limit] tokens ativos que passaram do teto (D3 da E20 do M7): a validade (`ano × 12 + mês`) anterior ao mês
-     * de corte [ceilingCutoff] ([CardToken.ceilingCutoff]), os de validade mais antiga primeiro. Sem trava: quem
-     * expurga trava e confere de novo.
+     * Até [limit] tokens ativos devidos ao expurgo em [now] (D3 da E20 do M7): os que passaram do teto (a validade,
+     * `ano × 12 + mês`, anterior ao mês de corte [ceilingCutoff], [CardToken.ceilingCutoff]) e os com o prazo pelo fim
+     * do dono (`purge_after`) igual ou anterior a [now]; os de validade mais antiga primeiro. Sem trava: quem expurga
+     * trava e confere de novo.
      */
     fun dueForPurge(
+        now: Instant,
         ceilingCutoff: Int,
         limit: Int,
     ): List<CardTokenId>
@@ -90,9 +104,11 @@ interface CardTokenStore {
 /**
  * O token de cartão para garantia (D2 e D3 da E20 do M7), atrás da [com.zeny.hotel.payments.PaymentsApi]: [register]
  * guarda o token conferido com o provedor de cartão escolhido e o ambiente da conexão dele, [ofOwner] lista e [remove]
- * apaga o token e o titular sob a trava da linha; [purge] expurga, sob a mesma trava, o token ativo que passou do teto
- * da retenção (o job `payments-card-token-purge` seleciona os devidos por [dueForPurge]). Sem chamada ao provedor e
- * sem conferir permissão; o dono é opaco. Nada do token nem do titular vai a log, trilha ou exceção.
+ * apaga o token e o titular sob a trava da linha; [schedulePurge] e [cancelPurge] gravam e limpam, sob a mesma trava, o
+ * prazo de expurgo pelo fim do dono (a retenção pela finalidade); [purge] expurga, sob a mesma trava, o token ativo
+ * que passou do teto da retenção ou desse prazo (o job `payments-card-token-purge` seleciona os devidos por
+ * [dueForPurge]). Sem chamada ao provedor e sem conferir permissão; o dono é opaco. Nada do token nem do titular vai a
+ * log, trilha ou exceção.
  */
 @Service
 @Suppress("LongParameterList") // as portas do token
@@ -144,32 +160,81 @@ class CardTokens(
         return checkNotNull(store.find(id)).view()
     }
 
-    /** Até [limit] tokens ativos que passaram do teto agora, no fuso do hotel (sem trava; [purge] confere de novo). */
+    /**
+     * Dá o prazo de expurgo pela finalidade (ver [com.zeny.hotel.payments.PaymentsApi.scheduleCardTokenPurge]): trava
+     * os tokens ativos do [owner] e grava, em cada um sem prazo, [endedAt] mais a janela
+     * `zeny.payments.card-tokens.retention-after-end`; os que já têm prazo ficam como estão.
+     */
+    @Audited(PaymentsAudit.SCHEDULE_CARD_TOKEN_PURGE)
+    @Transactional
+    fun schedulePurge(
+        owner: CardTokenOwner,
+        endedAt: Instant,
+    ): Int {
+        val purgeAfter = endedAt.truncatedTo(ChronoUnit.MICROS) + properties.cardTokens.retentionAfterEnd
+        return changePurgeAfter(owner, purgeAfter) { it.purgeAfter == null }
+    }
+
+    /** Limpa o prazo pela finalidade (ver [com.zeny.hotel.payments.PaymentsApi.cancelCardTokenPurge]), sob trava. */
+    @Audited(PaymentsAudit.CANCEL_CARD_TOKEN_PURGE)
+    @Transactional
+    fun cancelPurge(owner: CardTokenOwner): Int = changePurgeAfter(owner, null) { it.purgeAfter != null }
+
+    /** Até [limit] tokens ativos devidos ao expurgo agora, no fuso do hotel (sem trava; [purge] confere de novo). */
     @Transactional(readOnly = true)
-    fun dueForPurge(limit: Int): List<CardTokenId> =
-        store.dueForPurge(CardToken.ceilingCutoff(now(), hotel.timezone(), properties.cardTokens.retention), limit)
+    fun dueForPurge(limit: Int): List<CardTokenId> {
+        val now = now()
+        return store.dueForPurge(
+            now,
+            CardToken.ceilingCutoff(now, hotel.timezone(), properties.cardTokens.retention),
+            limit,
+        )
+    }
 
     /**
      * Expurga o token [id] (D3 da E20 do M7; ator: o sistema): trava a linha e, se ele ainda está `ACTIVE` e já passou
-     * do teto (o fim da validade no fuso do hotel mais `zeny.payments.card-tokens.retention`), o encerra como
-     * `PURGED`, com o token e o titular apagados, e devolve `true`. Senão (inexistente, removido ou expurgado no meio,
-     * ou ainda no prazo), nada muda, nada vai à trilha e a resposta é `false`.
+     * do teto (o fim da validade no fuso do hotel mais `zeny.payments.card-tokens.retention`) ou do prazo pelo fim do
+     * dono (`purgeAfter`), o encerra como `PURGED`, com o token e o titular apagados, e devolve `true`. Senão
+     * (inexistente, removido ou expurgado no meio, ou ainda no prazo), nada muda, nada vai à trilha e a resposta é
+     * `false`. Nada é decifrado: um titular cuja chave saiu do anel não impede o expurgo.
      */
     @Audited(PaymentsAudit.PURGE_CARD_TOKEN)
     @Transactional
     fun purge(id: CardTokenId): Boolean {
         val now = now()
         val token = store.findForUpdate(id)
-        if (token == null ||
-            token.status != CardTokenStatus.ACTIVE ||
-            now < token.ceiling(hotel.timezone(), properties.cardTokens.retention)
-        ) {
+        if (token == null || token.status != CardTokenStatus.ACTIVE || !token.isDue(now)) {
             audit.noChanges()
             return false
         }
         audit.track(PaymentsAudit.CARD_TOKEN, id.value) { store.findWithoutHolder(id)?.auditState() }
         store.end(id, CardTokenStatus.PURGED, now, null)
         return true
+    }
+
+    /** Passou do teto pela validade ou do prazo pelo fim do dono em [now]. */
+    private fun CardToken.isDue(now: Instant): Boolean =
+        now >= ceiling(hotel.timezone(), properties.cardTokens.retention) || purgeAfter?.let { now >= it } == true
+
+    /**
+     * Grava [purgeAfter] (ou limpa, com `null`) nos tokens ativos do [owner], travados, que passam em [due]: uma
+     * entrada na trilha por token mudado; nenhum, nenhuma entrada. Devolve quantos mudaram.
+     */
+    private fun changePurgeAfter(
+        owner: CardTokenOwner,
+        purgeAfter: Instant?,
+        due: (CardToken) -> Boolean,
+    ): Int {
+        val changed = store.activeOfOwnerForUpdate(owner).filter(due)
+        if (changed.isEmpty()) {
+            audit.noChanges()
+            return 0
+        }
+        changed.forEach { token ->
+            audit.track(PaymentsAudit.CARD_TOKEN, token.id.value) { store.findWithoutHolder(token.id)?.auditState() }
+            store.setPurgeAfter(token.id, purgeAfter)
+        }
+        return changed.size
     }
 
     /** O cartão vale até o fim do mês da validade no fuso do hotel; vencido, `400 PAYMENT_CARD_TOKEN_INVALID`. */

@@ -182,6 +182,26 @@ interface PaymentsApi {
         owner: CardTokenOwner,
         id: CardTokenId,
     ): CardTokenView
+
+    /**
+     * Dá o prazo de expurgo pela finalidade (D3 da E20 do M7; LGPD) aos tokens `ACTIVE` do [owner] que ainda não têm:
+     * `purgeAfter` = [endedAt] (o fim do dono, como o cancelamento, o check-out ou o no-show da reserva) mais
+     * `zeny.payments.card-tokens.retention-after-end` (`P30D`, a janela da multa de no-show e do chargeback), sob a
+     * trava de cada linha. Idempotente: o token que já tem prazo fica com ele, e o removido ou expurgado (inclusive ao
+     * mesmo tempo) não ganha. Devolve quantos ganharam prazo. Auditado (`payments.card-token.schedule-purge`), uma
+     * entrada por token, em nome do ator corrente ou do sistema; sem permissão (quem chama já se autorizou).
+     */
+    fun scheduleCardTokenPurge(
+        owner: CardTokenOwner,
+        endedAt: Instant,
+    ): Int
+
+    /**
+     * Limpa, sob a trava de cada linha, o prazo de expurgo pela finalidade dos tokens `ACTIVE` do [owner] (D3 da E20 do
+     * M7: o dono voltou a precisar da garantia, como a reserva reativada); o teto pela validade do cartão continua.
+     * Devolve quantos perderam o prazo. Auditado (`payments.card-token.cancel-purge`), como [scheduleCardTokenPurge].
+     */
+    fun cancelCardTokenPurge(owner: CardTokenOwner): Int
 }
 
 /** Id de um token de cartão para garantia (E20 do M7). */

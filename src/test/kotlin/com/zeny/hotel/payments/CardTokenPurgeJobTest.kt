@@ -117,6 +117,34 @@ class CardTokenPurgeJobTest(
     }
 
     @Test
+    fun `a token with a deadline by the end of its owner is purged at the deadline, not before`() {
+        val owner = support.owner()
+        val view = payments.registerCardToken(support.newCardToken(owner))
+        val endedAt = clock.instant().truncatedTo(ChronoUnit.MICROS)
+        payments.scheduleCardTokenPurge(owner, endedAt) shouldBe 1
+        val deadline = endedAt + properties.cardTokens.retentionAfterEnd
+        properties.cardTokens.retentionAfterEnd shouldBe Duration.ofDays(RETENTION_DAYS)
+        // O teto pela validade (2030) ainda está longe: só o prazo pelo fim do dono vale aqui.
+        (ceilingOf(view) > deadline) shouldBe true
+
+        advanceTo(deadline.minus(1, ChronoUnit.MICROS))
+        purgeOthers(listOf(view.id))
+        job.run()
+        support.status(view.id) shouldBe CardTokenStatus.ACTIVE
+
+        advanceTo(deadline)
+        purgeOthers(listOf(view.id))
+        job.run()
+        support.status(view.id) shouldBe CardTokenStatus.PURGED
+        support.row(view.id).let {
+            it.token.shouldBeNull()
+            it.holder.shouldBeNull()
+        }
+        trail(view.id) shouldHaveSize 1
+        trail(view.id).single().userId.shouldBeNull()
+    }
+
+    @Test
     fun `an exception on one token does not stop the others`() {
         val broken = registerExpiringThisMonth(support.owner())
         val healthy = registerExpiringThisMonth(support.owner())
@@ -145,8 +173,8 @@ class CardTokenPurgeJobTest(
 
         job.run()
 
-        status(unreadable.id) shouldBe CardTokenStatus.PURGED
-        status(healthy.id) shouldBe CardTokenStatus.PURGED
+        support.status(unreadable.id) shouldBe CardTokenStatus.PURGED
+        support.status(healthy.id) shouldBe CardTokenStatus.PURGED
         support.row(unreadable.id).holder.shouldBeNull()
         trail(unreadable.id) shouldHaveSize 1
     }
@@ -182,23 +210,8 @@ class CardTokenPurgeJobTest(
     /** Expurga, antes do job, os tokens devidos de outros testes (o banco é compartilhado e o lote é limitado). */
     private fun purgeOthers(mine: List<CardTokenId>) {
         val cutoff = CardToken.ceilingCutoff(clock.instant(), hotel.timezone(), properties.cardTokens.retention)
-        jdbc
-            .sql(
-                "SELECT id FROM payments.card_token WHERE status = 'ACTIVE' " +
-                    "AND (expiry_year * 12 + expiry_month) < :cutoff",
-            ).param("cutoff", cutoff)
-            .query { rs, _ -> CardTokenId(checkNotNull(rs.getObject("id", UUID::class.java))) }
-            .list()
-            .filter { it !in mine }
-            .forEach { tokens.purge(it) }
+        support.due(clock.instant(), cutoff).filter { it !in mine }.forEach { tokens.purge(it) }
     }
-
-    private fun status(id: CardTokenId): CardTokenStatus =
-        jdbc
-            .sql("SELECT status FROM payments.card_token WHERE id = :id")
-            .param("id", id.value)
-            .query { rs, _ -> CardTokenStatus.valueOf(rs.getString(1)) }
-            .single()
 
     private fun trail(id: CardTokenId): List<TrailRow> =
         jdbc

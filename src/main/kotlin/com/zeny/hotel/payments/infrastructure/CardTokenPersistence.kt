@@ -82,6 +82,27 @@ class JdbcCardTokenStore(
             .optional()
             .orElse(null)
 
+    override fun activeOfOwnerForUpdate(owner: CardTokenOwner): List<CardToken> =
+        jdbc
+            .sql("$SELECT WHERE owner_type = :type AND owner_id = :id AND status = 'ACTIVE' ORDER BY id FOR UPDATE")
+            .param("type", owner.type.name)
+            .param("id", owner.id)
+            .query { rs, _ -> rs.cardToken(withHolder = false) }
+            .list()
+
+    override fun setPurgeAfter(
+        id: CardTokenId,
+        purgeAfter: Instant?,
+    ) {
+        val updated =
+            jdbc
+                .sql("UPDATE payments.card_token SET purge_after = :purgeAfter WHERE id = :id AND status = 'ACTIVE'")
+                .param("id", id.value)
+                .param("purgeAfter", purgeAfter?.utc(), Types.TIMESTAMP_WITH_TIMEZONE)
+                .update()
+        check(updated == 1) { "O token de cartão $id não estava ativo" }
+    }
+
     override fun ofOwner(owner: CardTokenOwner): List<CardToken> =
         jdbc
             .sql("$SELECT WHERE owner_type = :type AND owner_id = :id ORDER BY created_at DESC, id DESC")
@@ -112,15 +133,17 @@ class JdbcCardTokenStore(
     }
 
     override fun dueForPurge(
+        now: Instant,
         ceilingCutoff: Int,
         limit: Int,
     ): List<CardTokenId> =
         jdbc
             .sql(
                 "SELECT id FROM payments.card_token WHERE status = 'ACTIVE' " +
-                    "AND (expiry_year * 12 + expiry_month) < :cutoff " +
-                    "ORDER BY (expiry_year * 12 + expiry_month), created_at, id LIMIT :limit",
+                    "AND ((expiry_year * 12 + expiry_month) < :cutoff OR purge_after <= :now) " +
+                    "ORDER BY (expiry_year * 12 + expiry_month), purge_after, created_at, id LIMIT :limit",
             ).param("cutoff", ceilingCutoff)
+            .param("now", now.utc())
             .param("limit", limit)
             .query { rs, _ -> CardTokenId(checkNotNull(rs.getObject("id", UUID::class.java))) }
             .list()

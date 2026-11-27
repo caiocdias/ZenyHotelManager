@@ -30,7 +30,8 @@ import java.util.concurrent.TimeUnit
  * As transições simultâneas do token de cartão (Review Focus 4 e 5 da E20 do M7), com duas threads reais soltas por
  * uma barreira e sem transação externa: duas remoções (a trava da linha decide: uma remove, a outra dá `409
  * CARD_TOKEN_NOT_ACTIVE`, e só uma entrada na trilha) e a remoção ao mesmo tempo que o expurgo pelo teto (uma transição
- * só, uma entrada na trilha, nunca um `500`).
+ * só, uma entrada na trilha, nunca um `500`); e o prazo de expurgo pelo fim do dono agendado ao mesmo tempo que a
+ * remoção (uma transição coerente: o removido antes não ganha prazo).
  */
 @IntegrationTest
 @Import(IamTestConfiguration::class, MutableClockConfiguration::class)
@@ -113,6 +114,30 @@ class CardTokenConcurrencyTest(
                 }
             support.trail("payments.card-token.remove", view.id).size +
                 support.trail("payments.card-token.purge", view.id).size shouldBe 1
+        }
+    }
+
+    @Test
+    fun `scheduling the purge and a removal at the same time give one coherent transition`() {
+        repeat(ROUNDS) {
+            val owner = support.owner()
+            val view = payments.registerCardToken(support.newCardToken(owner))
+
+            val results =
+                race(
+                    listOf(
+                        { payments.scheduleCardTokenPurge(owner, clock.instant()).toString() },
+                        { payments.removeCardToken(owner, view.id).status.name },
+                    ),
+                )
+
+            support.status(view.id) shouldBe CardTokenStatus.REMOVED
+            support.trail("payments.card-token.remove", view.id) shouldHaveSize 1
+            // Agendado antes, o prazo fica no removido; removido antes, o token não ganha prazo nem trilha.
+            val scheduled = support.purgeAfter(view.id) != null
+            results shouldContainExactlyInAnyOrder
+                listOf(Result.Done(if (scheduled) "1" else "0"), Result.Done("REMOVED"))
+            support.trail("payments.card-token.schedule-purge", view.id) shouldHaveSize (if (scheduled) 1 else 0)
         }
     }
 

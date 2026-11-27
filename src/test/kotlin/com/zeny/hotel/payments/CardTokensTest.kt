@@ -21,6 +21,7 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -31,7 +32,13 @@ import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.context.TestPropertySource
+import java.time.Duration
+import java.time.Instant
+import java.time.OffsetDateTime
 import java.time.YearMonth
+import java.time.ZoneOffset
+import java.util.Optional
+import java.util.UUID
 
 /**
  * O token de cartão para garantia pela [PaymentsApi] (D1 e D2 da E20 do M7), contra o `FAKE_PSP` como provedor de
@@ -272,6 +279,46 @@ class CardTokensTest(
         support.trail("payments.card-token.remove", view.id) shouldHaveSize 1
     }
 
+    @Test
+    fun `the purge is scheduled once for the active tokens of the owner, and cancelling it clears the deadline`() {
+        val owner = support.owner()
+        val first = payments.registerCardToken(support.newCardToken(owner))
+        val second = payments.registerCardToken(support.newCardToken(owner))
+        val removed = payments.registerCardToken(support.newCardToken(owner))
+        payments.removeCardToken(owner, removed.id)
+        val other = payments.registerCardToken(support.newCardToken(support.owner()))
+        val endedAt = Instant.parse("2026-12-01T12:00:00.123456789Z")
+        val deadline = Instant.parse("2026-12-31T12:00:00.123456Z")
+
+        payments.scheduleCardTokenPurge(owner, endedAt) shouldBe 2
+
+        support.purgeAfter(first.id) shouldBe deadline
+        support.purgeAfter(second.id) shouldBe deadline
+        support.purgeAfter(removed.id).shouldBeNull()
+        support.purgeAfter(other.id).shouldBeNull()
+        payments.cardTokens(owner).single { it.id == first.id }.purgeAfter shouldBe deadline
+        support.trail("payments.card-token.schedule-purge", first.id).single().let {
+            it shouldContain deadline.toString()
+            it shouldNotContain HOLDER
+        }
+        support.trail("payments.card-token.schedule-purge", removed.id).shouldBeEmpty()
+
+        // Idempotente: o token que já tem prazo fica com ele.
+        payments.scheduleCardTokenPurge(owner, endedAt.plus(Duration.ofDays(5))) shouldBe 0
+        support.purgeAfter(first.id) shouldBe deadline
+        support.trail("payments.card-token.schedule-purge", first.id) shouldHaveSize 1
+        payments.scheduleCardTokenPurge(support.owner(), endedAt) shouldBe 0
+
+        payments.cancelCardTokenPurge(owner) shouldBe 2
+
+        support.purgeAfter(first.id).shouldBeNull()
+        support.purgeAfter(second.id).shouldBeNull()
+        support.trail("payments.card-token.cancel-purge", first.id) shouldHaveSize 1
+        payments.cancelCardTokenPurge(owner) shouldBe 0
+        support.trail("payments.card-token.cancel-purge", first.id) shouldHaveSize 1
+        support.status(first.id) shouldBe CardTokenStatus.ACTIVE
+    }
+
     /** O [token] com uma sequência contígua de 13 ou mais dígitos é recusado como PAN, sem eco e sem gravar. */
     private fun refusedAsCardNumber(token: String) {
         val owner = support.owner()
@@ -314,6 +361,40 @@ class CardTokenTestSupport(
             .param("id", id.value)
             .query { rs, _ -> Row(rs.getString(1), rs.getString(2)) }
             .single()
+
+    /** O prazo de expurgo pelo fim do dono gravado no token. */
+    fun purgeAfter(id: CardTokenId): Instant? =
+        jdbc
+            .sql("SELECT purge_after FROM payments.card_token WHERE id = :id")
+            .param("id", id.value)
+            .query { rs, _ -> Optional.ofNullable(rs.getObject(1, OffsetDateTime::class.java)?.toInstant()) }
+            .single()
+            .orElse(null)
+
+    /** A situação gravada do token (sem decifrar nada). */
+    fun status(id: CardTokenId): CardTokenStatus =
+        jdbc
+            .sql("SELECT status FROM payments.card_token WHERE id = :id")
+            .param("id", id.value)
+            .query { rs, _ -> CardTokenStatus.valueOf(rs.getString(1)) }
+            .single()
+
+    /**
+     * Os tokens ativos devidos ao expurgo em [now] (o teto pelo mês de corte [ceilingCutoff] ou o prazo pelo fim do
+     * dono), de todos os testes: o banco é compartilhado e o lote do job é limitado.
+     */
+    fun due(
+        now: Instant,
+        ceilingCutoff: Int,
+    ): List<CardTokenId> =
+        jdbc
+            .sql(
+                "SELECT id FROM payments.card_token WHERE status = 'ACTIVE' " +
+                    "AND ((expiry_year * 12 + expiry_month) < :cutoff OR purge_after <= :now)",
+            ).param("cutoff", ceilingCutoff)
+            .param("now", now.atOffset(ZoneOffset.UTC))
+            .query { rs, _ -> CardTokenId(checkNotNull(rs.getObject("id", UUID::class.java))) }
+            .list()
 
     /** Quantos tokens o dono tem gravados. */
     fun rows(owner: CardTokenOwner): Int =

@@ -288,6 +288,13 @@ class PaymentIntentService(
         id: CardTokenId,
     ): CardTokenView = tokens.remove(owner, id)
 
+    override fun scheduleCardTokenPurge(
+        owner: CardTokenOwner,
+        endedAt: Instant,
+    ): Int = tokens.schedulePurge(owner, endedAt)
+
+    override fun cancelCardTokenPurge(owner: CardTokenOwner): Int = tokens.cancelPurge(owner)
+
     private fun now(): Instant = clock.instant().truncatedTo(ChronoUnit.MICROS)
 }
 

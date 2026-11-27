@@ -32,7 +32,8 @@ import java.util.concurrent.TimeUnit
  *   vence a intenção que passou da validade.
  * - [smartPos]: o cartão no terminal Smart POS pelo provedor (E18): os terminais por apelido, a validade padrão da
  *   intenção, as margens da expiração e o job de verificação.
- * - [cardTokens]: o token de cartão para garantia (E20): a retenção depois da validade e o job do expurgo.
+ * - [cardTokens]: o token de cartão para garantia (E20): a retenção depois da validade e depois do fim do dono, e o
+ *   job do expurgo.
  */
 @ConfigurationProperties("zeny.payments")
 data class PaymentsProperties(
@@ -50,14 +51,20 @@ data class PaymentsProperties(
     /**
      * O token de cartão para garantia (`zeny.payments.card-tokens`, D3 da E20 do M7): [retention] é quanto o token
      * ativo fica depois do fim da validade do cartão (o fim do mês, no fuso do hotel) antes de ser expurgado (o teto da
-     * retenção, LGPD), e [purge] é o agendamento do job `payments-card-token-purge`.
+     * retenção, LGPD); [retentionAfterEnd] é quanto ele fica depois do fim do dono (a reserva cancelada, encerrada ou
+     * no-show: a janela da multa de no-show e do chargeback), o prazo pela finalidade; e [purge] é o agendamento do
+     * job `payments-card-token-purge`.
      */
     data class CardTokenSettings(
         val retention: Duration = Duration.ofDays(DEFAULT_CARD_TOKEN_RETENTION_DAYS),
+        val retentionAfterEnd: Duration = Duration.ofDays(DEFAULT_CARD_TOKEN_RETENTION_DAYS),
         val purge: CardTokenPurge = CardTokenPurge(),
     ) {
         init {
             require(!retention.isNegative) { "zeny.payments.card-tokens.retention não pode ser negativo" }
+            require(!retentionAfterEnd.isNegative) {
+                "zeny.payments.card-tokens.retention-after-end não pode ser negativo"
+            }
         }
     }
 
