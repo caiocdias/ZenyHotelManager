@@ -192,7 +192,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E21 | Guarda de PAN nos DTOs e no log | #concluida | — | Recusa de sequência que pareça número de cartão nos DTOs de pagamento e máscara no log, nos dois formatos (H15) |
 | E03 | Cartão TEF | #concluida | E01, E14, E21 | Cartão reportado pelo cliente (TEF) em duas fases com "não verificado" e reembolso manual só sem devolução pelo provedor (H13, H14, H15) |
 | E18 | Cartão Smart POS pelo provedor | #concluida | E03 | Operação no terminal pela porta, resultado pela consulta com polling (H13, H17) |
-| E22 | Smart POS: webhook do terminal e recebimento na conta | #pendente | E18 | Aviso do terminal por webhook e Smart POS na conta, pagamento uma única vez (H17) |
+| E22 | Smart POS: webhook do terminal e recebimento na conta | #em-andamento | E18 | Aviso do terminal por webhook e Smart POS na conta, pagamento uma única vez (H17) |
 | E20 | Token de cartão para garantia | #pendente | E03 | Token do provedor para garantia de reserva, sem PAN (RF-PAG-04, H14 d) |
 | E19 | Pré-autorização, captura e cancelamento de cartão | #pendente | E03, E18, E22 | Pré-autorização, captura parcial com liberação da sobra e cancelamento com aprovação nos dois modos (H13) |
 | E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16, E17, E18, E19, E22 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
@@ -1011,7 +1011,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
   - **E19:** cancelar a order no vencimento da intenção; `kind` cresce (o índice do Smart POS já inclui o `kind`); o estorno de cartão faz o `refundSupport` do Smart POS virar `SUPPORTED`.
   - **E05:** casar o Smart POS pelo `provider_payment_id`, pela order e pelo `terminal_ref`; resolver as intenções seguras pelos três motivos.
   - **E10:** a busca por `external_reference`, o `X-Idempotency-Key` repetido, o mapeamento das situações, vários pagamentos numa order, `amount` × `paid_amount`, `date_approved` com offset, o limite de dígitos dos ids e a cota do adquirente (notas na matriz da porta).
-## E22 — Smart POS: webhook do terminal e recebimento na conta — #pendente
+## E22 — Smart POS: webhook do terminal e recebimento na conta — #em-andamento
 
 **Objetivo:** receber o aviso do adquirente sobre a operação de terminal por webhook (credencial de serviço da H3, o corpo só como aviso e a confirmação pela consulta da E18) e levar o Smart POS à conta pelo pedido de recebimento neutro da E15, com o pagamento registrado uma única vez (H17).
 
