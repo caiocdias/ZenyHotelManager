@@ -99,6 +99,22 @@ class CardNumberLogMaskingTest {
     }
 
     @Test
+    fun `the ECS output never masks the trace, the logger, the timestamp and the process members`() {
+        // Números que passariam no Luhn: se o processador os mascarasse, o teste veria os asteriscos.
+        context.mdcAdapter.put("traceId", rawPan)
+        context.mdcAdapter.put("spanId", rawPan)
+        context.mdcAdapter.put("referencia", rawPan)
+        val loggerName = "l4111111111111111"
+
+        context.getLogger(loggerName).info("mensagem")
+
+        output() shouldContain "\"logger\":\"$loggerName\""
+        output() shouldContain "\"traceId\":\"$rawPan\""
+        output() shouldContain "\"spanId\":\"$rawPan\""
+        output() shouldContain "\"referencia\":\"************1111\""
+    }
+
+    @Test
     fun `the ECS output leaves a pix end to end id and the plain fields readable`() {
         val endToEnd = "E00038166202611261230a1b2c3d4e5f"
 

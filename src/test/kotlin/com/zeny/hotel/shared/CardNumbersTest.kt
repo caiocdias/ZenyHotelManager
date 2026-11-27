@@ -27,6 +27,12 @@ class CardNumbersTest {
             "4111 1111 1111 1111 123", // seguido do CVV, em grupos
             "4111-1111-1111-1111 12/28", // seguido da validade
             "4111 1111 1111 1111 12 28", // seguido da validade em grupos
+            "parcela 1 4111 1111 1111 1111", // precedido de um número solto
+            "26 4111-1111-1111-1111", // precedido do dia
+            "NSU 123456 4111 1111 1111 1111", // precedido de um NSU
+            "ref 7 3782 822463 10005", // Amex 4-6-5 depois de um número solto
+            "ref 7 4222 2222 2222 2", // 4-4-4-1 (13 dígitos) depois de um número solto
+            "ref 7 6304 0000 0000 0000 000", // 4-4-4-4-3 (19 dígitos) depois de um número solto
         ],
     )
     fun `a card number is detected by the refusal rule`(text: String) {
@@ -47,6 +53,9 @@ class CardNumbersTest {
             "sem dígitos",
             "reserva ZH-2026-000123",
             "Pagamento de 150,00 em 26/11/2026",
+            "UHs 101 102 103 104 105", // lista de UHs de 3 dígitos
+            "UHs 1001 1002 1003 1004 1005 1006", // lista de UHs de 4 dígitos que falha no Luhn
+            "parcela 1 4111 1111 1111 1112", // precedido de um número solto, falha no Luhn
         ],
     )
     fun `a text that is not a card number is not refused`(text: String) {
@@ -70,7 +79,7 @@ class CardNumbersTest {
     @Test
     fun `the mask catches a window inside a sequence of groups`() {
         CardNumbers.mask("ref 12 4111 1111 1111 1111") shouldBe "ref 12 **** **** **** 1111"
-        CardNumbers.mask("4111 1111 1111 1111 123") shouldBe "**** **** **** 1111 123"
+        CardNumbers.mask("4111 1111 1111 1111 456") shouldBe "**** **** **** 1111 ***"
     }
 
     @Test
@@ -113,5 +122,15 @@ class CardNumbersTest {
 
         CardNumbers.looksLikeCardNumber(text) shouldBe false
         CardNumbers.mask(text) shouldBe text
+    }
+
+    @Test
+    fun `the mask also hides a cvv of 3 or 4 digits right after a masked card number`() {
+        CardNumbers.mask("4111 1111 1111 1111 123") shouldBe "**** **** **** 1111 ***"
+        CardNumbers.mask("3782 822463 10005 1234") shouldBe "**** ****** *0005 ****"
+        CardNumbers.mask("4111111111111111 123") shouldBe "************1111 ***"
+        // Dois dígitos (validade) e grupos longos não são o CVV.
+        CardNumbers.mask("4111 1111 1111 1111 12") shouldBe "**** **** **** 1111 12"
+        CardNumbers.mask("4111 1111 1111 1111 12345") shouldBe "**** **** **** 1111 12345"
     }
 }

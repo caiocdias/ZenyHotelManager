@@ -11831,14 +11831,16 @@ paths:
         \ sem data de nascimento 422 `GUEST_BIRTH_DATE_REQUIRED`, comprovação invá\
         lida 422 `MINOR_AUTHORIZATION_INVALID`; UH desativada ou de outro tipo 422;\
         \ formato 400 `CHECK_IN_INVALID`); as recusas da caução (400 `PRE_AUTHORIZATION_INVALID`\
-        \ com o campo em `preAuthorization.…`). Os hóspedes na lista de restrição\
-        \ vêm em `restrictionAlerts`, sem bloquear. A caução não muda o saldo da conta.\
-        \ Nenhum pacote é lançado aqui. Com `earlyCheckInFee` (o valor cotado em `GET\
-        \ /api/v1/reservations/{id}/early-late-quote`, RN-11), o early check-in é\
-        \ conferido com a política vigente antes de qualquer escrita (409 `EARLY_LATE_FEE_CHANGED`\
-        \ com `currentFee`; 422 `EARLY_LATE_NOT_OFFERED`) e lançado na conta da reserva\
-        \ no código `ROOM_CHARGE` (origem `MANUAL`, descrição `Early check-in`) depois\
-        \ da caução, em `earlyCheckIn`; sem o campo, nada é lançado."
+        \ com o campo em `preAuthorization.…`; 400 `CARD_NUMBER_NOT_ACCEPTED` para\
+        \ o valor que parece um número de cartão, isto é, passa no Luhn). Os hóspedes\
+        \ na lista de restrição vêm em `restrictionAlerts`, sem bloquear. A cauçã\
+        o não muda o saldo da conta. Nenhum pacote é lançado aqui. Com `earlyCheckInFee`\
+        \ (o valor cotado em `GET /api/v1/reservations/{id}/early-late-quote`, RN-11),\
+        \ o early check-in é conferido com a política vigente antes de qualquer escrita\
+        \ (409 `EARLY_LATE_FEE_CHANGED` com `currentFee`; 422 `EARLY_LATE_NOT_OFFERED`)\
+        \ e lançado na conta da reserva no código `ROOM_CHARGE` (origem `MANUAL`,\
+        \ descrição `Early check-in`) depois da caução, em `earlyCheckIn`; sem o campo,\
+        \ nada é lançado."
       operationId: checkInReservation
       parameters:
       - in: path
@@ -16613,9 +16615,10 @@ paths:
         \ em OOO 422 `ROOM_OUT_OF_ORDER`, já alocada a outra reserva 409 `ROOM_ALREADY_ASSIGNED`;\
         \ UH não pronta 409 `ROOM_NOT_READY`; as recusas do check-in da reserva (RN-24:\
         \ menor sem comprovação 422 `MINOR_AUTHORIZATION_REQUIRED`…) e da caução (400\
-        \ `PRE_AUTHORIZATION_INVALID` com o campo em `preAuthorization.…`) e do early\
-        \ check-in (`earlyCheckInFee`, o valor cotado, conferido antes de criar a\
-        \ reserva com a chegada na data operacional: 409 `EARLY_LATE_FEE_CHANGED`,\
+        \ `PRE_AUTHORIZATION_INVALID` com o campo em `preAuthorization.…`; 400 `CARD_NUMBER_NOT_ACCEPTED`\
+        \ para o valor que parece um número de cartão, isto é, passa no Luhn) e do\
+        \ early check-in (`earlyCheckInFee`, o valor cotado, conferido antes de criar\
+        \ a reserva com a chegada na data operacional: 409 `EARLY_LATE_FEE_CHANGED`,\
         \ 422 `EARLY_LATE_NOT_OFFERED`; aceito, é lançado na conta como no check-in,\
         \ em `earlyCheckIn`). Responde 201 com o `Location` da reserva e o `ETag`\
         \ dela."

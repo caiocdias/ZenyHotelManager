@@ -160,7 +160,7 @@ class CardNumberGuardApiTest(
             )
 
             withClue("o DEBUG da leitura do corpo registrou o objeto lido, com o valor mascarado") {
-                logged(output) shouldContain "ReversalRequest(reason=**** **** **** 1111 123)"
+                logged(output) shouldContain "ReversalRequest(reason=**** **** **** 1111 ***)"
             }
             postings(folio).size shouldBe 1
             balance(folio) shouldBe "300.00"

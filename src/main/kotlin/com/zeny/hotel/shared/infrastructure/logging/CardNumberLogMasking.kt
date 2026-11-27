@@ -33,8 +33,22 @@ import java.util.function.Supplier
 class CardNumberJsonMembersCustomizer : StructuredLoggingJsonMembersCustomizer<Any> {
     override fun customize(members: JsonWriter.Members<Any>) {
         members.applyingValueProcessor(
-            JsonWriter.ValueProcessor<Any> { _, value -> if (value is String) CardNumbers.mask(value) else value },
+            JsonWriter.ValueProcessor<Any> { path, value ->
+                if (value is String && !isStructuralMember(path.toUnescapedString())) CardNumbers.mask(value) else value
+            },
         )
+    }
+
+    /**
+     * Os membros que não levam texto livre (rastreio, relógio, logger, processo, serviço): a máscara os deixaria
+     * ilegíveis quando um id de 13 a 19 dígitos passasse no Luhn por acaso. Mensagem, MDC e exceção seguem mascarados.
+     */
+    private fun isStructuralMember(name: String): Boolean =
+        name in STRUCTURAL_NAMES || STRUCTURAL_PREFIXES.any(name::startsWith)
+
+    private companion object {
+        val STRUCTURAL_NAMES = setOf("@timestamp", "traceId", "spanId", "ecs.version")
+        val STRUCTURAL_PREFIXES = listOf("trace.", "span.", "log.", "process.", "service.")
     }
 }
 
