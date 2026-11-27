@@ -68,12 +68,12 @@ O servidor grava o apelido do terminal (`zeny.payments.smart-pos.terminals`: ape
 Casa e o que a E10 e a E05 conferem:
 
 - `startOperation`/`operation` têm o par criar/consultar da API Orders. O id gerado pelo servidor (`[a-z]{32}`) cabe no `external_reference` (até 64 caracteres) e serve de `X-Idempotency-Key`, que é a mesma referência idempotente da D4. A semântica real do `X-Idempotency-Key` (repetir com a mesma chave devolve a mesma order?) e a consistência da busca por `external_reference` ficam para a E10, contra o adquirente real.
-- O Smart POS tem caminho próprio de confirmação, como o TEF: não passa pelo `ProviderObservations.fromCharge` do Pix (evita o falso `DIFFERENT_END_TO_END_ID`); a confirmação é da consulta da operação (E18), que grava a venda de cartão.
+- O Smart POS tem caminho próprio de confirmação, como o TEF: não passa pelo `ProviderObservations.fromCharge` do Pix (evita o falso `DIFFERENT_END_TO_END_ID`); a confirmação é da consulta da operação (`TerminalOperationChecks`, E18), que grava a venda em `payments.card_transaction` (`SMART_POS`, `PROVIDER`, com o `id` do pagamento em `provider_payment_id`) só quando a order casa com a intenção (referência, terminal e valor da order e do pagamento); a que não casa segura a intenção (ARCHITECTURE §12.2, "Cartão Smart POS (M7 E18)").
 - O valor vai em texto com duas casas, como no Pix. `transactions(from, to)` casa com a pesquisa de pagamentos por período (E05), que mapeia `transaction_amount`, `transaction_amount_refunded`, `date_approved` e `external_reference` em `ProviderTransaction`.
 
 Notas para as etapas seguintes:
 
-- O id remoto da order (`ORD` + letras maiúsculas e dígitos) não está entre os quatro formatos do `CHECK` do `remote_ref`: ele só é gravado se tiver de 26 a 35 caracteres (casa com o ramo do `txid`); fora disso, vai `NULL`. A E18 acrescenta o formato da order na migração.
+- O id remoto da order (`ORD` + letras maiúsculas e dígitos) é um formato próprio do `CHECK` do `remote_ref` desde a `V2026_11_27_1300` (E18), nas duas tabelas; como os outros, nunca é gravado com cara de número de cartão.
 - A devolução de cartão é pelo id da order, não por `endToEndId`. A API documenta só o reembolso total (corpo vazio), e o reembolso parcial pode ser recusado (`unsupported_partially_refunds`): a E19 decide entre uma variante para cartão e uma capacidade própria.
 - Cancelar a order (`created` ou `at_terminal`) não tem operação na porta: entra na E19, junto com a captura e a renovação da pré-autorização.
 
