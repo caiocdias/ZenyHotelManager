@@ -75,4 +75,10 @@ object PaymentsErrorCodes {
      * este código; repete o reporte original ou escala.
      */
     val CARD_REPORT_CONFLICT = ErrorCode("CARD_REPORT_CONFLICT")
+
+    /** 422: cartão Smart POS sem provedor de cartão escolhido, ou com ele sem conexão (desligado ou sem credencial). */
+    val PAYMENT_CARD_PROVIDER_NOT_CONFIGURED = ErrorCode("PAYMENT_CARD_PROVIDER_NOT_CONFIGURED")
+
+    /** 422: o apelido do terminal da intenção Smart POS não está em `zeny.payments.smart-pos.terminals`. */
+    val CARD_TERMINAL_UNKNOWN = ErrorCode("CARD_TERMINAL_UNKNOWN")
 }

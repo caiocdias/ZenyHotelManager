@@ -97,13 +97,36 @@ interface PaymentsApi {
     fun refundSupport(intentId: PaymentIntentId): RefundSupport
 
     /**
-     * Inicia uma intenção de cartão no terminal TEF (D3 da E03 do M7): cria a intenção `PENDING` do provedor `TEF`,
-     * próprio e não integrado (sem credencial, sem pedido ao provedor), com a validade de agora mais
-     * [CardIntentRequest.expiresIn] (padrão `zeny.payments.tef.intent-validity`). Chame dentro da transação de escrita
-     * do caso de uso. Cartão TEF desligado: `422 PAYMENT_TEF_NOT_ENABLED`; validade fora de 1 a 60 minutos ou valor
-     * não positivo: `400 PAYMENT_INTENT_INVALID`.
+     * Inicia uma intenção de cartão, pelo [CardIntentRequest.mode].
+     *
+     * **TEF** (D3 da E03 do M7): cria a intenção `PENDING` do provedor `TEF`, próprio e não integrado (sem credencial,
+     * sem pedido ao provedor), com a validade de agora mais [CardIntentRequest.expiresIn] (padrão
+     * `zeny.payments.tef.intent-validity`). Cartão TEF desligado: `422 PAYMENT_TEF_NOT_ENABLED`.
+     *
+     * **Smart POS** (D2 da E18 do M7): cria a intenção `PENDING` do provedor de cartão escolhido
+     * (`zeny.payments.card-provider`), com a validade de agora mais [CardIntentRequest.expiresIn] (padrão
+     * `zeny.payments.smart-pos.intent-validity`), a referência gerada pelo servidor, a operação no terminal do
+     * [CardIntentRequest.terminal] (o apelido de `zeny.payments.smart-pos.terminals`, resolvido aqui para o id do
+     * terminal no adquirente) e o pedido da criação da order. Nada sai para o provedor aqui: depois que a transação
+     * retorna (nunca num `afterCommit`), [sendTerminalOperation]. Sem provedor de cartão escolhido, ou ele sem conexão:
+     * `422 PAYMENT_CARD_PROVIDER_NOT_CONFIGURED`; apelido fora da configuração: `422 CARD_TERMINAL_UNKNOWN`.
+     *
+     * Chame dentro da transação de escrita do caso de uso. Validade fora de 1 a 60 minutos, valor não positivo, TEF com
+     * terminal ou Smart POS sem terminal: `400 PAYMENT_INTENT_INVALID`. Nos recusados nada é gravado.
      */
     fun startCardIntent(request: CardIntentRequest): CardIntentView
+
+    /**
+     * Envia ao terminal a operação da intenção [intentId] iniciada por [startCardIntent] no modo Smart POS (D2 da E18
+     * do M7) e a devolve relida: o pedido enviado, ainda pendente (o envio é repetido depois pelo job, com conciliação
+     * pela busca) ou recusado (intenção que já não está `PENDING`, ou vencida). Só leva a order: quem confirma o
+     * pagamento é a verificação pela consulta. **Fora de transação** (dentro de uma: `IllegalStateException`).
+     * Intenção sem operação de terminal: `IllegalArgumentException` (erro de programação).
+     */
+    fun sendTerminalOperation(intentId: PaymentIntentId): TerminalOperationView
+
+    /** A operação de terminal da intenção [intentId]; `null` se ela não existe ou não é uma operação de terminal. */
+    fun terminalOperation(intentId: PaymentIntentId): TerminalOperationView?
 
     /**
      * Aplica o resultado que o terminal TEF reportou para a intenção [intentId] (D3 da E03 do M7; o **contrato de duas
@@ -127,9 +150,13 @@ interface PaymentsApi {
     fun cardTransactions(intentId: PaymentIntentId): List<CardTransactionView>
 }
 
-/** Como o cartão é passado: no terminal TEF do hotel (a E18 acrescenta o POS inteligente). */
+/**
+ * Como o cartão é passado: no terminal TEF do hotel, ou num terminal Smart POS pelo provedor do adquirente (E18 do M7;
+ * a lista pode crescer).
+ */
 enum class CardMode {
     TEF,
+    SMART_POS,
 }
 
 /** O tipo da transação de cartão: a venda (a E19 acrescenta os dela). */
@@ -161,7 +188,8 @@ enum class CardReportOutcome {
 
 /**
  * Uma intenção de cartão nova: a finalidade e o destino opacos (como em [NewPaymentIntent]), o valor (positivo), o
- * modo e a validade de 1 a 60 minutos contada de agora ([expiresIn]; nula, a padrão do TEF).
+ * modo e a validade de 1 a 60 minutos contada de agora ([expiresIn]; nula, a padrão do modo). O [terminal] é o apelido
+ * do terminal (`zeny.payments.smart-pos.terminals`): obrigatório no Smart POS e proibido no TEF.
  */
 data class CardIntentRequest(
     val purpose: PaymentPurpose,
@@ -169,6 +197,7 @@ data class CardIntentRequest(
     val amount: Money,
     val mode: CardMode = CardMode.TEF,
     val expiresIn: Duration? = null,
+    val terminal: String? = null,
 )
 
 /** A intenção de cartão criada: o id, o valor, o modo, a situação e a validade. */
@@ -434,6 +463,27 @@ data class PixChargeView(
         "PixChargeView(intentId=$intentId, status=$status, requestStatus=$requestStatus, held=$held, " +
             "hasCopyAndPaste=${copyAndPaste != null})"
 }
+
+/** A situação do envio da operação ao terminal: pendente (ou repetindo), enviada, recusada ou encerrada à mão. */
+enum class TerminalOperationRequestStatus {
+    PENDING,
+    SENT,
+    FAILED,
+    DISMISSED,
+}
+
+/**
+ * A operação de terminal de uma intenção Smart POS (D2 da E18 do M7): o apelido do terminal ([terminal], nunca o id dele
+ * no adquirente), a situação do envio da order ([requestStatus]) e se a intenção está segura ([held]: a verificação
+ * achou a order divergente ou desconhecida e a intenção espera a conciliação; mostrar a cobrança de novo convidaria a
+ * um segundo pagamento). A verificação pela consulta é quem a segura; por ora [held] é sempre falso.
+ */
+data class TerminalOperationView(
+    val intentId: PaymentIntentId,
+    val terminal: String,
+    val requestStatus: TerminalOperationRequestStatus,
+    val held: Boolean = false,
+)
 
 /** Id de uma intenção de pagamento. */
 @JvmInline

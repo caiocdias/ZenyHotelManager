@@ -16,7 +16,10 @@ import jakarta.persistence.Version
 import java.time.Instant
 import java.util.UUID
 
-/** A escrita que um pedido leva ao provedor. `START_TERMINAL_OPERATION` ainda não tem envio (E03). */
+/**
+ * A escrita que um pedido leva ao provedor: criar a cobrança Pix, devolver um Pix ou iniciar a operação (a order) no
+ * terminal Smart POS da intenção (E18 do M7: um pedido por intenção, com a referência da intenção).
+ */
 enum class ProviderRequestOperation { CREATE_PIX_CHARGE, REFUND, START_TERMINAL_OPERATION }
 
 /** `SENT` e `DISMISSED` são finais; `FAILED` espera o `retry` ou o `dismiss` (D1 da E14 do M7). */
@@ -267,6 +270,18 @@ class PaymentProviderRequest private constructor(
             now: Instant,
         ): PaymentProviderRequest =
             create(ProviderRequestOperation.REFUND, intentId, refundId, provider, reference, now)
+
+        /**
+         * O pedido de iniciar a operação no terminal da intenção, com a referência dela ([reference], a que vai à order
+         * como `external_reference` e chave idempotente).
+         */
+        fun terminalOperation(
+            intentId: PaymentIntentId,
+            provider: PaymentProviderCode,
+            reference: String,
+            now: Instant,
+        ): PaymentProviderRequest =
+            create(ProviderRequestOperation.START_TERMINAL_OPERATION, intentId, null, provider, reference, now)
 
         private fun create(
             operation: ProviderRequestOperation,

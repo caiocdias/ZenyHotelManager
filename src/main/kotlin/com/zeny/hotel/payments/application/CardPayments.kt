@@ -2,6 +2,7 @@ package com.zeny.hotel.payments.application
 
 import com.zeny.hotel.payments.CardIntentRequest
 import com.zeny.hotel.payments.CardIntentView
+import com.zeny.hotel.payments.CardMode
 import com.zeny.hotel.payments.CardReport
 import com.zeny.hotel.payments.CardReportOutcome
 import com.zeny.hotel.payments.CardTransactionKind
@@ -68,23 +69,38 @@ class CardPayments(
     private val audit: AuditContext,
     private val currentActor: CurrentActor,
     private val clock: Clock,
+    private val terminalOperations: TerminalOperations,
 ) {
     /**
-     * Inicia a intenção de cartão: TEF desligado, `422 PAYMENT_TEF_NOT_ENABLED`; validade fora de 1 a 60 minutos,
-     * `400 PAYMENT_INTENT_INVALID`. Grava a intenção `PENDING` pelo domínio, pelo provedor `TEF` (que não tem nada a
-     * pedir), com a validade de agora mais a pedida (ou a padrão).
+     * Inicia a intenção de cartão pelo modo do pedido. Terminal no TEF, ou Smart POS sem terminal: `400
+     * PAYMENT_INTENT_INVALID`. TEF: desligado, `422 PAYMENT_TEF_NOT_ENABLED` (a chave só vale para o TEF); validade fora
+     * de 1 a 60 minutos, `400 PAYMENT_INTENT_INVALID`; grava a intenção `PENDING` pelo domínio, pelo provedor `TEF` (que
+     * não tem nada a pedir), com a validade de agora mais a pedida (ou a padrão). Smart POS: pelo [TerminalOperations],
+     * com a validade pedida ou a padrão `zeny.payments.smart-pos.intent-validity`, também de 1 a 60 minutos.
      */
     @Audited(PaymentsAudit.START_CARD_INTENT)
     @Transactional
     fun start(request: CardIntentRequest): CardIntentView {
+        requireTerminalOfMode(request)
+        return when (request.mode) {
+            CardMode.TEF -> {
+                startTef(request)
+            }
+
+            CardMode.SMART_POS -> {
+                terminalOperations.start(request, validityOf(request, properties.smartPos.intentValidity))
+            }
+        }
+    }
+
+    private fun startTef(request: CardIntentRequest): CardIntentView {
         if (!properties.tef.enabled) {
             throw BusinessRuleException(
                 PaymentsErrorCodes.PAYMENT_TEF_NOT_ENABLED,
                 "O cartão no terminal TEF não está ligado.",
             )
         }
-        val validity = request.expiresIn ?: properties.tef.intentValidity
-        requireValidity(validity)
+        val validity = validityOf(request, properties.tef.intentValidity)
         val now = now()
         val intent =
             PaymentIntent.start(
@@ -111,6 +127,30 @@ class CardPayments(
             checkNotNull(intent.expiresAt),
         )
     }
+
+    /** O Smart POS exige o apelido do terminal e o TEF não tem terminal escolhido: `400 PAYMENT_INTENT_INVALID`. */
+    private fun requireTerminalOfMode(request: CardIntentRequest) {
+        val hasTerminal = !request.terminal.isNullOrBlank()
+        if (hasTerminal != (request.mode == CardMode.SMART_POS)) {
+            val message =
+                if (request.mode == CardMode.SMART_POS) {
+                    "O cartão Smart POS exige o terminal."
+                } else {
+                    "O cartão TEF não escolhe terminal."
+                }
+            throw InvalidInputException(
+                PaymentsErrorCodes.PAYMENT_INTENT_INVALID,
+                message,
+                listOf(FieldViolation("terminal", PaymentsErrorCodes.PAYMENT_INTENT_INVALID.value, message)),
+            )
+        }
+    }
+
+    /** A validade pedida, ou a [default] do modo, de 1 a 60 minutos. */
+    private fun validityOf(
+        request: CardIntentRequest,
+        default: Duration,
+    ): Duration = (request.expiresIn ?: default).also(::requireValidity)
 
     /**
      * Aplica o [report] do terminal à intenção [intentId] (ver [com.zeny.hotel.payments.PaymentsApi.reportCardResult]).
