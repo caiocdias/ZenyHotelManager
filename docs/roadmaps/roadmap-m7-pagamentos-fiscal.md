@@ -900,7 +900,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 **Notas para o plano:**
 
 - D2 em aberto: modele o reporte de NSU, autorização e bandeira pelo que integradores TEF conhecidos (SiTef, PayGo) devolvem; o modelo de `CardTransaction` precisa servir à E18 (Smart POS) e à E19 (pré-autorização, captura, cancelamento) sem migração incompatível.
-- O M3 já recusa NSU e autorização com mais de 12 dígitos e só guarda bandeira e 4 últimos dígitos (regras de cartão do pagamento manual, nota de tema `ZenyHotelManager - Módulo billing (caixa, pagamentos, caução e encerramento)`); a guarda por Luhn desta etapa deve ser coerente com essas regras, sem afrouxá-las.
+- O M3 já recusa NSU e autorização com mais de 12 dígitos e só guarda bandeira e 4 últimos dígitos (regras de cartão do pagamento manual, nota de tema `ZenyHotelManager - Módulo billing (caixa, pagamentos, caução e encerramento)`); a guarda por Luhn da E21 é coerente com essas regras, sem afrouxá-las (H15).
 - Handoffs da E01 (variante de `Paid` com NSU e terminal; intenção integrada `SUCCEEDED` sem `endToEndId` + `Paid` vira falso `DIFFERENT_END_TO_END_ID`) e da E15 (pedido de recebimento neutro; trocar o `'CASH'` do `ReceiptRequestMigrationAttackTest` por uma forma permitida quando o `CHECK` de `method` crescer).
 
 **Bloqueios:** Nenhum bloqueio conhecido.
