@@ -18,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.UUID
 
 /**
  * O que o provedor diz de uma cobrança, já convertido da resposta dele (a conversão é uma função única do
@@ -83,6 +84,12 @@ interface ConfirmationDiscrepancyStore {
         intentId: PaymentIntentId,
         kind: ConfirmationDiscrepancyKind,
     ): List<String>
+
+    /** Se a divergência do [kind] da devolução [refundId] já está gravada (D3 da E16 do M7). */
+    fun recordedForRefund(
+        refundId: UUID,
+        kind: ConfirmationDiscrepancyKind,
+    ): Boolean
 }
 
 /**

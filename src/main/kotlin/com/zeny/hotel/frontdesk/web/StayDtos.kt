@@ -25,6 +25,7 @@ import com.zeny.hotel.shared.ExtensibleEnum
 import com.zeny.hotel.shared.FieldViolation
 import com.zeny.hotel.shared.InvalidInputException
 import com.zeny.hotel.shared.Money
+import com.zeny.hotel.shared.NoCardNumber
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.Valid
 import jakarta.validation.constraints.Max
@@ -119,12 +120,16 @@ data class CheckInPreAuthorizationRequest(
         description = "Código de autorização (obrigatório; até 20 letras e dígitos, no máximo 12 dígitos).",
         maxLength = 20,
     )
+    @field:NoCardNumber
     val authorizationCode: String? = null,
     @field:Schema(description = "NSU (até 20 letras e dígitos, no máximo 12 dígitos).", maxLength = 20)
+    @field:NoCardNumber
     val nsu: String? = null,
     @field:Schema(description = "A bandeira (só letras e espaços, até 20).", maxLength = 20, example = "VISA")
+    @field:NoCardNumber
     val cardBrand: String? = null,
     @field:Schema(description = "Exatamente os 4 últimos dígitos do cartão.", pattern = "^[0-9]{4}$")
+    @field:NoCardNumber
     val cardLast4: String? = null,
 ) {
     fun toNew() =

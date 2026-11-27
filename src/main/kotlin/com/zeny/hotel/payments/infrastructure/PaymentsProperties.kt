@@ -27,6 +27,9 @@ import java.util.concurrent.TimeUnit
  *   gravada, para a credencial nunca ir a um host escolhido pelo usuário.
  * - [requests]: o envio dos pedidos ao provedor (E14), com os padrões da FNRH.
  * - [pix]: a verificação das cobranças Pix (E02): a janela do aviso tardio, a margem da expiração, o polling e o job.
+ * - [refunds]: a verificação das devoluções (E16): o prazo da devolução nunca enviada e o job.
+ * - [tef]: o cartão no terminal TEF (E03): se o pedido novo está ligado, a validade padrão da intenção e o job que
+ *   vence a intenção que passou da validade.
  */
 @ConfigurationProperties("zeny.payments")
 data class PaymentsProperties(
@@ -36,7 +39,42 @@ data class PaymentsProperties(
     val providers: Map<String, Provider> = emptyMap(),
     val requests: Requests = Requests(),
     val pix: Pix = Pix(),
+    val refunds: Refunds = Refunds(),
+    val tef: Tef = Tef(),
 ) {
+    /**
+     * O cartão no terminal TEF (`zeny.payments.tef`, D3 da E03 do M7): [enabled] liga o pedido de cartão novo (a
+     * intenção já criada segue aceitando o reporte até vencer, RF-PAG-06) e [intentValidity] é a validade padrão da
+     * intenção, de 1 a 60 minutos (a mesma faixa que quem pede pode escolher). O [expiry] é o agendamento do job
+     * `payments-tef-expiry`, que vence a intenção TEF depois da validade, sem consulta (o TEF não tem provedor).
+     */
+    data class Tef(
+        val enabled: Boolean = false,
+        val intentValidity: Duration = DEFAULT_TEF_VALIDITY,
+        val expiry: Expiry = Expiry(),
+    ) {
+        init {
+            require(intentValidity in MIN_TEF_VALIDITY..MAX_TEF_VALIDITY) {
+                "zeny.payments.tef.intent-validity vai de 1 a 60 minutos"
+            }
+        }
+    }
+
+    /**
+     * O job `payments-tef-expiry` (`zeny.payments.tef.expiry`, D3 da E03 do M7): roda a cada [interval], depois de
+     * [initialDelay], com até [batchSize] intenções por rodada, as mais vencidas primeiro.
+     */
+    data class Expiry(
+        val interval: Duration = Duration.ofMinutes(1),
+        val initialDelay: Duration = Duration.ofMinutes(1),
+        val batchSize: Int = 50,
+    ) {
+        // Recusa no boot o lote que desligaria a expiração em silêncio.
+        init {
+            require(batchSize > 0) { "zeny.payments.tef.expiry.batch-size precisa ser positivo" }
+        }
+    }
+
     /**
      * A verificação das cobranças Pix (`zeny.payments.pix`, D4 a D6 da E02 do M7).
      *
@@ -58,6 +96,22 @@ data class PaymentsProperties(
         init {
             require(!lateNoticeWindow.isNegative) { "zeny.payments.pix.late-notice-window não pode ser negativo" }
             require(!expiryGrace.isNegative) { "zeny.payments.pix.expiry-grace não pode ser negativo" }
+        }
+    }
+
+    /**
+     * A verificação das devoluções (`zeny.payments.refunds`, D4 e D5 da E16 do M7).
+     *
+     * - [unsentTimeout]: depois disso, a devolução cujo pedido ao provedor nunca saiu (sem marca, provedor sem conexão)
+     *   é recusada sem consulta, com `REQUEST_NOT_SENT`.
+     * - [checks]: o agendamento e o lote do job `payments-refund-checks`, os mesmos parâmetros do `pix.checks`.
+     */
+    data class Refunds(
+        val unsentTimeout: Duration = DEFAULT_UNSENT_TIMEOUT,
+        val checks: Checks = Checks(),
+    ) {
+        init {
+            require(unsentTimeout.isPositive) { "zeny.payments.refunds.unsent-timeout precisa ser positivo" }
         }
     }
 
@@ -133,6 +187,12 @@ data class PaymentsProperties(
         private val DEFAULT_CONNECT_TIMEOUT: Duration = Duration.ofSeconds(5)
         private val DEFAULT_READ_TIMEOUT: Duration = Duration.ofSeconds(20)
         private val DEFAULT_CLAIM_MARGIN: Duration = Duration.ofSeconds(10)
+        private val DEFAULT_UNSENT_TIMEOUT: Duration = Duration.ofHours(24)
+        private val DEFAULT_TEF_VALIDITY: Duration = Duration.ofMinutes(15)
+
+        /** A faixa da validade de uma intenção TEF: de 1 a 60 minutos. */
+        val MIN_TEF_VALIDITY: Duration = Duration.ofMinutes(1)
+        val MAX_TEF_VALIDITY: Duration = Duration.ofMinutes(60)
     }
 }
 

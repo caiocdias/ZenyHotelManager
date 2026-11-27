@@ -8,6 +8,7 @@ import com.zeny.hotel.payments.application.PaymentProviderSettingsView
 import com.zeny.hotel.shared.ApiV1Controller
 import com.zeny.hotel.shared.ETags
 import com.zeny.hotel.shared.ExtensibleEnum
+import com.zeny.hotel.shared.NoCardNumber
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.media.Content
@@ -137,6 +138,7 @@ data class PaymentProviderSettingsRequest(
     val environment: PaymentProviderEnvironment,
     @field:Size(max = MAX_TEXT)
     @field:Schema(description = "Identificador do cliente no provedor.", nullable = true)
+    @field:NoCardNumber
     val clientId: String?,
     @field:Schema(
         description = "Segredo do cliente no provedor. Ausente: mantém o atual. Em branco: 400.",
@@ -145,6 +147,7 @@ data class PaymentProviderSettingsRequest(
     )
     @field:Size(max = MAX_TEXT)
     @field:Pattern(regexp = "[\\s\\S]*\\S[\\s\\S]*")
+    @field:NoCardNumber
     val clientSecret: String?,
     @field:Schema(description = "Liga o provedor; exige `clientId` e segredo.")
     val enabled: Boolean,

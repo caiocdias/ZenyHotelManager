@@ -89,8 +89,15 @@ class ReceiptRequest private constructor(
         status = ReceiptRequestStatus.RECORDED
     }
 
-    /** O recebimento que o pedido vira: a forma, o valor e o depósito dele, sem troco nem dados de maquininha. */
-    fun draft(): PaymentDraft = PaymentDraft(method, amount, null, deposit, PaymentReferences())
+    /**
+     * O recebimento que o pedido vira: a forma, o valor e o depósito dele, sem troco, com as [references] da venda de
+     * cartão aprovada (nenhuma no Pix).
+     */
+    fun draft(references: PaymentReferences = PaymentReferences()): PaymentDraft =
+        PaymentDraft(method, amount, null, deposit, references)
+
+    /** Se o pedido é de cartão (TEF): crédito ou débito. */
+    val isCard: Boolean get() = method in PaymentReferences.CARD_METHODS
 
     /** Retrato da trilha: ids, forma, valor, depósito e situação; nada do provedor. */
     fun auditState(): Map<String, Any?> =

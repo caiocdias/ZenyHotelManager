@@ -5013,14 +5013,15 @@ paths:
         \ sai da gaveta), com motivo, no turno de caixa aberto do próprio usuário\
         \ (sem turno: 422 `CASHIER_SHIFT_REQUIRED`), que a tira do esperado do turno.\
         \ Exige antes `billing.folios.read` (sem ela, 403 `PERMISSION_DENIED`). Até\
-        \ o reembolsável (o pago menos os reembolsos anteriores; acima: 422 `REFUND_EXCEEDS_REFUNDABLE`);\
+        \ o reembolsável (o pago menos os reembolsos anteriores e menos os pedidos\
+        \ de reembolso integrado em andamento; acima: 422 `REFUND_EXCEEDS_REFUNDABLE`);\
         \ reembolso de um reembolso: 422 `PAYMENT_NOT_REFUNDABLE`; inexistente nesta\
         \ conta: 404 `PAYMENT_NOT_FOUND`; conta encerrada: 409 `FOLIO_CLOSED`. Essas\
         \ regras vêm antes da aprovação. Ação **sensível** com o limite `maxAmount`\
-        \ sobre o total reembolsado do pagamento (os anteriores mais este): sem `billing.payments.refund`,\
-        \ ou acima do limite, 403 `APPROVAL_REQUIRED` (com `action`, `permission`,\
-        \ `resourceRef` e `limit`); repita com o `X-Approval-Token` de `POST /api/v1/auth/approvals`\
-        \ e **outra** `Idempotency-Key`."
+        \ sobre o total reembolsado e em andamento do pagamento (os anteriores mais\
+        \ este): sem `billing.payments.refund`, ou acima do limite, 403 `APPROVAL_REQUIRED`\
+        \ (com `action`, `permission`, `resourceRef` e `limit`); repita com o `X-Approval-Token`\
+        \ de `POST /api/v1/auth/approvals` e **outra** `Idempotency-Key`."
       operationId: refundPayment
       parameters:
       - in: path
@@ -5145,17 +5146,21 @@ paths:
       tags:
       - billing
     post:
-      description: "Cria a cobrança Pix no provedor (`txid`, copia e cola, validade)\
-        \ e o pedido de recebimento, no turno de caixa aberto do próprio usuário (sem\
-        \ turno: 422 `CASHIER_SHIFT_REQUIRED`). **Nenhum pagamento nasce agora**:\
-        \ o pagamento só existe confirmado, registrado depois pelo servidor. Se o\
-        \ provedor estiver fora do ar, a resposta é 201 sem `copyAndPaste` e com `requestStatus`\
-        \ `PENDING`: o envio é repetido depois e a leitura (`GET`) mostra o copia\
-        \ e cola. `deposit` marca o sinal. Exige `billing.payments.receive`. Conta\
-        \ inexistente: 404 `FOLIO_NOT_FOUND`; encerrada: 409 `FOLIO_CLOSED`; forma\
-        \ que não é `PIX`: 422 `RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`; sem provedor\
-        \ Pix ligado: 422 `PAYMENT_PIX_NOT_CONFIGURED`; valor fora de 0,01 a 1.000.000,00:\
-        \ 400 `PAYMENT_INVALID`."
+      description: "No `PIX`, cria a cobrança no provedor (`txid`, copia e cola, validade);\
+        \ em `CREDIT_CARD` ou `DEBIT_CARD`, com `card: {mode: TEF}`, cria a intenç\
+        ão no terminal do hotel (sem cobrança a enviar: o terminal passa a venda e\
+        \ o cliente a reporta em `card-result`). O pedido de recebimento nasce no\
+        \ turno de caixa aberto do próprio usuário (sem turno: 422 `CASHIER_SHIFT_REQUIRED`).\
+        \ **Nenhum pagamento nasce agora**: o pagamento só existe confirmado, registrado\
+        \ depois pelo servidor. Se o provedor estiver fora do ar, a resposta é 201\
+        \ sem `copyAndPaste` e com `requestStatus` `PENDING`: o envio é repetido depois\
+        \ e a leitura (`GET`) mostra o copia e cola. `deposit` marca o sinal. Exige\
+        \ `billing.payments.receive`. Conta inexistente: 404 `FOLIO_NOT_FOUND`; encerrada:\
+        \ 409 `FOLIO_CLOSED`; outra forma, ou `card` fora do cartão ou ausente nele:\
+        \ 422 `RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`; sem provedor Pix ligado: 422\
+        \ `PAYMENT_PIX_NOT_CONFIGURED`; cartão TEF desligado: 422 `PAYMENT_TEF_NOT_ENABLED`;\
+        \ validade do cartão fora de 1 a 60 minutos: 400 `PAYMENT_INTENT_INVALID`;\
+        \ valor fora de 0,01 a 1.000.000,00: 400 `PAYMENT_INVALID`."
       operationId: requestReceipt
       parameters:
       - in: path
@@ -5177,7 +5182,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ReceiptRequestResponse"
-          description: Pedido criado; a cobrança Pix está pendente.
+          description: Pedido criado; a cobrança Pix ou a intenção do cartão está
+            pendente.
           headers:
             Idempotent-Replayed:
               $ref: "#/components/headers/IdempotentReplayed"
@@ -5201,7 +5207,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: "Erro no formato RFC 9457, com `code` estável."
-      summary: Pedir um recebimento Pix na conta
+      summary: Pedir um recebimento Pix ou por cartão na conta
       tags:
       - billing
   /api/v1/folios/{folioId}/receipt-requests/{receiptRequestId}:
@@ -5294,6 +5300,314 @@ paths:
                 $ref: "#/components/schemas/Problem"
           description: "Erro no formato RFC 9457, com `code` estável."
       summary: Alocar um recebimento a alocar no próprio turno
+      tags:
+      - billing
+  /api/v1/folios/{folioId}/receipt-requests/{receiptRequestId}/card-result:
+    post:
+      description: "**Contrato de duas fases**: o cliente só confirma a venda no terminal\
+        \ depois de a resposta dizer que ela foi gravada. Decida pelo `outcome` e\
+        \ pelo `code`, nunca só pelo status HTTP. `200 RECORDED`: a venda foi gravada\
+        \ e o pagamento será registrado na conta pela regra do turno: confirme no\
+        \ terminal. `200 DISCREPANCY`: aprovada depois de a cobrança já estar vencida\
+        \ ou final, gravada para a conciliação, sem pagamento: desfaça a venda no\
+        \ terminal se ainda puder. `200 DECLINED`: recusa, nada a confirmar. `422\
+        \ CARD_AMOUNT_MISMATCH`, `400 VALIDATION_FAILED`, `400 PAYMENT_INTENT_INVALID`\
+        \ e `400 CARD_NUMBER_NOT_ACCEPTED`: nada foi gravado, desfaça a venda. `409\
+        \ CARD_REPORT_CONFLICT`: o terminal e o NSU já estão gravados com outros dados\
+        \ ou para outro pedido: **não desfaça**, repita o reporte original ou escale.\
+        \ `409 CONCURRENT_UPDATE`: repita o mesmo reporte (a mesma `Idempotency-Key`\
+        \ serve). `5xx` e timeout: repita o mesmo reporte com uma `Idempotency-Key`\
+        \ nova (o `5xx` fica guardado sob a chave; o NSU e o terminal tornam a repetiç\
+        ão segura). `403`: não confirme; peça a um operador com `billing.payments.receive`\
+        \ que repita o mesmo reporte, ou escale (a venda pode já estar gravada). `404`:\
+        \ o pedido não é desta conta: desfaça a venda. `409 RECEIPT_REQUEST_NOT_CARD`\
+        \ (o pedido não é de cartão): não confirme e escale. Repetir o mesmo reporte,\
+        \ mesmo com o pedido já registrado, devolve o mesmo `outcome`. Qualquer outro\
+        \ código, ou um `outcome` desconhecido: não confirme; repita o mesmo reporte\
+        \ ou escale. Exige `billing.payments.receive` (qualquer operador com a permissã\
+        o reporta; a trilha registra quem). Não depende de a conta estar aberta nem\
+        \ de haver turno: o pagamento aprovado fica \"a alocar\" se preciso. **Nunca**\
+        \ envie o número do cartão nem o CVV."
+      operationId: reportCardResult
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: receiptRequestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CardResultRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CardResultResponse"
+          description: "O reporte foi aplicado: veja o `outcome`."
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_IN_USE`: a requisição com esta chave ainda\
+            \ está em andamento."
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_REUSED`: a chave já foi usada com outra requisiç\
+            ão."
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Reportar o resultado de uma venda de cartão no terminal TEF
+      tags:
+      - billing
+  /api/v1/folios/{folioId}/refund-requests:
+    get:
+      description: "Em ordem de registro, com a situação da devolução de cada um.\
+        \ `status` filtra pela situação. Exige `billing.folios.read`. Conta inexistente:\
+        \ 404 `FOLIO_NOT_FOUND`; `status` desconhecido: 400 `VALIDATION_FAILED`; cursor\
+        \ ilegível: 400 `INVALID_CURSOR`."
+      operationId: listRefundRequests
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: Só os pedidos nesta situação.
+        in: query
+        name: status
+        required: false
+        schema:
+          type: string
+          enum:
+          - AWAITING_REFUND
+          - UNALLOCATED
+          - RECORDED
+          - FAILED
+      - description: Cursor opaco devolvido em `nextCursor` pela página anterior;
+          omita na primeira página.
+        in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - description: Quantidade máxima de itens na página.
+        in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 50
+          maximum: 200
+          minimum: 1
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CursorPageRefundRequestResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Listar os pedidos de reembolso de uma conta
+      tags:
+      - billing
+    post:
+      description: "Pede ao provedor a devolução de um recebimento que entrou por\
+        \ ele (Pix), no turno de caixa aberto do próprio usuário (sem turno: 422 `CASHIER_SHIFT_REQUIRED`).\
+        \ **Nenhum reembolso nasce agora**: a linha de reembolso só é registrada depois,\
+        \ quando o provedor confirma a devolução. Se o provedor estiver fora do ar,\
+        \ a resposta é 201 com `provider.sending` `PENDING`: o envio é repetido depois.\
+        \ Exige antes `billing.folios.read`. Recebimento inexistente ou de outra conta:\
+        \ 400 `UNKNOWN_PAYMENT` (campo `paymentId`); que não entrou por um provedor\
+        \ integrado: 422 `REFUND_REQUEST_NOT_INTEGRATED` (use o reembolso manual);\
+        \ reembolso de um reembolso: 422 `PAYMENT_NOT_REFUNDABLE`; acima do reembolsá\
+        vel (o pago menos os reembolsos registrados e os pedidos em andamento): 422\
+        \ `REFUND_EXCEEDS_REFUNDABLE`; conta encerrada: 409 `FOLIO_CLOSED`; sem provedor\
+        \ ligado: 422 `PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`. Essas regras vêm antes\
+        \ da aprovação. Ação **sensível** com o limite `maxAmount` sobre o total reembolsado\
+        \ e em andamento do recebimento: sem `billing.payments.refund`, ou acima do\
+        \ limite, 403 `APPROVAL_REQUIRED` (com `action`, `permission`, `resourceRef`\
+        \ e `limit`); repita com o `X-Approval-Token` de `POST /api/v1/auth/approvals`\
+        \ e **outra** `Idempotency-Key`."
+      operationId: requestRefund
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/IdempotencyKey"
+      - $ref: "#/components/parameters/ApprovalToken"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RequestRefundRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefundRequestResponse"
+          description: Pedido criado; a devolução está pedida ao provedor.
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Ação sensível (RF-ACS-08). `APPROVAL_REQUIRED`: sem a permissã\
+            o (ou acima do limite); o problema traz `action`, `permission`, `resourceRef`\
+            \ e, se houver, `limit`, para `POST /api/v1/auth/approvals`. Com `X-Approval-Token`:\
+            \ `APPROVAL_TOKEN_INVALID`, `APPROVAL_TOKEN_EXPIRED`, `APPROVAL_TOKEN_USED`,\
+            \ `APPROVAL_TOKEN_MISMATCH` ou `APPROVER_NOT_ALLOWED`. Também `PERMISSION_DENIED`\
+            \ e os códigos da operação."
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_IN_USE`: a requisição com esta chave ainda\
+            \ está em andamento."
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_REUSED`: a chave já foi usada com outra requisiç\
+            ão."
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Pedir o reembolso de um recebimento pelo provedor
+      tags:
+      - billing
+  /api/v1/folios/{folioId}/refund-requests/{refundRequestId}:
+    get:
+      description: "O pedido com a situação da devolução no provedor. Exige `billing.folios.read`.\
+        \ Inexistente nesta conta: 404 `REFUND_REQUEST_NOT_FOUND`."
+      operationId: getRefundRequest
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: refundRequestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefundRequestResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Consultar um pedido de reembolso
+      tags:
+      - billing
+  /api/v1/folios/{folioId}/refund-requests/{refundRequestId}/allocate:
+    post:
+      description: "Registra na conta a linha de reembolso de um pedido `UNALLOCATED`\
+        \ (a devolução foi confirmada quando quem pediu não tinha turno de caixa aberto,\
+        \ ou com a conta encerrada), no turno de caixa aberto e em nome de quem aloca,\
+        \ com a data operacional corrente; o pedido fica `RECORDED`. Sem corpo e sem\
+        \ nova aprovação: vale a do pedido. Exige `billing.payments.refund`. Sem turno\
+        \ aberto: 422 `CASHIER_SHIFT_REQUIRED`; pedido que não está `UNALLOCATED`:\
+        \ 409 `REFUND_REQUEST_NOT_UNALLOCATED`; conta encerrada: 409 `FOLIO_CLOSED`\
+        \ (reabra antes); inexistente nesta conta: 404 `REFUND_REQUEST_NOT_FOUND`."
+      operationId: allocateRefundRequest
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: refundRequestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefundRequestResponse"
+          description: Reembolso registrado; o pedido está `RECORDED`.
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_IN_USE`: a requisição com esta chave ainda\
+            \ está em andamento."
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_REUSED`: a chave já foi usada com outra requisiç\
+            ão."
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Alocar um reembolso a alocar no próprio turno
       tags:
       - billing
   /api/v1/folios/{id}:
@@ -10612,8 +10926,9 @@ paths:
         \ saldo diferente de zero de reservas `CHECKED_OUT` (o saldo é o total lanç\
         ado menos o recebido líquido, com transferências, reembolsos e depósitos;\
         \ positivo é o que o hóspede deve), os turnos de caixa abertos de qualquer\
-        \ data e as submissões à FNRH `PENDING`, `FAILED` e `INVALID` e os recebimentos\
-        \ integrados (Pix) confirmados que esperam a alocação (`receiptRequests`).\
+        \ data e as submissões à FNRH `PENDING`, `FAILED` e `INVALID`, os recebimentos\
+        \ integrados (Pix) confirmados que esperam a alocação (`receiptRequests`)\
+        \ e os reembolsos integrados (Pix) confirmados que esperam a alocação (`refundRequests`).\
         \ Só números, códigos e ids, sem nome de hóspede. Exige `reporting.pending.read`."
       operationId: getEndOfDayPending
       responses:
@@ -11601,14 +11916,16 @@ paths:
         \ sem data de nascimento 422 `GUEST_BIRTH_DATE_REQUIRED`, comprovação invá\
         lida 422 `MINOR_AUTHORIZATION_INVALID`; UH desativada ou de outro tipo 422;\
         \ formato 400 `CHECK_IN_INVALID`); as recusas da caução (400 `PRE_AUTHORIZATION_INVALID`\
-        \ com o campo em `preAuthorization.…`). Os hóspedes na lista de restrição\
-        \ vêm em `restrictionAlerts`, sem bloquear. A caução não muda o saldo da conta.\
-        \ Nenhum pacote é lançado aqui. Com `earlyCheckInFee` (o valor cotado em `GET\
-        \ /api/v1/reservations/{id}/early-late-quote`, RN-11), o early check-in é\
-        \ conferido com a política vigente antes de qualquer escrita (409 `EARLY_LATE_FEE_CHANGED`\
-        \ com `currentFee`; 422 `EARLY_LATE_NOT_OFFERED`) e lançado na conta da reserva\
-        \ no código `ROOM_CHARGE` (origem `MANUAL`, descrição `Early check-in`) depois\
-        \ da caução, em `earlyCheckIn`; sem o campo, nada é lançado."
+        \ com o campo em `preAuthorization.…`; 400 `CARD_NUMBER_NOT_ACCEPTED` para\
+        \ o valor que parece um número de cartão, isto é, passa no Luhn). Os hóspedes\
+        \ na lista de restrição vêm em `restrictionAlerts`, sem bloquear. A cauçã\
+        o não muda o saldo da conta. Nenhum pacote é lançado aqui. Com `earlyCheckInFee`\
+        \ (o valor cotado em `GET /api/v1/reservations/{id}/early-late-quote`, RN-11),\
+        \ o early check-in é conferido com a política vigente antes de qualquer escrita\
+        \ (409 `EARLY_LATE_FEE_CHANGED` com `currentFee`; 422 `EARLY_LATE_NOT_OFFERED`)\
+        \ e lançado na conta da reserva no código `ROOM_CHARGE` (origem `MANUAL`,\
+        \ descrição `Early check-in`) depois da caução, em `earlyCheckIn`; sem o campo,\
+        \ nada é lançado."
       operationId: checkInReservation
       parameters:
       - in: path
@@ -16383,9 +16700,10 @@ paths:
         \ em OOO 422 `ROOM_OUT_OF_ORDER`, já alocada a outra reserva 409 `ROOM_ALREADY_ASSIGNED`;\
         \ UH não pronta 409 `ROOM_NOT_READY`; as recusas do check-in da reserva (RN-24:\
         \ menor sem comprovação 422 `MINOR_AUTHORIZATION_REQUIRED`…) e da caução (400\
-        \ `PRE_AUTHORIZATION_INVALID` com o campo em `preAuthorization.…`) e do early\
-        \ check-in (`earlyCheckInFee`, o valor cotado, conferido antes de criar a\
-        \ reserva com a chegada na data operacional: 409 `EARLY_LATE_FEE_CHANGED`,\
+        \ `PRE_AUTHORIZATION_INVALID` com o campo em `preAuthorization.…`; 400 `CARD_NUMBER_NOT_ACCEPTED`\
+        \ para o valor que parece um número de cartão, isto é, passa no Luhn) e do\
+        \ early check-in (`earlyCheckInFee`, o valor cotado, conferido antes de criar\
+        \ a reserva com a chegada na data operacional: 409 `EARLY_LATE_FEE_CHANGED`,\
         \ 422 `EARLY_LATE_NOT_OFFERED`; aceito, é lançado na conta como no check-in,\
         \ em `earlyCheckIn`). Responde 201 com o `Location` da reserva e o `ETag`\
         \ dela."
@@ -18289,14 +18607,18 @@ components:
           type: string
           description: "Autorização da captura. Até 20 letras e dígitos (guardado\
             \ em maiúsculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dí\
-            gitos tem cara de número de cartão e é recusada (400 `PRE_AUTHORIZATION_INVALID`)."
+            gitos que passa no algoritmo de Luhn tem cara de número de cartão e é\
+            \ recusada (400 `CARD_NUMBER_NOT_ACCEPTED`); a que não passa fica fora\
+            \ do formato (400 `PRE_AUTHORIZATION_INVALID`)."
           maxLength: 20
           nullable: true
         nsu:
           type: string
           description: "NSU da captura. Até 20 letras e dígitos (guardado em maiú\
-            sculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dígitos tem\
-            \ cara de número de cartão e é recusada (400 `PRE_AUTHORIZATION_INVALID`)."
+            sculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dígitos que\
+            \ passa no algoritmo de Luhn tem cara de número de cartão e é recusada\
+            \ (400 `CARD_NUMBER_NOT_ACCEPTED`); a que não passa fica fora do formato\
+            \ (400 `PRE_AUTHORIZATION_INVALID`)."
           maxLength: 20
           nullable: true
       required:
@@ -18405,6 +18727,124 @@ components:
       - registeredAt
       - registeredBy
       - status
+    CardRequest:
+      type: object
+      description: Como o cartão de um pedido de recebimento é passado.
+      nullable: true
+      properties:
+        mode:
+          type: string
+          description: "O modo: `TEF` (o terminal do hotel)."
+          enum:
+          - TEF
+          nullable: true
+      required:
+      - mode
+    CardResponse:
+      type: object
+      description: "O cartão de um pedido de recebimento ou de um pagamento (sem NSU,\
+        \ autorização nem número)."
+      nullable: true
+      properties:
+        acquirer:
+          type: string
+          description: "O adquirente informado pelo terminal, se houve."
+          nullable: true
+        mode:
+          type: string
+          description: Como o cartão foi passado (trate um valor desconhecido sem
+            falhar).
+          x-extensible-enum:
+          - TEF
+        terminalId:
+          type: string
+          description: O terminal que reportou a venda (nulo antes de haver venda
+            gravada).
+          nullable: true
+        verification:
+          type: string
+          description: "`UNVERIFIED`: a venda foi reportada pelo cliente e ainda nã\
+            o foi conciliada com a fonte do adquirente. Nulo antes de haver venda\
+            \ gravada. A lista pode crescer (`x-extensible-enum`): trate um valor\
+            \ desconhecido sem falhar."
+          nullable: true
+          x-extensible-enum:
+          - UNVERIFIED
+      required:
+      - mode
+    CardResultRequest:
+      type: object
+      description: "O resultado de uma venda de cartão no terminal TEF. Entrada estrita:\
+        \ campo desconhecido, número onde se espera texto e texto ou número onde se\
+        \ espera booleano são `400 VALIDATION_FAILED` com o campo. **Nunca** envie\
+        \ o número do cartão nem o CVV (PCI-DSS, RNF-10): só os dados da transaçã\
+        o."
+      properties:
+        acquirer:
+          type: string
+          description: "O adquirente (`[A-Za-z0-9_]`, até 30), se o terminal informa."
+          nullable: true
+        amount:
+          type: string
+          format: decimal
+          description: Valor em reais (BRL) como decimal com até 2 casas.
+          example: "123.45"
+          nullable: true
+          pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        approved:
+          type: boolean
+          description: Se o terminal aprovou a venda.
+          nullable: true
+        authorizationCode:
+          type: string
+          description: "Código de autorização (até 20 letras e dígitos, no máximo\
+            \ 12 dígitos)."
+          nullable: true
+        brand:
+          type: string
+          description: "A bandeira (só letras e espaços, até 20)."
+          nullable: true
+        declineCode:
+          type: string
+          description: "O código de recusa do terminal (até 6 letras e dígitos), só\
+            \ na recusa."
+          nullable: true
+        last4:
+          type: string
+          description: Exatamente os 4 últimos dígitos (nunca o número completo).
+          nullable: true
+        nsu:
+          type: string
+          description: "NSU da venda: até 20 letras e dígitos, com no máximo 12 dí\
+            gitos. Obrigatório na venda aprovada."
+          nullable: true
+        terminalId:
+          type: string
+          description: "O terminal que passou a venda (`[A-Za-z0-9_-]`, até 32; guardado\
+            \ em maiúsculas)."
+          nullable: true
+      required:
+      - amount
+      - approved
+      - terminalId
+    CardResultResponse:
+      type: object
+      description: O que o reporte do terminal fez.
+      properties:
+        outcome:
+          type: string
+          description: "`RECORDED`: a venda foi gravada e o pagamento será registrado\
+            \ na conta: o cliente pode confirmar a venda no terminal. `DISCREPANCY`:\
+            \ aprovada depois de a cobrança já estar final: gravada para a conciliaç\
+            ão, sem pagamento: desfaça a venda no terminal se ainda puder. `DECLINED`:\
+            \ recusa, nada a confirmar. A lista pode crescer (`x-extensible-enum`):\
+            \ trate um valor desconhecido como não confirmar."
+          x-extensible-enum:
+          - RECORDED
+          - DISCREPANCY
+          - DECLINED
+      required:
+      - outcome
     CashCountRequest:
       type: object
       description: O valor declarado de uma forma de pagamento na contagem do fechamento.
@@ -21092,6 +21532,20 @@ components:
           nullable: true
       required:
       - items
+    CursorPageRefundRequestResponse:
+      type: object
+      description: Página de resultados paginada por cursor.
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RefundRequestResponse"
+        nextCursor:
+          type: string
+          description: Cursor da próxima página; nulo quando esta é a última.
+          nullable: true
+      required:
+      - items
     CursorPageReservationHistoryResponse:
       type: object
       description: Página de resultados paginada por cursor.
@@ -22352,11 +22806,19 @@ components:
             \ turno aberto nem em conta aberta."
           items:
             $ref: "#/components/schemas/PendingReceiptRequestResponse"
+        refundRequests:
+          type: array
+          description: "Os reembolsos integrados (Pix) já confirmados pelo provedor\
+            \ que esperam a alocação no turno de quem aloca: a devolução saiu e nã\
+            o coube em turno aberto nem em conta aberta."
+          items:
+            $ref: "#/components/schemas/PendingRefundRequestResponse"
       required:
       - cashierShifts
       - fnrhSubmissions
       - folios
       - receiptRequests
+      - refundRequests
     EndOfDayRunResponse:
       type: object
       description: "Uma execução do fechamento do dia (RN-21: uma por data operacional),\
@@ -26365,7 +26827,10 @@ components:
       - requests
     PaymentResponse:
       type: object
-      description: Um recebimento ou um reembolso na conta (imutável).
+      description: "Um recebimento ou um reembolso na conta (imutável). No recebimento,\
+        \ `refundedAmount` é só o total das linhas de reembolso registradas e `refundableAmount`\
+        \ é o valor menos esse total e menos os pedidos de reembolso integrado em\
+        \ andamento (`AWAITING_REFUND` e `UNALLOCATED`)."
       properties:
         amount:
           type: string
@@ -26389,6 +26854,10 @@ components:
           type: string
           format: date
           description: Data operacional do registro (RN-01).
+        card:
+          allOf:
+          - $ref: "#/components/schemas/CardResponse"
+          nullable: true
         cardBrand:
           type: string
           nullable: true
@@ -26757,6 +27226,39 @@ components:
       - folioNumber
       - method
       - receiptRequestId
+    PendingRefundRequestResponse:
+      type: object
+      description: "Um reembolso integrado confirmado, ainda \"a alocar\"."
+      properties:
+        amount:
+          type: string
+          format: decimal
+          description: Valor em reais (BRL) como decimal com até 2 casas.
+          example: "123.45"
+          pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        folioId:
+          type: string
+          format: uuid
+        folioNumber:
+          type: string
+        method:
+          type: string
+          description: "A forma do reembolso: `PIX`; a lista pode crescer, trate o\
+            \ valor desconhecido."
+        refundRequestId:
+          type: string
+          format: uuid
+        settledAt:
+          type: string
+          format: date-time
+          description: O instante em que o provedor confirmou a devolução.
+      required:
+      - amount
+      - folioId
+      - folioNumber
+      - method
+      - refundRequestId
+      - settledAt
     PermissionResponse:
       type: object
       description: Uma permissão do catálogo.
@@ -28542,6 +29044,10 @@ components:
           description: Valor em reais (BRL) como decimal com até 2 casas.
           example: "123.45"
           pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        card:
+          allOf:
+          - $ref: "#/components/schemas/CardResponse"
+          nullable: true
         confirmedAt:
           type: string
           format: date-time
@@ -28617,8 +29123,9 @@ components:
           type: string
           description: "Código de autorização. Até 20 letras e dígitos (guardado em\
             \ maiúsculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dígitos\
-            \ tem cara de número de cartão e é recusada (400 `PAYMENT_INVALID`). Nã\
-            o existe no dinheiro."
+            \ que passa no algoritmo de Luhn tem cara de número de cartão e é recusada\
+            \ (400 `CARD_NUMBER_NOT_ACCEPTED`); a que não passa fica fora do formato\
+            \ (400 `PAYMENT_INVALID`). Não existe no dinheiro."
           example: A1B2C3
           maxLength: 20
           nullable: true
@@ -28654,9 +29161,10 @@ components:
         nsu:
           type: string
           description: "NSU da transação. Até 20 letras e dígitos (guardado em maiú\
-            sculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dígitos tem\
-            \ cara de número de cartão e é recusada (400 `PAYMENT_INVALID`). Não existe\
-            \ no dinheiro."
+            sculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dígitos que\
+            \ passa no algoritmo de Luhn tem cara de número de cartão e é recusada\
+            \ (400 `CARD_NUMBER_NOT_ACCEPTED`); a que não passa fica fora do formato\
+            \ (400 `PAYMENT_INVALID`). Não existe no dinheiro."
           example: "004512"
           maxLength: 20
           nullable: true
@@ -28734,16 +29242,18 @@ components:
           type: string
           description: "Autorização da devolução. Até 20 letras e dígitos (guardado\
             \ em maiúsculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dí\
-            gitos tem cara de número de cartão e é recusada (400 `PAYMENT_INVALID`).\
-            \ Não existe no dinheiro."
+            gitos que passa no algoritmo de Luhn tem cara de número de cartão e é\
+            \ recusada (400 `CARD_NUMBER_NOT_ACCEPTED`); a que não passa fica fora\
+            \ do formato (400 `PAYMENT_INVALID`). Não existe no dinheiro."
           maxLength: 20
           nullable: true
         nsu:
           type: string
           description: "NSU da devolução. Até 20 letras e dígitos (guardado em maiú\
-            sculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dígitos tem\
-            \ cara de número de cartão e é recusada (400 `PAYMENT_INVALID`). Não existe\
-            \ no dinheiro."
+            sculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dígitos que\
+            \ passa no algoritmo de Luhn tem cara de número de cartão e é recusada\
+            \ (400 `CARD_NUMBER_NOT_ACCEPTED`); a que não passa fica fora do formato\
+            \ (400 `PAYMENT_INVALID`). Não existe no dinheiro."
           maxLength: 20
           nullable: true
         reason:
@@ -28756,6 +29266,127 @@ components:
       required:
       - amount
       - reason
+    RefundRequestProviderResponse:
+      type: object
+      description: A devolução do pedido no provedor (a situação dela e a do envio).
+      nullable: true
+      properties:
+        refundStatus:
+          type: string
+          description: "A situação da devolução no provedor: `REQUESTED` (pedida),\
+            \ `SUCCEEDED` (confirmada) ou `FAILED` (recusada). A lista pode crescer\
+            \ (`x-extensible-enum`): trate um valor desconhecido sem falhar."
+          x-extensible-enum:
+          - REQUESTED
+          - SUCCEEDED
+          - FAILED
+        sending:
+          type: string
+          description: "A situação do envio ao provedor: `PENDING` (o job repete o\
+            \ envio), `SENT`, `FAILED` ou `DISMISSED`. A lista pode crescer (`x-extensible-enum`):\
+            \ trate um valor desconhecido sem falhar."
+          x-extensible-enum:
+          - PENDING
+          - SENT
+          - FAILED
+          - DISMISSED
+      required:
+      - refundStatus
+      - sending
+    RefundRequestResponse:
+      type: object
+      description: Um pedido de reembolso integrado na conta. Sem o motivo e sem dado
+        do provedor.
+      properties:
+        amount:
+          type: string
+          format: decimal
+          description: Valor em reais (BRL) como decimal com até 2 casas.
+          example: "123.45"
+          pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        approvalId:
+          type: string
+          format: uuid
+          description: "A aprovação de superior que autorizou o pedido, se houve."
+          nullable: true
+        approvedBy:
+          type: string
+          format: uuid
+          description: "O superior que aprovou, se houve."
+          nullable: true
+        deposit:
+          type: boolean
+          description: O recebimento original é um depósito (o reembolso repete a
+            marca).
+        failureCode:
+          type: string
+          description: O código estável da recusa do provedor (só em `FAILED`).
+          nullable: true
+        folioId:
+          type: string
+          format: uuid
+        id:
+          type: string
+          format: uuid
+        method:
+          type: string
+          description: A forma do recebimento original (trate um valor desconhecido
+            sem falhar).
+          x-extensible-enum:
+          - CASH
+          - DEBIT_CARD
+          - CREDIT_CARD
+          - PIX
+          - BANK_TRANSFER
+          - OTHER
+        paymentId:
+          type: string
+          format: uuid
+          description: O recebimento original.
+        provider:
+          allOf:
+          - $ref: "#/components/schemas/RefundRequestProviderResponse"
+          nullable: true
+        refundPaymentId:
+          type: string
+          format: uuid
+          description: O reembolso registrado na conta (só em `RECORDED`).
+          nullable: true
+        requestedAt:
+          type: string
+          format: date-time
+        requestedBy:
+          type: string
+          format: uuid
+          description: Quem pediu (o turno de caixa dele recebe o reembolso).
+        settledAt:
+          type: string
+          format: date-time
+          description: Quando o provedor confirmou ou recusou a devolução (nulo enquanto
+            `AWAITING_REFUND`).
+          nullable: true
+        status:
+          type: string
+          description: "`AWAITING_REFUND` (a devolução foi pedida), `UNALLOCATED`\
+            \ (confirmada e à espera da alocação), `RECORDED` (virou o reembolso da\
+            \ conta) ou `FAILED` (o provedor recusou; o valor volta ao reembolsável).\
+            \ A lista pode crescer (`x-extensible-enum`): trate um valor desconhecido\
+            \ sem falhar."
+          x-extensible-enum:
+          - AWAITING_REFUND
+          - UNALLOCATED
+          - RECORDED
+          - FAILED
+      required:
+      - amount
+      - deposit
+      - folioId
+      - id
+      - method
+      - paymentId
+      - requestedAt
+      - requestedBy
+      - status
     RegisterPreAuthorizationRequest:
       type: object
       description: "Uma caução (pré-autorização de cartão de crédito) feita numa maquininha\
@@ -28775,8 +29406,9 @@ components:
           type: string
           description: "Código de autorização da pré-autorização (obrigatório). Até\
             \ 20 letras e dígitos (guardado em maiúsculas), com no máximo 12 dígitos:\
-            \ uma sequência de 13 a 19 dígitos tem cara de número de cartão e é recusada\
-            \ (400 `PRE_AUTHORIZATION_INVALID`)."
+            \ uma sequência de 13 a 19 dígitos que passa no algoritmo de Luhn tem\
+            \ cara de número de cartão e é recusada (400 `CARD_NUMBER_NOT_ACCEPTED`);\
+            \ a que não passa fica fora do formato (400 `PRE_AUTHORIZATION_INVALID`)."
           example: A1B2C3
           maxLength: 20
           nullable: true
@@ -28804,7 +29436,9 @@ components:
           type: string
           description: "NSU da pré-autorização. Até 20 letras e dígitos (guardado\
             \ em maiúsculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dí\
-            gitos tem cara de número de cartão e é recusada (400 `PRE_AUTHORIZATION_INVALID`)."
+            gitos que passa no algoritmo de Luhn tem cara de número de cartão e é\
+            \ recusada (400 `CARD_NUMBER_NOT_ACCEPTED`); a que não passa fica fora\
+            \ do formato (400 `PRE_AUTHORIZATION_INVALID`)."
           example: "004512"
           maxLength: 20
           nullable: true
@@ -28836,6 +29470,10 @@ components:
           example: "123.45"
           nullable: true
           pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        card:
+          allOf:
+          - $ref: "#/components/schemas/CardRequest"
+          nullable: true
         deposit:
           type: boolean
           description: "Marca o recebimento como depósito (sinal antes da chegada,\
@@ -28844,15 +29482,17 @@ components:
           type: integer
           format: int32
           description: "Validade da cobrança em minutos, inteiro de 1 a 10080 (padrã\
-            o 30)."
+            o 30). No cartão, de 1 a 60 (padrão a do terminal TEF); fora disso, 400\
+            \ `PAYMENT_INTENT_INVALID`."
           example: 30
           maximum: 10080
           minimum: 1
           nullable: true
         method:
           type: string
-          description: "A forma do recebimento. Só `PIX` tem cobrança integrada: outra\
-            \ forma é 422 `RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`."
+          description: "A forma do recebimento: `PIX` (sem `card`) ou `CREDIT_CARD`/`DEBIT_CARD`\
+            \ (com `card`, no terminal TEF). Outra forma, ou a combinação errada com\
+            \ `card`, é 422 `RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`."
           enum:
           - CASH
           - DEBIT_CARD
@@ -28865,6 +29505,36 @@ components:
       required:
       - amount
       - method
+    RequestRefundRequest:
+      type: object
+      description: O pedido de reembolso integrado de um recebimento que entrou pelo
+        provedor (Pix). Os três campos são exigidos.
+      properties:
+        amount:
+          type: string
+          format: decimal
+          description: Valor em reais (BRL) como decimal com até 2 casas.
+          example: "123.45"
+          nullable: true
+          pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        paymentId:
+          type: string
+          format: uuid
+          description: "O recebimento a devolver, desta conta (de outra conta: 400\
+            \ `UNKNOWN_PAYMENT`)."
+          nullable: true
+        reason:
+          type: string
+          description: Motivo (até 200 caracteres). Fica no reembolso registrado;
+            nunca na trilha nem na resposta.
+          example: Hóspede desistiu da reserva
+          maxLength: 200
+          minLength: 0
+          nullable: true
+      required:
+      - amount
+      - paymentId
+      - reason
     ReservationCancelRequest:
       type: object
       description: "O cancelamento: o motivo, uma observação opcional (texto livre\

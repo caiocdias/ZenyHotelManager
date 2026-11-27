@@ -1,5 +1,6 @@
 package com.zeny.hotel.billing.application
 
+import com.zeny.hotel.billing.PaymentMethod
 import com.zeny.hotel.billing.ReceiptRequestId
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentsApi
@@ -34,8 +35,9 @@ class ReceiptRequestCharges(
         fallback: ReceiptRequestView? = null,
     ): ReceiptRequestView {
         try {
-            val intentId = (fallback ?: requests.reread(id)).paymentIntentId
-            payments.sendPixCharge(PaymentIntentId(intentId))
+            val request = fallback ?: requests.reread(id)
+            // O cartão TEF não tem cobrança a enviar: o resultado vem do reporte do terminal.
+            if (request.method == PaymentMethod.PIX) payments.sendPixCharge(PaymentIntentId(request.paymentIntentId))
         } catch (e: Exception) {
             log.warn("Pedido de recebimento {}: envio da cobrança falhou ({})", id, ExceptionClasses.chain(e))
         }

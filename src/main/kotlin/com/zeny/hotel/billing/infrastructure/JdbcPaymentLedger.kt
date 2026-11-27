@@ -70,7 +70,7 @@ class JdbcPaymentLedger(
         jdbc
             .sql(
                 """
-                SELECT p.*, $REFUNDED FROM billing.payment p
+                SELECT p.*, $REFUNDED, $PENDING FROM billing.payment p
                 WHERE p.folio_id = :folioId
                   AND (CAST(:afterAt AS timestamptz) IS NULL
                        OR (p.received_at, p.id) > (CAST(:afterAt AS timestamptz), CAST(:afterId AS uuid)))
@@ -86,7 +86,7 @@ class JdbcPaymentLedger(
 
     override fun row(id: PaymentId): PaymentRow? =
         jdbc
-            .sql("SELECT p.*, $REFUNDED FROM billing.payment p WHERE p.id = :id")
+            .sql("SELECT p.*, $REFUNDED, $PENDING FROM billing.payment p WHERE p.id = :id")
             .param("id", id.value)
             .query { rs, _ -> rs.row() }
             .optional()
@@ -127,7 +127,8 @@ class JdbcPaymentLedger(
     private fun ResultSet.row(): PaymentRow {
         val payment = payment()
         val refunded = Money.of(getBigDecimal("refunded")).takeIf { payment.type == PaymentType.PAYMENT }
-        return PaymentRow(payment, refunded)
+        val pending = Money.of(getBigDecimal("pending")).takeIf { payment.type == PaymentType.PAYMENT } ?: Money.ZERO
+        return PaymentRow(payment, refunded, pending)
     }
 
     private fun ResultSet.payment(): Payment =
@@ -165,6 +166,11 @@ class JdbcPaymentLedger(
         /** O total reembolsado de um recebimento (zero sem reembolso). */
         const val REFUNDED =
             "COALESCE((SELECT sum(r.amount) FROM billing.payment r WHERE r.refund_of_id = p.id), 0) AS refunded"
+
+        /** O total dos pedidos de reembolso integrado em andamento de um recebimento (E17 do M7; zero sem pedido). */
+        const val PENDING =
+            "COALESCE((SELECT sum(q.amount) FROM billing.refund_request q WHERE q.payment_id = p.id " +
+                "AND q.status IN ('AWAITING_REFUND', 'UNALLOCATED')), 0) AS pending"
     }
 }
 

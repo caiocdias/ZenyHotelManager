@@ -1,0 +1,108 @@
+// O nome do arquivo segue o plano (a persistência da transação de cartão); a classe segue o padrão `Jdbc<Porta>`.
+@file:Suppress("MatchingDeclarationName", "ktlint:standard:filename")
+
+package com.zeny.hotel.payments.infrastructure
+
+import com.zeny.hotel.payments.CardMode
+import com.zeny.hotel.payments.CardReportOutcome
+import com.zeny.hotel.payments.CardResult
+import com.zeny.hotel.payments.CardTransactionKind
+import com.zeny.hotel.payments.CardTransactionSource
+import com.zeny.hotel.payments.PaymentIntentId
+import com.zeny.hotel.payments.application.CardTransactionStore
+import com.zeny.hotel.payments.domain.CardTransaction
+import com.zeny.hotel.shared.Money
+import com.zeny.hotel.shared.UserId
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.stereotype.Component
+import java.sql.ResultSet
+import java.sql.Types
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.util.UUID
+
+/**
+ * As transações de cartão por SQL, na transação corrente: `payments.card_transaction` só recebe `INSERT`
+ * (*append-only*, RN-03).
+ */
+@Component
+class JdbcCardTransactionStore(
+    private val jdbc: JdbcClient,
+) : CardTransactionStore {
+    override fun add(transaction: CardTransaction) {
+        jdbc
+            .sql(
+                """
+                INSERT INTO payments.card_transaction (id, intent_id, mode, kind, source, terminal_id, acquirer, nsu,
+                    authorization_code, brand, last4, amount, result, outcome, decline_code, reported_by, reported_at)
+                VALUES (:id, :intent, :mode, :kind, :source, :terminal, :acquirer, :nsu, :authorization, :brand,
+                    :last4, :amount, :result, :outcome, :declineCode, :reportedBy, :reportedAt)
+                """.trimIndent(),
+            ).param("id", transaction.id)
+            .param("intent", transaction.intentId.value)
+            .param("mode", transaction.mode.name)
+            .param("kind", transaction.kind.name)
+            .param("source", transaction.source.name)
+            .param("terminal", transaction.terminalId)
+            .param("acquirer", transaction.acquirer, Types.VARCHAR)
+            .param("nsu", transaction.nsu, Types.VARCHAR)
+            .param("authorization", transaction.authorizationCode, Types.VARCHAR)
+            .param("brand", transaction.brand, Types.VARCHAR)
+            .param("last4", transaction.last4, Types.CHAR)
+            .param("amount", transaction.amount.amount)
+            .param("result", transaction.result.name)
+            .param("outcome", transaction.outcome.name)
+            .param("declineCode", transaction.declineCode, Types.VARCHAR)
+            .param("reportedBy", transaction.reportedBy?.value, Types.OTHER)
+            .param("reportedAt", transaction.reportedAt.atOffset(ZoneOffset.UTC))
+            .update()
+    }
+
+    override fun find(
+        terminalId: String,
+        nsu: String,
+        kind: CardTransactionKind,
+    ): CardTransaction? =
+        jdbc
+            .sql("$SELECT WHERE terminal_id = :terminal AND nsu = :nsu AND kind = :kind")
+            .param("terminal", terminalId)
+            .param("nsu", nsu)
+            .param("kind", kind.name)
+            .query { rs, _ -> rs.transaction() }
+            .optional()
+            .orElse(null)
+
+    override fun ofIntent(intentId: PaymentIntentId): List<CardTransaction> =
+        jdbc
+            .sql("$SELECT WHERE intent_id = :intent ORDER BY reported_at, id")
+            .param("intent", intentId.value)
+            .query { rs, _ -> rs.transaction() }
+            .list()
+
+    private fun ResultSet.transaction() =
+        CardTransaction(
+            checkNotNull(getObject("id", UUID::class.java)),
+            PaymentIntentId(checkNotNull(getObject("intent_id", UUID::class.java))),
+            CardMode.valueOf(getString("mode")),
+            CardTransactionKind.valueOf(getString("kind")),
+            CardTransactionSource.valueOf(getString("source")),
+            getString("terminal_id"),
+            getString("acquirer"),
+            getString("nsu"),
+            getString("authorization_code"),
+            getString("brand"),
+            getString("last4"),
+            Money.of(getBigDecimal("amount")),
+            CardResult.valueOf(getString("result")),
+            CardReportOutcome.valueOf(getString("outcome")),
+            getString("decline_code"),
+            getObject("reported_by", UUID::class.java)?.let(::UserId),
+            checkNotNull(getObject("reported_at", OffsetDateTime::class.java)).toInstant(),
+        )
+
+    private companion object {
+        const val SELECT =
+            "SELECT id, intent_id, mode, kind, source, terminal_id, acquirer, nsu, authorization_code, brand, last4, " +
+                "amount, result, outcome, decline_code, reported_by, reported_at FROM payments.card_transaction"
+    }
+}

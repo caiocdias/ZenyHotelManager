@@ -398,6 +398,12 @@ class ReportExportTest(
                     listOf("receiptRequestId", "folioId", "folioNumber", "method", "amount", "confirmedAt"),
                     decimals = setOf("amount"),
                 ),
+                Sheet(
+                    "Reembolsos a alocar",
+                    list(body, "refundRequests"),
+                    listOf("refundRequestId", "folioId", "folioNumber", "method", "amount", "settledAt"),
+                    decimals = setOf("amount"),
+                ),
             )
         }
     }

@@ -62,6 +62,7 @@ class ReportingViewsOnlyTest(
         queries.openCashierShifts()
         queries.pendingFnrhSubmissions()
         queries.unallocatedReceiptRequests()
+        queries.unallocatedRefundRequests()
         queries.workOrdersByStatus(now, now.plusSeconds(1))
         queries.workOrdersByCategory(now, now.plusSeconds(1))
         queries.completedWorkOrders(now, now.plusSeconds(1))
@@ -110,6 +111,7 @@ class ReportingViewsOnlyTest(
                         "report_payments",
                         "report_cashier_shifts",
                         "report_receipt_requests",
+                        "report_refund_requests",
                     ),
                 "fnrh" to listOf("report_submissions"),
                 "maintenance" to listOf("report_work_orders"),
@@ -129,6 +131,7 @@ class ReportingViewsOnlyTest(
                 "openCashierShifts",
                 "pendingFnrhSubmissions",
                 "unallocatedReceiptRequests",
+                "unallocatedRefundRequests",
                 "workOrdersByStatus",
                 "workOrdersByCategory",
                 "completedWorkOrders",

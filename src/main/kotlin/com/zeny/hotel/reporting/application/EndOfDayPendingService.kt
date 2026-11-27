@@ -54,20 +54,34 @@ data class PendingReceiptRequest(
 )
 
 /**
- * As pendências do fechamento do dia. [receiptRequests] vem por último, com valor padrão vazio, para quem já monta as
- * três primeiras listas.
+ * Um reembolso "a alocar" (M7 E17, D7): a devolução foi confirmada pelo provedor e não coube em turno aberto nem em
+ * conta aberta; espera a alocação manual. [method] é a forma (`PIX` hoje); [settledAt] é a confirmação.
+ */
+data class PendingRefundRequest(
+    val refundRequestId: UUID,
+    val folioId: UUID,
+    val folioNumber: String,
+    val method: String,
+    val amount: Money,
+    val settledAt: Instant,
+)
+
+/**
+ * As pendências do fechamento do dia. [receiptRequests] e [refundRequests] vêm por último, com valor padrão vazio,
+ * para quem já monta as três primeiras listas.
  */
 data class EndOfDayPending(
     val folios: List<PendingFolio>,
     val cashierShifts: List<PendingCashierShift>,
     val fnrhSubmissions: List<PendingFnrhSubmission>,
     val receiptRequests: List<PendingReceiptRequest> = emptyList(),
+    val refundRequests: List<PendingRefundRequest> = emptyList(),
 )
 
 /**
  * As pendências do fechamento do dia (RF-REL, M6 E09, D4), no estado corrente: contas abertas de reservas já
  * encerradas com saldo, turnos de caixa abertos, submissões à FNRH `PENDING`, `FAILED` e `INVALID` e recebimentos
- * integrados "a alocar" (M7 E15). Só números,
+ * integrados "a alocar" (M7 E15) e reembolsos integrados "a alocar" (M7 E17). Só números,
  * códigos e ids, sem nome de hóspede (RN-13). Exige `reporting.pending.read`.
  */
 @Service
@@ -132,6 +146,17 @@ class EndOfDayPendingService(
                         it.method,
                         Money.of(it.amount),
                         it.confirmedAt,
+                    )
+                },
+            refundRequests =
+                queries.unallocatedRefundRequests().map {
+                    PendingRefundRequest(
+                        it.refundRequestId,
+                        it.folioId,
+                        it.folioNumber,
+                        it.method,
+                        Money.of(it.amount),
+                        it.settledAt,
                     )
                 },
         )

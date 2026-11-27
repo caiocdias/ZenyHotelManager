@@ -163,8 +163,9 @@ object BillingErrorCodes {
     /**
      * 400: pagamento ou reembolso fora do formato (com o campo): valor fora de 0,01 a 1.000.000,00, valor entregue
      * (`tendered`) fora do dinheiro ou menor que o valor, NSU ou autorização no dinheiro ou fora do formato (até 20
-     * letras e dígitos, com no máximo 12 dígitos: uma sequência de 13 a 19 dígitos tem cara de número de cartão e é
-     * recusada), bandeira ou últimos dígitos fora do cartão, últimos dígitos que não são exatamente 4, motivo vazio.
+     * letras e dígitos, com no máximo 12 dígitos; uma sequência de 13 a 19 dígitos que passa no Luhn é recusada antes,
+     * com `CARD_NUMBER_NOT_ACCEPTED`, e a que não passa cai aqui), bandeira ou últimos dígitos fora do cartão,
+     * últimos dígitos que não são exatamente 4, motivo vazio.
      */
     val PAYMENT_INVALID = ErrorCode("PAYMENT_INVALID")
 
@@ -210,4 +211,25 @@ object BillingErrorCodes {
 
     /** 409: só um pedido de recebimento "a alocar" (`UNALLOCATED`) é alocado. */
     val RECEIPT_REQUEST_NOT_UNALLOCATED = ErrorCode("RECEIPT_REQUEST_NOT_UNALLOCATED")
+
+    /** 400: o recebimento do pedido de reembolso não existe nesta conta (campo `paymentId`; E17 do M7). */
+    val UNKNOWN_PAYMENT = ErrorCode("UNKNOWN_PAYMENT")
+
+    /** 422: o recebimento não entrou por um provedor com devolução integrada (manual): use o reembolso manual. */
+    val REFUND_REQUEST_NOT_INTEGRATED = ErrorCode("REFUND_REQUEST_NOT_INTEGRATED")
+
+    /** 404: pedido de reembolso inexistente nesta conta (E17 do M7). */
+    val REFUND_REQUEST_NOT_FOUND = ErrorCode("REFUND_REQUEST_NOT_FOUND")
+
+    /** 409: só um pedido de reembolso "a alocar" (`UNALLOCATED`) é alocado. */
+    val REFUND_REQUEST_NOT_UNALLOCATED = ErrorCode("REFUND_REQUEST_NOT_UNALLOCATED")
+
+    /**
+     * 422: o reembolso manual de um recebimento integrado (Pix de um provedor com conexão, ou com pedido de reembolso
+     * em andamento) é recusado: a devolução vai pelo pedido de reembolso integrado (`/refund-requests`, H14 c).
+     */
+    val REFUND_REQUIRES_PROVIDER = ErrorCode("REFUND_REQUIRES_PROVIDER")
+
+    /** 409: o `card-result` é só de um pedido de recebimento por cartão. */
+    val RECEIPT_REQUEST_NOT_CARD = ErrorCode("RECEIPT_REQUEST_NOT_CARD")
 }

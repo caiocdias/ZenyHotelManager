@@ -71,3 +71,69 @@ enum class ReceiptChargeSending {
     FAILED,
     DISMISSED,
 }
+
+/** Id de um pedido de reembolso integrado na conta (E17 do M7). */
+@JvmInline
+value class RefundRequestId(
+    override val value: UUID,
+) : TypedId {
+    override fun toString(): String = value.toString()
+
+    companion object {
+        fun new(): RefundRequestId = RefundRequestId(UuidV7.generate())
+    }
+}
+
+/**
+ * Situação do pedido de reembolso (E17 do M7, D1): `AWAITING_REFUND → RECORDED | UNALLOCATED | FAILED` e
+ * `UNALLOCATED → RECORDED`. O `payments` tem um `RefundRequestStatus` com outro sentido (o envio ao provedor). No
+ * contrato, nas respostas, é `x-extensible-enum`.
+ */
+enum class RefundRequestState {
+    /** A devolução foi pedida ao provedor; o resultado ainda não chegou. */
+    AWAITING_REFUND,
+
+    /** A devolução foi confirmada e não coube num turno aberto nem numa conta aberta: espera a alocação. */
+    UNALLOCATED,
+
+    /** A devolução está registrada na conta (a linha de reembolso em `billing.payment`). */
+    RECORDED,
+
+    /** O provedor recusou a devolução: nada foi devolvido e o valor volta ao reembolsável. */
+    FAILED,
+}
+
+/** A situação da devolução no provedor (a do `payments`). A lista pode crescer. */
+enum class RefundProviderStatus {
+    REQUESTED,
+    SUCCEEDED,
+    FAILED,
+}
+
+/** A situação do envio da devolução ao provedor. A lista pode crescer. */
+enum class RefundSending {
+    PENDING,
+    SENT,
+    FAILED,
+    DISMISSED,
+}
+
+/** Como o cartão é passado (o espelho do `CardMode` do `payments`; a lista pode crescer). */
+enum class CardMode {
+    TEF,
+}
+
+/**
+ * Se a venda de cartão foi conferida contra a fonte do adquirente (E03 do M7, H14 b): [UNVERIFIED] é a venda reportada
+ * pelo cliente e ainda não conciliada. A lista pode crescer (a E05 acrescenta a conferida).
+ */
+enum class CardVerification {
+    UNVERIFIED,
+}
+
+/** O que o reporte do terminal fez (o espelho do `CardReportOutcome` do `payments`; a lista pode crescer). */
+enum class CardReportOutcome {
+    RECORDED,
+    DISCREPANCY,
+    DECLINED,
+}

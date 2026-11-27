@@ -112,6 +112,20 @@ data class UnallocatedReceiptRequestRow(
     val confirmedAt: Instant,
 )
 
+/**
+ * Um pedido de reembolso "a alocar" (`UNALLOCATED`): a devolução foi confirmada e não coube em turno aberto nem em
+ * conta aberta. [method] é a forma do pedido (`PIX` hoje); o número da conta vem de `report_folios`; [settledAt] é o
+ * instante da confirmação.
+ */
+data class UnallocatedRefundRequestRow(
+    val refundRequestId: UUID,
+    val folioId: UUID,
+    val folioNumber: String,
+    val method: String,
+    val amount: BigDecimal,
+    val settledAt: Instant,
+)
+
 /** Quantas ordens de serviço há para um valor de status ou de categoria. */
 data class WorkOrderCountRow(
     val key: String,
@@ -194,6 +208,12 @@ interface ReportingQueries {
      * do confirmado há mais tempo ao mais recente. `AWAITING_PAYMENT` e `RECORDED` nunca entram.
      */
     fun unallocatedReceiptRequests(): List<UnallocatedReceiptRequestRow>
+
+    /**
+     * Os pedidos de reembolso `UNALLOCATED` (de `report_refund_requests`, com o número da conta de `report_folios`), do
+     * confirmado há mais tempo ao mais recente. `AWAITING_REFUND`, `RECORDED` e `FAILED` nunca entram.
+     */
+    fun unallocatedRefundRequests(): List<UnallocatedRefundRequestRow>
 
     /** As ordens de serviço abertas no intervalo de instantes, por status, em ordem de status. */
     fun workOrdersByStatus(

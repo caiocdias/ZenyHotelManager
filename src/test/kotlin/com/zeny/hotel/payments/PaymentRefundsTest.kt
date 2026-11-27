@@ -23,6 +23,7 @@ import org.springframework.test.context.event.ApplicationEvents
 import org.springframework.test.context.event.RecordApplicationEvents
 import org.springframework.transaction.support.TransactionTemplate
 import java.math.BigDecimal
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.CyclicBarrier
@@ -62,11 +63,13 @@ class PaymentRefundsTest(
         partial.reference shouldMatch Regex("^[a-z]{32}$")
         refundedOf(intent.id) shouldBe Money.ZERO
 
-        refunds.confirm(partial.id, fixtures.now()).status shouldBe PaymentRefundStatus.SUCCEEDED
+        val partialAt = fixtures.now()
+        refunds.confirm(partial.id, partialAt).status shouldBe PaymentRefundStatus.SUCCEEDED
         refundedOf(intent.id) shouldBe Money.of("30.00")
 
         val rest = refunds.request(intent.id, Money.of("70.00"))
-        refunds.confirm(rest.id, fixtures.now())
+        val restAt = fixtures.now()
+        refunds.confirm(rest.id, restAt)
         refunds.confirm(rest.id, fixtures.now()).status shouldBe PaymentRefundStatus.SUCCEEDED
 
         val summary = checkNotNull(payments.intent(intent.id))
@@ -74,8 +77,8 @@ class PaymentRefundsTest(
         summary.status shouldBe PaymentIntentStatus.SUCCEEDED
         events.stream(PaymentRefunded::class.java).toList() shouldContainExactly
             listOf(
-                refunded(intent, partial.id, "30.00", "30.00"),
-                refunded(intent, rest.id, "70.00", "100.00"),
+                refunded(intent, partial.id, "30.00", "30.00", partialAt),
+                refunded(intent, rest.id, "70.00", "100.00", restAt),
             )
         shouldThrow<BusinessRuleException> { refunds.request(intent.id, Money.of("0.01")) }
             .code shouldBe PaymentsErrorCodes.PAYMENT_REFUND_EXCEEDS_CONFIRMED
@@ -192,6 +195,7 @@ class PaymentRefundsTest(
         refundId: UUID,
         amount: String,
         total: String,
+        refundedAt: Instant,
     ) = PaymentRefunded(
         intent.id.value,
         refundId,
@@ -200,6 +204,7 @@ class PaymentRefundsTest(
         intent.target.id,
         Money.of(amount),
         Money.of(total),
+        refundedAt,
     )
 
     private companion object {

@@ -63,7 +63,7 @@ A E03 e a E05 terão de ajustar (notas, sem mudança na porta nesta etapa):
 - A devolução de cartão é pelo id da order, não por `endToEndId`. A API documenta só o reembolso total (corpo vazio), e o reembolso parcial pode ser recusado (`unsupported_partially_refunds`). O `RefundProvider` de hoje é do Pix (`NewProviderRefund` com `endToEndId`): a E03/E04 decide entre uma variante para cartão e uma capacidade própria.
 - Cancelar a order (`created` ou `at_terminal`) não tem operação na porta: entra na E03/E04, junto com a captura e a renovação da pré-autorização.
 - A resposta traz `card.first_digits` e `card.last_digits`. Pela RNF-10, o adaptador nunca grava nem registra esses campos (só a referência curta).
-- A confirmação de cartão pede a variante de `Paid` com o id do pagamento e o terminal (nota da E03 no plano). A pesquisa de pagamentos devolve campos de conciliação (`transaction_amount`, `transaction_amount_refunded`, `date_approved`, `external_reference`) que a E05 mapeia em `ProviderTransaction`.
+- A confirmação de cartão pede a variante de `Paid` com o id do pagamento e o terminal (nota da E03 no plano). O TEF da E03 não usa essa variante: não há provedor a consultar, e a confirmação vem do reporte do cliente (`PaymentsApi.reportCardResult`), fora do `ProviderObservations` do Pix (evita o falso `DIFFERENT_END_TO_END_ID`); a variante de `Paid` fica para o Smart POS da E18. A pesquisa de pagamentos devolve campos de conciliação (`transaction_amount`, `transaction_amount_refunded`, `date_approved`, `external_reference`) que a E05 mapeia em `ProviderTransaction`.
 
 ## Formatos
 
@@ -83,6 +83,10 @@ O `CHECK` de `payments.integration_call.remote_ref` lista os quatro formatos. Na
 - **API Pix real:** OAuth2 com credenciais do cliente (`clientCredentials`, com escopos como `cob.write`, `cob.read`, `pix.write` e `pix.read`) sobre mTLS com o certificado emitido pelo PSP. A credencial da D6 ainda não guarda certificado: isso entra na E09.
 - **Smart POS (Mercado Pago):** o *access token* do painel do desenvolvedor em `Authorization: Bearer`, mais `X-Idempotency-Key` em toda escrita (criar, cancelar e reembolsar). Isso cabe no `clientId`/segredo da D6 se a E03 guardar o token como segredo.
 - **`FAKE_PSP`:** `Authorization: Bearer` + Base64 URL-safe sem preenchimento de `clientId:clientSecret`, sem fluxo OAuth. É o que o WireMock do gate (E12) deve conferir.
+
+## TEF (M7 E03)
+
+O TEF não é um provedor integrado: não está em nenhuma coluna da matriz acima, não tem linha em `payments.provider_settings` nem credencial, e nenhuma operação da porta o atende (`RefundProvider`, `TerminalProvider` e `TransactionSource` não o implementam; `refundSupport` do TEF é `NOT_SUPPORTED` até a E19). Ele é o provedor `TEF` de `PaymentProviderCode`, ligado por `zeny.payments.tef.enabled`: o cliente executa a venda no terminal e a reporta por `PaymentsApi.reportCardResult` (ARCHITECTURE §12.2, "Cartão TEF (M7 E03)").
 
 ## O que entra depois
 

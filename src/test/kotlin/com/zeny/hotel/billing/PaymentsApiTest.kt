@@ -651,17 +651,18 @@ class PaymentsApiTest(
             val cashier = cashier()
             openShift(cashier)
             val pan = "4111111111111111"
+            val guard = "CARD_NUMBER_NOT_ACCEPTED" // o valor passa no Luhn: a guarda recusa antes do formato
             listOf(
-                mapOf("nsu" to pan) to "nsu",
-                mapOf("authorizationCode" to "4111111111111") to "authorizationCode",
-                mapOf("nsu" to "A4111111111111B") to "nsu",
-                mapOf("nsu" to "4111-1111-1111-1111") to "nsu",
-                mapOf("cardLast4" to pan) to "cardLast4",
-                mapOf("cardBrand" to pan) to "cardBrand",
-            ).forEach { (fields, field) ->
+                Triple(mapOf("nsu" to pan), "nsu", guard),
+                Triple(mapOf("authorizationCode" to "4111111111111"), "authorizationCode", "PAYMENT_INVALID"),
+                Triple(mapOf("nsu" to "A4111111111111B"), "nsu", "PAYMENT_INVALID"),
+                Triple(mapOf("nsu" to "4111-1111-1111-1111"), "nsu", guard),
+                Triple(mapOf("cardLast4" to pan), "cardLast4", guard),
+                Triple(mapOf("cardBrand" to pan), "cardBrand", guard),
+            ).forEach { (fields, field, code) ->
                 withClue(fields) {
                     pay(folio, cashier.auth, mapOf("method" to "CREDIT_CARD", "amount" to "10.00") + fields)
-                        .problem(400, "PAYMENT_INVALID")["errors"][0]["field"]
+                        .problem(400, code)["errors"][0]["field"]
                         .asString() shouldBe field
                 }
             }
@@ -704,10 +705,21 @@ class PaymentsApiTest(
                         .map { it.substringBefore(':').lowercase() }
                         .toSet()
                 withClue(
-                    "além da bandeira e dos últimos 4, só o vínculo e o schema da caução (E09)",
+                    "além da bandeira e dos últimos 4, só o vínculo e o schema da caução (E09) e o cartão TEF " +
+                        "(E03: modo, terminal, adquirente, NSU, autorização, valor, resultado e recusa, sem número)",
                 ) {
                     keys.filter { it.startsWith("card") } shouldContainExactlyInAnyOrder
-                        listOf("cardbrand", "cardlast4", "cardpreauthorizationid", "cardpreauthorizationresponse")
+                        listOf(
+                            "cardbrand",
+                            "cardlast4",
+                            "cardpreauthorizationid",
+                            "cardpreauthorizationresponse",
+                            "card",
+                            "cardrequest",
+                            "cardresponse",
+                            "cardresultrequest",
+                            "cardresultresponse",
+                        )
                 }
                 keys.filter { key -> key == "pan" || SECRET_CARD_KEYS.any { key.contains(it) } } shouldBe emptyList()
             }

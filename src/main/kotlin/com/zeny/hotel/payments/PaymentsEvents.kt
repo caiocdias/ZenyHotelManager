@@ -42,8 +42,9 @@ data class PaymentFailed(
 /**
  * A devolução [refundId] da intenção [intentId] foi confirmada pelo provedor (D3 da E01 do M7): [amount] é o valor
  * dela e [refundedTotal], a soma das devoluções confirmadas da intenção até aqui (igual ao valor da intenção, ela
- * está devolvida por inteiro). Publicado pelo `payments` pelo outbox, na transação em que a devolução ficou
- * `SUCCEEDED`. Leva a finalidade e o destino opacos, como [PaymentSucceeded]. Sem consumidor ainda (SPEC §8.3).
+ * está devolvida por inteiro); [refundedAt] é o instante da confirmação (D2 da E16 do M7). Publicado pelo `payments`
+ * pelo outbox, na transação em que a devolução ficou `SUCCEEDED`, uma vez. Leva a finalidade e o destino opacos, como
+ * [PaymentSucceeded]. Sem consumidor ainda (SPEC §8.3).
  */
 data class PaymentRefunded(
     val intentId: UUID,
@@ -53,4 +54,23 @@ data class PaymentRefunded(
     val targetId: UUID,
     val amount: Money,
     val refundedTotal: Money,
+    val refundedAt: Instant,
+)
+
+/**
+ * A devolução [refundId] da intenção [intentId], de [amount], foi recusada (D2 da E16 do M7), com o [code] estável da
+ * falha (nunca o texto do provedor) e o instante [failedAt]: o valor volta ao disponível da intenção. Publicado pelo
+ * `payments` pelo outbox, na transação em que a devolução ficou `FAILED`, uma vez. Leva a finalidade e o destino
+ * opacos, como [PaymentSucceeded]; nada de dado de cartão nem de pessoa. Quem pediu a devolução sabe por ele que ela
+ * terminou sem devolver nada (o `billing`, na E17). Sem consumidor ainda (SPEC §8.3).
+ */
+data class PaymentRefundFailed(
+    val intentId: UUID,
+    val refundId: UUID,
+    val purpose: String,
+    val targetType: String,
+    val targetId: UUID,
+    val amount: Money,
+    val code: String,
+    val failedAt: Instant,
 )

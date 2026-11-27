@@ -19,6 +19,13 @@ object PaymentsAudit {
     /** O início de uma cobrança Pix: a intenção pendente e o pedido da cobrança (D1 da E02 do M7). */
     const val START_PIX_CHARGE = "payments.pix-charge.start"
 
+    /** O início de uma intenção de cartão no terminal TEF (D3 da E03 do M7). */
+    const val START_CARD_INTENT = "payments.card.start"
+
+    /** O resultado de uma venda de cartão reportado pelo terminal TEF; a entidade é a transação (D3 da E03 do M7). */
+    const val CARD_REPORT = "payments.card.report"
+    const val CARD_TRANSACTION = "payments.card-transaction"
+
     /** Uma observação do provedor que não casou com a intenção, gravada na confirmação. */
     const val CONFIRMATION_DISCREPANCY = "payments.confirmation-discrepancy"
 
@@ -27,6 +34,15 @@ object PaymentsAudit {
     const val REQUEST_REFUND = "payments.refund.request"
     const val CONFIRM_REFUND = "payments.refund.confirm"
     const val FAIL_REFUND = "payments.refund.fail"
+
+    /** A devolução recusada porque o pedido dela ao provedor nunca saiu, com prova (ator: o sistema; D4 da E16). */
+    const val FAIL_UNSENT_REFUND = "payments.refund.fail-unsent"
+
+    /** O pedido de devolução pela `PaymentsApi`: a devolução, a cadência e o pedido ao provedor (D1 da E16 do M7). */
+    const val ORDER_REFUND = "payments.refund.order"
+
+    /** A observação do provedor aplicada a uma devolução (ator: o sistema; D3 da E16 do M7). */
+    const val APPLY_REFUND = "payments.refund.apply"
 
     /** A configuração de um provedor integrado; o id da entidade na trilha é o código do provedor. */
     const val PROVIDER_SETTINGS = "payments.provider-settings"
@@ -87,13 +103,17 @@ internal fun PaymentRefund.auditState(): Map<String, Any?> =
         "failureCode" to failureCode,
     )
 
-/** O retrato de uma divergência para a trilha: a intenção, o motivo e o valor observado. Sem o `endToEndId`. */
+/**
+ * O retrato de uma divergência para a trilha: a intenção, o motivo, o valor observado, a devolução e a transação de
+ * cartão, se for de uma. Sem o `endToEndId`.
+ */
 internal fun ConfirmationDiscrepancy.auditState(): Map<String, Any?> =
     mapOf(
         "intentId" to intentId.value.toString(),
         "kind" to kind.name,
         "observedAmount" to observedAmount.amount.toPlainString(),
-    )
+        "refundId" to refundId?.toString(),
+    ) + cardTransactionId?.let { mapOf("cardTransactionId" to it.toString()) }.orEmpty()
 
 /**
  * O retrato de um pedido ao provedor para a trilha: a operação, o provedor, a situação, as tentativas, a marca de

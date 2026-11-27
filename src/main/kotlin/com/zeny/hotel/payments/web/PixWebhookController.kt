@@ -3,6 +3,7 @@ package com.zeny.hotel.payments.web
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.application.PixWebhooks
 import com.zeny.hotel.shared.ApiV1Controller
+import com.zeny.hotel.shared.NoCardNumber
 import com.zeny.hotel.shared.ServicePrincipal
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
@@ -95,6 +96,7 @@ data class PixWebhookItem(
         pattern = TXID_PATTERN,
         nullable = true,
     )
+    @field:NoCardNumber
     val txid: String? = null,
 )
 

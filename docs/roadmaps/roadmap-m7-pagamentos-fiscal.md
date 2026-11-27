@@ -1,6 +1,6 @@
 # Roadmap — M7 Pagamentos integrados e fiscal
 
-> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-11-23
+> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-11-26
 >
 > Marco 7 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · anterior: [M6 — Operação diária e fechamento](roadmap-m6-operacao-fechamento.md) · próximo: [M8 — Restaurante, distribuição e inauguração](roadmap-m8-restaurante-distribuicao.md)
 >
@@ -80,6 +80,10 @@ Integrar os meios de pagamento e a emissão fiscal ao servidor: cobrança Pix co
 | H9 | **Decidida pelo usuário em 2026-11-21** (entrevista do orquestrador no primeiro lote, opção recomendada): a E01 foi **dividida**. O envio de pedidos ao provedor (pedido idempotente, job com ShedLock, retry com backoff, resultado incerto com conciliação pela consulta, `retry`/`dismiss` de domínio e alerta por `notifications`) virou a etapa nova **E14**, entre a E01 e a E02; a E02 e a E03 passam a depender dela. Motivo: os critérios da E01 não cabiam em 3 fatias de até ~60 min e 12 arquivos (revisão de arquitetura do plano da E01). Alternativa descartada: uma exceção de 4 fatias na E01, com uma única revisão final sobre um diff bem maior. Na mesma entrevista, o usuário confirmou o adaptador falso (`FAKE_PSP`) na imagem de produção, só com `zeny.payments.allow-fake-provider=true` e recusando `PRODUCTION` (alternativa descartada: só em `src/test`, que obrigaria a E12 a simular o PSP de outro jeito). | Nenhum: só muda a organização. | E01, E14, E02, E03 |
 | H10 | **Decidida pelo orquestrador em 2026-11-23, por delegação do usuário** ("pode substituir a revisão humana pela opção recomendada", segundo lote), opção recomendada: a E02 foi **dividida**. A E02 fica com o lado `payments` (cobrança pela `PaymentsApi`, webhook por credencial de serviço com confirmação pela consulta, polling, expiração, `retry`/`dismiss` dos pedidos) e mantém a revisão humana do webhook; a etapa nova **E15** fica com o `billing` (recebimento Pix na conta e no sinal, turno da H4 ou "a alocar", pendência do fechamento, devolução com aprovação) e a E04 passa a depender dela. Motivo: os critérios da E02 cruzavam `payments`, `billing`, `reporting`, `endofday` e a cadeia de segurança e não cabiam em 3 fatias de até ~60 min e 12 arquivos (mesma razão da H9). Alternativa descartada: E02 inteira com 5 ou 6 fatias. Até a E15, a E02 não emite `PaymentSucceeded` com alvo do `billing` (o `PaymentSucceededListener` ainda falha de propósito, H1). | Só muda a organização; revisável pelo usuário. | E02, E15, E04 |
 | H11 | **Decidida pelo orquestrador em 2026-11-24, por delegação do usuário** ("pode substituir a revisão humana pela opção recomendada", terceiro lote; intervenção humana só para arquitetura), opção recomendada: (a) a E15 foi **dividida**. A E15 fica com o recebimento (POST e leitura da cobrança na conta, registro pelo `PaymentSucceeded` no turno da H4, "a alocar", alocação, pendência do fechamento, trava da data); a etapa nova **E16** fica com a devolução integrada (`PaymentsApi.refund`, reembolso do `billing` pelo provedor da intenção com aprovação, verificação da situação da devolução, divergências), e a E04 passa a depender dela. Motivo: os critérios cruzavam `billing`, `payments`, `reporting` e `endofday` e não cabiam em 3 fatias de até ~60 min e 12 arquivos (mesma razão da H9 e da H10). Alternativa descartada: E15 inteira com 5 fatias. (b) A **cobrança com vencimento (`cobv`) foi adiada para a E09**: o sinal de reserva usa a cobrança imediata (`cob`) com validade de até 7 dias, que a E02 já entrega; a `cobv` da API Pix do BCB pede o devedor (CPF ou CNPJ e nome) no corpo, o que levaria dado pessoal do hóspede ao PSP por um caminho que o `billing` não tem (o dono da conta é opaco), e só o PSP real diz o que ela exige (a matriz `docs/payments/provider-port-matrix.md` já a deixa para "quando houver chamador"). Alternativas descartadas: implementar a `cobv` no provedor falso sem devedor (contrato que o PSP real pode não aceitar); levar o devedor do `guests` ao `payments` agora (fluxo de dado pessoal a terceiro sem fornecedor definido). | (a) só muda a organização. (b) Sem `cobv`, o sinal não tem data de vencimento além de 7 dias nem multa ou juros; se o hotel precisar disso, a E09 reabre o ponto. Revisável pelo usuário. | E15, E16, E04, E09 |
+| H12 | **Decidida pelo orquestrador em 2026-11-24, por delegação do usuário** (terceiro lote), opção recomendada: a E16 foi **dividida**. A E16 fica com o lado `payments` (a devolução na `PaymentsApi`, o envio ao provedor, a verificação da situação com cadência, o evento de devolução recusada e as divergências de estado final); a etapa nova **E17** fica com o `billing` (reembolso integrado na conta com aprovação, linha de reembolso só na devolução confirmada, turno da H4, "a alocar" e pendência do fechamento), e a E04 passa a depender dela. Motivo: a conferência no código mostrou quatro fatias (API e evento; verificação e divergências; pedido de reembolso e registro no `billing`; pendência do fechamento), acima do teto de 3 (mesma razão da H9, da H10 e da H11). Alternativa descartada: E16 inteira com 4 fatias e uma única revisão final sobre um diff que cruza dois módulos. | Só muda a organização; revisável pelo usuário. | E16, E17, E04 |
+| H13 | **Decidida pelo orquestrador em 2026-11-26, por delegação do usuário** (quarto lote; intervenção humana só para arquitetura), opção recomendada: a E03 foi **dividida em três**. A E03 fica com o cartão reportado pelo cliente (TEF: intenção de cartão, reporte idempotente por NSU + terminal, marcação "não verificado"), a guarda de PAN (Luhn) nos DTOs de pagamento e no log, e a tokenização para garantia (RF-PAG-04); a etapa nova **E18** fica com o Smart POS (operação no terminal pela porta, `FAKE_PSP` de terminal, envio pelos pedidos da E14, resultado por webhook e por polling); a etapa nova **E19** fica com a pré-autorização, a captura total ou parcial com liberação da sobra e o cancelamento com aprovação, nos dois modos. A E04 passa a depender da E18 e da E19; a E05, da E18; a E10, da E18 e da E19. Motivo: a conferência no código mostrou seis mecanismos sem base no `payments` (só o esboço `TerminalProvider`), cerca de seis fatias, acima do teto de 3 (mesma razão da H9 à H12). Alternativa descartada: dividir por modo (TEF × Smart POS), que repetiria pré-autorização e cancelamento nas duas etapas. | Só muda a organização; revisável pelo usuário. | E03, E18, E19, E04, E05, E10 |
+| H14 | **Decidida pelo usuário em 2026-11-26** (entrevista do orquestrador no quarto lote, opções recomendadas, depois da revisão de arquitetura do plano da E03): (a) **contrato TEF de duas fases com divergência** — no OpenAPI: `2xx` = confirmar no TEF; `409`/`422` definitivos = desfazer; `5xx` ou timeout = repetir o mesmo reporte (idempotente por NSU + terminal) antes de decidir; a intenção TEF tem validade configurável e expira; um aprovado que chega com a intenção já final vira divergência registrada, nunca se perde sem rastro (padrão de confirmação/desfazimento do SiTef e do PayGo). Alternativas descartadas: aceitar sempre o aprovado; recusar e deixar à E05. (b) **provedor `TEF` próprio, não integrado** (como o `MANUAL`: sem credencial, ligado por configuração), com a rede/adquirente que o TEF devolveu gravada na transação de cartão (anulável), para a E05 conciliar o "não verificado" pela fonte de transações do adquirente. Alternativa descartada: o código do adquirente com `mode = TEF`, que exige saber o adquirente antes da Q-05. (c) **reembolso manual de recebimento integrado** (pendência da E17): aceito só quando o `payments` prova que não devolve por ele (`PAYMENT_REFUND_NOT_SUPPORTED`, como o cartão TEF até a E19, ou `PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`) e sem pedido integrado em andamento; senão `422` apontando para `/refund-requests`. Alternativas descartadas: bloquear sempre (deixaria o TEF sem reembolso até a E19); manter como está. A regra (c) entra na E03. (d) Por organização (orquestrador, I10 da mesma revisão): a tokenização saiu da E03 para a etapa nova **E20**. | (a) e (b) mudam o contrato com os clientes TEF; (c) muda o comportamento do `POST …/refund` publicado. | E03, E05, E17, E19, E20 |
+| H15 | **Decidida pelo orquestrador em 2026-11-26, por delegação do usuário** (quarto lote), opção recomendada: a **guarda de PAN** saiu da E03 para a etapa nova **E21**, antes dela, e a E03 passa a depender da E21. Motivo: recontada contra o código na revisão de arquitetura do plano da E03 (rodada 1), a E03 somava cerca de cinco fatias (núcleo da guarda; cobertura de cerca de dez arquivos de DTO e teste de arquitetura; núcleo do TEF; expiração e divergência do TEF; conta e reembolso manual), acima do teto de 3 (mesma razão da H9 à H13). Alternativa descartada: uma fatia de mais de 12 arquivos como exceção. | Só muda a organização; revisável pelo usuário. | E03, E21 |
 | D1 | Q-05: qual PSP Pix. | Sem o fornecedor não há credenciais nem documentação para o adaptador real. | E09 (bloqueada) |
 | D2 | Q-05 e Q-13: adquirente e modo de cartão (TEF com biblioteca no cliente ou Smart POS com API em nuvem). | Define qual fluxo de cartão vai para produção e o adaptador real. | E10 (bloqueada) |
 | D3 | Q-05, Q-02 e Q-03: middleware fiscal, regime tributário, município (emissor nacional ou próprio, ISS, taxa de turismo). | Sem eles não há homologação de NFS-e/NFC-e nem validação do arredondamento (RN-02). | E11 (bloqueada) |
@@ -181,10 +185,15 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E14 | Envio de pedidos ao provedor | #concluida | E01 | Pedido idempotente enviado por job, retry com backoff, resultado incerto conciliado pela consulta, alerta de falha |
 | E02 | Pix no provedor: cobrança, confirmação e expiração | #concluida | E01, E14 | Cobrança com QR Code, confirmação por webhook e polling, expiração, `retry`/`dismiss` dos pedidos |
 | E15 | Pix na conta: recebimento no turno | #concluida | E02 | Recebimento Pix na conta e no sinal, pagamento no turno (H4) ou "a alocar", pendência do fechamento |
-| E16 | Pix na conta: devolução integrada | #pendente | E15 | Devolução Pix pelo provedor da intenção, com aprovação, verificação da situação e divergências |
-| E03 | Cartão integrado e tokenização | #pendente | E01, E14 | Fluxos TEF e Smart POS, pré-autorização, captura, cancelamento e token de garantia sem PAN |
-| E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
-| E05 | Conciliação de pagamentos | #pendente | E02, E03 | Transações do provedor × pagamentos, com divergências destacadas |
+| E16 | Devolução Pix no provedor | #concluida | E15 | `PaymentsApi` de devolução, envio ao provedor, verificação da situação com cadência, evento de recusa e divergências |
+| E17 | Reembolso integrado na conta | #concluida | E16 | Reembolso do `billing` pelo provedor da intenção, com aprovação, registrado na confirmação no turno da H4 ou "a alocar" |
+| E21 | Guarda de PAN nos DTOs e no log | #concluida | — | Recusa de sequência que pareça número de cartão nos DTOs de pagamento e máscara no log, nos dois formatos (H15) |
+| E03 | Cartão TEF | #concluida | E01, E14, E21 | Cartão reportado pelo cliente (TEF) em duas fases com "não verificado" e reembolso manual só sem devolução pelo provedor (H13, H14, H15) |
+| E18 | Cartão Smart POS pelo provedor | #pendente | E03 | Operação no terminal pela porta, resultado por webhook e polling (H13) |
+| E20 | Token de cartão para garantia | #pendente | E03 | Token do provedor para garantia de reserva, sem PAN (RF-PAG-04, H14 d) |
+| E19 | Pré-autorização, captura e cancelamento de cartão | #pendente | E03, E18 | Pré-autorização, captura parcial com liberação da sobra e cancelamento com aprovação nos dois modos (H13) |
+| E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16, E17, E18, E19 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
+| E05 | Conciliação de pagamentos | #pendente | E02, E03, E18 | Transações do provedor × pagamentos, com divergências destacadas |
 
 **Fiscal**
 
@@ -199,14 +208,14 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
 | E09 | Adaptador real do PSP Pix | #bloqueada | E02 | Adaptador do PSP escolhido homologado |
-| E10 | Adaptador real do adquirente | #bloqueada | E03 | Adaptador TEF ou Smart POS do adquirente escolhido homologado |
+| E10 | Adaptador real do adquirente | #bloqueada | E03, E18, E19 | Adaptador TEF ou Smart POS do adquirente escolhido homologado |
 | E11 | Adaptador real do middleware fiscal | #bloqueada | E08 | NFS-e e NFC-e homologadas no middleware escolhido |
 
 **Encerramento**
 
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
-| E12 | Gate do marco M7 | #pendente | E04, E05, E09, E10, E11, E13 | Definição global de pronto verificada ponta a ponta em homologação |
+| E12 | Gate do marco M7 | #pendente | E04, E05, E09, E10, E11, E13, E20 | Definição global de pronto verificada ponta a ponta em homologação |
 
 ---
 
@@ -631,28 +640,104 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E16 — Pix na conta: devolução integrada — #pendente
+## E16 — Devolução Pix no provedor — #concluida
 
-**Objetivo:** devolver pelo provedor, com aprovação, um valor recebido por Pix integrado, acompanhar a situação da devolução no provedor e refleti-la na conta.
+**Objetivo:** pedir pelo `payments` a devolução de um Pix confirmado, enviá-la ao provedor da intenção, acompanhar a situação dela pela consulta e publicar o resultado (confirmada ou recusada) para quem é dono do destino. O reembolso na conta, com aprovação e turno, é da E17 (H12).
 
-**Por que agora:** nasceu da divisão da E15 (H11). Fecha o Pix ponta a ponta (RF-PAG-01, devolução; RF-CTA-15); a E04 (caução via Pix como cobrança seguida de devolução, reembolso com aprovação) parte dela.
+**Por que agora:** nasceu da divisão da E15 (H11) e ficou com o lado `payments` na H12. Fecha a porta de devolução da RF-PAG-01; a E17 (reembolso integrado na conta) e a E04 (caução via Pix como cobrança seguida de devolução) partem dela.
 
 **Dependências:** E15.
 
 **Escopo:**
 
-- `payments`: `PaymentsApi.refund` (pedido de devolução da intenção, `enqueueRefund` na mesma transação e envio direto depois que ela retorna, como na cobrança) e a leitura da devolução.
-- Verificação da situação da devolução no provedor (`RefundProvider.refundStatus`) por job com cadência, que aplica `PaymentRefunds.confirm` ou `fail`; confirmação ou falha de devolução já em estado final vira divergência, não exceção (handoff da E01).
-- `billing`: o reembolso de um recebimento cuja intenção é de provedor integrado chama `PaymentsApi.refund` do provedor da intenção original (ação sensível com step-up, RF-CTA-15); a linha de reembolso na conta nasce da devolução confirmada (`PaymentRefunded`), no turno pela regra da H4; o reembolso manual continua para o `MANUAL`.
-- Trava da data (RF-FEC-05): o registro do reembolso carimba por `HotelApi.lockBusinessDate()`.
+- `PaymentsApi`: pedir a devolução de uma intenção confirmada (pedido da devolução e `enqueueRefund` na mesma transação), enviá-la depois que a transação retorna (como na cobrança) e ler a devolução.
+- Evento de devolução recusada pelo outbox, ao lado do `PaymentRefunded`, com o código estável da recusa.
+- Verificação da situação da devolução no provedor (`RefundProvider.refundStatus`) por job com ShedLock e cadência, que confirma ou recusa a devolução; devolução cujo pedido ao provedor foi encerrado à mão.
+- Confirmação ou recusa observada numa devolução já em estado final vira divergência, não exceção (handoff da E01).
+- Códigos de erro da devolução publicáveis: "acima do disponível" separado de "intenção não confirmada" e de "provedor sem devolução".
 
-**Fora de escopo:** cobrança com vencimento, `cobv` (E09, H11 b); caução via Pix (E04); estorno de cartão (E03 e E04); adaptador real (E09).
+**Fora de escopo:** reembolso na conta, aprovação, turno de caixa e "a alocar" (E17, H12); endpoint HTTP de devolução (o `billing` é quem expõe, na E17); cobrança com vencimento, `cobv` (E09, H11 b); caução via Pix (E04); estorno de cartão (E03 e E04); adaptador real (E09).
 
 **Critérios de aceite:**
 
-- [ ] Devolução sem aprovação → `403 APPROVAL_REQUIRED`; com aprovação, gera reembolso auditado pelo provedor da intenção; valor acima do pago → erro com `code` estável.
-- [ ] A devolução confirmada pelo provedor (consulta) registra exatamente um reembolso na conta, no turno pela regra da H4; a devolução recusada (`NAO_REALIZADO`) devolve o valor ao reembolsável, sem linha na conta (teste).
-- [ ] Confirmação ou falha de uma devolução já em estado final vira divergência, sem exceção e sem segundo reembolso (teste).
+- [ ] Pedir e enviar a devolução pela `PaymentsApi` cria uma única devolução no provedor falso (WireMock), com a referência idempotente do servidor; acima do disponível, intenção não confirmada e provedor sem devolução têm cada um o seu `code` estável (teste).
+- [ ] A verificação confirma a devolução `DEVOLVIDO` uma única vez, com um único `PaymentRefunded`; a `NAO_REALIZADO` vira recusada, publica o evento de recusa e devolve o valor ao disponível; a `EM_PROCESSAMENTO` segue pedida, pela cadência (teste).
+- [ ] Duas verificações simultâneas da mesma devolução geram um único evento (teste concorrente).
+- [ ] Confirmação ou recusa observada numa devolução já em estado final vira divergência, sem exceção e sem segundo evento (teste).
+- [ ] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- Leia os handoffs da E01 (devoluções: `PaymentRefunds.request`/`confirm`/`fail`, trava da intenção antes da devolução), da E14 (`enqueueRefund`, `RefundRequestHandler`) e da E02 (verificação pela consulta, cadência, expiração com prova).
+- `PAYMENT_REFUND_EXCEEDS_CONFIRMED` cobre hoje também "intenção não confirmada" (handoff da E01): decida antes de publicá-lo na API.
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Devolução em processamento por muito tempo no PSP: a verificação segue a cadência e a devolução parada fica visível, sem reembolso na conta até a prova.
+
+**Evidências e handoff:**
+
+- **Estado em 2026-11-26:** `#concluida` no quarto lote do M7 (retomada da parada do terceiro lote, sem recomeçar a Task 1).
+- Plano: `docs/superpowers/plans/2026-11-24-m7-pagamentos-fiscal-e16.md`, 2 fatias. Revisão de arquitetura **aprovada com notas** na rodada 2 (`revisor-arquitetura`, opus; a rodada 0 bloqueou com 2 Importantes e a rodada 1 com 3, contradições internas criadas pela correção).
+- Commits (`d224c37..3f19483` e o commit de fechamento):
+  - roadmap e plano: `d278169`, `92f827e`, `13dba19`, `9efbd79`, `3ecf41e`, `bea3b6f`, `c052239`; merge da main na branch: `6e092d6` (conteúdo nulo);
+  - Task 1 (pedir, enviar e ler a devolução pela `PaymentsApi`, eventos, `apply` com divergência, `refund_check`): `5d2f03e`, `f3f7e4e`, `e3c22e8`, `3447f1b`;
+  - Task 2 (verificação pela consulta, job `payments-refund-checks`, `failUnsent` com prova, ARCHITECTURE §12.2 e §13): `96909f4`, `fc56ac8`, `0518b90`;
+  - fim da etapa: `52c0b92` e `3f19483` (testador), `7470d3d` e `3032293` (correção da revisão final).
+- Revisão das fatias (`revisor-seguranca`, sonnet): Tasks 1 e 2 aprovadas na primeira, sem Crítico nem Importante.
+- Revisão final (`d224c37..0518b90`, opus): **aprovado com ressalvas**, 0 Crítico, 1 Importante: a prova do `404` que recusa uma devolução com pedido `DISMISSED` conferia o ambiente lido antes da consulta, e não a conexão vigente sob a trava do pedido (como a E02 faz); uma troca de ambiente na janela poderia recusar uma devolução existente no PSP e liberar o valor para uma segunda devolução. Corrigido em `7470d3d` (com teste), junto com 2 Menores (cadência da linha sem leitura; correlação pelo id do pedido) e o custo aceito que faltava na ARCHITECTURE. Testador de etapa: 5 testes novos e 3 reforçados (duas `apply` simultâneas, `Discrepancy` pela verificação, corridas verificação × `dismiss`/`retry`/envio, logs), nenhum defeito de produção. Re-revisão escopada (`0518b90..3f19483`): todos os achados resolvidos, sem quebra nova.
+- Critérios verificados:
+  - pedir e enviar cria uma única devolução no `FAKE_PSP` (WireMock) com a referência do servidor; `PAYMENT_REFUND_EXCEEDS_CONFIRMED`, `PAYMENT_REFUND_INTENT_NOT_CONFIRMED`, `PAYMENT_REFUND_NOT_SUPPORTED` e `PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED` com nada gravado: `PaymentRefundOrdersTest`;
+  - `DEVOLVIDO` confirma uma vez com um `PaymentRefunded`; `NAO_REALIZADO` recusa com `PROVIDER_NOT_DONE`, um `PaymentRefundFailed` e o valor de volta ao disponível; `EM_PROCESSAMENTO` segue pela cadência: `RefundChecksJobTest`, `RefundChecksTest`;
+  - duas verificações simultâneas geram um único evento: `RefundCheckConcurrencyTest` (também recusa × envio, verificação × `dismiss`/`retry`/envio, duas `apply`);
+  - observação contrária a estado final vira divergência, sem exceção nem segundo evento: `PaymentRefundApplyTest`, `RefundChecksTest` (pela verificação);
+  - migração sobre linhas existentes de `confirmation_discrepancy`: `RefundCheckMigrationTest` (no lugar do `PaymentsMigrationTest` que o plano citava: exige banco temporário migrado até a versão anterior; aceito pela revisão);
+  - gate `./gradlew build` no `3f19483`: BUILD SUCCESSFUL in 25m 41s, 5297 testes, 0 falhas (no `0518b90`: 23m 43s, 5289); `check-api-breaking.sh` sem `ERR` (contrato sem mudança na etapa); `check_test_integrity.py --base d224c37` sem apontamento (aviso `MERGE_IGNORADO` dos 2 merges de conteúdo nulo, justificado pela revisão); `osv-scanner` 2.7.1 (`-L` nos dois lockfiles): 431 + 74 pacotes, 0 Critical, 0 High, 2 Medium e 3 Low, todos anteriores ao M7 (H8 b), lockfiles sem mudança.
+- Decisões para o usuário (tomadas pela opção recomendada e revisáveis):
+  - **H12:** E16 dividida e E17 criada (reembolso integrado na conta). Custo se errada: só organização.
+  - **Devolução recusada no pedido com o provedor sem conexão** (`422 PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`) e, com o provedor desligado depois, **recusada sem envio depois de `zeny.payments.refunds.unsent-timeout` (24 h)**, só com prova de que nada saiu. Prós: o valor não fica preso para sempre. Contras: um desligamento de mais de 24 h recusa a devolução e o operador pede de novo.
+  - **Pedido `PENDING` com marca de escrita e provedor sem conexão** fica `REQUESTED`, com o valor retido, até a conexão voltar ou o pedido ser encerrado: só a consulta prova que nada saiu (custo aceito na ARCHITECTURE §12.2).
+  - **`PaymentRefunded` ganha `refundedAt`** e nasce o evento `PaymentRefundFailed` com `failedAt` (ainda sem ouvinte, então sem publicação guardada no outbox; a E17 cria os ouvintes).
+  - Divergências de devolução na tabela das de cobrança, com `refund_id` (alternativa descartada: tabela própria).
+  - Desenvolvedor, testador e revisões de fatia em modelo intermediário; o mais capaz só na revisão de arquitetura e na revisão final (o limite de uso derrubou um despacho no terceiro lote).
+- Notas para a próxima etapa (além das do plano, "Notas para as próximas etapas"):
+  - **E17:** a criação da devolução grava duas entradas de trilha (`payments.refund.request` aninhado e `payments.refund.order`), com o mesmo retrato: decidir se o `billing` precisa de uma só; o `RefundView` do `request` sai com `settledAt` nulo; os eventos só vão ao outbox quando houver ouvinte (os testes contam por coletor `@TransactionalEventListener`).
+  - Menores que ficaram: `RefundView` montado em dois lugares; `checks.record` conta uma verificação a mais numa devolução que acabou de ficar final; a janela entre ler a conexão e `failUnsent(NoMark)` (segura para o dinheiro: o envio posterior cai em `REQUEST_INVALID`); o teste do `404` cobre só "sem conexão", não "conexão em outro ambiente"; a contagem de trilha no teste do `NotDone` não tem `count > 0` prévio; nomes qualificados inline no teste de `Discrepancy`.
+  - Não atacado pelo testador: `checkDue` × `check` e ShedLock entre instâncias; mutantes; `DISMISSED` com tomada vigente é inalcançável (`provider_request_claim_ck`). Uma rodada de teste falhou por indisponibilidade momentânea do Docker no WSL e passou na repetição.
+
+---
+
+## E17 — Reembolso integrado na conta — #concluida
+
+**Objetivo:** reembolsar pelo provedor, com aprovação, um recebimento integrado da conta, e registrar a linha de reembolso quando a devolução é confirmada, no turno certo (H4).
+
+**Por que agora:** nasceu da divisão da E16 (H12). Fecha o Pix ponta a ponta do lado do `billing` (RF-CTA-15); a E04 (caução via Pix como cobrança seguida de devolução, reembolso com aprovação) parte dela.
+
+**Dependências:** E16.
+
+**Escopo:**
+
+- `billing`: o reembolso de um recebimento cuja intenção é de provedor integrado pede a devolução pela `PaymentsApi` do provedor da intenção original (ação sensível com step-up, RF-CTA-15, com o limite sobre o total reembolsado, contando os pedidos em andamento); o reembolso manual continua para o `MANUAL`.
+- Pedido de reembolso guardado até o resultado (conta, recebimento original, valor, motivo, turno, operador e aprovação): a linha de reembolso em `billing.payment` (imutável, RN-03) só nasce com a devolução confirmada (`PaymentRefunded`), no turno pela regra da H4; sem turno aberto fica "a alocar", com alocação e pendência do fechamento, como na E15; a devolução recusada encerra o pedido e devolve o valor ao reembolsável.
+- Trava da data (RF-FEC-05): o registro do reembolso e a alocação carimbam por `HotelApi.lockBusinessDate()`.
+- A conta mostra o reembolso em andamento (leitura HTTP do pedido de reembolso).
+
+**Fora de escopo:** caução via Pix (E04); estorno de cartão (E03 e E04); adaptador real (E09).
+
+**Critérios de aceite:**
+
+- [ ] Reembolso integrado sem aprovação → `403 APPROVAL_REQUIRED`; com aprovação, pede a devolução ao provedor da intenção, auditado; valor acima do reembolsável (contando pedidos em andamento) → erro com `code` estável.
+- [ ] A devolução confirmada registra exatamente um reembolso na conta, no turno pela regra da H4, inclusive quando o turno guardado já fechou; sem turno aberto fica "a alocar", aparece na conta e nas pendências do fechamento, e a alocação o registra no turno de quem aloca, com trilha (teste).
+- [ ] A devolução recusada não gera linha na conta e devolve o valor ao reembolsável (teste).
 - [ ] O reembolso de um recebimento `MANUAL` segue como hoje (teste de regressão).
 - [ ] Build, testes e verificação do contrato oficiais passam.
 
@@ -665,54 +750,143 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Notas para o plano:**
 
-- Leia os handoffs da E01 (devoluções: `PaymentRefunds.request`/`confirm`/`fail`, trava da intenção antes da devolução), da E14 (`enqueueRefund`, `RefundRequestHandler`), da E02 (verificação pela consulta, cadência) e da E15 (pedido de recebimento, regra do turno, "a alocar").
-- `PAYMENT_REFUND_EXCEEDS_CONFIRMED` cobre hoje também "intenção não confirmada" (handoff da E01): decida antes de publicá-lo na API.
-- A linha de reembolso em `billing.payment` é imutável (RN-03): ela só nasce com a devolução confirmada; decida o que a conta mostra enquanto a devolução está em processamento e o que acontece sem turno aberto na confirmação (a regra do "a alocar" da E15).
+- Leia os handoffs da E15 (pedido de recebimento neutro, regra do turno, "a alocar", ordem das travas, view e pendência) e da E16 (API de devolução, eventos, códigos de erro).
+- A linha de reembolso em `billing.payment` tem `payment_intent_id` nulo (`CHECK`): a idempotência do registro pelo evento não pode usar o índice da intenção; use a trava e a situação do pedido de reembolso.
+- Decida como devolver um recebimento ainda "a alocar" (nota da E15).
 
 **Bloqueios:** Nenhum bloqueio conhecido.
 
 **Riscos e mitigação:**
 
-- Devolução em processamento por muito tempo no PSP: a verificação segue a cadência e a devolução parada fica visível, sem reembolso na conta até a prova.
+- Reembolso registrado num turno já conferido: a H4 nunca muda turno fechado; o "a alocar" leva ao turno aberto de quem aloca.
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- **Estado em 2026-11-26:** `#concluida` no quarto lote do M7.
+- Plano: `docs/superpowers/plans/2026-11-26-m7-pagamentos-fiscal-e17.md`, 3 fatias. Revisão de arquitetura **aprovada com notas** na rodada 2 (`revisor-arquitetura`, opus). A rodada 0 bloqueou com 5 Importantes: risco de parsing ausente; o reembolsável com os pedidos em andamento recusaria o próprio pedido no registro; exportação das pendências sem a aba nova; áreas tocadas sem `PaymentService`/`PaymentPorts` e Task 1 acima do teto; bloquear o `/refund` manual de recebimento integrado é decisão do usuário. A rodada 1 bloqueou com 2 Importantes novos (`paymentId` no corpo pede `400 UNKNOWN_PAYMENT`, não `404`; `reason` obrigatório no schema).
+- Commits (`7f0e555..bd01c4d` e o commit de fechamento):
+  - roadmap e plano: `b23809b`, `b5782a2`, `7e5436e`, `37fdf2c`, `af267e6`, `2f7e781`;
+  - Task 1 (tabela `billing.refund_request`, pedir com step-up e limite, enviar depois da transação, ler): `6567b69`, `dbbd505`;
+  - Task 2 (`PaymentRefunded`/`PaymentRefundFailed` na conta, turno da H4, "a alocar", recusa, alocação, `refundable` com os em andamento): `034a9c4`;
+  - Task 3 (view `billing.report_refund_requests`, pendência `REFUND_UNALLOCATED`, exportação, `day-report`, trava da data, ARCHITECTURE §12.2): `6d5d15d`, `9ee4f2e` (testador: 3 testes de contrato atualizados de forma aditiva), `02f4714` (orquestrador: permissão na ARCHITECTURE);
+  - fim da etapa: `a1bae20` e `bd01c4d` (testador), `3a3540b` (correção da revisão final).
+- Revisão das fatias (`revisor-seguranca`, sonnet): Tasks 1, 2 e 3 aprovadas na primeira, sem Crítico nem Importante.
+- Revisão final (`7f0e555..02f4714`, opus): **aprovado com ressalvas**, 0 Crítico, 0 Importante; dois Menores corrigidos antes do merge em `3a3540b` (`PaymentRefunded` de pedido `FAILED` agora é anomalia visível, não silêncio; a semântica do `refundableAmount` chega ao contrato pela descrição do `PaymentResponse`). Testador de etapa: 10 testes novos (limite cumulativo com os em andamento, confirmação e recusa pelo job do `payments` com WireMock, `fail` × `allocate` e `confirm` × `fail` concorrentes, campo desconhecido no corpo, motivo fora da trilha, da leitura, da lista e do log) e o PDF do fechamento endurecido; nenhum defeito de produção. Re-revisão escopada (`02f4714..bd01c4d`): todos os achados resolvidos, sem quebra nova.
+- Critérios verificados:
+  - reembolso integrado sem aprovação → `403 APPROVAL_REQUIRED`; com aprovação, pede a devolução ao provedor da intenção, auditado (`billing.refund-request.request` com solicitante e aprovador); acima do reembolsável contando os em andamento → `422 REFUND_EXCEEDS_REFUNDABLE`; o limite `maxAmount` conta os em andamento: `RefundRequestsApiTest`, `RefundRequestAttackTest`;
+  - a devolução confirmada registra exatamente uma linha no turno da H4, inclusive com o turno guardado fechado; sem turno ou com a conta encerrada fica "a alocar", aparece na conta (`GET …/refund-requests?status=UNALLOCATED`) e nas pendências do fechamento, e a alocação registra no turno de quem aloca, com trilha: `RefundRequestConfirmationTest`, `RefundRequestAllocationTest`, `RefundRequestConcurrencyTest`, `UnallocatedRefundRequestPendingTest`, `EndOfDayUnallocatedRefundTest`, `UnallocatedRefundExportTest`;
+  - a devolução recusada não gera linha e devolve o valor ao reembolsável: `RefundRequestConfirmationTest`, `RefundRequestAttackTest` (pelo job com `NAO_REALIZADO`);
+  - o reembolso de recebimento `MANUAL` segue como hoje: `PaymentsApiTest` sem edição;
+  - a confirmação concorrente ao avanço da data nunca cai em data fechada: `RefundRequestBusinessDateConcurrencyTest` (`@EndOfDayIntegrationTest`, duas ordens forçadas);
+  - gate `./gradlew build` no `bd01c4d`: BUILD SUCCESSFUL in 25m 48s, 5348 testes, 0 falhas (no `02f4714`: 30m 20s, 5337); `check-api-breaking.sh` sem `ERR`; `check_test_integrity.py --base 7f0e555` sem apontamento; `osv-scanner` 2.7.1 (`-L` nos dois lockfiles): 431 + 74 pacotes, 0 Critical, 0 High, 2 Medium e 3 Low, anteriores ao M7 (H8 b), lockfiles sem mudança.
+- Decisões para o usuário (tomadas pela opção recomendada e revisáveis):
+  - **`/refund` manual em recebimento integrado (decisão de contrato que espera o usuário):** a E17 não mudou o comportamento publicado desde a E15 (o manual continua aceito em qualquer recebimento, agora contando os pedidos em andamento no reembolsável). Alternativas: bloquear sempre (`422`, recomendada pelo revisor de arquitetura); aceitar só quando o `payments` prova que não devolve. Vai à entrevista do fim do lote.
+  - **Contrato novo `/folios/{folioId}/refund-requests`** (irmão do `/receipt-requests`), com `paymentId` no corpo; alternativas descartadas: resposta polimórfica no `/refund`; rota aninhada em `/payments/{paymentId}`.
+  - **`paymentId` de outra conta → `400 UNKNOWN_PAYMENT`**, não o `422` da regra "Erros" da §7 (H16 do M6), para não revelar recebimento de outra conta.
+  - **Alocação do reembolso exige `billing.payments.refund`** (não `receive`), sem novo step-up.
+  - **Recebimento "a alocar" não é reembolsável direto:** o operador aloca antes.
+  - **`refundableAmount` publicado passa a descontar os pedidos em andamento** (mudança de sentido documentada no contrato).
+  - **Trilha tripla por pedido** (uma do `billing`, duas do `payments`) aceita.
+- Notas para a próxima etapa:
+  - **E03:** `refund_request_method_ck CHECK (method IN ('PIX'))` — um segundo método integrado pede migração; o estorno de cartão é outro contrato.
+  - **E04:** a caução por Pix pode usar o pedido de reembolso integrado para devolver o excedente.
+  - **E05:** pedidos `AWAITING_REFUND` parados (pedido ao provedor `FAILED`/`DISMISSED`); N+1 da lista de pedidos de reembolso (a `PaymentsApi.refund` por linha).
+  - **E12:** aviso em tempo real de pedido `UNALLOCATED`/`FAILED`; pendência para `AWAITING_REFUND` antigo.
+  - Defesa em profundidade que ficou para depois: o banco não amarra `refund_request.method`/`deposit` ao recebimento nem `refund_payment_id` ao `refund_of_id` (gatilho sugerido); a soma registrado + em andamento ≤ pago só existe na aplicação, sob a trava da conta.
+  - Menores que ficaram: o começo do `request` repete o do `/refund` manual; `@field:Schema` redundante em `refundableAmount`; comentário desatualizado em `RefundRequestAttackTest` (a confirmação depois da recusa agora falha); `makeDue` sem `WHERE` em `payments.refund_check` no teste; fixtures de `INSERT` cru repetidas em três testes; `refundRequests` vazio sem teste.
+  - Não atacado pelo testador: a anomalia pelo caminho assíncrono do Modulith (o ouvinte foi chamado direto); o `catch` de `RefundRequestSending` não é alcançável com o provedor fora do ar (o `payments` trata o `503`).
 
 ---
 
-## E03 — Cartão integrado e tokenização — #pendente
+## E21 — Guarda de PAN nos DTOs e no log — #concluida
 
-**Objetivo:** suportar cartão integrado nos dois modos da ARCHITECTURE §12 — TEF, em que o cliente executa a transação e reporta o resultado, e Smart POS, em que o servidor envia o pedido ao terminal pela API do adquirente — com venda, pré-autorização, captura e cancelamento, e tokenização de cartão para garantia de reserva, sem que o servidor jamais receba número de cartão ou CVV.
+**Objetivo:** rejeitar, com `code` estável, qualquer campo de DTO de pagamento com sequência que pareça número de cartão (Luhn, 13–19 dígitos, inclusive o PAN seguido de CVV ou validade) e mascará-la no log, nos dois formatos (texto no `local`, ECS no `prod`), inclusive na exceção (RNF-10, H15).
 
-**Por que agora:** a caução (E04) e o PDV (M8) dependem desses fluxos. A decisão TEF × Smart POS ainda está aberta (D2), então os dois modos ficam prontos atrás da porta.
+**Por que agora:** saiu da E03 (H15); o TEF (E03), o Smart POS (E18), a pré-autorização (E19), o token (E20) e o PDV (M8) herdam a regra, com um teste de arquitetura que acusa DTO novo sem a guarda.
 
-**Dependências:** E01, E14 (H9). Independente de E02 (podem rodar em branches separadas); conflito de edição na configuração do provedor em `payments` e em `api/openapi.yaml`.
+**Dependências:** nenhuma.
 
 **Escopo:**
 
-- `CardTransaction` (terminal, tipo, NSU, autorização, bandeira, 4 últimos) e `CardToken` (token do provedor, bandeira, 4 últimos, titular, validade).
-- TEF: endpoint para criar o `PaymentIntent` de cartão e endpoint para o cliente reportar o resultado (idempotente por NSU + terminal), marcado como "não verificado" até a conciliação (ARCHITECTURE §12).
-- Smart POS: envio do pedido ao terminal via porta, resultado por webhook ou polling.
-- Operações: venda, pré-autorização, captura total ou parcial, cancelamento (ação sensível com step-up).
-- Tokenização (RF-PAG-04): endpoint que recebe só o token gerado pelo componente do provedor e o associa a um titular/reserva.
-- Guardas PCI: validação que rejeita qualquer campo com sequência que pareça PAN (Luhn, 13–19 dígitos) nos DTOs de pagamento, e máscara no log.
+- `shared` (API pública na raiz): a detecção, a anotação de validação e o tratamento do erro com precedência; a máscara no log estruturado e no texto.
+- Cobertura: toda propriedade `String` de DTO de request de `billing.web` e `payments.web`, com teste de arquitetura.
 
-**Fora de escopo:** caução e renovação (E04); biblioteca TEF nos clientes; adaptador real (E10).
+**Fora de escopo:** dados de cartão do TEF (E03); token (E20).
+
+**Critérios de aceite:**
+
+- [ ] Qualquer DTO de pagamento com campo que passe no Luhn com 13–19 dígitos é rejeitado com `code` estável e nada é gravado nem logado em claro (teste).
+- [ ] Toda propriedade `String` de DTO de request de `billing.web` e `payments.web` está coberta (teste de arquitetura).
+- [ ] O log mascara a sequência na mensagem, nos argumentos e na exceção, no texto e no ECS (teste).
+- [ ] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- O plano da E03 (`docs/superpowers/plans/2026-11-26-m7-pagamentos-fiscal-e03.md`, D1 da rodada 1) e a revisão de arquitetura dele (I1 a I5, m5) já detalham a regra de casamento, a abrangência, a precedência do erro e o mecanismo de log; os testes do M3 que esperam `PAYMENT_INVALID`/`PRE_AUTHORIZATION_INVALID` para um PAN válido mudam de propósito.
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Falso positivo do Luhn em texto livre (CNPJ sem máscara, telefone com DDI): a mensagem pede para separar ou mascarar; no log, o falso positivo só esconde dígitos.
+
+**Evidências e handoff:**
+
+- **Estado em 2026-11-27:** `#concluida` no quarto lote do M7.
+- Plano: `docs/superpowers/plans/2026-11-26-m7-pagamentos-fiscal-e21.md`, 2 fatias. Revisão de arquitetura **aprovada com notas** na rodada 2 (`revisor-arquitetura`, opus). A rodada 0 bloqueou com 6 Importantes (troca "só do código" nos testes do M3 impossível; precedência sem valer para erro de leitura do corpo; descrições publicadas desatualizadas; alternativa do erro sem registro; teste da máscara sem provar a instalação; caução do check-in fora da cobertura) e a rodada 1 com 1 (cobrir o `frontdesk.web` inteiro anteciparia a decisão de escopo do usuário).
+- Commits (`d8529ff..1ba4ffa` e o commit de fechamento):
+  - roadmap e plano: `d8529ff`, `170aa3b`, `a8bcf1d`, `71327b0`, `e5c752e`;
+  - Task 1 (`CardNumbers`, `@NoCardNumber`, `CARD_NUMBER_NOT_ACCEPTED` com precedência, máscara no ECS e no texto): `49dcd90`, `2241ab2` (correção: varredor linear no lugar do prefixo quadrático e da regex que estourava a pilha; validador estrito);
+  - Task 2 (anotação em 35 propriedades de `billing.web`, `payments.web` e no `CheckInPreAuthorizationRequest`, teste de arquitetura, contrato e §7/§8.3/§16): `c7e2d85`;
+  - fim da etapa: `c9e30ab` e `1ba4ffa` (testador), `a2afbab` (correção da revisão final).
+- Revisão das fatias (`revisor-seguranca`, sonnet): Task 1 limpa depois de 1 rodada (1 Importante: custo quadrático em entrada não confiável); Task 2 aprovada na primeira.
+- Revisão final (`d8529ff..c7e2d85`, opus): **aprovado com ressalvas**, 0 Crítico, 2 Importantes, corrigidos: um PAN precedido de um grupo de dígitos ("parcela 1 4111 1111 1111 1111") escapava da recusa e era gravado → janelas canônicas a partir de qualquer grupo; o teste de arquitetura não travava o `@Valid` → travas no `@RequestBody` e na cascata. Menores corrigidos: CVV depois do PAN mascarado no log; membros estruturais do ECS (`traceId`, `spanId`, `@timestamp`) preservados; descrições do check-in e do walk-in. Testador de etapa: bordas da regra, cascata de validação, brechas do teste de arquitetura, ECS com o profile `prod`, causa aninhada, precedência em DTO real e pelo caminho do webhook; nenhum defeito de produção. Re-revisão escopada (`c7e2d85..1ba4ffa`): todos resolvidos, sem quebra nova.
+- Critérios verificados:
+  - DTO de pagamento com campo que passa no Luhn com 13–19 dígitos é recusado com `400 CARD_NUMBER_NOT_ACCEPTED`, sem eco, nada gravado nem logado em claro: `CardNumberGuardApiTest`, `CardNumberGuardPrecedenceApiTest`, `CardNumberGuardValidationTest`, `CardNumbersTest`, `CardNumbersEdgeTest`, `CardNumbersWindowsTest`;
+  - toda propriedade de texto dos DTOs de request de `billing.web`, `payments.web` e do `CheckInPreAuthorizationRequest` está coberta, com `@Valid` em cascata: `CardNumberGuardArchitectureTest`;
+  - o log mascara mensagem, MDC e exceção (com causas) no ECS e no texto: `CardNumberLogMaskingTest`, `CardNumberLogMaskingProdTest`;
+  - gate `./gradlew build` no `1ba4ffa`: BUILD SUCCESSFUL in 33m 19s, 5454 testes, 0 falhas (no `c7e2d85`: 28m 57s, 5402); `check-api-breaking.sh` sem `ERR`; `check_test_integrity.py --base d8529ff` sem apontamento; `osv-scanner` 2.7.1 (`-L` nos dois lockfiles): 431 + 74 pacotes, 0 Critical, 0 High, 2 Medium e 3 Low, anteriores ao M7 (H8 b), lockfiles sem mudança.
+- Decisões para o usuário (tomadas pela opção recomendada e revisáveis):
+  - **H15:** a guarda de PAN saiu da E03 para esta etapa. Custo se errada: só organização.
+  - **Erro:** `CARD_NUMBER_NOT_ACCEPTED` no nível do problema, com precedência entre as violações de validação (alternativa descartada: `VALIDATION_FAILED` no problema e o código só no campo). Os testes do M3 que esperavam `PAYMENT_INVALID`/`PRE_AUTHORIZATION_INVALID` para um PAN válido mudaram caso a caso pelo Luhn.
+  - **Custos aceitos** (ARCHITECTURE §7 e §16): cerca de 1 em 10 sequências de 13 a 19 dígitos que não são cartão (CNPJ sem máscara, telefone com DDI, lista de grupos de 4 dígitos) é recusada num texto livre; o PAN com dígitos colados no primeiro ou no último grupo escapa; separadores fora de espaço e hífen não são detectados (a guarda protege de acidente, não de evasão); no texto do `local`, `%xEx`/`%rEx`/`%X` não são mascarados; o PAN truncado abaixo de 13 dígitos no DEBUG do Spring sai em claro (só com esse logger em DEBUG; `prod` em INFO).
+  - **Para a entrevista do fim do lote:** estender a recusa ao texto livre de `reservations`, `guests` e da recepção; a mensagem única de recusa também nas credenciais do provedor (um segredo não se reescreve); o `IdempotencyFilter` guarda por 24 h um SHA-256 sem chave do corpo (anterior ao M7; PCI pede hash com chave para PAN).
+- Notas para a próxima etapa:
+  - **E03, E18, E19, E20 e o PDV do M8:** todo DTO de request novo nos pacotes da lista leva `@NoCardNumber` e `@Valid` em cascata (o teste de arquitetura acusa); o M8 acrescenta `pos.web`; os tipos de domínio de cartão chamam `CardNumbers.looksLikeCardNumber` no `init`.
+  - **E04:** acrescentar à lista do `frontdesk.web` os tipos de pagamento novos e estender as travas de `@Valid` aos tipos que os carregam (`CheckInRequest`, `WalkInRequest`); o walk-in não tem teste de API da guarda.
+  - O `traceId` vindo do cliente (W3C) sai sem máscara no ECS (só o que o cliente injeta de propósito).
+
+---
+
+## E03 — Cartão TEF — #concluida
+
+**Objetivo:** receber cartão integrado pelo modo TEF da ARCHITECTURE §12 — o servidor cria a intenção de cartão e o cliente desktop/PDV executa a transação e reporta o resultado — em duas fases (H14 a), sem que o servidor jamais receba número de cartão ou CVV. A guarda de PAN ficou na E21 (H15). O Smart POS ficou na E18, a pré-autorização, a captura e o cancelamento na E19 (H13), e a tokenização na E20 (H14 d).
+
+**Por que agora:** a caução (E04), o PDV (M8) e as etapas E18 e E19 dependem do modelo de transação de cartão e da guarda PCI desta etapa. A decisão TEF × Smart POS ainda está aberta (D2), então os dois modos ficam prontos atrás da porta.
+
+**Dependências:** E01, E14 (H9), E21 (H15). Independente de E02 (podem rodar em branches separadas); conflito de edição na configuração do provedor em `payments` e em `api/openapi.yaml`.
+
+**Escopo:**
+
+- `CardTransaction` (modo, terminal, tipo, origem, adquirente, NSU, autorização, bandeira, 4 últimos).
+- TEF: endpoint para criar o `PaymentIntent` de cartão e endpoint para o cliente reportar o resultado da venda (idempotente por NSU + terminal), com o pagamento marcado como "não verificado" até a conciliação (ARCHITECTURE §12); o registro na conta segue o pedido de recebimento neutro da E15 (forma de cartão no `CHECK` de `method`).
+- Provedor `TEF` próprio, não integrado, com a rede/adquirente gravada (H14 b); contrato de duas fases, validade da intenção TEF e divergência do aprovado tardio (H14 a).
+- Reembolso manual de recebimento integrado só quando o provedor não devolve (H14 c).
+
+**Fora de escopo:** Smart POS (E18, H13); pré-autorização, captura e cancelamento (E19, H13); tokenização (E20, H14 d); caução e renovação (E04); biblioteca TEF nos clientes; adaptador real (E10).
 
 **Critérios de aceite:**
 
 - [ ] TEF: o cliente reporta o resultado de um `PaymentIntent` de cartão; o reporte repetido com o mesmo NSU + terminal não gera segundo pagamento; o pagamento fica marcado como "não verificado" até a conciliação.
-- [ ] Smart POS: pedido enviado ao terminal pelo adaptador falso, com resultado recebido por webhook e, em outro teste, por polling.
-- [ ] Pré-autorização seguida de captura parcial registra o valor capturado e libera a sobra; captura acima do pré-autorizado → erro com `code` estável.
-- [ ] Cancelamento sem aprovação → `403 APPROVAL_REQUIRED`; com aprovação, auditado com solicitante e aprovador.
-- [ ] Tokenização grava só token, bandeira, 4 últimos, titular e validade.
-- [ ] Qualquer DTO de pagamento com campo que passe no Luhn com 13–19 dígitos é rejeitado com `code` estável e nada é gravado nem logado em claro (teste).
+- [ ] Reporte de aprovado com a intenção já final vira divergência registrada, sem `409` (H14 a); a intenção TEF expira pela validade (teste).
+- [ ] Reembolso manual de recebimento integrado só passa quando o provedor não devolve e sem pedido em andamento; senão `422` (H14 c, teste).
 - [ ] Build, testes e verificação do contrato oficiais passam.
 
 **Validação obrigatória:**
@@ -725,14 +899,184 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Notas para o plano:**
 
-- D2 em aberto: os dois modos (TEF e Smart POS) ficam prontos atrás da porta; modele o reporte de NSU, autorização e bandeira pelo que integradores TEF conhecidos (SiTef, PayGo) e Smart POS devolvem.
-- O M3 já recusa NSU e autorização com mais de 12 dígitos e só guarda bandeira e 4 últimos dígitos (regras de cartão do pagamento manual, nota de tema `ZenyHotelManager - Módulo billing (caixa, pagamentos, caução e encerramento)`); a guarda por Luhn desta etapa deve ser coerente com essas regras, sem afrouxá-las.
+- D2 em aberto: modele o reporte de NSU, autorização e bandeira pelo que integradores TEF conhecidos (SiTef, PayGo) devolvem; o modelo de `CardTransaction` precisa servir à E18 (Smart POS) e à E19 (pré-autorização, captura, cancelamento) sem migração incompatível.
+- O M3 já recusa NSU e autorização com mais de 12 dígitos e só guarda bandeira e 4 últimos dígitos (regras de cartão do pagamento manual, nota de tema `ZenyHotelManager - Módulo billing (caixa, pagamentos, caução e encerramento)`); a guarda por Luhn da E21 é coerente com essas regras, sem afrouxá-las (H15).
+- Handoffs da E01 (variante de `Paid` com NSU e terminal; intenção integrada `SUCCEEDED` sem `endToEndId` + `Paid` vira falso `DIFFERENT_END_TO_END_ID`) e da E15 (pedido de recebimento neutro; trocar o `'CASH'` do `ReceiptRequestMigrationAttackTest` por uma forma permitida quando o `CHECK` de `method` crescer).
 
 **Bloqueios:** Nenhum bloqueio conhecido.
 
 **Riscos e mitigação:**
 
 - TEF reportado pelo cliente não é verificável pelo servidor: marcação "não verificado" e conciliação (E05) cobrem o risco, conforme ARCHITECTURE §12.
+
+**Evidências e handoff:**
+
+- **Estado em 2026-11-27:** `#concluida` no quarto lote do M7.
+- Plano: `docs/superpowers/plans/2026-11-26-m7-pagamentos-fiscal-e03.md`, 3 fatias. Revisão de arquitetura **aprovada com notas** na rodada 2 (`revisor-arquitetura`, opus). Na rodada 0 (11 Importantes), duas decisões de system design foram ao usuário, que escolheu as opções recomendadas (H14: contrato TEF de duas fases com divergência; provedor `TEF` próprio com o adquirente gravado; e o reembolso manual de recebimento integrado só quando o provedor não devolve). A tokenização saiu para a E20 (H14 d) e, depois da rodada 1 (3 Importantes), a guarda de PAN para a E21 (H15), já concluída.
+- Commits (`179da91..5ee7a73` e o commit de fechamento; plano antes, em `5b12cff..f33ff4b` e `88b8b90`):
+  - Task 1 (`payments.card_transaction`, provedor `TEF`, `startCardIntent`, `reportCardResult` com `RECORDED`/`DECLINED`, idempotência e conflitos): `5fafc29`, `07c11d7` (correção: o par já gravado antes do valor; TEF fora da porta genérica; terminal em maiúsculas);
+  - Task 2 (job `payments-tef-expiry`, `DISCREPANCY` do aprovado tardio em `confirmation_discrepancy`, `refundSupport`): `bd7294b`;
+  - Task 3 (TEF na conta, `card-result` por `code` e estrito, `UNVERIFIED`, reembolso manual H14 c, §12.2): `2afab32` (testador prévio), `a333bb7`, `aa83e9f` (testador: guarda PCI do contrato), `729cef7` (correção: `card-result` delega sempre ao `payments`; corpo estrito);
+  - fim da etapa: `7927543`, `0ec7a96`, `fe6478e`, `19438ce`, `5ee7a73` (testador), `a04db6f` e `55320b6` (correções da revisão final).
+- Revisão das fatias (`revisor-seguranca`, sonnet): Task 1 limpa depois de 1 rodada (o valor conferido antes do par gravado mandaria desfazer uma venda registrada); Task 2 aprovada na primeira; Task 3 limpa depois de 1 rodada (o `409 NOT_AWAITING` antes da idempotência do `payments`; corpo do `card-result` frouxo).
+- Revisão final (`179da91..729cef7`, opus): **aprovado com ressalvas**, 0 Crítico, 2 Importantes no contrato de duas fases (o `403` mandava desfazer; aprovado contraditório a uma recusa do mesmo NSU sem rastro), mais um defeito de PCI achado pelo testador (PAN com CVV colado aceito em `terminalId`/`acquirer` e gravado na tabela *append-only*). Corrigidos em duas rodadas: texto do `403` e do `5xx`; o caso contraditório como custo aceito c2 com teste; `terminalId` e `acquirer` com no máximo 12 dígitos no total, no domínio e no `CHECK`. Re-revisões escopadas: todos resolvidos, sem quebra nova.
+- Critérios verificados:
+  - TEF: o cliente reporta o resultado de uma intenção de cartão; o reporte repetido com o mesmo NSU + terminal não gera segundo pagamento; o pagamento fica `UNVERIFIED` até a conciliação: `CardPaymentsTest`, `CardReportConcurrencyTest`, `CardReceiptRequestTest`, `CardResultAttackTest`;
+  - aprovado com a intenção já final vira divergência registrada, sem `409`; a intenção TEF expira pela validade: `CardDiscrepancyTest`, `TefExpiryJobTest`, `CardResultAttackTest` (corrida reporte × job com duas transações reais);
+  - reembolso manual de recebimento integrado só quando o provedor não devolve e sem pedido em andamento: `IntegratedManualRefundTest`, `RefundRequestAttackTest`, `RefundSupportTest`;
+  - sem colunas `pan`, `card_number` nem `cvv` nas migrações: `CardTransactionMigrationTest` (inspeção do texto dos `.sql`); nenhuma chave de PAN/CVV no contrato: `PaymentsApiTest`;
+  - gate `./gradlew build` no `5ee7a73`: BUILD SUCCESSFUL in 23m 16s, 5540 testes, 0 falhas (no `729cef7`: 21m 59s, 5529); `check-api-breaking.sh` sem `ERR`; `check_test_integrity.py --base 179da91` sem apontamento (aviso `SEM_SOUL` no `2afab32`, justificado pela revisão); `osv-scanner` 2.7.1 (`-L` nos dois lockfiles): 431 + 74 pacotes, 0 Critical, 0 High, 2 Medium e 3 Low, anteriores ao M7 (H8 b), lockfiles sem mudança.
+- Decisões para o usuário (tomadas pela opção recomendada; as do usuário estão na H14):
+  - **Contrato por `code` do `card-result`** (detalhamento da H14 a): `RECORDED` confirma; `DISCREPANCY` desfaz se puder; `DECLINED` nada a confirmar; `422 CARD_AMOUNT_MISMATCH` e os `400` desfazem; `409 CARD_REPORT_CONFLICT` não desfaz; `409 CONCURRENT_UPDATE` repete com a mesma chave; `5xx`/timeout repetem com chave nova; `403` não confirma e repete com operador autorizado; `404` desfaz.
+  - **Custos aceitos** (§12.2): aprovado na janela até a rodada do job fica `RECORDED`; aprovado contraditório a uma recusa do mesmo NSU dá `409` sem rastro além da linha `DECLINED` (a E05 concilia); o `422 CARD_AMOUNT_MISMATCH` não grava nada; o limite cumulativo do `/refund` manual com pedido em andamento deixou de ser alcançável (a H14 c recusa antes); a recusa TEF exige um pedido novo para outro cartão.
+  - **`terminalId` e `acquirer` com no máximo 12 dígitos no total** (regra do M3 para NSU e autorização).
+  - **Pontos da E21 decididos por delegação do usuário:** a recusa de PAN não se estende agora ao texto livre de `reservations`, `guests` e da recepção (registrado para o M8: o falso positivo derrubaria check-in; a máscara do log já cobre todos os módulos); a mensagem única de recusa nas credenciais fica; o hash sem chave do `IdempotencyFilter` vai para a M8 E15; tratar `_`, `.` e `/` como separadores no detector genérico fica para o M8.
+- Notas para a próxima etapa:
+  - **E18:** `mode = SMART_POS` e a `source` do provedor na `card_transaction`; a descrição de `terminalId`/`acquirer` no `CardResultRequest` do OpenAPI sem "no máximo 12 dígitos"; os primeiros dígitos da resposta do adquirente nunca gravados.
+  - **E19:** `kind` cresce (o índice único já inclui o `kind`); o estorno de cartão faz o `refundSupport` do TEF virar `SUPPORTED`.
+  - **E05:** conciliar o `UNVERIFIED` pela fonte do `acquirer` gravado; as divergências `CARD_APPROVED_AFTER_FINAL`; o aprovado contraditório a uma recusa (c2); o pedido `AWAITING_PAYMENT` de cartão com a intenção vencida; N+1 de `cardTransactions` na listagem de pagamentos.
+  - A migração `V2026_11_27_1000` foi editada no lugar na branch: um banco local que já a aplicou precisa ser recriado (checksum do Flyway); o Testcontainers sobe sempre limpo.
+  - O commit `2afab32` (testador prévio) tem o `Soul:` fora do bloco de trailers; a autoria está no corpo.
+
+---
+
+## E18 — Cartão Smart POS pelo provedor — #pendente
+
+**Objetivo:** vender por cartão no modo Smart POS da ARCHITECTURE §12: o servidor envia o pedido ao terminal pela API em nuvem do adquirente, atrás da porta `TerminalProvider`, e recebe o resultado por webhook e por polling (H13).
+
+**Por que agora:** nasceu da divisão da E03 (H13). A E19 (pré-autorização e captura no terminal) e a E05 (conciliação das transações do adquirente) partem dela.
+
+**Dependências:** E03.
+
+**Escopo:**
+
+- `TerminalProvider` no `FAKE_PSP` (WireMock), no molde da API Orders da matriz `docs/payments/provider-port-matrix.md` (criar e consultar a operação, `external_reference` com a referência idempotente do servidor, terminal do adquirente), com o mapeamento das situações fechado e situação desconhecida como `UNKNOWN_OUTCOME`.
+- Handler de `START_TERMINAL_OPERATION` nos pedidos da E14 e o `CHECK` de `remote_ref` alargado para o id da operação do adquirente.
+- Resultado por webhook (credencial de serviço da H3, o corpo só como aviso e a confirmação pela consulta) e por polling com cadência; confirmação idempotente pelo NSU/id da operação, com o pagamento na conta pelo pedido de recebimento neutro da E15.
+
+**Fora de escopo:** pré-autorização, captura e cancelamento (E19); adaptador real (E10).
+
+**Critérios de aceite:**
+
+- [ ] Smart POS: pedido enviado ao terminal pelo adaptador falso, com resultado recebido por webhook e, em outro teste, por polling; o pagamento aparece na conta uma única vez.
+- [ ] Resposta do provedor que não casa (outra referência, outro valor, situação desconhecida) não confirma nada (teste).
+- [ ] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- Leia os handoffs da E02 (webhook por credencial de serviço, verificação pela consulta, cadência) e da E03 (modelo de `CardTransaction`, guarda de PAN). A resposta do adquirente traz `card.first_digits`/`last_digits`: o adaptador nunca grava nem registra os primeiros dígitos (RNF-10).
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Resultado incerto do terminal: só a consulta prova; reenvio só com a mesma referência idempotente (ARCHITECTURE §12).
+
+**Evidências e handoff:**
+
+- Plano: —
+- Commits: —
+- Revisão final: —
+- Critérios verificados: —
+- Decisões para o usuário: —
+- Notas para a próxima etapa: —
+
+---
+
+## E20 — Token de cartão para garantia — #pendente
+
+**Objetivo:** guardar o token gerado pelo componente do provedor para garantia de reserva (RF-PAG-04), sem PAN nem CVV, e associá-lo a um titular/reserva (H14 d).
+
+**Por que agora:** saiu da E03 (H14 d, I10 da revisão de arquitetura do plano da E03). A cobrança sobre o token e a ligação com a garantia da reserva vêm depois (E04 ou M8).
+
+**Dependências:** E03.
+
+**Escopo:**
+
+- `CardToken` (token do provedor, bandeira, 4 últimos, titular, validade) no `payments`, com dono opaco ou pela reserva (decidir a aresta `reservations → payments` no plano).
+- Endpoint que recebe só o token e o associa; leitura sem o token do provedor.
+- Cifragem de campo do token e do titular, com a ARCHITECTURE §8.3 e a pendência de rotação da M8 E15 atualizadas; retenção do titular (LGPD).
+
+**Fora de escopo:** cobrança sobre o token; adaptador real (E10).
+
+**Critérios de aceite:**
+
+- [ ] Tokenização grava só token, bandeira, 4 últimos, titular e validade; a resposta nunca traz o token do provedor (teste).
+- [ ] Corpo com PAN → recusado pela guarda da E03 (teste).
+- [ ] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- Leia a revisão de arquitetura do plano da E03 (I9, Menores 5 e 10: §8.3, rotação, `ownerType`, token de uso único que não serve para garantia).
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Token de uso único do provedor não serve para garantia: conferir o tipo de token na E10.
+
+**Evidências e handoff:**
+
+- Plano: —
+- Commits: —
+- Revisão final: —
+- Critérios verificados: —
+- Decisões para o usuário: —
+- Notas para a próxima etapa: —
+
+---
+
+## E19 — Pré-autorização, captura e cancelamento de cartão — #pendente
+
+**Objetivo:** pré-autorizar, capturar total ou parcialmente (liberando a sobra) e cancelar transações de cartão nos dois modos (TEF e Smart POS), com o cancelamento como ação sensível (H13).
+
+**Por que agora:** nasceu da divisão da E03 (H13). A caução no check-in e a captura no check-out (E04) partem dela.
+
+**Dependências:** E03, E18.
+
+**Escopo:**
+
+- Operações: pré-autorização, captura total ou parcial (libera a sobra), cancelamento (ação sensível com step-up), em TEF (reportado pelo cliente) e em Smart POS (pela porta); a operação de cancelar entra na porta.
+- Estorno de cartão pela operação do adquirente (só total, quando o adquirente não aceitar parcial), distinto da devolução Pix.
+
+**Fora de escopo:** caução e renovação no fechamento (E04); adaptador real (E10).
+
+**Critérios de aceite:**
+
+- [ ] Pré-autorização seguida de captura parcial registra o valor capturado e libera a sobra; captura acima do pré-autorizado → erro com `code` estável.
+- [ ] Cancelamento sem aprovação → `403 APPROVAL_REQUIRED`; com aprovação, auditado com solicitante e aprovador.
+- [ ] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- Leia o handoff da M3 E09 (`CardPreAuthorization` no `billing`, validade máxima de 90 dias, `BillingApi.cardPreAuthorizationsExpiring`) e os da E03 e da E18.
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Prazo de validade de pré-autorização varia por adquirente: validade configurável, revista na E10.
 
 **Evidências e handoff:**
 
@@ -751,7 +1095,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** depende dos fluxos de Pix (E02) e cartão (E03) e é o que liga pagamentos integrados à recepção.
 
-**Dependências:** E02, E03, E15 (H10), E16 (H11). Independente de E05 (podem rodar em branches separadas); conflito de edição em `api/openapi.yaml`.
+**Dependências:** E02, E03, E15 (H10), E16 (H11), E17 (H12), E18 e E19 (H13). Independente de E05 (podem rodar em branches separadas); conflito de edição em `api/openapi.yaml`.
 
 **Escopo:**
 
@@ -811,7 +1155,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** é o controle que cobre o risco do TEF reportado pelo cliente (ARCHITECTURE §12) e de confirmações tardias de Pix (E02).
 
-**Dependências:** E02, E03. Independente de E04 (podem rodar em branches separadas); conflito de edição em `api/openapi.yaml`.
+**Dependências:** E02, E03, E18 (H13). Independente de E04 (podem rodar em branches separadas); conflito de edição em `api/openapi.yaml`.
 
 **Escopo:**
 
@@ -1105,7 +1449,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** é a primeira integração real com adquirente; caução e PDV dependem dela em produção.
 
-**Dependências:** E03. Independente de E09 e E11 (podem rodar em branches separadas); conflito de edição na configuração de integrações.
+**Dependências:** E03, E18 e E19 (H13). Independente de E09 e E11 (podem rodar em branches separadas); conflito de edição na configuração de integrações.
 
 **Escopo:** Smart POS: adaptador (a criar em `payments/infrastructure/`) com testes de contrato e homologação. TEF: ajustes no contrato de reporte do cliente conforme a biblioteca escolhida (SiTef, PayGo ou outra) e documentação para o repositório do cliente; importação do extrato do adquirente para a conciliação (E05). Tokenização pelo componente do provedor. Validade real da pré-autorização para a renovação (E04).
 
@@ -1214,7 +1558,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** é o critério de conclusão do marco; o gate final de M8 (inauguração) exige este gate concluído.
 
-**Dependências:** E04, E05, E09, E10, E11, E13 (que cobrem transitivamente todas as demais).
+**Dependências:** E04, E05, E09, E10, E11, E13, E20 (H14 d; as demais cobrem transitivamente o resto).
 
 **Escopo:**
 
@@ -1276,3 +1620,10 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-11-23 (orquestrador, segundo lote): E02 `#concluida`, com a revisão humana delegada pelo usuário ao orquestrador (padrão do webhook registrado como decisão revisável); fim do lote E01, E14 e E02.
 - 2026-11-24 (orquestrador, terceiro lote): H11 decidida por delegação do usuário: a E15 foi dividida e a E16 criada (devolução Pix integrada); a E04 passa a depender da E16; a `cobv` do sinal foi adiada para a E09 (nota no plano dela). O M7 passa a ter 16 etapas. Nenhuma tag de etapa não executada mudou.
 - 2026-11-24 (orquestrador, terceiro lote): E15 `#concluida` (recebimento Pix na conta pelo pedido de recebimento neutro, turno da H4, "a alocar" e pendência do fechamento).
+- 2026-11-24 (orquestrador, terceiro lote): H12 decidida por delegação do usuário: a E16 foi dividida (fica com a devolução no `payments`) e a E17 criada (reembolso integrado na conta, no `billing`); a E04 passa a depender da E17. O M7 passa a ter 17 etapas. Nenhuma tag de etapa não executada mudou.
+- 2026-11-26 (orquestrador, terceiro lote): lote encerrado a pedido do usuário com a E16 `#em-andamento` (plano aprovado, Task 1 construída e não revisada, só na branch); merge local na `main` até a E15.
+- 2026-11-26 (orquestrador, quarto lote): E16 e E17 `#concluida`; H13 decidida por delegação do usuário: a E03 foi dividida (fica com TEF, guarda de PAN e tokenização) e as etapas novas E18 (Smart POS) e E19 (pré-autorização, captura e cancelamento) criadas; a E04 passa a depender da E18 e da E19, a E05 da E18 e a E10 da E18 e da E19. O M7 passa a ter 19 etapas. Nenhuma tag de etapa não executada mudou.
+- 2026-11-26 (orquestrador, quarto lote): **H14 decidida pelo usuário** (contrato TEF de duas fases com divergência; provedor `TEF` próprio com o adquirente gravado; reembolso manual de recebimento integrado só quando o provedor não devolve, regra que entra na E03); a tokenização saiu da E03 para a etapa nova E20 (H14 d), e o gate E12 passa a depender dela. O M7 passa a ter 20 etapas. Nenhuma tag de etapa não executada mudou.
+- 2026-11-26 (orquestrador, quarto lote): H15 decidida por delegação do usuário: a guarda de PAN saiu da E03 para a etapa nova E21, antes dela; a E03 volta a `#pendente` até a E21 fechar. O M7 passa a ter 21 etapas. Nenhuma tag de etapa não executada mudou.
+- 2026-11-27 (orquestrador, quarto lote): E21 `#concluida` (guarda de PAN nos DTOs e no log).
+- 2026-11-27 (orquestrador, quarto lote): E03 `#concluida` (cartão TEF); fim do lote com E16, E17, E21 e E03 concluídas (limite de 4).

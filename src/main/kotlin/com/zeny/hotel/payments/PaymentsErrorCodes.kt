@@ -22,6 +22,18 @@ object PaymentsErrorCodes {
      */
     val PAYMENT_REFUND_EXCEEDS_CONFIRMED = ErrorCode("PAYMENT_REFUND_EXCEEDS_CONFIRMED")
 
+    /**
+     * 422: a intenção não é um Pix recebido que o provedor dela devolve: provedor sem devolução de Pix (o `MANUAL`), ou
+     * intenção confirmada sem `endToEndId`.
+     */
+    val PAYMENT_REFUND_NOT_SUPPORTED = ErrorCode("PAYMENT_REFUND_NOT_SUPPORTED")
+
+    /** 422: devolução de uma intenção não confirmada (pendente, recusada ou vencida). */
+    val PAYMENT_REFUND_INTENT_NOT_CONFIRMED = ErrorCode("PAYMENT_REFUND_INTENT_NOT_CONFIRMED")
+
+    /** 422: o provedor da intenção está sem conexão (desligado ou sem credencial) para devolver. */
+    val PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED = ErrorCode("PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED")
+
     /** 404: o código não tem adaptador integrado registrado (o `MANUAL` não tem configuração). */
     val PAYMENT_PROVIDER_NOT_FOUND = ErrorCode("PAYMENT_PROVIDER_NOT_FOUND")
 
@@ -47,4 +59,20 @@ object PaymentsErrorCodes {
 
     /** 422: cobrança Pix sem provedor Pix escolhido, ou com ele sem conexão (desligado ou sem credencial). */
     val PAYMENT_PIX_NOT_CONFIGURED = ErrorCode("PAYMENT_PIX_NOT_CONFIGURED")
+
+    /**
+     * 422: o cartão TEF novo está desligado (`zeny.payments.tef.enabled`); a intenção já criada segue aceitando o
+     * reporte do terminal até vencer.
+     */
+    val PAYMENT_TEF_NOT_ENABLED = ErrorCode("PAYMENT_TEF_NOT_ENABLED")
+
+    /** 422: o valor que o terminal reportou não é o da intenção; nada é gravado. */
+    val CARD_AMOUNT_MISMATCH = ErrorCode("CARD_AMOUNT_MISMATCH")
+
+    /**
+     * 409: o terminal e o NSU do reporte já estão gravados com outros dados ou para outra intenção (inclusive a corrida
+     * entre dois reportes do mesmo par). O par já está gravado: quem reportou **não** desfaz a venda no terminal por
+     * este código; repete o reporte original ou escala.
+     */
+    val CARD_REPORT_CONFLICT = ErrorCode("CARD_REPORT_CONFLICT")
 }

@@ -179,6 +179,7 @@ fun EndOfDayPending.toDocument(baseName: String) =
             shiftsSheet(cashierShifts),
             fnrhSheet(fnrhSubmissions),
             receiptRequestsSheet(receiptRequests),
+            refundRequestsSheet(refundRequests),
         ),
     )
 
@@ -279,6 +280,31 @@ private fun receiptRequestsSheet(requests: List<PendingReceiptRequest>) =
                     it.method,
                     it.amount.amount,
                     it.confirmedAt,
+                )
+            },
+        ),
+    )
+
+private fun refundRequestsSheet(requests: List<PendingRefundRequest>) =
+    ReportSheet(
+        "Reembolsos a alocar",
+        ReportTable(
+            listOf(
+                column("refundRequestId", "Pedido", TEXT),
+                column("folioId", "Conta", TEXT),
+                column("folioNumber", "Número da conta", TEXT),
+                column("method", "Forma", TEXT),
+                column("amount", "Valor", DECIMAL),
+                column("settledAt", "Confirmado em", INSTANT),
+            ),
+            requests.map {
+                listOf(
+                    it.refundRequestId.toString(),
+                    it.folioId.toString(),
+                    it.folioNumber,
+                    it.method,
+                    it.amount.amount,
+                    it.settledAt,
                 )
             },
         ),

@@ -7,10 +7,13 @@ import com.zeny.hotel.billing.PaymentId
 import com.zeny.hotel.billing.PaymentMethod
 import com.zeny.hotel.billing.ReceiptRequestId
 import com.zeny.hotel.billing.ReceiptRequestStatus
+import com.zeny.hotel.billing.RefundRequestId
+import com.zeny.hotel.billing.RefundRequestState
 import com.zeny.hotel.billing.domain.CardPreAuthorization
 import com.zeny.hotel.billing.domain.Payment
 import com.zeny.hotel.billing.domain.PreAuthorizationRelease
 import com.zeny.hotel.billing.domain.ReceiptRequest
+import com.zeny.hotel.billing.domain.RefundRequest
 import com.zeny.hotel.shared.Money
 import java.time.Instant
 import java.util.UUID
@@ -55,10 +58,14 @@ interface PaymentLedger {
     fun netDeposits(folioIds: Collection<FolioId>): Map<FolioId, Money>
 }
 
-/** Um pagamento com o total já reembolsado dele (só no recebimento; nulo no reembolso). */
+/**
+ * Um pagamento com o total já reembolsado dele (só no recebimento; nulo no reembolso) e o total dos pedidos de
+ * reembolso integrado em andamento ([pending]: `AWAITING_REFUND` e `UNALLOCATED`; zero no reembolso).
+ */
 data class PaymentRow(
     val payment: Payment,
     val refunded: Money?,
+    val pending: Money,
 )
 
 /**
@@ -138,4 +145,41 @@ interface ReceiptRequestStore {
 
     /** Grava a situação, a confirmação e o pagamento do pedido lido com [forUpdate] e avança a versão. */
     fun save(request: ReceiptRequest)
+}
+
+/**
+ * Os pedidos de reembolso integrado na conta (E17 do M7, `billing.refund_request`), na transação corrente: linhas de
+ * fluxo mutáveis (a situação), nunca apagadas.
+ */
+interface RefundRequestStore {
+    fun add(request: RefundRequest)
+
+    /** O pedido, sem trava; `null` se não existe. */
+    fun find(id: RefundRequestId): RefundRequest?
+
+    /** O pedido com a linha travada (`SELECT … FOR UPDATE`); `null` se não existe. */
+    fun forUpdate(id: RefundRequestId): RefundRequest?
+
+    /** O pedido da devolução [refundId] do `payments` com a linha travada; `null` se a devolução não tem pedido. */
+    fun forUpdateByRefund(refundId: UUID): RefundRequest?
+
+    /**
+     * A soma dos pedidos em andamento (`AWAITING_REFUND` e `UNALLOCATED`) do recebimento [paymentId], sem o pedido
+     * [excluding] (o que se confere a si mesmo).
+     */
+    fun pendingAmountOf(
+        paymentId: PaymentId,
+        excluding: RefundRequestId? = null,
+    ): Money
+
+    /** Os pedidos da conta em ordem de registro (id UUIDv7), depois de [afterId], só da [status] se informada. */
+    fun page(
+        folioId: FolioId,
+        status: RefundRequestState?,
+        afterId: UUID?,
+        limit: Int,
+    ): List<RefundRequest>
+
+    /** Grava a situação, a resolução, o código e o reembolso do pedido lido com [forUpdate] e avança a versão. */
+    fun save(request: RefundRequest)
 }

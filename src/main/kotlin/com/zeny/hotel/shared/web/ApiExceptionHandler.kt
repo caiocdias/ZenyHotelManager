@@ -41,7 +41,9 @@ import java.util.IdentityHashMap
  *
  * - [DomainException]: o status da família, o `code` e a mensagem da exceção;
  * - erros de validação e de leitura da requisição: `400 VALIDATION_FAILED` com `errors[]`
- *   por campo, ou `400 MALFORMED_REQUEST` quando o corpo nem chega a ser lido;
+ *   por campo, ou `400 MALFORMED_REQUEST` quando o corpo nem chega a ser lido; se alguma violação é
+ *   da guarda de número de cartão (`@NoCardNumber`), o código do problema é `CARD_NUMBER_NOT_ACCEPTED`,
+ *   que vence as demais violações de validação (o erro de leitura do corpo vem antes e não passa por aqui);
  * - conflito de versão no banco (lock otimista): `412 PRECONDITION_FAILED`;
  * - deadlock (`40P01`) ou espera de trava além do `lock_timeout` (`55P03`), com o SQLSTATE em
  *   qualquer `SQLException` da cadeia de causas: `409 CONCURRENT_UPDATE`, retentável. O log leva
@@ -213,8 +215,15 @@ class ApiExceptionHandler(
         headers: HttpHeaders,
         request: WebRequest,
     ): ResponseEntity<Any> {
+        // Violação da guarda de PAN vence as demais no problema; o log leva os campos e códigos, nunca o valor.
+        val code =
+            if (violations.any { it.code == ErrorCodes.CARD_NUMBER_NOT_ACCEPTED.value }) {
+                ErrorCodes.CARD_NUMBER_NOT_ACCEPTED
+            } else {
+                ErrorCodes.VALIDATION_FAILED
+            }
         log.debug("Requisição com campos inválidos: {}", violations)
-        val problem = Problems.of(HttpStatus.BAD_REQUEST, ErrorCodes.VALIDATION_FAILED, violations = violations)
+        val problem = Problems.of(HttpStatus.BAD_REQUEST, code, violations = violations)
         return problem(problem, request, headers)
     }
 

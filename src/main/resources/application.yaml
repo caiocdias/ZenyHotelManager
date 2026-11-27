@@ -161,6 +161,11 @@ logging:
   # JSON (ECS) a partir do MDC.
   pattern:
     correlation: "[%X{traceId:-},%X{spanId:-},%X{userId:-},%X{deviceSessionId:-}] "
+  # Número de cartão (PAN) nunca em claro no log estruturado (RNF-10, ARCHITECTURE §16): o customizador passa todo
+  # membro de texto do JSON (mensagem, MDC, exceção) pela máscara. No texto, o CardNumberLogMaskingInstaller faz o mesmo.
+  structured:
+    json:
+      customizer: com.zeny.hotel.shared.infrastructure.logging.CardNumberJsonMembersCustomizer
   level:
     # O monitor de staleness do Modulith escreve três linhas INFO por minuto ("No stale
     # publications…"); publicações paradas aparecem na métrica do outbox (OutboxMetrics).
@@ -357,6 +362,29 @@ zeny:
         interval: PT1M
         initial-delay: PT1M
         batch-size: 50
+    # Cartão no terminal TEF (M7 E03, provedor TEF próprio, não integrado: sem credencial). enabled liga o pedido de
+    # cartão novo (desligado, 422 PAYMENT_TEF_NOT_ENABLED; a intenção já criada segue aceitando o reporte do terminal
+    # até vencer); intent-validity é a validade padrão da intenção (de 1 a 60 minutos).
+    tef:
+      enabled: false
+      intent-validity: PT15M
+      # O job payments-tef-expiry, sob trava do ShedLock, vence sem consulta a intenção TEF que passou da validade
+      # (o TEF não tem provedor a consultar), até batch-size por rodada, as mais vencidas primeiro. O aprovado que
+      # chega depois vira divergência (CARD_APPROVED_AFTER_FINAL).
+      expiry:
+        interval: PT1M
+        initial-delay: PT1M
+        batch-size: 50
+    # Verificação das devoluções (M7 E16): o job payments-refund-checks, sob trava do ShedLock, consulta o provedor pela
+    # cadência de cada devolução pedida (a próxima em max(30 s, min(idade/10, 30 min))), as mais atrasadas primeiro, até
+    # batch-size por rodada. A devolução cujo pedido nunca saiu (sem marca de escrita, provedor sem conexão) é recusada
+    # sem consulta depois de unsent-timeout.
+    refunds:
+      unsent-timeout: PT24H
+      checks:
+        interval: PT1M
+        initial-delay: PT1M
+        batch-size: 50
   # Fila de impressão (M5 E10): tetos de conteúdo, prazos do job (confirmação, validade, retenção do conteúdo), entrega
   # (long-poll, SSE) e o job de manutenção, sob trava do ShedLock.
   printing:
@@ -438,6 +466,9 @@ spring:
 # MinIO local em localhost:9000, com o usuário de serviço do docker/storage/init-storage.sh; valores
 # só de desenvolvimento, não são segredos (README.md).
 zeny:
+  payments:
+    tef:
+      enabled: true
   files:
     storage:
       endpoint: ${ZENY_STORAGE_ENDPOINT:http://localhost:9000}

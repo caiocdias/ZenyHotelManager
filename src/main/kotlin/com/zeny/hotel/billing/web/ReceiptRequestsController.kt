@@ -43,18 +43,26 @@ class ReceiptRequestsController(
     @Idempotent
     @Operation(
         operationId = "requestReceipt",
-        summary = "Pedir um recebimento Pix na conta",
+        summary = "Pedir um recebimento Pix ou por cartão na conta",
         description =
-            "Cria a cobrança Pix no provedor (`txid`, copia e cola, validade) e o pedido de recebimento, no turno de " +
+            "No `PIX`, cria a cobrança no provedor (`txid`, copia e cola, validade); em `CREDIT_CARD` ou " +
+                "`DEBIT_CARD`, com `card: {mode: TEF}`, cria a intenção no terminal do hotel (sem cobrança a enviar: " +
+                "o terminal passa a venda e o cliente a reporta em `card-result`). O pedido de recebimento nasce no " +
+                "turno de " +
                 "caixa aberto do próprio usuário (sem turno: 422 `CASHIER_SHIFT_REQUIRED`). **Nenhum pagamento " +
                 "nasce agora**: o pagamento só existe confirmado, registrado depois pelo servidor. Se o provedor " +
                 "estiver fora do ar, a resposta é 201 sem `copyAndPaste` e com `requestStatus` `PENDING`: o envio é " +
                 "repetido depois e a leitura (`GET`) mostra o copia e cola. `deposit` marca o sinal. Exige " +
                 "`billing.payments.receive`. Conta inexistente: 404 `FOLIO_NOT_FOUND`; encerrada: 409 " +
-                "`FOLIO_CLOSED`; forma que não é `PIX`: 422 `RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`; sem provedor Pix " +
-                "ligado: 422 `PAYMENT_PIX_NOT_CONFIGURED`; valor fora de 0,01 a 1.000.000,00: 400 `PAYMENT_INVALID`.",
+                "`FOLIO_CLOSED`; outra forma, ou `card` fora do cartão ou ausente nele: 422 " +
+                "`RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`; sem provedor Pix ligado: 422 `PAYMENT_PIX_NOT_CONFIGURED`; " +
+                "cartão TEF desligado: 422 `PAYMENT_TEF_NOT_ENABLED`; validade do cartão fora de 1 a 60 minutos: 400 " +
+                "`PAYMENT_INTENT_INVALID`; valor fora de 0,01 a 1.000.000,00: 400 `PAYMENT_INVALID`.",
     )
-    @ApiResponse(responseCode = "201", description = "Pedido criado; a cobrança Pix está pendente.")
+    @ApiResponse(
+        responseCode = "201",
+        description = "Pedido criado; a cobrança Pix ou a intenção do cartão está pendente.",
+    )
     fun request(
         @PathVariable folioId: UUID,
         @Valid @RequestBody request: RequestReceiptRequest,
@@ -66,6 +74,7 @@ class ReceiptRequestsController(
                 checkNotNull(request.amount),
                 request.deposit,
                 request.expiresInMinutes,
+                request.card?.mode,
             )
         // Fora de transação (a do `request` já retornou): o envio nunca vira 500 nem solta a Idempotency-Key.
         val view = charges.send(requested.id, requested)
@@ -127,4 +136,44 @@ class ReceiptRequestsController(
         @PathVariable receiptRequestId: UUID,
     ): ReceiptRequestResponse =
         ReceiptRequestResponse.of(receipts.allocate(FolioId(folioId), ReceiptRequestId(receiptRequestId)))
+
+    @PostMapping("/{receiptRequestId}/card-result")
+    @Idempotent
+    @Operation(
+        operationId = "reportCardResult",
+        summary = "Reportar o resultado de uma venda de cartão no terminal TEF",
+        description =
+            "**Contrato de duas fases**: o cliente só confirma a venda no terminal depois de a resposta dizer que " +
+                "ela " +
+                "foi gravada. Decida pelo `outcome` e pelo `code`, nunca só pelo status HTTP. `200 RECORDED`: a " +
+                "venda " +
+                "foi gravada e o pagamento será registrado na conta pela regra do turno: confirme no terminal. " +
+                "`200 DISCREPANCY`: aprovada depois de a cobrança já estar vencida ou final, gravada para a " +
+                "conciliação, sem pagamento: desfaça a venda no terminal se ainda puder. `200 DECLINED`: recusa, " +
+                "nada " +
+                "a confirmar. `422 CARD_AMOUNT_MISMATCH`, `400 VALIDATION_FAILED`, `400 PAYMENT_INTENT_INVALID` e " +
+                "`400 CARD_NUMBER_NOT_ACCEPTED`: nada foi gravado, desfaça a venda. `409 CARD_REPORT_CONFLICT`: o " +
+                "terminal e o NSU já estão gravados com outros dados ou para outro pedido: **não desfaça**, repita o " +
+                "reporte original ou escale. `409 CONCURRENT_UPDATE`: repita o mesmo reporte (a mesma " +
+                "`Idempotency-Key` serve). `5xx` e timeout: repita o mesmo reporte com uma `Idempotency-Key` nova (o " +
+                "`5xx` fica guardado sob a chave; o NSU e o terminal tornam a repetição segura). `403`: não " +
+                "confirme; " +
+                "peça a um operador com `billing.payments.receive` que repita o mesmo reporte, ou escale (a venda " +
+                "pode já estar gravada). `404`: o pedido não é desta conta: desfaça a venda. " +
+                "`409 RECEIPT_REQUEST_NOT_CARD` (o pedido não é de cartão): não confirme e escale. Repetir o mesmo " +
+                "reporte, mesmo com o pedido já registrado, devolve o mesmo `outcome`. Qualquer outro " +
+                "código, ou um `outcome` desconhecido: não confirme; repita o mesmo reporte ou escale. Exige " +
+                "`billing.payments.receive` (qualquer operador com a permissão reporta; a trilha registra quem). Não " +
+                "depende de a conta estar aberta nem de haver turno: o pagamento aprovado fica \"a alocar\" se " +
+                "preciso. **Nunca** envie o número do cartão nem o CVV.",
+    )
+    @ApiResponse(responseCode = "200", description = "O reporte foi aplicado: veja o `outcome`.")
+    fun cardResult(
+        @PathVariable folioId: UUID,
+        @PathVariable receiptRequestId: UUID,
+        @Valid @RequestBody body: CardResultRequest,
+    ): CardResultResponse =
+        CardResultResponse(
+            receipts.reportCardResult(FolioId(folioId), ReceiptRequestId(receiptRequestId), body.toReport()),
+        )
 }

@@ -6,6 +6,7 @@ import com.zeny.hotel.billing.application.PreAuthorizationCapture
 import com.zeny.hotel.billing.application.PreAuthorizationInput
 import com.zeny.hotel.shared.ExtensibleEnum
 import com.zeny.hotel.shared.Money
+import com.zeny.hotel.shared.NoCardNumber
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotNull
 import java.time.Instant
@@ -14,7 +15,8 @@ import java.util.UUID
 
 private const val TERMINAL_REFERENCE =
     "Até 20 letras e dígitos (guardado em maiúsculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dígitos " +
-        "tem cara de número de cartão e é recusada (400 `PRE_AUTHORIZATION_INVALID`)."
+        "que passa no algoritmo de Luhn tem cara de número de cartão e é recusada (400 " +
+        "`CARD_NUMBER_NOT_ACCEPTED`); a que não passa fica fora do formato (400 `PRE_AUTHORIZATION_INVALID`)."
 
 @Schema(
     description =
@@ -36,20 +38,24 @@ data class RegisterPreAuthorizationRequest(
     @field:NotNull
     val expiresAt: Instant?,
     @field:Schema(description = "NSU da pré-autorização. $TERMINAL_REFERENCE", maxLength = 20, example = "004512")
+    @field:NoCardNumber
     val nsu: String? = null,
     @field:Schema(
         description = "Código de autorização da pré-autorização (obrigatório). $TERMINAL_REFERENCE",
         maxLength = 20,
         example = "A1B2C3",
     )
+    @field:NoCardNumber
     val authorizationCode: String? = null,
     @field:Schema(description = "A bandeira (só letras e espaços, até 20).", maxLength = 20, example = "VISA")
+    @field:NoCardNumber
     val cardBrand: String? = null,
     @field:Schema(
         description = "Exatamente os 4 últimos dígitos do cartão (nunca o número completo).",
         pattern = "^[0-9]{4}$",
         example = "1234",
     )
+    @field:NoCardNumber
     val cardLast4: String? = null,
 ) {
     fun toInput() =
@@ -76,8 +82,10 @@ data class CapturePreAuthorizationRequest(
     @field:NotNull
     val amount: Money?,
     @field:Schema(description = "NSU da captura. $TERMINAL_REFERENCE", maxLength = 20)
+    @field:NoCardNumber
     val nsu: String? = null,
     @field:Schema(description = "Autorização da captura. $TERMINAL_REFERENCE", maxLength = 20)
+    @field:NoCardNumber
     val authorizationCode: String? = null,
 )
 

@@ -1,5 +1,10 @@
 package com.zeny.hotel.payments.application
 
+import com.zeny.hotel.payments.CardIntentRequest
+import com.zeny.hotel.payments.CardIntentView
+import com.zeny.hotel.payments.CardReport
+import com.zeny.hotel.payments.CardReportOutcome
+import com.zeny.hotel.payments.CardTransactionView
 import com.zeny.hotel.payments.NewPaymentIntent
 import com.zeny.hotel.payments.PaymentFailed
 import com.zeny.hotel.payments.PaymentIntentId
@@ -11,6 +16,8 @@ import com.zeny.hotel.payments.PaymentSucceeded
 import com.zeny.hotel.payments.PaymentsApi
 import com.zeny.hotel.payments.PixChargeRequest
 import com.zeny.hotel.payments.PixChargeView
+import com.zeny.hotel.payments.RefundSupport
+import com.zeny.hotel.payments.RefundView
 import com.zeny.hotel.payments.domain.PaymentIntent
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import com.zeny.hotel.shared.AuditContext
@@ -50,6 +57,15 @@ interface PaymentIntentStore {
         except: PaymentIntentId,
     ): Boolean
 
+    /**
+     * Até [limit] intenções do provedor `TEF`, `PENDING` e com a validade passada em [now], as mais vencidas primeiro
+     * (a seleção do job `payments-tef-expiry`, D3 da E03 do M7). Sem trava: quem expira trava e confere de novo.
+     */
+    fun overdueTefIntents(
+        now: Instant,
+        limit: Int,
+    ): List<PaymentIntentId>
+
     /** A soma das devoluções confirmadas da intenção (zero se nenhuma). */
     fun refundedAmount(id: PaymentIntentId): Money
 
@@ -63,6 +79,12 @@ interface PaymentIntentStore {
  * (`zeny.payments.pix.expiry-grace`) é conferida por quem verifica; aqui, só a validade.
  */
 sealed interface ExpiryProof {
+    /**
+     * A validade passou e não há provedor a consultar (o cartão TEF, D3 da E03 do M7): vale só para a intenção do
+     * provedor `TEF`, que o job `payments-tef-expiry` vence; para qualquer outra, nada vence.
+     */
+    data object ValidityPassed : ExpiryProof
+
     /** A consulta ao provedor disse que a cobrança existe e segue sem pagamento. */
     data object NotPaid : ExpiryProof
 
@@ -87,11 +109,12 @@ sealed interface ExpiryProof {
 /**
  * A [PaymentsApi] (H1 do M3): grava a intenção pendente, submete-a ao provedor e aplica o resultado; confirmada,
  * publica [PaymentSucceeded] na transação (o outbox o entrega depois do commit). A cobrança Pix é delegada ao
- * [PaymentPixCharges] (E02 do M7), e o vencimento com prova ([expire]) é chamado pela verificação da cobrança. Sem
- * conferir permissão; auditada.
+ * [PaymentPixCharges] (E02 do M7), a devolução de um Pix recebido ao [PaymentRefundOrders] (E16 do M7), o cartão TEF
+ * ao [CardPayments] (E03 do M7), e o
+ * vencimento com prova ([expire]) é chamado pela verificação da cobrança. Sem conferir permissão; auditada.
  */
 @Service
-@Suppress("LongParameterList") // as portas da intenção e a cobrança Pix delegada
+@Suppress("LongParameterList", "TooManyFunctions") // as portas da intenção; a cobrança Pix e a devolução delegadas
 class PaymentIntentService(
     private val store: PaymentIntentStore,
     private val providers: PaymentProviders,
@@ -102,10 +125,14 @@ class PaymentIntentService(
     private val pixCharges: PaymentPixCharges,
     private val requests: PaymentProviderRequestStore,
     private val connections: PaymentProviderConnectionSource,
+    private val refundOrders: PaymentRefundOrders,
+    private val cardPayments: CardPayments,
 ) : PaymentsApi {
     @Audited(PaymentsAudit.START_INTENT)
     @Transactional
     override fun start(intent: NewPaymentIntent): PaymentIntentSummary {
+        // O TEF só abre por startCardIntent (a chave de ligar e a validade); aqui, erro de programação.
+        require(intent.provider != PaymentProviderCode.TEF) { "O provedor TEF só abre por startCardIntent" }
         val provider = providers.of(intent.provider)
         val reference = PaymentIntent.reference(intent.reference)
         val created =
@@ -155,7 +182,7 @@ class PaymentIntentService(
     ): Boolean {
         val now = now()
         val intent = if (requestAllows(proof, now)) store.intentForUpdate(intentId) else null
-        if (intent == null || !intent.expirableAt(now)) {
+        if (intent == null || !intent.expirableAt(now) || !proofFits(proof, intent)) {
             audit.noChanges()
             return false
         }
@@ -174,6 +201,12 @@ class PaymentIntentService(
         marked: PaymentProviderEnvironment?,
     ): Boolean = marked != null && connections.current(provider)?.environment == marked
 
+    /** A prova da validade passada só vale para o TEF: um provedor que se consulta só vence pela consulta. */
+    private fun proofFits(
+        proof: ExpiryProof,
+        intent: PaymentIntent,
+    ): Boolean = proof != ExpiryProof.ValidityPassed || intent.provider == PaymentProviderCode.TEF
+
     /** Pendente e com a validade já passada em [now]. */
     private fun PaymentIntent.expirableAt(now: Instant): Boolean =
         status == PaymentIntentStatus.PENDING && expiresAt.let { it != null && now >= it }
@@ -184,7 +217,7 @@ class PaymentIntentService(
         now: Instant,
     ): Boolean =
         when (proof) {
-            ExpiryProof.NotPaid -> {
+            ExpiryProof.NotPaid, ExpiryProof.ValidityPassed -> {
                 true
             }
 
@@ -208,6 +241,27 @@ class PaymentIntentService(
     override fun sendPixCharge(intentId: PaymentIntentId): PixChargeView = pixCharges.send(intentId)
 
     override fun pixCharge(intentId: PaymentIntentId): PixChargeView? = pixCharges.pixCharge(intentId)
+
+    override fun requestRefund(
+        intentId: PaymentIntentId,
+        amount: Money,
+    ): RefundView = refundOrders.request(intentId, amount)
+
+    override fun sendRefund(refundId: UUID): RefundView = refundOrders.send(refundId)
+
+    override fun refund(refundId: UUID): RefundView? = refundOrders.refund(refundId)
+
+    override fun refundSupport(intentId: PaymentIntentId): RefundSupport = refundOrders.support(intentId)
+
+    override fun startCardIntent(request: CardIntentRequest): CardIntentView = cardPayments.start(request)
+
+    override fun reportCardResult(
+        intentId: PaymentIntentId,
+        report: CardReport,
+    ): CardReportOutcome = cardPayments.report(intentId, report)
+
+    override fun cardTransactions(intentId: PaymentIntentId): List<CardTransactionView> =
+        cardPayments.transactions(intentId)
 
     private fun now(): Instant = clock.instant().truncatedTo(ChronoUnit.MICROS)
 }

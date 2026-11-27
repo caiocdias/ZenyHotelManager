@@ -2807,7 +2807,8 @@ classDiagram
 | `TabClosed` | Restaurante | Restaurante (listener próprio, que chama Estoque e Fiscal) | Baixa por ficha técnica; NFC-e |
 | `PaymentSucceeded` | Pagamentos | Contas | Registra pagamento na conta/comanda/parcela |
 | `PaymentFailed` | Pagamentos | — (sem consumidor ainda) | Intenção recusada pelo provedor, com código estável de falha (M7 E01) |
-| `PaymentRefunded` | Pagamentos | — (sem consumidor ainda) | Devolução confirmada pelo provedor, com o valor e o total devolvido da intenção (M7 E01) |
+| `PaymentRefunded` | Pagamentos | — (sem consumidor ainda) | Devolução confirmada pelo provedor, com o valor, o total devolvido da intenção (M7 E01) e o instante da confirmação (M7 E16) |
+| `PaymentRefundFailed` | Pagamentos | — (sem consumidor ainda; Contas na M7 E17) | Devolução recusada, com o valor, o código estável da falha e o instante; o valor volta ao disponível da intenção (M7 E16) |
 | `FiscalDocumentAuthorized` / `Rejected` | Fiscal | Contas | Vínculo da nota; alerta de rejeição |
 | `BusinessDateAdvanced` | Hotel (via Fechamento) | Governança, Manutenção, Checklists | Tarefas do dia (inclusive o plano de chegadas), preventivas e rotinas geradas |
 | `StockBelowMinimum` | Estoque | Estoque (listener próprio, que chama Notificações) | Alerta ao almoxarife |
