@@ -188,7 +188,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E16 | Devolução Pix no provedor | #concluida | E15 | `PaymentsApi` de devolução, envio ao provedor, verificação da situação com cadência, evento de recusa e divergências |
 | E17 | Reembolso integrado na conta | #concluida | E16 | Reembolso do `billing` pelo provedor da intenção, com aprovação, registrado na confirmação no turno da H4 ou "a alocar" |
 | E21 | Guarda de PAN nos DTOs e no log | #concluida | — | Recusa de sequência que pareça número de cartão nos DTOs de pagamento e máscara no log, nos dois formatos (H15) |
-| E03 | Cartão TEF | #pendente | E01, E14, E21 | Cartão reportado pelo cliente (TEF) em duas fases com "não verificado" e reembolso manual só sem devolução pelo provedor (H13, H14, H15) |
+| E03 | Cartão TEF | #em-andamento | E01, E14, E21 | Cartão reportado pelo cliente (TEF) em duas fases com "não verificado" e reembolso manual só sem devolução pelo provedor (H13, H14, H15) |
 | E18 | Cartão Smart POS pelo provedor | #pendente | E03 | Operação no terminal pela porta, resultado por webhook e polling (H13) |
 | E20 | Token de cartão para garantia | #pendente | E03 | Token do provedor para garantia de reserva, sem PAN (RF-PAG-04, H14 d) |
 | E19 | Pré-autorização, captura e cancelamento de cartão | #pendente | E03, E18 | Pré-autorização, captura parcial com liberação da sobra e cancelamento com aprovação nos dois modos (H13) |
@@ -865,7 +865,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E03 — Cartão TEF — #pendente
+## E03 — Cartão TEF — #em-andamento
 
 **Objetivo:** receber cartão integrado pelo modo TEF da ARCHITECTURE §12 — o servidor cria a intenção de cartão e o cliente desktop/PDV executa a transação e reporta o resultado — em duas fases (H14 a), sem que o servidor jamais receba número de cartão ou CVV. A guarda de PAN ficou na E21 (H15). O Smart POS ficou na E18, a pré-autorização, a captura e o cancelamento na E19 (H13), e a tokenização na E20 (H14 d).
 
