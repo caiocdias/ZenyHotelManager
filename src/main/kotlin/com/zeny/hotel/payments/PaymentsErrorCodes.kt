@@ -84,4 +84,19 @@ object PaymentsErrorCodes {
      * inexistente no corpo, com o campo `terminal`).
      */
     val CARD_TERMINAL_UNKNOWN = ErrorCode("CARD_TERMINAL_UNKNOWN")
+
+    /**
+     * 400: token de cartão para garantia fora do formato (o token do provedor, a bandeira, os 4 últimos, o titular ou a
+     * validade) ou cartão já vencido no fuso do hotel, com o campo. O valor que parece um número de cartão é
+     * `CARD_NUMBER_NOT_ACCEPTED`.
+     */
+    val PAYMENT_CARD_TOKEN_INVALID = ErrorCode("PAYMENT_CARD_TOKEN_INVALID")
+
+    /** 404: o token de cartão não existe ou não é do dono informado. */
+    val CARD_TOKEN_NOT_FOUND = ErrorCode("CARD_TOKEN_NOT_FOUND")
+
+    /**
+     * 409: o token de cartão já foi removido ou expurgado (inclusive por outra remoção ou pelo expurgo ao mesmo tempo).
+     */
+    val CARD_TOKEN_NOT_ACTIVE = ErrorCode("CARD_TOKEN_NOT_ACTIVE")
 }

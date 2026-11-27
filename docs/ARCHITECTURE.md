@@ -113,7 +113,7 @@ flowchart LR
 | `checklists` | CHK | Modelos, versões, execuções e rotinas | shared, hotel, staff, files |
 | `rooms` | UH | Tipos de UH, UHs, áreas, status e OOO/OOS | shared, hotel |
 | `guests` | HOS | Hóspedes, empresas, consentimentos e LGPD | shared, files |
-| `payments` | PAG | `PaymentIntent`, Pix, cartão, tokens e conciliação | shared, notifications |
+| `payments` | PAG | `PaymentIntent`, Pix, cartão, tokens e conciliação | shared, notifications, hotel (só a `HotelApi`: o fuso da validade do token de cartão, M7 E20) |
 | `fiscal` | FIS | Perfis fiscais, documentos e provedor fiscal | shared, hotel, files, notifications |
 | `billing` | CTA | Contas, lançamentos, roteamento, caixa, caução e contas a receber | shared, hotel, guests, notifications, payments, fiscal, printing |
 | `rates` | TAR | Planos, preços, restrições, pacotes e políticas | shared, hotel, rooms, billing |

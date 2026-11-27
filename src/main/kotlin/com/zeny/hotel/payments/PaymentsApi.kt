@@ -7,6 +7,7 @@ import com.zeny.hotel.shared.InvalidInputException
 import com.zeny.hotel.shared.Money
 import com.zeny.hotel.shared.TypedId
 import com.zeny.hotel.shared.UuidV7
+import java.text.Normalizer
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -157,6 +158,211 @@ interface PaymentsApi {
 
     /** As transações de cartão da intenção [intentId], da mais antiga à mais nova (uma intenção pode ter várias). */
     fun cardTransactions(intentId: PaymentIntentId): List<CardTransactionView>
+
+    /**
+     * Guarda o token de cartão para garantia [token] (D2 da E20 do M7; RF-PAG-04, RNF-10), já conferido pelo
+     * [NewCardToken]: o token e o titular vão cifrados em campo, com a bandeira, os 4 últimos, a validade, o dono
+     * (opaco: o `payments` não confere a reserva) e o provedor de cartão escolhido (`zeny.payments.card-provider`) com
+     * o ambiente da conexão dele. Nada sai para o provedor. Cartão vencido no fuso do hotel (vale até o fim do mês da
+     * validade): `400 PAYMENT_CARD_TOKEN_INVALID` com o campo; sem provedor de cartão escolhido, ou ele sem conexão:
+     * `422 PAYMENT_CARD_PROVIDER_NOT_CONFIGURED`. Nos recusados nada é gravado. A resposta nunca traz o token.
+     */
+    fun registerCardToken(token: NewCardToken): CardTokenView
+
+    /** Os tokens de cartão do [owner], do mais novo ao mais antigo, em qualquer situação; nunca o token. */
+    fun cardTokens(owner: CardTokenOwner): List<CardTokenView>
+
+    /**
+     * Remove o token [id] do [owner] (D2 da E20 do M7): `ACTIVE → REMOVED` sob a trava da linha, com o token e o
+     * titular apagados na hora (ficam a bandeira, os 4 últimos e a validade). Inexistente ou de outro dono: `404
+     * CARD_TOKEN_NOT_FOUND`; já removido ou expurgado (inclusive por outra remoção ou pelo expurgo ao mesmo tempo):
+     * `409 CARD_TOKEN_NOT_ACTIVE`.
+     */
+    fun removeCardToken(
+        owner: CardTokenOwner,
+        id: CardTokenId,
+    ): CardTokenView
+}
+
+/** Id de um token de cartão para garantia (E20 do M7). */
+@JvmInline
+value class CardTokenId(
+    override val value: UUID,
+) : TypedId {
+    override fun toString(): String = value.toString()
+
+    companion object {
+        fun new(): CardTokenId = CardTokenId(UuidV7.generate())
+    }
+}
+
+/** O tipo do dono de um token de cartão, opaco para o `payments`: hoje só a reserva (H16 do M7; pode crescer). */
+enum class CardTokenOwnerType {
+    RESERVATION,
+}
+
+/** O dono de um token de cartão: o tipo e o id, que o `payments` não confere (quem chama já conferiu). */
+data class CardTokenOwner(
+    val type: CardTokenOwnerType,
+    val id: UUID,
+)
+
+/**
+ * A situação de um token de cartão (D1 da E20 do M7): ativo, removido pelo operador ou expurgado pela retenção (LGPD).
+ * Só o ativo muda (`ACTIVE → REMOVED | PURGED`); removido e expurgado são finais e não têm mais o token nem o titular.
+ */
+enum class CardTokenStatus {
+    ACTIVE,
+    REMOVED,
+    PURGED,
+}
+
+/**
+ * Um token de cartão novo para garantia (D2 da E20 do M7; RNF-10: nunca o número do cartão nem o CVV, só o token que o
+ * componente do provedor gerou, a bandeira, os 4 últimos dígitos, o titular e a validade). Montado só por [invoke],
+ * que normaliza (bandeira em maiúsculas e o titular sem espaços nas pontas, com um só espaço entre as palavras) e
+ * confere, **recusando o que parece um número de cartão** com `400 CARD_NUMBER_NOT_ACCEPTED` no campo, sem eco: o
+ * token que, com `_`, `.` e `:` trocados por espaço, passa no [CardNumbers.looksLikeCardNumber], ou que é só de dígitos
+ * com 13 ou mais; e o titular, a bandeira ou os 4 últimos que passam nele. Depois, fora dos formatos — token
+ * `^[A-Za-z0-9_.:-]{8,255}$`; bandeira `^[A-Z][A-Z ]{0,19}$`; 4 últimos exatos; titular de 1 a 100 letras, espaços e
+ * `.'-` (qualquer dígito é recusado); mês de 1 a 12; ano de 2000 a 2099 —, `400 PAYMENT_CARD_TOKEN_INVALID` com o
+ * campo. Se o cartão já venceu é conferido no registro, no fuso do hotel. O `toString` não mostra o token nem o
+ * titular.
+ */
+@Suppress("LongParameterList") // os dados do token
+data class NewCardToken private constructor(
+    val owner: CardTokenOwner,
+    val token: String,
+    val brand: String,
+    val last4: String,
+    val holderName: String,
+    val expiryMonth: Int,
+    val expiryYear: Int,
+) {
+    init {
+        refuseCardNumbers(token, brand, last4, holderName)
+        checkFormats()
+    }
+
+    override fun toString(): String = "NewCardToken(owner=$owner, brand=$brand, last4=$last4)"
+
+    private fun checkFormats() {
+        ensure(
+            "token",
+            TOKEN.matches(token),
+            "O token do provedor usa de 8 a 255 letras, dígitos, `_`, `.`, `:` ou `-`.",
+        )
+        ensure("brand", BRAND.matches(brand), "A bandeira usa só letras e espaços (até 20).")
+        ensure("last4", LAST4.matches(last4), "Informe exatamente os 4 últimos dígitos.")
+        ensure("holderName", HOLDER.matches(holderName), "O titular usa de 1 a 100 letras, espaços, `.`, `'` ou `-`.")
+        ensure("expiryMonth", expiryMonth in MONTHS, "O mês da validade vai de 1 a 12.")
+        ensure("expiryYear", expiryYear in YEARS, "O ano da validade vai de 2000 a 2099.")
+    }
+
+    companion object {
+        private const val MIN_PAN_DIGITS = 13
+        private val TOKEN = Regex("^[A-Za-z0-9_.:-]{8,255}$")
+        private val TOKEN_SEPARATORS = Regex("[_.:]")
+        private val BRAND = Regex("^[A-Z][A-Z ]{0,19}$")
+        private val LAST4 = Regex("^[0-9]{4}$")
+        private val HOLDER = Regex("^[\\p{L} .'-]{1,100}$")
+        private val SPACES = Regex("\\s+")
+        private val MONTHS = 1..12
+        private val YEARS = 2000..2099
+
+        @Suppress("LongParameterList") // os dados do token
+        operator fun invoke(
+            owner: CardTokenOwner,
+            token: String,
+            brand: String,
+            last4: String,
+            holderName: String,
+            expiryMonth: Int,
+            expiryYear: Int,
+        ): NewCardToken {
+            // O texto como veio, antes da normalização: nenhum PAN passa por ela.
+            refuseCardNumbers(token, brand, last4, holderName)
+            return NewCardToken(
+                owner,
+                token,
+                brand.trim().uppercase().replace(SPACES, " "),
+                last4.trim(),
+                Normalizer.normalize(holderName, Normalizer.Form.NFC).trim().replace(SPACES, " "),
+                expiryMonth,
+                expiryYear,
+            )
+        }
+
+        /** O token que parece um PAN com os separadores dele, ou só de dígitos com 13 ou mais; o PAN nos outros. */
+        private fun refuseCardNumbers(
+            token: String,
+            brand: String,
+            last4: String,
+            holderName: String,
+        ) {
+            if (CardNumbers.looksLikeCardNumber(token.replace(TOKEN_SEPARATORS, " ")) ||
+                (token.length >= MIN_PAN_DIGITS && token.all { it in '0'..'9' })
+            ) {
+                throw cardNumberNotAccepted("token")
+            }
+            mapOf("brand" to brand, "last4" to last4, "holderName" to holderName).forEach { (field, text) ->
+                if (CardNumbers.looksLikeCardNumber(text)) throw cardNumberNotAccepted(field)
+            }
+        }
+
+        private fun ensure(
+            field: String,
+            valid: Boolean,
+            message: String,
+        ) {
+            if (!valid) throw cardTokenInvalid(field, message)
+        }
+    }
+}
+
+/**
+ * Um token de cartão gravado (D2 da E20 do M7), **sem o token do provedor**: o dono, o provedor e o ambiente do
+ * registro, a bandeira, os 4 últimos, o titular (só no `ACTIVE`; nulo depois da remoção ou do expurgo), a validade, a
+ * situação, o prazo de expurgo pelo fim do dono ([purgeAfter]), a criação e o fim. O `toString` não mostra o titular.
+ */
+@Suppress("LongParameterList") // os dados do token
+data class CardTokenView(
+    val id: CardTokenId,
+    val owner: CardTokenOwner,
+    val provider: PaymentProviderCode,
+    val environment: PaymentProviderEnvironment,
+    val brand: String,
+    val last4: String,
+    val holderName: String?,
+    val expiryMonth: Int,
+    val expiryYear: Int,
+    val status: CardTokenStatus,
+    val purgeAfter: Instant?,
+    val createdAt: Instant,
+    val endedAt: Instant?,
+) {
+    override fun toString(): String = "CardTokenView(id=$id, owner=$owner, status=$status)"
+}
+
+/** `400 PAYMENT_CARD_TOKEN_INVALID` com o [field]. */
+internal fun cardTokenInvalid(
+    field: String,
+    message: String,
+): InvalidInputException =
+    InvalidInputException(
+        PaymentsErrorCodes.PAYMENT_CARD_TOKEN_INVALID,
+        message,
+        listOf(FieldViolation(field, PaymentsErrorCodes.PAYMENT_CARD_TOKEN_INVALID.value, message)),
+    )
+
+/** `400 CARD_NUMBER_NOT_ACCEPTED` no [field], sem eco do valor. */
+private fun cardNumberNotAccepted(field: String): InvalidInputException {
+    val message = "O valor parece um número de cartão, que o servidor não aceita."
+    return InvalidInputException(
+        ErrorCodes.CARD_NUMBER_NOT_ACCEPTED,
+        message,
+        listOf(FieldViolation(field, ErrorCodes.CARD_NUMBER_NOT_ACCEPTED.value, message)),
+    )
 }
 
 /**

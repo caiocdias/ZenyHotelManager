@@ -342,21 +342,32 @@ class ModularityTest {
     }
 
     @Test
-    fun `payments depends only on shared and notifications, never on billing`() {
+    fun `payments depends only on shared, notifications and hotel, by public APIs, never on billing`() {
         val payments = modules.getModuleByName("payments").orElseThrow()
+        val allowed = setOf("shared", "notifications", "hotel")
 
         // ARCHITECTURE §3.1 (camada Financeiro), M3 E08 (H1): a intenção de pagamento neutra e os provedores. M7 E14:
-        // notifications (o alerta de falha no envio ao provedor, pela NotificationsApi). Nunca billing: quem é dono do
-        // destino escuta PaymentSucceeded.
+        // notifications (o alerta de falha no envio ao provedor, pela NotificationsApi). M7 E20: hotel (Plataforma; o
+        // fuso da validade do token de cartão, pela HotelApi). Nunca billing nem reservations: quem é dono do destino
+        // escuta PaymentSucceeded, e o dono do token é opaco.
         payments
             .getDirectDependencies(modules)
             .uniqueModules()
             .map { it.identifier.toString() }
-            .toList() shouldContainExactlyInAnyOrder listOf("shared", "notifications")
+            .toList() shouldContainExactlyInAnyOrder allowed.toList()
         PaymentsModule::class.java
             .getAnnotation(ApplicationModule::class.java)
             .allowedDependencies
-            .toSet() shouldBe setOf("shared", "notifications")
+            .toSet() shouldBe allowed
+        // Só a raiz de notifications e hotel (a API pública); verify() também barra os internos.
+        val publicApis = setOf("com.zeny.hotel.notifications", "com.zeny.hotel.hotel")
+        payments
+            .getDirectDependencies(modules)
+            .stream()
+            .map { it.targetType.name }
+            .filter { name -> publicApis.any { name.startsWith("$it.") } }
+            .filter { it.substringBeforeLast('.') !in publicApis }
+            .toList() shouldBe emptyList()
     }
 
     @Test
