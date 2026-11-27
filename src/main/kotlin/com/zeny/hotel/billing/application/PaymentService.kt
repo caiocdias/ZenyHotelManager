@@ -2,14 +2,13 @@ package com.zeny.hotel.billing.application
 
 import com.zeny.hotel.billing.BillingErrorCodes
 import com.zeny.hotel.billing.BillingPermissions
-import com.zeny.hotel.billing.CardMode
 import com.zeny.hotel.billing.CardPreAuthorizationId
-import com.zeny.hotel.billing.CardVerification
 import com.zeny.hotel.billing.CashierShiftId
 import com.zeny.hotel.billing.FolioId
 import com.zeny.hotel.billing.PaymentId
 import com.zeny.hotel.billing.PaymentMethod
 import com.zeny.hotel.billing.PaymentType
+import com.zeny.hotel.billing.ReceiptChargeStatus
 import com.zeny.hotel.billing.domain.Payment
 import com.zeny.hotel.billing.domain.PaymentDraft
 import com.zeny.hotel.billing.domain.PaymentReferences
@@ -258,9 +257,8 @@ class PaymentService(
             intentId
                 ?.let { payments.cardTransactions(PaymentIntentId(it)) }
                 ?.firstOrNull { it.outcome == CardReportOutcome.RECORDED }
-        return sale?.let {
-            CardInfo(CardMode.valueOf(it.mode.name), it.terminalId, it.acquirer, CardVerification.UNVERIFIED)
-        }
+        // A venda `RECORDED` confirmou a intenção: a situação dela é `SUCCEEDED`, final.
+        return sale?.cardInfo(ReceiptChargeStatus.SUCCEEDED)
     }
 
     private fun record(payment: Payment) {

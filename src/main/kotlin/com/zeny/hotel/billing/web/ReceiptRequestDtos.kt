@@ -19,6 +19,7 @@ import jakarta.validation.Valid
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotNull
+import jakarta.validation.constraints.Pattern
 import tools.jackson.core.JsonParser
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JsonNode
@@ -32,14 +33,16 @@ private const val MAX_EXPIRES_IN_MINUTES = 10080L
 
 @Schema(
     description =
-        "O pedido de recebimento Pix na conta (E15 do M7). Entrada estrita: campo desconhecido, texto onde se espera " +
-            "número ou booleano, e número onde se espera texto são `400 VALIDATION_FAILED` com o campo.",
+        "O pedido de recebimento Pix ou por cartão na conta (E15, E03 e E22 do M7). Entrada estrita: campo " +
+            "desconhecido, texto onde se espera número ou booleano, e número onde se espera texto são " +
+            "`400 VALIDATION_FAILED` com o campo.",
 )
 @JsonDeserialize(using = StrictReceiptRequestBody::class)
 data class RequestReceiptRequest(
     @field:Schema(
         description =
-            "A forma do recebimento: `PIX` (sem `card`) ou `CREDIT_CARD`/`DEBIT_CARD` (com `card`, no terminal TEF). " +
+            "A forma do recebimento: `PIX` (sem `card`) ou `CREDIT_CARD`/`DEBIT_CARD` (com `card`, no terminal TEF " +
+                "ou num terminal Smart POS). " +
                 "Outra forma, ou a combinação errada com `card`, é 422 `RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`.",
     )
     @field:NotNull
@@ -55,7 +58,7 @@ data class RequestReceiptRequest(
     @field:Schema(
         description =
             "Validade da cobrança em minutos, inteiro de 1 a 10080 (padrão 30). No cartão, de 1 a 60 (padrão a do " +
-                "terminal TEF); fora disso, 400 `PAYMENT_INTENT_INVALID`.",
+                "modo, TEF ou Smart POS); fora disso, 400 `PAYMENT_INTENT_INVALID`.",
         minimum = "1",
         maximum = "10080",
         example = "30",
@@ -65,7 +68,8 @@ data class RequestReceiptRequest(
     val expiresInMinutes: Int? = null,
     @field:Schema(
         description =
-            "Só no cartão (`CREDIT_CARD`/`DEBIT_CARD`, obrigatório nele): como o cartão é passado. Hoje só `TEF`.",
+            "Só no cartão (`CREDIT_CARD`/`DEBIT_CARD`, obrigatório nele): como o cartão é passado, `TEF` ou " +
+                "`SMART_POS` (com o `terminal`).",
         nullable = true,
     )
     @field:Valid
@@ -74,34 +78,113 @@ data class RequestReceiptRequest(
 
 @Schema(description = "Como o cartão de um pedido de recebimento é passado.")
 data class CardRequest(
-    @field:Schema(description = "O modo: `TEF` (o terminal do hotel).")
+    @field:Schema(
+        description =
+            "O modo: `TEF` (o terminal do hotel; o cliente reporta a venda em `card-result`) ou `SMART_POS` (um " +
+                "terminal do adquirente, que recebe a order pelo provedor; a venda é confirmada pela consulta ao " +
+                "provedor).",
+    )
     @field:NotNull
     val mode: CardMode?,
+    @field:Schema(
+        description =
+            "Só no `SMART_POS`, e obrigatório nele (no `TEF`, ou ausente no `SMART_POS`: 400 `VALIDATION_FAILED` " +
+                "no campo): o apelido do terminal, um dos de `GET /card-terminals` (`[A-Z0-9_-]`, até 32). Apelido " +
+                "que não está configurado: 400 `CARD_TERMINAL_UNKNOWN` no campo. **Nunca** o número do cartão.",
+        nullable = true,
+        pattern = TERMINAL_PATTERN,
+        maxLength = TERMINAL_MAX_LENGTH,
+        example = "POS-1",
+    )
+    @field:Pattern(regexp = TERMINAL_PATTERN)
+    @field:NoCardNumber
+    val terminal: String? = null,
 )
+
+private const val TERMINAL_PATTERN = "^[A-Z0-9_-]{1,32}$"
+private const val TERMINAL_MAX_LENGTH = 32
 
 @Schema(description = "O cartão de um pedido de recebimento ou de um pagamento (sem NSU, autorização nem número).")
 data class CardResponse(
-    @field:Schema(description = "Como o cartão foi passado (trate um valor desconhecido sem falhar).")
+    @field:Schema(
+        description =
+            "Como o cartão foi passado: `TEF` ou `SMART_POS`. A lista pode crescer (`x-extensible-enum`): trate um " +
+                "valor desconhecido sem falhar.",
+    )
     @field:ExtensibleEnum
     val mode: CardMode,
-    @field:Schema(description = "O terminal que reportou a venda (nulo antes de haver venda gravada).", nullable = true)
+    @field:Schema(
+        description =
+            "O terminal da venda. No TEF, o que reportou a venda (nulo antes de haver venda gravada); no Smart POS, " +
+                "o apelido do terminal, já antes da venda.",
+        nullable = true,
+    )
     val terminalId: String?,
-    @field:Schema(description = "O adquirente informado pelo terminal, se houve.", nullable = true)
+    @field:Schema(
+        description =
+            "O adquirente: no TEF, o informado pelo terminal, se houve; no Smart POS, o código do provedor, depois " +
+                "da venda.",
+        nullable = true,
+    )
     val acquirer: String?,
     @field:Schema(
         description =
-            "`UNVERIFIED`: a venda foi reportada pelo cliente e ainda não foi conciliada com a fonte do adquirente. " +
-                "Nulo antes de haver venda gravada. A lista pode crescer (`x-extensible-enum`): trate um valor " +
-                "desconhecido sem falhar.",
+            "`UNVERIFIED`: a venda foi reportada pelo cliente (TEF) e ainda não foi conciliada com a fonte do " +
+                "adquirente. `PROVIDER_CONFIRMED`: a venda do Smart POS foi confirmada pela consulta ao provedor do " +
+                "adquirente. Nulo antes de haver venda gravada. A lista pode crescer (`x-extensible-enum`): trate um " +
+                "valor desconhecido sem falhar.",
         nullable = true,
     )
     @field:ExtensibleEnum
     val verification: CardVerification?,
+    @field:Schema(
+        description =
+            "A situação da cobrança no `payments`: `PENDING`, `SUCCEEDED`, `FAILED` (recusada ou cancelada no " +
+                "terminal) ou `EXPIRED`. A recusa e o vencimento não mudam o pedido (`AWAITING_PAYMENT`): lê-se " +
+                "aqui, para esperar ou abrir outro pedido. A lista pode crescer (`x-extensible-enum`): trate um " +
+                "valor desconhecido sem falhar.",
+    )
+    @field:ExtensibleEnum
+    val chargeStatus: ReceiptChargeStatus,
+    @field:Schema(
+        description =
+            "Só no Smart POS e só na leitura do pedido de recebimento (nulo no TEF e no pagamento): a situação do " +
+                "envio da order ao terminal, `PENDING` (o job repete o envio), `SENT`, `FAILED` ou `DISMISSED`. A " +
+                "lista pode crescer (`x-extensible-enum`): trate um valor desconhecido sem falhar.",
+        nullable = true,
+    )
+    @field:ExtensibleEnum
+    val requestStatus: ReceiptChargeSending?,
+    @field:Schema(
+        description =
+            "Só no Smart POS e só na leitura do pedido de recebimento (nulo no TEF e no pagamento): a intenção está " +
+                "segura à espera da conciliação (a order ficou divergente ou desconhecida). Com `chargeStatus`: " +
+                "`PENDING` e `held`, não cobre de novo, espere a conciliação; `EXPIRED` ou `FAILED` e `held`, o " +
+                "dinheiro pode ter saído: um novo pedido só depois de conferir; `SUCCEEDED` e `held`, o pagamento " +
+                "vale, e a conciliação confere o que o adquirente mostrou depois.",
+        nullable = true,
+    )
+    val held: Boolean?,
 ) {
     companion object {
-        fun of(card: CardInfo) = CardResponse(card.mode, card.terminalId, card.acquirer, card.verification)
+        fun of(card: CardInfo) =
+            CardResponse(
+                card.mode,
+                card.terminalId,
+                card.acquirer,
+                card.verification,
+                card.chargeStatus,
+                card.requestStatus,
+                card.held,
+            )
     }
 }
+
+@Schema(description = "Um terminal Smart POS que o cliente pode escolher no pedido de recebimento.")
+data class CardTerminalResponse(
+    @field:Schema(description = "O apelido do terminal (nunca o id dele no adquirente).", example = "POS-1")
+    val terminal: String,
+)
 
 @JsonDeserialize(using = StrictCardResultBody::class)
 @Schema(
@@ -285,8 +368,9 @@ data class ReceiptRequestResponse(
 
 /**
  * Lê o corpo do pedido sem a leniência do Jackson do projeto (que ignora campo desconhecido e coage número, texto e
- * booleano entre si): campo desconhecido, `amount` que não é texto decimal de [Money], `method` fora das formas,
- * `deposit` que não é `true` ou `false` e `expiresInMinutes` que não é um inteiro do JSON são erro de formato **do
+ * booleano entre si): campo desconhecido (também no `card`), `amount` que não é texto decimal de [Money], `method` fora
+ * das formas, `deposit` que não é `true` ou `false`, `expiresInMinutes` que não é um inteiro do JSON e
+ * `card.terminal` que não é texto são erro de formato **do
  * campo** (`400 VALIDATION_FAILED`, sem repetir o valor). Campo ausente ou `null` fica sem valor (`method` e `amount`
  * são exigidos depois, pela validação).
  */
@@ -360,14 +444,18 @@ internal class StrictReceiptRequestBody : ValueDeserializer<RequestReceiptReques
         val node = field.second
         if (!node.isObject) throw invalid(parser, field.first, "objeto")
         node.propertyNames().forEach { name ->
-            if (name != "mode") throw invalid(parser, "${field.first}.$name", "campo desconhecido")
+            if (name !in CARD_FIELDS) throw invalid(parser, "${field.first}.$name", "campo desconhecido")
         }
         val mode =
             node.get("mode")?.takeUnless { it.isNull }?.let { value ->
                 CardMode.entries.singleOrNull { value.isString && it.name == value.asString() }
                     ?: throw invalid(parser, "${field.first}.mode", "modo desconhecido")
             }
-        return CardRequest(mode)
+        val terminal =
+            node.get("terminal")?.takeUnless { it.isNull }?.let { value ->
+                if (value.isString) value.asString() else throw invalid(parser, "${field.first}.terminal", "texto")
+            }
+        return CardRequest(mode, terminal)
     }
 
     /** Erro de formato do campo [field]: o caminho dele vai no problema; a mensagem não leva o valor. */
@@ -382,6 +470,7 @@ internal class StrictReceiptRequestBody : ValueDeserializer<RequestReceiptReques
 
     private companion object {
         val FIELDS = setOf("method", "amount", "deposit", "expiresInMinutes", "card")
+        val CARD_FIELDS = setOf("mode", "terminal")
     }
 }
 

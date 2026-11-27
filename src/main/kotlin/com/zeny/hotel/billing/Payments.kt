@@ -118,17 +118,23 @@ enum class RefundSending {
     DISMISSED,
 }
 
-/** Como o cartão é passado (o espelho do `CardMode` do `payments`; a lista pode crescer). */
+/**
+ * Como o cartão é passado (o espelho do `CardMode` do `payments`; a lista pode crescer): no terminal TEF do hotel, ou
+ * num terminal Smart POS pelo provedor do adquirente (E22 do M7).
+ */
 enum class CardMode {
     TEF,
+    SMART_POS,
 }
 
 /**
  * Se a venda de cartão foi conferida contra a fonte do adquirente (E03 do M7, H14 b): [UNVERIFIED] é a venda reportada
- * pelo cliente e ainda não conciliada. A lista pode crescer (a E05 acrescenta a conferida).
+ * pelo cliente e ainda não conciliada; [PROVIDER_CONFIRMED], a venda do Smart POS confirmada pela consulta ao provedor
+ * do adquirente (E22 do M7). A lista pode crescer (a E05 acrescenta a conferida do TEF).
  */
 enum class CardVerification {
     UNVERIFIED,
+    PROVIDER_CONFIRMED,
 }
 
 /** O que o reporte do terminal fez (o espelho do `CardReportOutcome` do `payments`; a lista pode crescer). */

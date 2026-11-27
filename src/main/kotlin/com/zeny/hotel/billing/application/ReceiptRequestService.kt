@@ -20,11 +20,14 @@ import com.zeny.hotel.billing.domain.PaymentReferences
 import com.zeny.hotel.billing.domain.ReceiptRequest
 import com.zeny.hotel.payments.CardIntentRequest
 import com.zeny.hotel.payments.CardReport
+import com.zeny.hotel.payments.CardTransactionSource
+import com.zeny.hotel.payments.CardTransactionView
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.PaymentSucceeded
 import com.zeny.hotel.payments.PaymentTarget
 import com.zeny.hotel.payments.PaymentsApi
+import com.zeny.hotel.payments.PaymentsErrorCodes
 import com.zeny.hotel.payments.PixChargeRequest
 import com.zeny.hotel.payments.PixChargeView
 import com.zeny.hotel.shared.AuditContext
@@ -34,6 +37,10 @@ import com.zeny.hotel.shared.BusinessRuleException
 import com.zeny.hotel.shared.ConflictException
 import com.zeny.hotel.shared.CurrentActor
 import com.zeny.hotel.shared.CursorPage
+import com.zeny.hotel.shared.ErrorCodes
+import com.zeny.hotel.shared.FieldViolation
+import com.zeny.hotel.shared.FieldViolationCodes
+import com.zeny.hotel.shared.InvalidInputException
 import com.zeny.hotel.shared.Money
 import com.zeny.hotel.shared.NotFoundException
 import com.zeny.hotel.shared.PageCursor
@@ -71,16 +78,32 @@ data class ReceiptRequestView(
 )
 
 /**
- * O cartão de um pedido de recebimento ou de um pagamento (E03 do M7): o modo, o terminal e o adquirente da venda
- * reportada e a [verification] dela (`UNVERIFIED` enquanto reportada só pelo cliente; nula antes de haver venda
- * gravada). Sem NSU, autorização nem dado do cartão.
+ * O cartão de um pedido de recebimento ou de um pagamento (E03 e E22 do M7): o modo, o terminal e o adquirente da venda
+ * e a [verification] dela (`UNVERIFIED` enquanto reportada só pelo cliente, `PROVIDER_CONFIRMED` na venda do Smart POS
+ * confirmada pela consulta ao provedor; nula antes de haver venda gravada) e a situação da intenção ([chargeStatus]).
+ * No Smart POS, o terminal é o apelido já antes da venda. **Só na leitura do pedido** e só no Smart POS: a situação do
+ * envio da order ([requestStatus]) e se a intenção está segura à espera da conciliação ([held]); nulos no pagamento e
+ * no TEF. Sem NSU, autorização nem dado do cartão.
  */
 data class CardInfo(
     val mode: CardMode,
     val terminalId: String?,
     val acquirer: String?,
     val verification: CardVerification?,
+    val chargeStatus: ReceiptChargeStatus,
+    val requestStatus: ReceiptChargeSending? = null,
+    val held: Boolean? = null,
 )
+
+/**
+ * O cartão da venda gravada, com a situação [chargeStatus] da intenção: a venda achada pela consulta ao provedor
+ * (Smart POS) é `PROVIDER_CONFIRMED`; a reportada pelo cliente (TEF), `UNVERIFIED`.
+ */
+internal fun CardTransactionView.cardInfo(chargeStatus: ReceiptChargeStatus): CardInfo {
+    val byProvider = source == CardTransactionSource.PROVIDER
+    val verification = if (byProvider) CardVerification.PROVIDER_CONFIRMED else CardVerification.UNVERIFIED
+    return CardInfo(CardMode.valueOf(mode.name), terminalId, acquirer, verification, chargeStatus)
+}
 
 /** A cobrança Pix de um pedido de recebimento, como o `billing` a mostra. O `toString` não mostra o copia-e-cola. */
 data class ReceiptRequestPix(
@@ -132,8 +155,10 @@ class ReceiptRequestService(
         deposit: Boolean,
         expiresInMinutes: Int?,
         card: CardMode? = null,
+        terminal: String? = null,
     ): ReceiptRequestView {
         authorization.require(BillingPermissions.PAYMENTS_RECEIVE)
+        requireTerminalFor(card, terminal)
         val form = requestedForm(method, card)
         PaymentDraft.requireAmount("amount", amount)
         val validity = Duration.ofMinutes((expiresInMinutes ?: DEFAULT_EXPIRES_IN_MINUTES).toLong())
@@ -144,23 +169,24 @@ class ReceiptRequestService(
         folio.requireOpen()
         val purpose = if (deposit) BillingPaymentIntents.FOLIO_DEPOSIT else BillingPaymentIntents.FOLIO_PAYMENT
         val target = PaymentTarget(BillingPaymentIntents.FOLIO_TARGET, folio.id.value)
-        // Cartão: a intenção TEF (a validade de 1 a 60 minutos é do `payments`); Pix: a cobrança, que só enfileira.
+        // Cartão: a intenção TEF ou Smart POS (a validade de 1 a 60 minutos e o apelido são do `payments`, que só
+        // enfileira a order); Pix: a cobrança, que só enfileira.
         val charge =
             if (card == null) payments.startPixCharge(PixChargeRequest(purpose, target, amount, validity)) else null
         val intentId =
             if (card == null) {
                 checkNotNull(charge).intentId
             } else {
-                payments
-                    .startCardIntent(
-                        CardIntentRequest(
-                            purpose,
-                            target,
-                            amount,
-                            PaymentsCardMode.valueOf(card.name),
-                            expiresInMinutes?.let { Duration.ofMinutes(it.toLong()) },
-                        ),
-                    ).intentId
+                startCardIntent(
+                    CardIntentRequest(
+                        purpose,
+                        target,
+                        amount,
+                        PaymentsCardMode.valueOf(card.name),
+                        expiresInMinutes?.let { Duration.ofMinutes(it.toLong()) },
+                        terminal,
+                    ),
+                ).intentId
             }
         val receipt =
             ReceiptRequest.request(
@@ -179,6 +205,47 @@ class ReceiptRequestService(
     }
 
     /**
+     * O apelido do terminal é obrigatório no Smart POS e proibido no TEF (`400 VALIDATION_FAILED` em `card.terminal`).
+     */
+    private fun requireTerminalFor(
+        card: CardMode?,
+        terminal: String?,
+    ) {
+        val violation =
+            when {
+                card == CardMode.SMART_POS && terminal == null -> {
+                    FieldViolation(TERMINAL_FIELD, FieldViolationCodes.REQUIRED, "Informe o terminal Smart POS.")
+                }
+
+                card != CardMode.SMART_POS && terminal != null -> {
+                    FieldViolation(TERMINAL_FIELD, FieldViolationCodes.INVALID_VALUE, "O terminal é só do Smart POS.")
+                }
+
+                else -> {
+                    return
+                }
+            }
+        throw InvalidInputException(ErrorCodes.VALIDATION_FAILED, violation.message, listOf(violation))
+    }
+
+    /**
+     * A intenção de cartão no `payments`; o apelido desconhecido (`400 CARD_TERMINAL_UNKNOWN`, no campo `terminal` do
+     * `payments`) sobe com o campo do corpo do pedido, `card.terminal`.
+     */
+    private fun startCardIntent(request: CardIntentRequest) =
+        try {
+            payments.startCardIntent(request)
+        } catch (e: InvalidInputException) {
+            if (e.code != PaymentsErrorCodes.CARD_TERMINAL_UNKNOWN) throw e
+            throw InvalidInputException(
+                e.code,
+                e.message,
+                e.violations.map { it.copy(field = "card.${it.field}") },
+                e,
+            )
+        }
+
+    /**
      * A forma do pedido: `PIX` sem `card`, ou `CREDIT_CARD`/`DEBIT_CARD` com `card`; qualquer outra combinação é
      * `422 RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`.
      */
@@ -192,8 +259,8 @@ class ReceiptRequestService(
         if (!supported || form == null) {
             throw BusinessRuleException(
                 BillingErrorCodes.RECEIPT_REQUEST_METHOD_NOT_SUPPORTED,
-                "Use PIX, ou CREDIT_CARD ou DEBIT_CARD com o subobjeto `card` (modo TEF); as outras formas ainda " +
-                    "não têm cobrança integrada.",
+                "Use PIX, ou CREDIT_CARD ou DEBIT_CARD com o subobjeto `card` (modo TEF ou SMART_POS); as outras " +
+                    "formas ainda não têm cobrança integrada.",
             )
         }
         return form
@@ -202,11 +269,12 @@ class ReceiptRequestService(
     /**
      * Aplica o resultado de uma venda de cartão que o terminal TEF reportou para o pedido [id] da conta [folioId] (D4
      * da E03 do M7, o contrato de duas fases): `billing.payments.receive`; o pedido tem de ser de cartão (`409
-     * RECEIPT_REQUEST_NOT_CARD`). A situação do pedido não é conferida: o `payments` decide sempre, pelo terminal e
-     * o NSU, o replay (o mesmo `outcome`, mesmo com o pedido já registrado), a divergência (aprovado numa intenção já
-     * final) ou o `409 CARD_REPORT_CONFLICT`. Não depende da conta nem do turno: o pagamento aprovado é
-     * registrado depois, pela regra H4 (turno aberto de quem pediu e conta aberta,
-     * senão "a alocar"). Nada é gravado no `billing` aqui; o `payments` grava a venda e confirma a intenção.
+     * RECEIPT_REQUEST_NOT_CARD`) e do TEF (`409 RECEIPT_REQUEST_NOT_TEF`: o Smart POS é confirmado pela consulta ao
+     * provedor, E22 do M7), sem reportar nada ao `payments`. A situação do pedido não é conferida: o `payments` decide
+     * sempre, pelo terminal e o NSU, o replay (o mesmo `outcome`, mesmo com o pedido já registrado), a divergência
+     * (aprovado numa intenção já final) ou o `409 CARD_REPORT_CONFLICT`. Não depende da conta nem do turno: o pagamento
+     * aprovado é registrado depois, pela regra H4 (turno aberto de quem pediu e conta aberta, senão "a alocar"). Nada é
+     * gravado no `billing` aqui; o `payments` grava a venda e confirma a intenção.
      */
     @Audited(BillingAudit.REPORT_CARD_RESULT)
     @Transactional
@@ -218,6 +286,7 @@ class ReceiptRequestService(
         authorization.require(BillingPermissions.PAYMENTS_RECEIVE)
         val receipt = receipts.find(id)?.takeIf { it.folioId == folioId } ?: throw receiptRequestNotFound()
         requireCard(receipt)
+        requireTef(receipt)
         audit.noChanges()
         return CardReportOutcome.valueOf(
             payments.reportCardResult(PaymentIntentId(receipt.paymentIntentId), report).name,
@@ -230,6 +299,16 @@ class ReceiptRequestService(
             throw ConflictException(
                 BillingErrorCodes.RECEIPT_REQUEST_NOT_CARD,
                 "O pedido de recebimento não é de cartão: não recebe o resultado de um terminal.",
+            )
+        }
+    }
+
+    /** Só o pedido TEF (a intenção sem operação de terminal) recebe o resultado de um terminal. */
+    private fun requireTef(receipt: ReceiptRequest) {
+        if (payments.terminalOperation(PaymentIntentId(receipt.paymentIntentId)) != null) {
+            throw ConflictException(
+                BillingErrorCodes.RECEIPT_REQUEST_NOT_TEF,
+                "O pedido de recebimento é do Smart POS: o resultado vem da consulta ao provedor, não do terminal.",
             )
         }
     }
@@ -385,10 +464,32 @@ class ReceiptRequestService(
             if (isCard) cardOf(paymentIntentId) else null,
         )
 
-    /** O cartão do pedido: o modo sempre; o terminal, o adquirente e a verificação só com a venda gravada. */
+    /**
+     * O cartão do pedido: o modo (`SMART_POS` se a intenção tem operação de terminal) e a situação da intenção sempre;
+     * o adquirente e a verificação só com a venda gravada; no Smart POS, o apelido do terminal, o envio da order e
+     * `held` já antes da venda.
+     */
     private fun cardOf(intentId: UUID): CardInfo {
-        val sale = recordedSale(intentId) ?: return CardInfo(CardMode.TEF, null, null, null)
-        return CardInfo(CardMode.valueOf(sale.mode.name), sale.terminalId, sale.acquirer, CardVerification.UNVERIFIED)
+        val id = PaymentIntentId(intentId)
+        val chargeStatus =
+            ReceiptChargeStatus.valueOf(checkNotNull(payments.intent(id)) { "Intenção $intentId ausente" }.status.name)
+        val operation = payments.terminalOperation(id)
+        val mode = if (operation == null) CardMode.TEF else CardMode.SMART_POS
+        val card = recordedSale(intentId)?.cardInfo(chargeStatus) ?: CardInfo(mode, null, null, null, chargeStatus)
+        return operation?.let {
+            card.copy(
+                terminalId = card.terminalId ?: it.terminal,
+                requestStatus = ReceiptChargeSending.valueOf(it.requestStatus.name),
+                held = it.held,
+            )
+        } ?: card
+    }
+
+    /** Os terminais Smart POS que o cliente pode escolher (`billing.payments.receive`): os apelidos, em ordem. */
+    @Transactional(readOnly = true)
+    fun cardTerminals(): List<String> {
+        authorization.require(BillingPermissions.PAYMENTS_RECEIVE)
+        return payments.cardTerminals().map { it.terminal }
     }
 
     /** A cobrança sem o copia-e-cola se ela já não é pagável (paga, vencida, recusada ou segurada). */
@@ -404,6 +505,7 @@ class ReceiptRequestService(
 
     private companion object {
         const val DEFAULT_EXPIRES_IN_MINUTES = 30
+        const val TERMINAL_FIELD = "card.terminal"
     }
 }
 
