@@ -8,8 +8,8 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import java.time.Duration
 
 /**
- * Espera os listeners do inventário do `reservations` (M4 E05), o da marca de realocação (E10) e os da submissão à
- * FNRH (M5 E08) terminarem: a criação, a troca de tipo, a desativação e a reativação de UH e cada OOO disparam um
+ * Espera os listeners do inventário do `reservations` (M4 E05), o da marca de realocação (E10), os da submissão à
+ * FNRH (M5 E08) e os da retenção do token de cartão (M7 E20) terminarem: a criação, a troca de tipo, a desativação e a reativação de UH e cada OOO disparam um
  * listener assíncrono que abre uma transação de escrita para refazer os contadores. Enquanto ela está aberta, o
  * download da sincronização offline
  * (H6 do M2) não serve nenhuma mudança confirmada depois de ela começar (o cursor só anda até as transações
@@ -37,10 +37,11 @@ object InventoryListenersQuiescence {
             .sql(
                 "SELECT count(*) FROM shared.event_publication WHERE completion_date IS NULL " +
                     "AND status IS DISTINCT FROM 'FAILED' AND (listener_id LIKE :inventory " +
-                    "OR listener_id LIKE :marks OR listener_id LIKE :fnrh)",
+                    "OR listener_id LIKE :marks OR listener_id LIKE :fnrh OR listener_id LIKE :cardTokens)",
             ).param("inventory", "%reservations.application.InventoryListeners%")
             .param("marks", "%reservations.application.ReallocationListener%")
             .param("fnrh", "%fnrh.application.FnrhSubmissionListeners%")
+            .param("cardTokens", "%reservations.application.ReservationCardTokenRetention%")
             .query(Int::class.java)
             .single()
 

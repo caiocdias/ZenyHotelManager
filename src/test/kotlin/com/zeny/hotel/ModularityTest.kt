@@ -440,14 +440,16 @@ class ModularityTest {
     @Test
     fun `reservations depends only on the allowed modules, by public APIs`() {
         val reservations = modules.getModuleByName("reservations").orElseThrow()
-        val allowed = setOf("shared", "hotel", "rooms", "rates", "guests", "billing", "notifications", "printing")
+        val allowed =
+            setOf("shared", "hotel", "rooms", "rates", "guests", "billing", "notifications", "printing", "payments")
 
         // ARCHITECTURE §3.1 (camada Hospedagem), M4 E05: hotel (data operacional pela HotelApi) e rooms (UHs ativas e
         // períodos OOO pela RoomsApi; os eventos RoomRegistryChanged e OutOfOrderChanged); E06: rates (vendabilidade,
         // preço, cotação e calendário de preços e restrições pela RatesApi); E07: guests (hóspedes pela GuestsApi, o
         // evento GuestsMerged e as portas de privacidade) e billing (a conta da reserva pela BillingApi); E10:
         // notifications (a notificação de realocação pela NotificationsApi, H11); M5 E11: printing (a confirmação em
-        // PDF e na fila de impressão pela PrintingApi); nunca iam.
+        // PDF e na fila de impressão pela PrintingApi); M7 E20: payments (o token de cartão para garantia e a retenção
+        // dele pela PaymentsApi, H16); nunca iam.
         reservations
             .getDirectDependencies(modules)
             .uniqueModules()
@@ -467,6 +469,7 @@ class ModularityTest {
                 "com.zeny.hotel.billing",
                 "com.zeny.hotel.notifications",
                 "com.zeny.hotel.printing",
+                "com.zeny.hotel.payments",
             )
         reservations
             .getDirectDependencies(modules)

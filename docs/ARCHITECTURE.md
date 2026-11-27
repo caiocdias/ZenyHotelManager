@@ -117,7 +117,7 @@ flowchart LR
 | `fiscal` | FIS | Perfis fiscais, documentos e provedor fiscal | shared, hotel, files, notifications |
 | `billing` | CTA | Contas, lançamentos, roteamento, caixa, caução e contas a receber | shared, hotel, guests, notifications, payments, fiscal, printing |
 | `rates` | TAR | Planos, preços, restrições, pacotes e políticas | shared, hotel, rooms, billing |
-| `reservations` | RES | Bookings, reservas, bloqueios, alocação e **disponibilidade** | shared, hotel, rooms, rates, guests, billing, notifications, printing |
+| `reservations` | RES | Bookings, reservas, bloqueios, alocação e **disponibilidade** | shared, hotel, rooms, rates, guests, billing, notifications, printing, payments (só a `PaymentsApi`: o token de cartão para garantia e a retenção dele pela finalidade, M7 E20, H16) |
 | `frontdesk` | REC | Orquestra check-in/out, walk-in, troca de UH, recados e itens de empréstimo | shared, hotel, files, rates (só os tipos públicos da `ReservationsApi`: `RatePlanId`, `GuaranteeType`, `PackageId` e `PackageCharge`; nenhuma chamada à `RatesApi`), reservations, rooms, guests, billing, staff (só a `StaffApi`: o setor e o responsável dos recados), payments, fiscal, printing |
 | `fnrh` | FNRH | Integração com a FNRH | shared, hotel, reservations, guests, notifications, `frontdesk` (só a porta `RegistrationCardLabels`, M6 E15) |
 | `distribution` | DIS | Integração com o channel manager | shared, rooms, rates, reservations, notifications |
