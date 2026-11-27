@@ -31,6 +31,12 @@ enum class ConfirmationDiscrepancyKind {
 
     /** O provedor diz não feita uma devolução já confirmada (D3 da E16 do M7). */
     NOT_DONE_AFTER_SUCCESS,
+
+    /**
+     * O terminal TEF aprovou a venda com a intenção já final (`EXPIRED`, `FAILED` ou `SUCCEEDED` por outro NSU): a
+     * transação de cartão fica gravada, sem segundo pagamento, para a conciliação (D3 da E03 do M7). Sem `endToEndId`.
+     */
+    CARD_APPROVED_AFTER_FINAL,
     ;
 
     companion object {
@@ -39,6 +45,12 @@ enum class ConfirmationDiscrepancyKind {
          * o banco repete a regra num `CHECK`). Não seguram a intenção.
          */
         val OF_REFUND: Set<ConfirmationDiscrepancyKind> = setOf(REFUNDED_AFTER_FAILURE, NOT_DONE_AFTER_SUCCESS)
+
+        /**
+         * Os tipos de uma transação de cartão: a divergência leva a transação (`card_transaction_id`, obrigatório nele
+         * e nulo nos outros; o banco repete a regra num `CHECK`) e não tem `endToEndId`. Não seguram a intenção.
+         */
+        val OF_CARD: Set<ConfirmationDiscrepancyKind> = setOf(CARD_APPROVED_AFTER_FINAL)
 
         /**
          * Os tipos que seguram uma intenção ainda pendente (o dinheiro chegou, mas não a confirma): ela sai da
@@ -53,22 +65,34 @@ enum class ConfirmationDiscrepancyKind {
  * Uma observação do provedor que não confirmou a intenção, guardada para a conciliação (E05): o motivo, o valor e o
  * `endToEndId` observados e o instante em que o servidor a recebeu. Fato *append-only* (RN-03), sem texto livre do
  * provedor; a intenção não muda. A de uma devolução ([ConfirmationDiscrepancyKind.OF_REFUND], D3 da E16 do M7) leva a
- * devolução [refundId], com o valor dela e o `endToEndId` da intenção; as outras, nenhuma.
+ * devolução [refundId], com o valor dela e o `endToEndId` da intenção; a de cartão ([ConfirmationDiscrepancyKind.OF_CARD],
+ * D3 da E03 do M7) leva a transação [cardTransactionId], com o valor dela e sem `endToEndId` (nulo só nela); as outras,
+ * nenhuma das duas.
  */
 data class ConfirmationDiscrepancy(
     val id: UUID,
     val intentId: PaymentIntentId,
     val kind: ConfirmationDiscrepancyKind,
     val observedAmount: Money,
-    val observedEndToEndId: String,
+    val observedEndToEndId: String?,
     val observedAt: Instant,
     val refundId: UUID? = null,
+    val cardTransactionId: UUID? = null,
 ) {
     init {
         require(observedAmount.isPositive()) { "Valor observado não positivo" }
-        require(PaymentIdentifiers.isEndToEndId(observedEndToEndId)) { "endToEndId observado fora do padrão" }
+        require(
+            if (kind in ConfirmationDiscrepancyKind.OF_CARD) {
+                observedEndToEndId == null
+            } else {
+                observedEndToEndId != null && PaymentIdentifiers.isEndToEndId(observedEndToEndId)
+            },
+        ) { "endToEndId observado ausente ou fora do padrão (só o cartão não tem)" }
         require((kind in ConfirmationDiscrepancyKind.OF_REFUND) == (refundId != null)) {
             "Divergência de devolução sem a devolução, ou de confirmação com uma"
+        }
+        require((kind in ConfirmationDiscrepancyKind.OF_CARD) == (cardTransactionId != null)) {
+            "Divergência de cartão sem a transação, ou de outro tipo com uma"
         }
     }
 
@@ -89,6 +113,22 @@ data class ConfirmationDiscrepancy(
             observedEndToEndId,
             observedAt,
             refundId,
+        )
+
+        /** A divergência do aprovado tardio da transação [cardTransactionId] (D3 da E03 do M7). */
+        fun ofCard(
+            intentId: PaymentIntentId,
+            cardTransactionId: UUID,
+            observedAmount: Money,
+            observedAt: Instant,
+        ) = ConfirmationDiscrepancy(
+            UuidV7.generate(),
+            intentId,
+            ConfirmationDiscrepancyKind.CARD_APPROVED_AFTER_FINAL,
+            observedAmount,
+            null,
+            observedAt,
+            cardTransactionId = cardTransactionId,
         )
     }
 }

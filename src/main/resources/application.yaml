@@ -368,6 +368,13 @@ zeny:
     tef:
       enabled: false
       intent-validity: PT15M
+      # O job payments-tef-expiry, sob trava do ShedLock, vence sem consulta a intenção TEF que passou da validade
+      # (o TEF não tem provedor a consultar), até batch-size por rodada, as mais vencidas primeiro. O aprovado que
+      # chega depois vira divergência (CARD_APPROVED_AFTER_FINAL).
+      expiry:
+        interval: PT1M
+        initial-delay: PT1M
+        batch-size: 50
     # Verificação das devoluções (M7 E16): o job payments-refund-checks, sob trava do ShedLock, consulta o provedor pela
     # cadência de cada devolução pedida (a próxima em max(30 s, min(idade/10, 30 min))), as mais atrasadas primeiro, até
     # batch-size por rodada. A devolução cujo pedido nunca saiu (sem marca de escrita, provedor sem conexão) é recusada

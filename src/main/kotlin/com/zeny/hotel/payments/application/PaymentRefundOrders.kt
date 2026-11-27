@@ -6,6 +6,7 @@ import com.zeny.hotel.payments.PaymentProviderEnvironment
 import com.zeny.hotel.payments.PaymentsErrorCodes
 import com.zeny.hotel.payments.RefundRequestStatus
 import com.zeny.hotel.payments.RefundStatus
+import com.zeny.hotel.payments.RefundSupport
 import com.zeny.hotel.payments.RefundView
 import com.zeny.hotel.payments.domain.PaymentIntent
 import com.zeny.hotel.payments.domain.PaymentRefundStatus
@@ -146,6 +147,22 @@ class PaymentRefundOrders(
     /** A devolução [refundId]; `null` se ela não existe ou não foi pedida pela `PaymentsApi`. */
     @Transactional(readOnly = true)
     fun refund(refundId: UUID): RefundView? = checks.find(refundId)?.view()
+
+    /**
+     * Se o provedor da intenção [intentId] devolve o recebimento (D5 da E03 do M7), sem gravar nada: as mesmas provas
+     * do pedido, na mesma ordem, mas a resposta é o motivo e não a recusa. Só o Pix confirmado com `endToEndId` é
+     * devolvido pelo provedor; falta conexão dele, `PROVIDER_NOT_CONFIGURED`.
+     */
+    @Transactional(readOnly = true)
+    fun support(intentId: PaymentIntentId): RefundSupport {
+        val intent = requireNotNull(intents.intent(intentId)) { "Intenção de pagamento $intentId inexistente" }
+        return when {
+            providers.refunds(intent.provider) == null -> RefundSupport.NOT_SUPPORTED
+            intent.status != PaymentIntentStatus.SUCCEEDED || intent.endToEndId == null -> RefundSupport.NOT_SUPPORTED
+            connections.current(intent.provider) == null -> RefundSupport.PROVIDER_NOT_CONFIGURED
+            else -> RefundSupport.SUPPORTED
+        }
+    }
 
     /** As recusas antes de gravar, na ordem da D1; a do disponível fica com o [PaymentRefunds.request]. */
     private fun requireRefundable(intent: PaymentIntent) {

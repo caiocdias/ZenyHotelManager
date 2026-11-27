@@ -28,7 +28,8 @@ import java.util.concurrent.TimeUnit
  * - [requests]: o envio dos pedidos ao provedor (E14), com os padrões da FNRH.
  * - [pix]: a verificação das cobranças Pix (E02): a janela do aviso tardio, a margem da expiração, o polling e o job.
  * - [refunds]: a verificação das devoluções (E16): o prazo da devolução nunca enviada e o job.
- * - [tef]: o cartão no terminal TEF (E03): se o pedido novo está ligado e a validade padrão da intenção.
+ * - [tef]: o cartão no terminal TEF (E03): se o pedido novo está ligado, a validade padrão da intenção e o job que
+ *   vence a intenção que passou da validade.
  */
 @ConfigurationProperties("zeny.payments")
 data class PaymentsProperties(
@@ -44,16 +45,33 @@ data class PaymentsProperties(
     /**
      * O cartão no terminal TEF (`zeny.payments.tef`, D3 da E03 do M7): [enabled] liga o pedido de cartão novo (a
      * intenção já criada segue aceitando o reporte até vencer, RF-PAG-06) e [intentValidity] é a validade padrão da
-     * intenção, de 1 a 60 minutos (a mesma faixa que quem pede pode escolher).
+     * intenção, de 1 a 60 minutos (a mesma faixa que quem pede pode escolher). O [expiry] é o agendamento do job
+     * `payments-tef-expiry`, que vence a intenção TEF depois da validade, sem consulta (o TEF não tem provedor).
      */
     data class Tef(
         val enabled: Boolean = false,
         val intentValidity: Duration = DEFAULT_TEF_VALIDITY,
+        val expiry: Expiry = Expiry(),
     ) {
         init {
             require(intentValidity in MIN_TEF_VALIDITY..MAX_TEF_VALIDITY) {
                 "zeny.payments.tef.intent-validity vai de 1 a 60 minutos"
             }
+        }
+    }
+
+    /**
+     * O job `payments-tef-expiry` (`zeny.payments.tef.expiry`, D3 da E03 do M7): roda a cada [interval], depois de
+     * [initialDelay], com até [batchSize] intenções por rodada, as mais vencidas primeiro.
+     */
+    data class Expiry(
+        val interval: Duration = Duration.ofMinutes(1),
+        val initialDelay: Duration = Duration.ofMinutes(1),
+        val batchSize: Int = 50,
+    ) {
+        // Recusa no boot o lote que desligaria a expiração em silêncio.
+        init {
+            require(batchSize > 0) { "zeny.payments.tef.expiry.batch-size precisa ser positivo" }
         }
     }
 

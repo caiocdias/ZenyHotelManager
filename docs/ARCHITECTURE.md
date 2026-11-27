@@ -656,6 +656,7 @@ Uma exceção que escapa de um job, inclusive a falha da trava do ShedLock com o
 | Envio de ARI pendente; pull de reservas do channel manager | 1–5 min |
 | Verificação das cobranças Pix (`payments-pix-checks`, M7 E02): as devidas pela cadência de cada cobrança (30 s a 30 min), as mais atrasadas primeiro, até 50 por execução; com o polling desligado, só as avisadas pelo webhook e as vencidas; confirma pela consulta, vence com prova e atende o aviso tardio (§12.2); trava de até 30 min (`lockAtMostFor`) | 1 min |
 | Verificação das devoluções Pix (`payments-refund-checks`, M7 E16): as devoluções pedidas e devidas pela cadência (30 s a 30 min), as mais atrasadas primeiro, até 50 por execução; confirma ou recusa pela consulta e recusa a nunca enviada com prova (§12.2); trava de até 30 min (`lockAtMostFor`) | 1 min |
+| Expiração das intenções TEF (`payments-tef-expiry`, M7 E03): a intenção `PENDING` do provedor `TEF` com a validade passada vence sem consulta (o TEF não tem provedor), as mais vencidas primeiro, até 50 por execução (`zeny.payments.tef.expiry.batch-size`), cada uma isolada; vence pela mesma trava que o reporte do terminal toma, então o aprovado que chega depois vira a divergência `CARD_APPROVED_AFTER_FINAL` (§12.2); trava de até 10 min (`lockAtMostFor`) | 1 min |
 | Polling de status fiscal (quando sem webhook) | 30 s–2 min |
 | Reprocessamento de eventos com falha no outbox (backoff de 1 min a 1 h, abandono após 24 h) | 1 min |
 | Expurgo das publicações concluídas do outbox (há mais de 7 dias) | 1 h |

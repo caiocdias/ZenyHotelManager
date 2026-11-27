@@ -16,6 +16,7 @@ import com.zeny.hotel.payments.PaymentSucceeded
 import com.zeny.hotel.payments.PaymentsApi
 import com.zeny.hotel.payments.PixChargeRequest
 import com.zeny.hotel.payments.PixChargeView
+import com.zeny.hotel.payments.RefundSupport
 import com.zeny.hotel.payments.RefundView
 import com.zeny.hotel.payments.domain.PaymentIntent
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
@@ -56,6 +57,15 @@ interface PaymentIntentStore {
         except: PaymentIntentId,
     ): Boolean
 
+    /**
+     * Até [limit] intenções do provedor `TEF`, `PENDING` e com a validade passada em [now], as mais vencidas primeiro
+     * (a seleção do job `payments-tef-expiry`, D3 da E03 do M7). Sem trava: quem expira trava e confere de novo.
+     */
+    fun overdueTefIntents(
+        now: Instant,
+        limit: Int,
+    ): List<PaymentIntentId>
+
     /** A soma das devoluções confirmadas da intenção (zero se nenhuma). */
     fun refundedAmount(id: PaymentIntentId): Money
 
@@ -69,6 +79,12 @@ interface PaymentIntentStore {
  * (`zeny.payments.pix.expiry-grace`) é conferida por quem verifica; aqui, só a validade.
  */
 sealed interface ExpiryProof {
+    /**
+     * A validade passou e não há provedor a consultar (o cartão TEF, D3 da E03 do M7): vale só para a intenção do
+     * provedor `TEF`, que o job `payments-tef-expiry` vence; para qualquer outra, nada vence.
+     */
+    data object ValidityPassed : ExpiryProof
+
     /** A consulta ao provedor disse que a cobrança existe e segue sem pagamento. */
     data object NotPaid : ExpiryProof
 
@@ -166,7 +182,7 @@ class PaymentIntentService(
     ): Boolean {
         val now = now()
         val intent = if (requestAllows(proof, now)) store.intentForUpdate(intentId) else null
-        if (intent == null || !intent.expirableAt(now)) {
+        if (intent == null || !intent.expirableAt(now) || !proofFits(proof, intent)) {
             audit.noChanges()
             return false
         }
@@ -185,6 +201,12 @@ class PaymentIntentService(
         marked: PaymentProviderEnvironment?,
     ): Boolean = marked != null && connections.current(provider)?.environment == marked
 
+    /** A prova da validade passada só vale para o TEF: um provedor que se consulta só vence pela consulta. */
+    private fun proofFits(
+        proof: ExpiryProof,
+        intent: PaymentIntent,
+    ): Boolean = proof != ExpiryProof.ValidityPassed || intent.provider == PaymentProviderCode.TEF
+
     /** Pendente e com a validade já passada em [now]. */
     private fun PaymentIntent.expirableAt(now: Instant): Boolean =
         status == PaymentIntentStatus.PENDING && expiresAt.let { it != null && now >= it }
@@ -195,7 +217,7 @@ class PaymentIntentService(
         now: Instant,
     ): Boolean =
         when (proof) {
-            ExpiryProof.NotPaid -> {
+            ExpiryProof.NotPaid, ExpiryProof.ValidityPassed -> {
                 true
             }
 
@@ -228,6 +250,8 @@ class PaymentIntentService(
     override fun sendRefund(refundId: UUID): RefundView = refundOrders.send(refundId)
 
     override fun refund(refundId: UUID): RefundView? = refundOrders.refund(refundId)
+
+    override fun refundSupport(intentId: PaymentIntentId): RefundSupport = refundOrders.support(intentId)
 
     override fun startCardIntent(request: CardIntentRequest): CardIntentView = cardPayments.start(request)
 

@@ -22,6 +22,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Component
 import java.math.BigDecimal
 import java.sql.Types
+import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
 
@@ -70,6 +71,19 @@ class JpaPaymentIntentStore(
             .param("except", except.value)
             .query(Boolean::class.java)
             .single()
+
+    override fun overdueTefIntents(
+        now: Instant,
+        limit: Int,
+    ): List<PaymentIntentId> =
+        jdbc
+            .sql(
+                "SELECT id FROM payments.payment_intent WHERE provider = 'TEF' AND status = 'PENDING' " +
+                    "AND expires_at <= :now ORDER BY expires_at, id LIMIT :limit",
+            ).param("now", now.atOffset(ZoneOffset.UTC))
+            .param("limit", limit)
+            .query { rs, _ -> PaymentIntentId(rs.getObject(1, UUID::class.java)) }
+            .list()
 
     override fun refundedAmount(id: PaymentIntentId): Money =
         Money.of(
@@ -134,15 +148,17 @@ class JdbcConfirmationDiscrepancyStore(
         jdbc
             .sql(
                 "INSERT INTO payments.confirmation_discrepancy " +
-                    "(id, intent_id, kind, observed_amount, observed_end_to_end_id, observed_at, refund_id) " +
-                    "VALUES (:id, :intent, :kind, :amount, :endToEndId, :observedAt, :refund)",
+                    "(id, intent_id, kind, observed_amount, observed_end_to_end_id, observed_at, refund_id, " +
+                    "card_transaction_id) " +
+                    "VALUES (:id, :intent, :kind, :amount, :endToEndId, :observedAt, :refund, :card)",
             ).param("id", discrepancy.id)
             .param("intent", discrepancy.intentId.value)
             .param("kind", discrepancy.kind.name)
             .param("amount", discrepancy.observedAmount.amount)
-            .param("endToEndId", discrepancy.observedEndToEndId)
+            .param("endToEndId", discrepancy.observedEndToEndId, Types.VARCHAR)
             .param("observedAt", discrepancy.observedAt.atOffset(ZoneOffset.UTC))
             .param("refund", discrepancy.refundId, Types.OTHER)
+            .param("card", discrepancy.cardTransactionId, Types.OTHER)
             .update()
     }
 
@@ -171,6 +187,8 @@ class JdbcConfirmationDiscrepancyStore(
             .param("kind", kind.name)
             .query { rs, _ -> rs.getString(1) }
             .list()
+            // O cartão não tem endToEndId (nulo só nele); a conferência do Pix nunca o vê.
+            .filterNotNull()
 }
 
 /**

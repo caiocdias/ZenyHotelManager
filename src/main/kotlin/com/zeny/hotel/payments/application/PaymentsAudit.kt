@@ -104,8 +104,8 @@ internal fun PaymentRefund.auditState(): Map<String, Any?> =
     )
 
 /**
- * O retrato de uma divergência para a trilha: a intenção, o motivo, o valor observado e a devolução, se for de uma. Sem
- * o `endToEndId`.
+ * O retrato de uma divergência para a trilha: a intenção, o motivo, o valor observado, a devolução e a transação de
+ * cartão, se for de uma. Sem o `endToEndId`.
  */
 internal fun ConfirmationDiscrepancy.auditState(): Map<String, Any?> =
     mapOf(
@@ -113,7 +113,7 @@ internal fun ConfirmationDiscrepancy.auditState(): Map<String, Any?> =
         "kind" to kind.name,
         "observedAmount" to observedAmount.amount.toPlainString(),
         "refundId" to refundId?.toString(),
-    )
+    ) + cardTransactionId?.let { mapOf("cardTransactionId" to it.toString()) }.orEmpty()
 
 /**
  * O retrato de um pedido ao provedor para a trilha: a operação, o provedor, a situação, as tentativas, a marca de

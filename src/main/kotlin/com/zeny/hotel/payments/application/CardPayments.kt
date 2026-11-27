@@ -11,8 +11,8 @@ import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentsErrorCodes
 import com.zeny.hotel.payments.domain.CardTransaction
+import com.zeny.hotel.payments.domain.ConfirmationDiscrepancy
 import com.zeny.hotel.payments.domain.PaymentIntent
-import com.zeny.hotel.payments.domain.PaymentIntentTransitionException
 import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
@@ -61,6 +61,7 @@ interface CardTransactionStore {
 class CardPayments(
     private val intents: PaymentIntentStore,
     private val transactions: CardTransactionStore,
+    private val discrepancies: ConfirmationDiscrepancyStore,
     private val providers: PaymentProviders,
     private val properties: PaymentsProperties,
     private val events: ApplicationEventPublisher,
@@ -171,14 +172,24 @@ class CardPayments(
     }
 
     /**
-     * O ponto de extensão do aprovado numa intenção que já está final (`EXPIRED`, `FAILED` ou `SUCCEEDED` por outro
-     * NSU): na E03 Task 2, vira a transação `DISCREPANCY` e a divergência para a conciliação, sem segundo pagamento.
-     * Até lá, a transição inválida (`409 PAYMENT_INTENT_INVALID_TRANSITION`) recusa sem gravar.
+     * O aprovado numa intenção que já está final (`EXPIRED`, `FAILED` ou `SUCCEEDED` por outro NSU), D3 da E03 do M7: o
+     * terminal já tem a venda, então ela fica gravada como transação `DISCREPANCY` e como a divergência
+     * `CARD_APPROVED_AFTER_FINAL` para a conciliação (E05), as duas na mesma transação. A intenção não muda, não há
+     * segundo pagamento nem evento. A trava da intenção, que a expiração também toma, é o que faz o reporte depois da
+     * expiração cair aqui e nunca em `RECORDED`.
      */
     private fun approvedOnFinalIntent(
         intent: PaymentIntent,
-        @Suppress("UnusedParameter") report: CardReport,
-    ): CardReportOutcome = throw PaymentIntentTransitionException(intent.status, PaymentIntentStatus.SUCCEEDED)
+        report: CardReport,
+    ): CardReportOutcome {
+        val now = now()
+        val transaction = transactionOf(intent, report, CardReportOutcome.DISCREPANCY, now)
+        record(transaction)
+        val discrepancy = ConfirmationDiscrepancy.ofCard(intent.id, transaction.id, transaction.amount, now)
+        audit.created(PaymentsAudit.CONFIRMATION_DISCREPANCY, discrepancy.id) { discrepancy.auditState() }
+        discrepancies.add(discrepancy)
+        return CardReportOutcome.DISCREPANCY
+    }
 
     private fun declined(
         intent: PaymentIntent,

@@ -19,6 +19,7 @@ import java.util.UUID
  * transação de quem a iniciou. **Não confere permissão** (quem chama já se autorizou); a escrita é auditada
  * (`payments.payment-intent.start`) em nome do ator corrente, ou do sistema.
  */
+@Suppress("TooManyFunctions") // a API pública inteira do módulo: intenção, Pix, devolução e cartão
 interface PaymentsApi {
     /**
      * Inicia a intenção e a submete ao provedor ([NewPaymentIntent.provider]): com o `MANUAL`, ela volta já
@@ -83,6 +84,17 @@ interface PaymentsApi {
 
     /** A devolução [refundId] pedida por [requestRefund]; `null` se ela não existe ou não foi pedida por aqui. */
     fun refund(refundId: UUID): RefundView?
+
+    /**
+     * Se o `payments` devolve o recebimento da intenção [intentId] pelo provedor dela (D5 da E03 do M7), para o
+     * `billing` decidir se o reembolso manual de um recebimento integrado passa: [RefundSupport.SUPPORTED] (um Pix
+     * confirmado, com `endToEndId`, de um provedor com conexão: a devolução vai por [requestRefund]),
+     * [RefundSupport.PROVIDER_NOT_CONFIGURED] (o mesmo Pix, com o provedor desligado ou sem credencial: nada o devolve
+     * agora) e [RefundSupport.NOT_SUPPORTED] (o provedor não devolve: o `MANUAL`, o cartão TEF, o Pix sem `endToEndId`
+     * ou a intenção não confirmada). **Não grava nada** (nem trilha). Intenção inexistente:
+     * `IllegalArgumentException` (erro de programação).
+     */
+    fun refundSupport(intentId: PaymentIntentId): RefundSupport
 
     /**
      * Inicia uma intenção de cartão no terminal TEF (D3 da E03 do M7): cria a intenção `PENDING` do provedor `TEF`,
@@ -323,6 +335,21 @@ data class CardTransactionView(
     val reportedAt: Instant,
 ) {
     override fun toString(): String = "CardTransactionView(id=$id, intentId=$intentId, outcome=$outcome)"
+}
+
+/**
+ * Se o `payments` devolve o recebimento de uma intenção pelo provedor dela ([PaymentsApi.refundSupport]); cresce com os
+ * provedores que devolvem (a E19 acrescenta o cartão do POS inteligente).
+ */
+enum class RefundSupport {
+    /** Devolve, e o provedor tem conexão agora. */
+    SUPPORTED,
+
+    /** O provedor não devolve este recebimento. */
+    NOT_SUPPORTED,
+
+    /** Devolveria, mas o provedor está desligado ou sem credencial. */
+    PROVIDER_NOT_CONFIGURED,
 }
 
 /** A situação de uma devolução: pedida ao provedor, confirmada por ele ou recusada (as duas últimas são finais). */

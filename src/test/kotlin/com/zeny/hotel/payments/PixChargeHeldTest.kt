@@ -22,6 +22,7 @@ import java.time.Instant
  * intenção, um tipo fora dela não, e a intenção sem divergência não está segurada.
  */
 @IntegrationTest
+@Suppress("LongParameterList") // os beans das divergências, das intenções e do cartão
 class PixChargeHeldTest(
     @Autowired private val charges: PixChargeStore,
     @Autowired private val discrepancies: ConfirmationDiscrepancyStore,
@@ -29,8 +30,10 @@ class PixChargeHeldTest(
     @Autowired intents: PaymentIntentStore,
     @Autowired transactions: TransactionTemplate,
     @Autowired jdbc: JdbcClient,
+    @Autowired private val payments: PaymentsApi,
 ) {
     private val fixtures = PaymentIntentFixtures(intents, transactions, jdbc)
+    private val cards = CardPaymentsTestSupport(payments, jdbc)
 
     @Test
     fun `held follows the kinds that hold a pending intent`() {
@@ -39,6 +42,14 @@ class PixChargeHeldTest(
             ConfirmationDiscrepancyKind.entries.forEach { kind ->
                 withClue(kind) {
                     // Os tipos de devolução exigem uma devolução da intenção (D3 da E16), e ela só existe confirmada.
+                    if (kind in ConfirmationDiscrepancyKind.OF_CARD) {
+                        // O de cartão nasce do segundo aprovado de uma intenção TEF; não segura pendente.
+                        val card = cards.intent()
+                        payments.reportCardResult(card, cards.approved())
+                        payments.reportCardResult(card, cards.approved())
+                        charges.held(card) shouldBe false
+                        return@withClue
+                    }
                     val ofRefund = kind in ConfirmationDiscrepancyKind.OF_REFUND
                     val intent = if (ofRefund) fixtures.succeeded("10.00") else fixtures.pending("10.00")
                     val refundId = if (ofRefund) refunds.request(intent.id, Money.of("9.00")).id else null
