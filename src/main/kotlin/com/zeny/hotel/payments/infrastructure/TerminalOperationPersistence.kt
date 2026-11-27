@@ -91,7 +91,8 @@ class JdbcTerminalOperationStore(
                    AND ((i.status = 'PENDING'
                          AND (CAST(:polling AS boolean) OR t.requested_at IS NOT NULL OR i.expires_at <= :now))
                         OR (i.status = 'EXPIRED' AND r.status = 'SENT' AND t.last_final IS DISTINCT FROM TRUE
-                            AND i.expired_at >= :lateSince))
+                            AND i.expired_at >= :lateSince)
+                        OR (i.status = 'SUCCEEDED' AND r.status = 'SENT' AND i.succeeded_at >= :lateSince))
                  ORDER BY t.next_check_at, t.intent_id
                  LIMIT :limit
                 """.trimIndent(),
@@ -181,7 +182,9 @@ class JdbcTerminalOperationStore(
                    AND i.provider = :provider
                    AND r.remote_ref = :orderId
                    AND t.held_reason IS NULL
-                   AND (i.status = 'PENDING' OR (i.status = 'EXPIRED' AND i.expired_at >= :expiredSince))
+                   AND (i.status = 'PENDING'
+                        OR (i.status = 'EXPIRED' AND i.expired_at >= :expiredSince)
+                        OR (i.status = 'SUCCEEDED' AND i.succeeded_at >= :expiredSince))
                 RETURNING t.intent_id
                 """.trimIndent(),
             ).param("now", now.atOffset(ZoneOffset.UTC))

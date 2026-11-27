@@ -14,7 +14,9 @@ import com.zeny.hotel.payments.application.PaymentProviderConnectionSource
 import com.zeny.hotel.payments.application.PaymentProviderRequestStore
 import com.zeny.hotel.payments.application.PaymentProviders
 import com.zeny.hotel.payments.application.PaymentRequestSender
+import com.zeny.hotel.payments.application.ProviderFailure
 import com.zeny.hotel.payments.application.TerminalCheckOutcome
+import com.zeny.hotel.payments.application.TerminalHoldReason
 import com.zeny.hotel.payments.application.TerminalOperationChecks
 import com.zeny.hotel.payments.application.TerminalOperationStore
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
@@ -235,20 +237,97 @@ class TerminalOperationExpiryTest(
     }
 
     @Test
-    fun `another payment approved in the same order after success is a discrepancy without a second event`() {
+    fun `another payment approved in the same order after success is found by polling alone, in both modes`() {
+        modes().forEach { (mode, job) ->
+            withClue(mode) {
+                val sent = support.sent()
+                support.stubOrder(sent.orderId, order(sent.orderId, sent.reference, "processed", payment()))
+                // A confirmação vem pela verificação (com o polling desligado, a pendente não vencida só pelo aviso).
+                checks.check(sent.intentId) shouldBe TerminalCheckOutcome.Confirmed
+                support.stubOrder(
+                    sent.orderId,
+                    order(sent.orderId, sent.reference, "processed", payment(newPaymentId())),
+                )
+                due(sent.intentId)
+
+                // Sem aviso nenhum: o job escolhe a intenção confirmada dentro da janela e acha o outro pagamento.
+                job.checkDue().checked shouldBe 1
+
+                support.intent(sent.intentId).status shouldBe PaymentIntentStatus.SUCCEEDED
+                support.cardTransactions(sent.intentId).map { it.outcome } shouldBe
+                    listOf(CardReportOutcome.RECORDED, CardReportOutcome.DISCREPANCY)
+                support.discrepancyKinds(sent.intentId) shouldBe listOf("CARD_APPROVED_AFTER_FINAL")
+                support.publications(sent.intentId) shouldBe 1
+                // A intenção confirmada é consultada só na cadência máxima.
+                support.row(sent.intentId).nextCheckAt shouldBe support.now() + Duration.ofMinutes(30)
+
+                // De novo: nada gravado outra vez, nenhum segundo evento.
+                due(sent.intentId)
+                job.checkDue().checked shouldBe 1
+                support.cardTransactions(sent.intentId).size shouldBe 2
+                support.discrepancyKinds(sent.intentId) shouldBe listOf("CARD_APPROVED_AFTER_FINAL")
+                support.publications(sent.intentId) shouldBe 1
+            }
+        }
+    }
+
+    @Test
+    fun `a succeeded intent is no longer queried beyond the late notice window`() {
         val sent = support.sent()
         support.stubOrder(sent.orderId, order(sent.orderId, sent.reference, "processed", payment()))
         checks.check(sent.intentId) shouldBe TerminalCheckOutcome.Confirmed
-        support.stubOrder(sent.orderId, order(sent.orderId, sent.reference, "processed", payment(newPaymentId())))
+        clock.advance(Duration.ofDays(1).plusMinutes(1))
+        due(sent.intentId)
 
-        checks.check(sent.intentId) shouldBe TerminalCheckOutcome.Discrepancy
-        checks.check(sent.intentId) shouldBe TerminalCheckOutcome.Discrepancy
+        checks.checkDue().checked shouldBe 0
+        withoutPolling.checkDue().checked shouldBe 0
+        checks.check(sent.intentId) shouldBe TerminalCheckOutcome.NotApplicable
+        support.queries(sent.orderId) shouldBe 1
+    }
 
-        support.intent(sent.intentId).status shouldBe PaymentIntentStatus.SUCCEEDED
-        support.cardTransactions(sent.intentId).map { it.outcome } shouldBe
-            listOf(CardReportOutcome.RECORDED, CardReportOutcome.DISCREPANCY)
-        support.discrepancyKinds(sent.intentId) shouldBe listOf("CARD_APPROVED_AFTER_FINAL")
-        support.publications(sent.intentId) shouldBe 1
+    @Test
+    fun `a failed search keeps an unknown answer from expiring and holds it only after the validity and the window`() {
+        val marked = markedWithoutSent()
+        clock.advance(Duration.ofMinutes(4))
+        // Uma order que não se entende faz a busca inteira falhar fechado (UNKNOWN_OUTCOME).
+        TerminalOperationTestSupport.stubSearch(marked.reference, order(marked.orderId, marked.reference, "whatever"))
+
+        checks.check(marked.intentId) shouldBe TerminalCheckOutcome.QueryFailed(ProviderFailure.UNKNOWN_OUTCOME)
+
+        support.intent(marked.intentId).status shouldBe PaymentIntentStatus.PENDING
+        support.row(marked.intentId).nextCheckAt shouldBe support.now() + Duration.ofMinutes(30)
+
+        clock.advance(Duration.ofDays(1))
+
+        checks.check(marked.intentId) shouldBe TerminalCheckOutcome.Held(TerminalHoldReason.UNKNOWN_STATE)
+
+        support.row(marked.intentId).heldReason shouldBe "UNKNOWN_STATE"
+        support.intent(marked.intentId).status shouldBe PaymentIntentStatus.PENDING
+    }
+
+    @Test
+    fun `an approved order found for a request that can no longer record it holds the intent`() {
+        val marked = markedWithoutSent()
+        // As tentativas do pedido se esgotaram com a marca: a conciliação só toma pedido pendente.
+        jdbc
+            .sql(
+                "UPDATE payments.provider_request SET status = 'FAILED', last_failure = 'UNKNOWN_OUTCOME', " +
+                    "claim_token = NULL, claimed_until = NULL WHERE payment_intent_id = :id",
+            ).param("id", marked.intentId.value)
+            .update() shouldBe 1
+        clock.advance(Duration.ofMinutes(4))
+        TerminalOperationTestSupport.stubSearch(
+            marked.reference,
+            order(marked.orderId, marked.reference, "processed", payment()),
+        )
+
+        checks.check(marked.intentId) shouldBe TerminalCheckOutcome.Held(TerminalHoldReason.ORDER_NOT_RECORDED)
+
+        support.row(marked.intentId).heldReason shouldBe "ORDER_NOT_RECORDED"
+        support.intent(marked.intentId).status shouldBe PaymentIntentStatus.PENDING
+        support.cardTransactions(marked.intentId).shouldBeEmpty()
+        support.publications(marked.intentId) shouldBe 0
+        payments.terminalOperation(marked.intentId)?.held shouldBe true
     }
 
     @Test

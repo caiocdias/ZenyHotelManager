@@ -92,16 +92,21 @@ data class TerminalCheckRun(
  * - Pedido nunca marcado nem enviado e vencido além da margem: vence sem consultar ([ExpiryProof.NeverSent]). Marcado
  *   e nunca `SENT`, além da margem e com a marca no ambiente atual: busca a order pela referência; nenhuma prova que
  *   não existe ([ExpiryProof.NotFound]); exatamente uma que casa é gravada no pedido (pela conciliação do
- *   [PaymentRequestSender]) e aplicada como a consulta; duas, ou uma que não casa, esperam.
+ *   [PaymentRequestSender]) e aplicada como a consulta (a aprovada que o pedido não consegue gravar segura a
+ *   intenção, [TerminalHoldReason.ORDER_NOT_RECORDED]); duas, ou uma que não casa, esperam; a busca que não se
+ *   entende segue a regra da resposta desconhecida.
  * - Intenção `EXPIRED` com a order enviada e a última vista não final, dentro da `late-notice-window`: segue
  *   consultada (com ou sem aviso, com o polling ligado ou não), e o aprovado vira divergência (RNF-02: o aprovado
  *   tardio não depende do webhook); a order final sem pagamento encerra as consultas.
- * - Intenção já concluída (`SUCCEEDED`, `FAILED`) com a order enviada: só a verificação pedida consulta (o job não a
- *   escolhe); o mesmo pagamento é [TerminalCheckOutcome.AlreadyConfirmed], outro aprovado é divergência.
+ * - Intenção `SUCCEEDED` com a order enviada, dentro da `late-notice-window` da confirmação: segue consultada pelo job
+ *   na cadência máxima (com ou sem aviso, com o polling ligado ou não), só para achar outro pagamento aprovado na
+ *   mesma order, que vira divergência, sem segundo evento; o mesmo pagamento é
+ *   [TerminalCheckOutcome.AlreadyConfirmed]. A intenção nunca muda. Depois da janela, para.
+ * - Intenção `FAILED` com a order enviada: só a verificação pedida consulta (o job não a escolhe).
  *
  * Depois de cada passo a cadência anda: `checks + 1`, a próxima em `max(30 s, min(idade / 10, 30 min))` (30 min depois
- * de uma resposta que não se entende), e o aviso pendente limpo se a consulta respondeu. O log leva só o id e o motivo
- * estável, nunca texto do provedor.
+ * de uma resposta que não se entende e na intenção já confirmada), e o aviso pendente limpo se a consulta respondeu.
+ * O log leva só o id e o motivo estável, nunca texto do provedor.
  */
 @Service
 @Suppress("LongParameterList", "TooManyFunctions") // as portas da verificação; um passo por caminho
@@ -198,6 +203,7 @@ class TerminalOperationChecks(
         val createdAt: Instant,
         val expiresAt: Instant?,
         val expiredAt: Instant?,
+        val succeededAt: Instant?,
         val operation: TerminalOperationRecord,
         val requestStatus: ProviderRequestStatus,
         val inFlight: Boolean,
@@ -225,6 +231,7 @@ class TerminalOperationChecks(
             intent.createdAt,
             intent.expiresAt,
             intent.expiredAt,
+            intent.succeededAt,
             operation,
             request.status,
             request.inFlight,
@@ -266,7 +273,10 @@ class TerminalOperationChecks(
 
             state.status == PaymentIntentStatus.EXPIRED -> lateStepOf(state, now)
 
-            // Já concluída: só a verificação pedida chega aqui (o job não a escolhe).
+            // Confirmada: dentro da janela, só procura outro pagamento aprovado na mesma order (vira divergência).
+            state.status == PaymentIntentStatus.SUCCEEDED -> succeededStepOf(state, now)
+
+            // Recusada: só a verificação pedida chega aqui (o job não a escolhe).
             state.sent -> Step.Consult(expiryDue = false)
 
             else -> Step.Skip(clearNotice = true, postpone = false)
@@ -314,6 +324,20 @@ class TerminalOperationChecks(
         val expiredAt = state.expiredAt
         val withinWindow = expiredAt != null && expiredAt >= now - properties.smartPos.lateNoticeWindow
         return if (state.sent && state.operation.lastFinal != true && withinWindow) {
+            Step.Consult(expiryDue = false)
+        } else {
+            Step.Skip(clearNotice = true, postpone = false)
+        }
+    }
+
+    /** A intenção confirmada segue consultada, na cadência máxima, só dentro da `late-notice-window` da confirmação. */
+    private fun succeededStepOf(
+        state: OperationState,
+        now: Instant,
+    ): Step {
+        val succeededAt = state.succeededAt
+        val withinWindow = succeededAt != null && succeededAt >= now - properties.smartPos.lateNoticeWindow
+        return if (state.sent && withinWindow) {
             Step.Consult(expiryDue = false)
         } else {
             Step.Skip(clearNotice = true, postpone = false)
@@ -384,7 +408,7 @@ class TerminalOperationChecks(
                     }
 
                     matching != null -> {
-                        foundOrder(state.intentId, matching)
+                        foundOrder(state, matching)
                     }
 
                     else -> {
@@ -393,8 +417,8 @@ class TerminalOperationChecks(
                     }
                 }
             } catch (e: PaymentProviderException) {
-                log.warn("Pagamentos: busca da order da intenção {} sem resposta: {}", state.intentId, e.failure)
-                TerminalCheckOutcome.QueryFailed(e.failure)
+                // A busca que não se entende segue a regra da consulta: segura depois da validade mais a janela.
+                queryFailed(state, e.failure, startedAt)
             }
         record(state, startedAt, outcome, served = outcome !is TerminalCheckOutcome.QueryFailed)
         return outcome
@@ -402,16 +426,23 @@ class TerminalOperationChecks(
 
     /**
      * A busca achou a order: o pedido a grava pela conciliação (a tomada do [PaymentRequestSender], que nunca reenvia
-     * para uma intenção vencida) e, gravada, ela é aplicada como a consulta, já vencida além da margem.
+     * para uma intenção vencida) e, gravada, ela é aplicada como a consulta, já vencida além da margem. Se o pedido não
+     * a gravou (as tentativas se esgotaram com a marca, e a conciliação só toma pedido pendente), a order aprovada
+     * segura a intenção ([TerminalHoldReason.ORDER_NOT_RECORDED]: a venda existe e espera a conciliação); a pendente
+     * espera.
      */
     private fun foundOrder(
-        intentId: PaymentIntentId,
+        state: OperationState,
         order: TerminalOperationStatus,
     ): TerminalCheckOutcome {
-        sender.send(checkNotNull(reads.execute { operations.find(intentId) }).requestId)
-        val recorded = reads.execute { stateOf(intentId) }
-        return if (recorded != null && recorded.sent && recorded.remoteRef == order.orderId) {
-            observed(recorded, order, expiryDue = true)
+        sender.send(state.requestId)
+        val recorded = reads.execute { stateOf(state.intentId) }
+        if (recorded != null && recorded.sent && recorded.remoteRef == order.orderId) {
+            return observed(recorded, order, expiryDue = true)
+        }
+        log.warn("Pagamentos: order da intenção {} achada pela busca e não gravada no pedido", state.intentId)
+        return if (order.state == TerminalOperationState.APPROVED) {
+            held(state, TerminalHoldReason.ORDER_NOT_RECORDED)
         } else {
             TerminalCheckOutcome.StillPending
         }
@@ -528,10 +559,13 @@ class TerminalOperationChecks(
         served: Boolean,
     ) {
         val now = now()
-        val unknown = outcome == TerminalCheckOutcome.QueryFailed(ProviderFailure.UNKNOWN_OUTCOME)
+        // A resposta que não se entende e a intenção já confirmada são consultadas só na cadência máxima.
+        val longest =
+            outcome == TerminalCheckOutcome.QueryFailed(ProviderFailure.UNKNOWN_OUTCOME) ||
+                state.status == PaymentIntentStatus.SUCCEEDED
         val age = Duration.between(state.createdAt, now)
         val delay =
-            if (unknown) MAX_CHECK_DELAY else maxOf(MIN_CHECK_DELAY, minOf(age.dividedBy(AGE_DIVISOR), MAX_CHECK_DELAY))
+            if (longest) MAX_CHECK_DELAY else maxOf(MIN_CHECK_DELAY, minOf(age.dividedBy(AGE_DIVISOR), MAX_CHECK_DELAY))
         writes.executeWithoutResult { operations.recordCheck(state.intentId, startedAt, now + delay, served) }
     }
 

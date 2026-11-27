@@ -81,6 +81,23 @@ class TerminalOperationMarkRequestedTest(
     }
 
     @Test
+    fun `a succeeded intent is marked only within the late notice window`() {
+        val sent = support.sent()
+        support.stubOrder(
+            sent.orderId,
+            order(sent.orderId, sent.reference, "processed", TerminalCheckTestSupport.payment()),
+        )
+        checks.check(sent.intentId) shouldBe TerminalCheckOutcome.Confirmed
+        clock.advance(Duration.ofHours(23))
+
+        marked(FAKE_PSP, sent.orderId) shouldBe listOf(sent.intentId)
+
+        clock.advance(Duration.ofHours(2))
+
+        marked(FAKE_PSP, sent.orderId).shouldBeEmpty()
+    }
+
+    @Test
     fun `a held intent, another provider and another order are not marked`() {
         val held = support.sent()
         support.stubOrder(held.orderId, order(held.orderId, held.reference, "at_terminal", amount = "51.00"))

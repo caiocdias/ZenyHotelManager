@@ -39,12 +39,15 @@ data class NewTerminalOperationRow(
 
 /**
  * Por que a verificação segurou a intenção (D5 da E18 do M7): a order não casa com ela ([MISMATCH]: outra referência,
- * outro terminal ou outro valor), ou a situação seguiu desconhecida até a validade mais a janela do aviso tardio
- * ([UNKNOWN_STATE]). A intenção segura sai da verificação automática, não vence e espera a conciliação (E05).
+ * outro terminal ou outro valor), a situação seguiu desconhecida até a validade mais a janela do aviso tardio
+ * ([UNKNOWN_STATE]), ou a busca achou a order aprovada e o pedido não consegue gravá-la ([ORDER_NOT_RECORDED]: as
+ * tentativas se esgotaram com a marca). A intenção segura sai da verificação automática, não vence e espera a
+ * conciliação (E05).
  */
 enum class TerminalHoldReason {
     MISMATCH,
     UNKNOWN_STATE,
+    ORDER_NOT_RECORDED,
 }
 
 /**
@@ -75,8 +78,10 @@ interface TerminalOperationStore {
 
     /**
      * As verificações devidas em [now], até [limit], as mais atrasadas primeiro (D8 da E18 do M7), nunca as seguras:
-     * as intenções `PENDING` (com [polling] falso, só as avisadas e as já vencidas pela validade) e as `EXPIRED` desde
-     * [lateSince] com a order enviada e a última vista não final (o aprovado tardio). Sem trava.
+     * as intenções `PENDING` (com [polling] falso, só as avisadas e as já vencidas pela validade), as `EXPIRED` desde
+     * [lateSince] com a order enviada e a última vista não final (o aprovado tardio) e as `SUCCEEDED` desde
+     * [lateSince] com a order enviada (outro pagamento aprovado na mesma order), com o polling ligado ou não. Sem
+     * trava.
      */
     fun dueChecks(
         now: Instant,
@@ -117,8 +122,8 @@ interface TerminalOperationStore {
 
     /**
      * O aviso de uma order (o webhook da E22): marca para já a verificação das intenções do [provider] cujo pedido
-     * tem a order [orderId] como id remoto, `PENDING` ou `EXPIRED` há no máximo a `late-notice-window`, nunca as
-     * seguras. Devolve as marcadas.
+     * tem a order [orderId] como id remoto, `PENDING`, ou `EXPIRED` ou `SUCCEEDED` há no máximo a
+     * `late-notice-window`, nunca as seguras. Devolve as marcadas.
      */
     fun markRequested(
         provider: PaymentProviderCode,
