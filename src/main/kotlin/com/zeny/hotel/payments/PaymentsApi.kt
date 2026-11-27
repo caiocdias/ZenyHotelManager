@@ -109,7 +109,8 @@ interface PaymentsApi {
      * [CardIntentRequest.terminal] (o apelido de `zeny.payments.smart-pos.terminals`, resolvido aqui para o id do
      * terminal no adquirente) e o pedido da criação da order. Nada sai para o provedor aqui: depois que a transação
      * retorna (nunca num `afterCommit`), [sendTerminalOperation]. Sem provedor de cartão escolhido, ou ele sem conexão:
-     * `422 PAYMENT_CARD_PROVIDER_NOT_CONFIGURED`; apelido fora da configuração: `422 CARD_TERMINAL_UNKNOWN`.
+     * `422 PAYMENT_CARD_PROVIDER_NOT_CONFIGURED`; apelido fora da configuração:
+     * `400 CARD_TERMINAL_UNKNOWN` (referência inexistente no corpo, com o campo `terminal`).
      *
      * Chame dentro da transação de escrita do caso de uso. Validade fora de 1 a 60 minutos, valor não positivo, TEF com
      * terminal ou Smart POS sem terminal: `400 PAYMENT_INTENT_INVALID`. Nos recusados nada é gravado.
@@ -127,6 +128,14 @@ interface PaymentsApi {
 
     /** A operação de terminal da intenção [intentId]; `null` se ela não existe ou não é uma operação de terminal. */
     fun terminalOperation(intentId: PaymentIntentId): TerminalOperationView?
+
+    /**
+     * Os terminais Smart POS que o cliente pode escolher em [startCardIntent] (D5 da E22 do M7): os apelidos de
+     * `zeny.payments.smart-pos.terminals`, em ordem, nunca o id do terminal no adquirente. Vazia sem provedor de cartão
+     * escolhido ou com ele sem conexão (desligado ou sem credencial), como o `422 PAYMENT_CARD_PROVIDER_NOT_CONFIGURED`
+     * de [startCardIntent]. Os terminais do TEF não são cadastrados no servidor. **Não grava nada.**
+     */
+    fun cardTerminals(): List<CardTerminalView>
 
     /**
      * Aplica o resultado que o terminal TEF reportou para a intenção [intentId] (D3 da E03 do M7; o **contrato de duas
@@ -490,6 +499,11 @@ data class TerminalOperationView(
     val terminal: String,
     val requestStatus: TerminalOperationRequestStatus,
     val held: Boolean = false,
+)
+
+/** Um terminal Smart POS configurado (D5 da E22 do M7): o apelido ([terminal]), nunca o id dele no adquirente. */
+data class CardTerminalView(
+    val terminal: String,
 )
 
 /** Id de uma intenção de pagamento. */

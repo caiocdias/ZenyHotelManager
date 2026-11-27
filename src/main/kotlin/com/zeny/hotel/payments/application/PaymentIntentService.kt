@@ -4,6 +4,7 @@ import com.zeny.hotel.payments.CardIntentRequest
 import com.zeny.hotel.payments.CardIntentView
 import com.zeny.hotel.payments.CardReport
 import com.zeny.hotel.payments.CardReportOutcome
+import com.zeny.hotel.payments.CardTerminalView
 import com.zeny.hotel.payments.CardTransactionView
 import com.zeny.hotel.payments.NewPaymentIntent
 import com.zeny.hotel.payments.PaymentFailed
@@ -262,6 +263,8 @@ class PaymentIntentService(
 
     override fun terminalOperation(intentId: PaymentIntentId): TerminalOperationView? =
         terminalOperations.terminalOperation(intentId)
+
+    override fun cardTerminals(): List<CardTerminalView> = terminalOperations.cardTerminals()
 
     override fun reportCardResult(
         intentId: PaymentIntentId,

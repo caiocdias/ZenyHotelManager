@@ -3,6 +3,7 @@ package com.zeny.hotel.payments.application
 import com.zeny.hotel.payments.CardIntentRequest
 import com.zeny.hotel.payments.CardIntentView
 import com.zeny.hotel.payments.CardMode
+import com.zeny.hotel.payments.CardTerminalView
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentsErrorCodes
@@ -15,6 +16,8 @@ import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.BusinessRuleException
 import com.zeny.hotel.shared.CurrentActor
+import com.zeny.hotel.shared.FieldViolation
+import com.zeny.hotel.shared.InvalidInputException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionSynchronizationManager
@@ -40,9 +43,9 @@ data class NewTerminalOperationRow(
 /**
  * Por que a verificação segurou a intenção (D5 da E18 do M7): a order não casa com ela ([MISMATCH]: outra referência,
  * outro terminal ou outro valor), a situação seguiu desconhecida até a validade mais a janela do aviso tardio
- * ([UNKNOWN_STATE]), ou a busca achou a order aprovada e o pedido não consegue gravá-la ([ORDER_NOT_RECORDED]: as
- * tentativas se esgotaram com a marca). A intenção segura sai da verificação automática, não vence e espera a
- * conciliação (E05).
+ * ([UNKNOWN_STATE]), ou a busca achou a order (aprovada ou não) e o pedido não consegue gravá-la, ou achou duas, ou
+ * uma que não casa ([ORDER_NOT_RECORDED]: as tentativas se esgotaram ou o pedido foi dispensado, com a marca). A
+ * intenção segura sai da verificação automática, não vence e espera a conciliação (E05).
  */
 enum class TerminalHoldReason {
     MISMATCH,
@@ -154,11 +157,11 @@ class TerminalOperations(
 ) {
     /**
      * Inicia a intenção Smart POS de [request], com a [validity] (já conferida por quem chama): confere o provedor de
-     * cartão escolhido com conexão (senão `422 PAYMENT_CARD_PROVIDER_NOT_CONFIGURED`) e o apelido (senão `422
-     * CARD_TERMINAL_UNKNOWN`); grava a intenção pendente com a referência do servidor, a operação (com o id do terminal
-     * resolvido agora) e o pedido, e nada sai para o provedor. Nos recusados nada é gravado. Roda na transação (e na
-     * trilha `payments.card.start`) de [CardPayments.start], que a chama; sem transação ativa, `IllegalStateException`
-     * antes de gravar qualquer coisa.
+     * cartão escolhido com conexão (senão `422 PAYMENT_CARD_PROVIDER_NOT_CONFIGURED`) e o apelido (senão `400
+     * CARD_TERMINAL_UNKNOWN`, com o campo `terminal`); grava a intenção pendente com a referência do servidor, a
+     * operação (com o id do terminal resolvido agora) e o pedido, e nada sai para o provedor. Nos recusados nada é
+     * gravado. Roda na transação (e na trilha `payments.card.start`) de [CardPayments.start], que a chama; sem
+     * transação ativa, `IllegalStateException` antes de gravar qualquer coisa.
      */
     fun start(
         request: CardIntentRequest,
@@ -173,10 +176,7 @@ class TerminalOperations(
         val alias = checkNotNull(request.terminal) { "Smart POS sem terminal" }
         val terminalRef =
             properties.smartPos.terminals[alias]
-                ?: throw BusinessRuleException(
-                    PaymentsErrorCodes.CARD_TERMINAL_UNKNOWN,
-                    "O terminal não está configurado.",
-                )
+                ?: throw unknownTerminal()
         val now = now()
         val intent =
             PaymentIntent.start(
@@ -229,6 +229,24 @@ class TerminalOperations(
                 held = it.heldReason != null,
             )
         }
+
+    /** Os apelidos dos terminais Smart POS configurados, em ordem; vazia sem provedor de cartão com conexão. */
+    fun cardTerminals(): List<CardTerminalView> {
+        val code = providers.card()?.code
+        if (code == null || connections.current(code) == null) return emptyList()
+        return properties.smartPos.terminals.keys
+            .sorted()
+            .map(::CardTerminalView)
+    }
+
+    private fun unknownTerminal(): InvalidInputException {
+        val message = "O terminal não está configurado."
+        return InvalidInputException(
+            PaymentsErrorCodes.CARD_TERMINAL_UNKNOWN,
+            message,
+            listOf(FieldViolation("terminal", PaymentsErrorCodes.CARD_TERMINAL_UNKNOWN.value, message)),
+        )
+    }
 
     private fun configuredProvider(): PaymentProviderCode {
         val code = providers.card()?.code

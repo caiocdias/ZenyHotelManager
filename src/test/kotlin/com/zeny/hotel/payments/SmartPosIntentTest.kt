@@ -148,15 +148,32 @@ class SmartPosIntentTest(
     }
 
     @Test
-    fun `an alias outside the configuration is refused with CARD_TERMINAL_UNKNOWN and nothing is written`() {
+    fun `an alias outside the configuration is refused with 400 CARD_TERMINAL_UNKNOWN on the terminal field`() {
         listOf("POS-9", "pos-1", " POS-1").forEach { alias ->
             withClue("[$alias]") {
                 val request = request(alias = alias)
-                shouldThrow<BusinessRuleException> { payments.startCardIntent(request) }.code shouldBe
-                    PaymentsErrorCodes.CARD_TERMINAL_UNKNOWN
+                val refused = shouldThrow<InvalidInputException> { payments.startCardIntent(request) }
+                refused.code shouldBe PaymentsErrorCodes.CARD_TERMINAL_UNKNOWN
+                refused.violations.map { it.field to it.code } shouldBe
+                    listOf("terminal" to PaymentsErrorCodes.CARD_TERMINAL_UNKNOWN.value)
                 written(request.target.id) shouldBe 0
             }
         }
+    }
+
+    @Test
+    fun `the card terminals are the configured aliases, never the remote ids, and none without a connected provider`() {
+        payments.cardTerminals() shouldBe
+            listOf(
+                CardTerminalView(TerminalOperationTestSupport.ALIAS),
+                CardTerminalView(TerminalOperationTestSupport.SECOND_ALIAS),
+            )
+
+        jdbc.resetFakePspSettings()
+        payments.cardTerminals() shouldBe emptyList()
+
+        iam.enableFakePsp()
+        terminalOperationsWith(PaymentProviders(emptyList(), emptyList())).cardTerminals() shouldBe emptyList()
     }
 
     @Test
