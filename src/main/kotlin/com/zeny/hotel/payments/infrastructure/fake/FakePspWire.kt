@@ -6,6 +6,7 @@ package com.zeny.hotel.payments.infrastructure.fake
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.zeny.hotel.payments.PaymentProviderCode
+import com.zeny.hotel.payments.application.NewTerminalOperation
 import com.zeny.hotel.payments.application.PaymentIntegrationCall
 import com.zeny.hotel.payments.application.PaymentIntegrationLog
 import com.zeny.hotel.payments.application.PaymentProviderConnection
@@ -84,6 +85,40 @@ internal class RefundBody(
     @get:JsonProperty("valor") val value: String,
 )
 
+/** `POST /v1/orders`: o terminal, a referência e o valor em texto (`"50.00"`). Nenhum dado de cartão ou pessoal. */
+internal class OrderBody(
+    @get:JsonProperty("type") val type: String,
+    @get:JsonProperty("external_reference") val externalReference: String,
+    @get:JsonProperty("transactions") val transactions: Transactions,
+    @get:JsonProperty("config") val config: Config,
+) {
+    class Transactions(
+        @get:JsonProperty("payments") val payments: List<Payment>,
+    )
+
+    class Payment(
+        @get:JsonProperty("amount") val amount: String,
+    )
+
+    class Config(
+        @get:JsonProperty("point") val point: Point,
+    )
+
+    class Point(
+        @get:JsonProperty("terminal_id") val terminalId: String,
+    )
+
+    companion object {
+        fun of(op: NewTerminalOperation) =
+            OrderBody(
+                type = "point",
+                externalReference = op.operationId,
+                transactions = Transactions(listOf(Payment(pixAmount(op.amount)))),
+                config = Config(Point(op.terminalRef)),
+            )
+    }
+}
+
 internal fun jsonBytes(body: Any): ByteArray = wireMapper.writeValueAsBytes(body)
 
 /** O valor no formato da API Pix (duas casas, ponto). */
@@ -103,10 +138,10 @@ internal fun readTree(bytes: ByteArray): JsonNode? =
         }
     }
 
-private fun JsonNode.text(field: String): String? =
+internal fun JsonNode.text(field: String): String? =
     get(field)?.takeIf { it.isString }?.asString()?.takeIf { it.isNotBlank() }
 
-private fun money(text: String?): Money? = text?.takeIf(PIX_AMOUNT::matches)?.let { Money.of(BigDecimal(it)) }
+internal fun money(text: String?): Money? = text?.takeIf(PIX_AMOUNT::matches)?.let { Money.of(BigDecimal(it)) }
 
 /**
  * A cobrança da resposta: o `txid` tem de ser o pedido, a situação uma das quatro da API Pix e o valor presente. Paga
@@ -182,10 +217,18 @@ internal fun refundOf(
 internal fun requestUri(
     base: URI,
     segments: List<String>,
+    query: Map<String, String> = emptyMap(),
 ): URI =
-    URI.create(base.toString().trimEnd('/') + segments.joinToString("") { "/" + encodeSegment(it) }).also {
-        require(it.scheme.equals("http", true) || it.scheme.equals("https", true)) { "esquema não suportado" }
-    }
+    URI
+        .create(
+            base.toString().trimEnd('/') + segments.joinToString("") { "/" + encodeSegment(it) } +
+                query.entries.joinToString("", prefix = if (query.isEmpty()) "" else "?") { (key, value) ->
+                    UriUtils.encodeQueryParam(key, Charsets.UTF_8) + "=" +
+                        UriUtils.encodeQueryParam(value, Charsets.UTF_8)
+                },
+        ).also {
+            require(it.scheme.equals("http", true) || it.scheme.equals("https", true)) { "esquema não suportado" }
+        }
 
 /** Codifica um segmento; `.` e `..` viram `%2E`, para um id nunca navegar no caminho. */
 private fun encodeSegment(segment: String): String =
@@ -209,12 +252,14 @@ internal fun RestClient.sendRequest(
     method: HttpMethod,
     uri: URI,
     body: ByteArray?,
+    extraHeaders: Map<String, String> = emptyMap(),
 ): Reply =
     method(method)
         .uri(uri)
         .headers { h ->
             h.set("Authorization", bearer(connection))
             h.set("Accept", MediaType.APPLICATION_JSON_VALUE)
+            extraHeaders.forEach { (name, value) -> h.set(name, value) }
             if (body != null) h.set("Content-Type", MediaType.APPLICATION_JSON_VALUE)
         }.apply { body?.let { body(it) } }
         .exchange { _, response ->

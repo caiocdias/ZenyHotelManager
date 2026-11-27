@@ -375,6 +375,24 @@ zeny:
         interval: PT1M
         initial-delay: PT1M
         batch-size: 50
+    # Cartão no terminal Smart POS pelo provedor (M7 E18, provedor de zeny.payments.card-provider). terminals é o mapa
+    # apelido -> id do terminal no adquirente (apelido [A-Z0-9_-]{1,32} com até 12 dígitos; id [A-Za-z0-9_-]{1,64});
+    # vazio, nenhum terminal. Um apelido com "_" usa colchetes na chave. intent-validity é a validade padrão da
+    # intenção (de 1 a 60 minutos); o job payments-terminal-checks, sob trava do ShedLock, consulta o provedor pela
+    # cadência de cada intenção (a próxima em max(30 s, min(idade/10, 30 min))), até batch-size por rodada. Com
+    # polling-enabled false, só as avisadas, as vencidas e as do aprovado tardio. Vence a intenção que a consulta diz
+    # sem pagamento só depois de expiry-grace além da validade; a vencida cuja última order não era final segue
+    # consultada até late-notice-window depois do vencimento.
+    smart-pos:
+      terminals: {}
+      intent-validity: PT5M
+      expiry-grace: PT2M
+      late-notice-window: P1D
+      polling-enabled: true
+      checks:
+        interval: PT30S
+        initial-delay: PT30S
+        batch-size: 50
     # Verificação das devoluções (M7 E16): o job payments-refund-checks, sob trava do ShedLock, consulta o provedor pela
     # cadência de cada devolução pedida (a próxima em max(30 s, min(idade/10, 30 min))), as mais atrasadas primeiro, até
     # batch-size por rodada. A devolução cujo pedido nunca saiu (sem marca de escrita, provedor sem conexão) é recusada

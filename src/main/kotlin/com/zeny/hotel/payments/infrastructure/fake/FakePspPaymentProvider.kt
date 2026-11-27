@@ -4,6 +4,7 @@ import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.application.IntegratedPaymentProvider
 import com.zeny.hotel.payments.application.NewPixCharge
 import com.zeny.hotel.payments.application.NewProviderRefund
+import com.zeny.hotel.payments.application.NewTerminalOperation
 import com.zeny.hotel.payments.application.PaymentIntegrationLog
 import com.zeny.hotel.payments.application.PaymentProviderConnection
 import com.zeny.hotel.payments.application.PaymentProviderConnectionSource
@@ -13,6 +14,8 @@ import com.zeny.hotel.payments.application.PixChargeStatus
 import com.zeny.hotel.payments.application.ProviderFailure
 import com.zeny.hotel.payments.application.ProviderRefundStatus
 import com.zeny.hotel.payments.application.RefundProvider
+import com.zeny.hotel.payments.application.TerminalOperationStatus
+import com.zeny.hotel.payments.application.TerminalProvider
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
@@ -33,8 +36,8 @@ import java.util.concurrent.ConcurrentHashMap
  * contra um WireMock; os adaptadores reais (E09, E10) seguem a mesma porta.
  *
  * **Trava:** o bean só existe com `zeny.payments.allow-fake-provider=true` (os perfis `local` e `prod` trazem `false`),
- * e ele recusa o ambiente de produção ([allowsProduction] falso). Implementa só a cobrança Pix e a devolução; o
- * terminal e as transações entram na E03 e na E05.
+ * e ele recusa o ambiente de produção ([allowsProduction] falso). Implementa a cobrança Pix, a devolução e o terminal
+ * (o protocolo de orders do [FakePspTerminalWire], E18); as transações entram na E05.
  *
  * Cada chamada lê a conexão vigente ([PaymentProviderConnectionSource]; sem ela, `NOT_CONFIGURED`, e se a leitura
  * falha, `INTERNAL_ERROR`, sem chamar nada), roda fora de transação do banco, registra uma linha no
@@ -49,6 +52,7 @@ class FakePspPaymentProvider(
     private val integrationLog: PaymentIntegrationLog,
 ) : PixChargeProvider,
     RefundProvider,
+    TerminalProvider,
     IntegratedPaymentProvider {
     override val code = CODE
 
@@ -109,17 +113,60 @@ class FakePspPaymentProvider(
             remoteRefOf = { it.returnId },
         ) { tree -> refundOf(tree, refundId) }
 
+    override fun startOperation(op: NewTerminalOperation): TerminalOperationStatus =
+        call(
+            operation = "startOperation",
+            correlationRef = op.correlationRef,
+            method = HttpMethod.POST,
+            segments = listOf("v1", "orders"),
+            body = jsonBytes(OrderBody.of(op)),
+            headers = mapOf("X-Idempotency-Key" to op.operationId),
+            knownRemoteRef = op.operationId,
+            remoteRefOf = { it.orderId },
+        ) { tree ->
+            orderOf(tree)?.takeIf {
+                it.externalReference == op.operationId && it.terminalRef == op.terminalRef && it.amount == op.amount
+            }
+        }
+
+    override fun operation(
+        orderId: String,
+        correlationRef: String,
+    ): TerminalOperationStatus =
+        call(
+            operation = "operation",
+            correlationRef = correlationRef,
+            method = HttpMethod.GET,
+            segments = listOf("v1", "orders", orderId),
+            knownRemoteRef = orderId,
+        ) { tree -> orderOf(tree)?.takeIf { it.orderId == orderId } }
+
+    override fun operationsByReference(
+        externalReference: String,
+        correlationRef: String,
+    ): List<TerminalOperationStatus> =
+        call(
+            operation = "operationsByReference",
+            correlationRef = correlationRef,
+            method = HttpMethod.GET,
+            segments = listOf("v1", "orders"),
+            query = mapOf("external_reference" to externalReference),
+            knownRemoteRef = externalReference,
+        ) { tree -> ordersOf(tree) }
+
     /**
      * Faz uma chamada: [parse] extrai o resultado do JSON da resposta (`null`, ou uma exceção dos tipos da porta, é
      * resposta ambígua ou incompleta), e [remoteRefOf] ou [knownRemoteRef] dão a referência que vai ao registro.
      */
-    @Suppress("LongParameterList", "ThrowsCount", "TooGenericExceptionCaught")
+    @Suppress("LongParameterList", "ThrowsCount", "TooGenericExceptionCaught", "CyclomaticComplexMethod")
     private fun <T : Any> call(
         operation: String,
         correlationRef: String,
         method: HttpMethod,
         segments: List<String>,
         body: ByteArray? = null,
+        headers: Map<String, String> = emptyMap(),
+        query: Map<String, String> = emptyMap(),
         knownRemoteRef: String,
         remoteRefOf: (T) -> String? = { null },
         parse: (JsonNode?) -> T?,
@@ -145,7 +192,7 @@ class FakePspPaymentProvider(
         // Montar a URL é antes do envio: se falhar, nada saiu.
         val uri =
             try {
-                requestUri(connection.baseUrl, segments)
+                requestUri(connection.baseUrl, segments, query)
             } catch (e: RuntimeException) {
                 log.warn(
                     "Pagamentos {} {}: montagem da requisição falhou ({})",
@@ -157,7 +204,7 @@ class FakePspPaymentProvider(
             }
         val reply =
             try {
-                client(connection).sendRequest(connection, method, uri, body)
+                client(connection).sendRequest(connection, method, uri, body, headers)
             } catch (e: RuntimeException) {
                 // Só a classe: a mensagem e a causa do cliente HTTP podem trazer o corpo da resposta.
                 log.warn("Pagamentos {} {}: falha no envio ({})", code, operation, e.javaClass.simpleName)

@@ -117,7 +117,6 @@ class PaymentProvidersSelectionTest {
                 "zeny.payments.pix-provider=NO_SUCH_PSP",
                 "zeny.payments.pix-provider=fake psp",
                 "zeny.payments.pix-provider=MANUAL",
-                "zeny.payments.card-provider=FAKE_PSP",
                 "zeny.payments.card-provider=MANUAL",
             )
         for (selection in selections) {
