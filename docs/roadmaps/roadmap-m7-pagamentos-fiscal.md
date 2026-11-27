@@ -192,7 +192,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E21 | Guarda de PAN nos DTOs e no log | #concluida | — | Recusa de sequência que pareça número de cartão nos DTOs de pagamento e máscara no log, nos dois formatos (H15) |
 | E03 | Cartão TEF | #concluida | E01, E14, E21 | Cartão reportado pelo cliente (TEF) em duas fases com "não verificado" e reembolso manual só sem devolução pelo provedor (H13, H14, H15) |
 | E18 | Cartão Smart POS pelo provedor | #concluida | E03 | Operação no terminal pela porta, resultado pela consulta com polling (H13, H17) |
-| E22 | Smart POS: webhook do terminal e recebimento na conta | #em-andamento | E18 | Aviso do terminal por webhook e Smart POS na conta, pagamento uma única vez (H17) |
+| E22 | Smart POS: webhook do terminal e recebimento na conta | #concluida | E18 | Aviso do terminal por webhook e Smart POS na conta, pagamento uma única vez (H17) |
 | E20 | Token de cartão para garantia | #pendente | E03 | Token do provedor para garantia de reserva, sem PAN (RF-PAG-04, H14 d) |
 | E19 | Pré-autorização, captura e cancelamento de cartão | #pendente | E03, E18, E22 | Pré-autorização, captura parcial com liberação da sobra e cancelamento com aprovação nos dois modos (H13) |
 | E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16, E17, E18, E19, E22 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
@@ -1012,7 +1012,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
   - **E05:** casar o Smart POS pelo `provider_payment_id`, pela order e pelo `terminal_ref`; resolver as intenções seguras pelos três motivos.
   - Captura do brain: `00 Inbox/2026-11-27 - ZenyHotelManager - atualização m7-pagamentos-fiscal E18 - 3f456463.md`.
   - **E10:** a busca por `external_reference`, o `X-Idempotency-Key` repetido, o mapeamento das situações, vários pagamentos numa order, `amount` × `paid_amount`, `date_approved` com offset, o limite de dígitos dos ids e a cota do adquirente (notas na matriz da porta).
-## E22 — Smart POS: webhook do terminal e recebimento na conta — #em-andamento
+## E22 — Smart POS: webhook do terminal e recebimento na conta — #concluida
 
 **Objetivo:** receber o aviso do adquirente sobre a operação de terminal por webhook (credencial de serviço da H3, o corpo só como aviso e a confirmação pela consulta da E18) e levar o Smart POS à conta pelo pedido de recebimento neutro da E15, com o pagamento registrado uma única vez (H17).
 
@@ -1054,15 +1054,32 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
-
----
-
+- **Estado em 2026-11-27:** `#concluida` no quinto lote do M7.
+- Plano: `docs/superpowers/plans/2026-11-27-m7-pagamentos-fiscal-e22.md`, 2 fatias. Revisão de arquitetura **aprovada com notas** na rodada 1 (`revisor-arquitetura`, opus). A rodada 0 bloqueou com 4 Importantes de contrato, corrigidos pelas opções recomendadas: a leitura do cartão sem a situação da intenção (agora `chargeStatus`, também no TEF); `held` com dois sentidos (agora só no pedido, com o sentido escrito por combinação com `chargeStatus`); `/card-terminals` no controller errado e sem formato (agora controller próprio, lista de objetos, vazia sem provedor); `422 CARD_TERMINAL_UNKNOWN` contra a §7 (agora `400`, sem exceção nova à regra).
+- Commits (`0b356a0..662c4f1` e o commit de fechamento; plano antes, em `0896e6d..0b356a0`):
+  - Task 1 (webhook do terminal, resíduos da E18 na verificação, `cardTerminals()`, `400 CARD_TERMINAL_UNKNOWN`): `bf89ace`, `bd084ae`, `cb0202b`, `4ec07af` (a linha do `ApiSecurityTest`, pelo plano);
+  - Task 2 (Smart POS na conta, `GET /card-terminals`, §12.2): `bc63877` (Menores herdados da Task 1), `51fc2b8`, `ae55ab1`, `6f9f1c2` (testador: `cardterminalresponse` na lista fechada do `PaymentsApiTest`);
+  - fim da etapa: `24b5fed`, `467086a` (testador), `662c4f1` (remissões da §12.2, revisão final).
+- Revisão das fatias (`revisor-seguranca`, opus): Task 1 aprovada na primeira; Task 2 aprovada na primeira (com o ajuste do teste do testador, julgado justificado).
+- Revisão final (`0b356a0..6f9f1c2`, opus): **aprovada com ressalvas**, 0 Crítico, 0 Importante; o Menor que contradizia a §12.2 do TEF foi corrigido antes do merge. Testador de etapa: 7 testes, nenhum defeito de produção. Re-revisão escopada (`6f9f1c2..662c4f1`): aprovada com ressalvas, Menores só de teste.
+- Critérios verificados:
+  - pedido de recebimento Smart POS enviado ao terminal pelo adaptador falso, confirmado pelo webhook e, em outro teste, pelo polling; o pagamento na conta uma única vez, no turno da H4: `SmartPosReceiptWebhookTest`, `SmartPosReceiptPollingTest`, `SmartPosReceiptGapsTest`;
+  - webhook e polling simultâneos → um pagamento, um `PaymentSucceeded`: `SmartPosConfirmationConcurrencyTest`, `TerminalWebhookConcurrencyTest`;
+  - webhook sem autenticação válida → `401`, de outro provedor → `403`, sem efeito; o `ApiSecurityTest` só ganhou o controller novo no conjunto do mesmo realm: `TerminalWebhookAttackTest`, `TerminalWebhookTest`, `TerminalWebhooksDispatchTest`, `TerminalWebhooksOrderingTest`, `ApiSecurityTest`;
+  - pedido, leitura e `card-result`: `SmartPosReceiptRequestTest`, `CardTerminalsApiTest`;
+  - gate `./gradlew build` no `662c4f1`: BUILD SUCCESSFUL in 29m 14s, 5679 testes, 0 falhas (no `6f9f1c2`: 26m 18s, 5672); `check-api-breaking.sh` sem `ERR`; `check_test_integrity.py --base 0b356a0` sem apontamento; `osv-scanner` 2.7.1 (`-L` nos dois lockfiles): 431 + 74 pacotes, 0 Critical, 0 High, 2 Medium e 3 Low, anteriores ao M7 (H8 b), lockfiles sem mudança.
+- Decisões para o usuário (tomadas pela opção recomendada e revisáveis):
+  - **Contrato do cartão na conta:** `chargeStatus` em todo `card` (também no TEF); `requestStatus` e `held` só no pedido de recebimento do Smart POS, com o sentido de `held` por combinação: `PENDING` + `held` → não cobre de novo e espere a conciliação; `EXPIRED`/`FAILED` + `held` → o dinheiro pode ter saído, um novo pedido só depois de conferir; `SUCCEEDED` + `held` → o pagamento vale e a conciliação confere o que o adquirente mostrou depois. `verification = PROVIDER_CONFIRMED` no Smart POS.
+  - **`GET /api/v1/card-terminals` no `billing`** (`billing.payments.receive`), lista de objetos com o apelido, vazia sem provedor (alternativa descartada: no `payments.web` com uma permissão nova).
+  - **`400 CARD_TERMINAL_UNKNOWN`** (regra da §7; alternativa descartada: manter `422` como exceção nova).
+  - **`card-result` só do TEF:** num pedido Smart POS, `409 RECEIPT_REQUEST_NOT_TEF`.
+  - **Custos aceitos** (§12.2): o aviso de uma order cuja resposta de criação se perdeu é ignorado com `204` (a conciliação da E14 a acha); o executor de verificações é dividido com o Pix; três chamadas ao `payments` por linha nas listas de pedidos (E05); `chargeStatus = SUCCEEDED` fixo no pagamento registrado (rever na E19 se o estorno criar estado depois de `SUCCEEDED`).
+- Notas para a próxima etapa:
+  - **E19 (obrigatória):** a descrição de `chargeStatus`/`held` no contrato precisa dizer que, no Smart POS, até a E19 cancelar a order vencida, `EXPIRED` sem `held` não autoriza cobrar de novo sem conferir o terminal (revisão final da E22, M3); cancelar a order no vencimento; o estorno faz o `refundSupport` virar `SUPPORTED`; rever o `chargeStatus = SUCCEEDED` fixo do pagamento.
+  - **E05:** as intenções seguras (`MISMATCH`, `UNKNOWN_STATE`, `ORDER_NOT_RECORDED`); condicionar o `UPDATE` do `hold` ao pedido esgotado (`TerminalOperationPersistence.hold`), para fechar a janela entre a releitura e a trava; o N+1 das listas; `PROVIDER_CONFIRMED` × `UNVERIFIED` × conferido.
+  - **E10:** o esquema de autenticação e o formato reais do webhook do adquirente (o Mercado Pago assina por cabeçalho); o `data.id` com cara de PAN dá `400` (o provedor pode desativar o webhook).
+  - `cardOf` dá `500` se a intenção de um pedido sumir (ela nunca é apagada; mesmo padrão do `RefundRequestService`).
+  - Lacunas de teste que ficaram: o aviso repetido de intenção confirmada pelo webhook contando consultas; o pedido pendente cuja busca acha uma order que não casa; o `retry` por SQL com atraso de 1,2 s no `TerminalOperationExpiryTest`; o `withClue` do `PaymentsApiTest`; e as herdadas da E18 (apelido repontado, atomicidade da criação, isolamento do `checkDue`).
 ## E20 — Token de cartão para garantia — #pendente
 
 **Objetivo:** guardar o token gerado pelo componente do provedor para garantia de reserva (RF-PAG-04), sem PAN nem CVV, e associá-lo a um titular/reserva (H14 d).
