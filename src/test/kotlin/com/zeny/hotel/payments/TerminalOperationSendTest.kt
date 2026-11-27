@@ -120,7 +120,7 @@ class TerminalOperationSendTest(
                 .withRequestBody(matchingJsonPath("$.config.point.terminal_id", equalTo(TERMINAL)))
                 .withRequestBody(matchingJsonPath("$.transactions.payments[0].amount", equalTo("75.50"))),
         )
-        // O registro de integração guarda o id da order como referência remota (a ida e a volta, sem texto do provedor).
+        // O registro de integração guarda o id da order como referência remota (sem texto do provedor).
         remoteRefsOf(support.requestId(started.intentId)) shouldBe listOf(ORDER_ID)
         // O intent segue PENDING: quem confirma é a verificação pela consulta (Task 3), nunca o envio.
         payments.intent(started.intentId)?.status shouldBe PaymentIntentStatus.PENDING

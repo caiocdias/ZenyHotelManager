@@ -73,10 +73,11 @@ class CardPayments(
 ) {
     /**
      * Inicia a intenção de cartão pelo modo do pedido. Terminal no TEF, ou Smart POS sem terminal: `400
-     * PAYMENT_INTENT_INVALID`. TEF: desligado, `422 PAYMENT_TEF_NOT_ENABLED` (a chave só vale para o TEF); validade fora
-     * de 1 a 60 minutos, `400 PAYMENT_INTENT_INVALID`; grava a intenção `PENDING` pelo domínio, pelo provedor `TEF` (que
-     * não tem nada a pedir), com a validade de agora mais a pedida (ou a padrão). Smart POS: pelo [TerminalOperations],
-     * com a validade pedida ou a padrão `zeny.payments.smart-pos.intent-validity`, também de 1 a 60 minutos.
+     * PAYMENT_INTENT_INVALID`. TEF: desligado, `422 PAYMENT_TEF_NOT_ENABLED` (a chave só vale para o TEF); validade
+     * fora de 1 a 60 minutos, `400 PAYMENT_INTENT_INVALID`; grava a intenção `PENDING` pelo domínio, pelo provedor
+     * `TEF` (que não tem nada a pedir), com a validade de agora mais a pedida (ou a padrão). Smart POS: pelo
+     * [TerminalOperations], com a validade pedida ou a padrão `zeny.payments.smart-pos.intent-validity`, também de 1 a
+     * 60 minutos.
      */
     @Audited(PaymentsAudit.START_CARD_INTENT)
     @Transactional

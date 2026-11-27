@@ -473,10 +473,10 @@ enum class TerminalOperationRequestStatus {
 }
 
 /**
- * A operação de terminal de uma intenção Smart POS (D2 da E18 do M7): o apelido do terminal ([terminal], nunca o id dele
- * no adquirente), a situação do envio da order ([requestStatus]) e se a intenção está segura ([held]: a verificação
- * achou a order divergente ou desconhecida e a intenção espera a conciliação; mostrar a cobrança de novo convidaria a
- * um segundo pagamento). A verificação pela consulta é quem a segura; por ora [held] é sempre falso.
+ * A operação de terminal de uma intenção Smart POS (D2 da E18 do M7): o apelido do terminal ([terminal], nunca o id
+ * dele no adquirente), a situação do envio da order ([requestStatus]) e se a intenção está segura ([held]: a
+ * verificação achou a order divergente ou desconhecida e a intenção espera a conciliação; mostrar a cobrança de novo
+ * convidaria a um segundo pagamento). A verificação pela consulta é quem a segura; por ora [held] é sempre falso.
  */
 data class TerminalOperationView(
     val intentId: PaymentIntentId,

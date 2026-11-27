@@ -131,8 +131,8 @@ class JdbcPaymentIntegrationLog(
         val CORRELATION_REF = Regex("^[A-Za-z0-9._-]{1,100}$")
 
         /**
-         * Os formatos que a tabela aceita: `txid`, `endToEndId`, id de devolução do servidor, `rtrId` e o id da order do
-         * terminal (`ORD…`, nunca com cara de número de cartão).
+         * Os formatos que a tabela aceita: `txid`, `endToEndId`, id de devolução do servidor, `rtrId` e o id da order
+         * do terminal (`ORD…`, nunca com cara de número de cartão).
          */
         fun isRemoteRef(value: String): Boolean =
             ProviderIds.isTxid(value) ||

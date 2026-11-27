@@ -25,10 +25,10 @@ const val SMART_POS_SECOND_TERMINAL =
 const val CARD_PROVIDER_FAKE_PSP = "zeny.payments.card-provider=FAKE_PSP"
 
 /**
- * Apoio dos testes do Smart POS (E18 do M7): intenções novas pela [PaymentsApi], o PSP de mentira no protocolo de orders
- * (`POST /v1/orders`, `GET /v1/orders?external_reference=`), as chamadas que ele serviu por referência e as linhas que os
- * testes conferem direto no banco. O alvo da intenção não é `billing.folio` (o listener do `billing` falha de propósito
- * sem pedido de recebimento, até a E22).
+ * Apoio dos testes do Smart POS (E18 do M7): intenções novas pela [PaymentsApi], o PSP de mentira no protocolo de
+ * orders (`POST /v1/orders`, `GET /v1/orders?external_reference=`), as chamadas que ele serviu por referência e as
+ * linhas que os testes conferem direto no banco. O alvo da intenção não é `billing.folio` (o listener do `billing`
+ * falha de propósito sem pedido de recebimento, até a E22).
  */
 class TerminalOperationTestSupport(
     private val payments: PaymentsApi,

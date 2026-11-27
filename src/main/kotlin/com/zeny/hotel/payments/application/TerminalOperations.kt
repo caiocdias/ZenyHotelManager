@@ -25,9 +25,9 @@ import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 /**
- * A operação de terminal de uma intenção Smart POS, para gravar (`payments.terminal_operation`): o apelido que o cliente
- * escolheu ([terminalAlias]), o id do terminal no adquirente resolvido agora ([terminalRef]) e a primeira verificação
- * ([nextCheckAt]).
+ * A operação de terminal de uma intenção Smart POS, para gravar (`payments.terminal_operation`): o apelido que o
+ * cliente escolheu ([terminalAlias]), o id do terminal no adquirente resolvido agora ([terminalRef]) e a primeira
+ * verificação ([nextCheckAt]).
  */
 data class NewTerminalOperationRow(
     val intentId: PaymentIntentId,
@@ -39,8 +39,8 @@ data class NewTerminalOperationRow(
 
 /**
  * A operação de terminal de uma intenção como está gravada, com o pedido da order (o `START_TERMINAL_OPERATION`): o
- * apelido, o id do terminal no adquirente gravado na criação (é ele que o envio manda e a verificação confere), o pedido
- * e a situação dele.
+ * apelido, o id do terminal no adquirente gravado na criação (é ele que o envio manda e a verificação confere), o
+ * pedido e a situação dele.
  */
 data class TerminalOperationRecord(
     val intentId: PaymentIntentId,

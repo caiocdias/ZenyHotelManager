@@ -34,11 +34,11 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Um pedido por intenção e a conciliação da operação de terminal (D4 e Review Focus 4 da E18 do M7), contra o `FAKE_PSP`
- * no WireMock: o enfileiramento repetido devolve o mesmo pedido; o envio direto e o job soltos juntos fazem uma única
- * criação; depois de uma resposta incerta (timeout de leitura) a busca pela referência decide: uma order que casa grava
- * `SENT` sem segunda criação, nenhuma reenvia com a mesma referência (só com a intenção ainda `PENDING` e não vencida),
- * e duas, uma que não casa ou a intenção que já não pode receber a order não reenviam nada.
+ * Um pedido por intenção e a conciliação da operação de terminal (D4 e Review Focus 4 da E18 do M7), contra o
+ * `FAKE_PSP` no WireMock: o enfileiramento repetido devolve o mesmo pedido; o envio direto e o job soltos juntos fazem
+ * uma única criação; depois de uma resposta incerta (timeout de leitura) a busca pela referência decide: uma order que
+ * casa grava `SENT` sem segunda criação, nenhuma reenvia com a mesma referência (só com a intenção ainda `PENDING` e
+ * não vencida), e duas, uma que não casa ou a intenção que já não pode receber a order não reenviam nada.
  */
 @IntegrationTest
 @Import(IamTestConfiguration::class, MutableClockConfiguration::class)
@@ -47,7 +47,7 @@ import java.util.concurrent.TimeUnit
 )
 @Suppress("LongParameterList") // os beans do envio e do apoio
 class TerminalOperationReconciliationTest(
-    @Autowired private val payments: PaymentsApi,
+    @Autowired payments: PaymentsApi,
     @Autowired private val iam: IamTestSupport,
     @Autowired private val jdbc: JdbcClient,
     @Autowired private val clock: MutableClock,

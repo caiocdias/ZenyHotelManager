@@ -23,7 +23,7 @@ import java.util.UUID
  */
 @IntegrationTest
 class TerminalOperationMigrationTest(
-    @Autowired private val flyway: Flyway,
+    @Autowired flyway: Flyway,
     @Autowired jdbc: JdbcClient,
 ) {
     private val owner = JdbcClient.create(flyway.configuration.dataSource)
