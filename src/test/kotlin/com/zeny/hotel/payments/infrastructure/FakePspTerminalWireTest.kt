@@ -379,4 +379,73 @@ class FakePspTerminalWireTest {
         unknown { provider.startOperation(operation()) }
         calls.last().outcome shouldBe "UNKNOWN_OUTCOME"
     }
+
+    private fun withFullPan(body: String) = body.replace(testPan, FULL_PAN)
+
+    private fun assertNoFullPan(failure: Throwable?) {
+        calls.forEach { it.toString() shouldNotContain FULL_PAN }
+        appender.list.joinToString("\n") { it.formattedMessage } shouldNotContain FULL_PAN
+        failure?.let {
+            it.message.orEmpty() shouldNotContain FULL_PAN
+            it.stackTraceToString() shouldNotContain FULL_PAN
+        }
+    }
+
+    @Test
+    fun `the full card number of the answer reaches neither the log nor the record when creating`() {
+        stubCreate(withFullPan(order("processed", "processed")), 201)
+
+        val failure = runCatching { provider.startOperation(operation()) }.exceptionOrNull()
+
+        calls shouldHaveSize 1
+        assertNoFullPan(failure)
+    }
+
+    @Test
+    fun `the full card number of the answer reaches neither the log nor the record when searching`() {
+        stubSearch("""{"data":[${withFullPan(order("processed", "processed"))}]}""")
+
+        provider.operationsByReference(reference, correlation) shouldHaveSize 1
+
+        calls shouldHaveSize 1
+        assertNoFullPan(null)
+    }
+
+    @Test
+    fun `the full card number of an answer that becomes UNKNOWN_OUTCOME reaches neither the log nor the record`() {
+        val ambiguous = withFullPan(order("processed", "in_process"))
+        stubGet(orderId, ambiguous)
+        stubSearch("""{"data":[$ambiguous]}""")
+        stubCreate(ambiguous, 201)
+
+        val failures =
+            listOf(
+                shouldThrow<PaymentProviderException> { provider.operation(orderId, correlation) },
+                shouldThrow<PaymentProviderException> { provider.operationsByReference(reference, correlation) },
+                shouldThrow<PaymentProviderException> { provider.startOperation(operation()) },
+            )
+
+        failures.forEach { it.failure shouldBe ProviderFailure.UNKNOWN_OUTCOME }
+        calls shouldHaveSize 3
+        calls.forEach { it.outcome shouldBe "UNKNOWN_OUTCOME" }
+        failures.forEach { assertNoFullPan(it) }
+    }
+
+    @Test
+    fun `an amount that is not text with two decimals is an unknown outcome in the order and in the payment`() {
+        listOf("50", "50.0", "50.000", "5e1", "+50.00", "-50.00", " 50.00", "").forEach { text ->
+            withClue("total '$text'") {
+                stubGet(orderId, order("processed", "processed", totalAmount = text))
+                unknown { provider.operation(orderId, correlation) }
+            }
+            withClue("pagamento '$text'") {
+                stubGet(orderId, order("processed", "processed", paymentAmount = text))
+                unknown { provider.operation(orderId, correlation) }
+            }
+        }
+    }
+
+    private companion object {
+        const val FULL_PAN = "4111111111111111"
+    }
 }
