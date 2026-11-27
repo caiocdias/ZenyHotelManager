@@ -117,12 +117,13 @@ class ReservationCardTokenRetentionTest(
         cards.trail(SCHEDULE, cancelledToken.id) shouldHaveSize 1
         cards.trail(SCHEDULE, removedToken.id).shouldBeEmpty()
 
-        // A reentrega, com outro instante, não muda o prazo; um token gravado depois do fim ganha o do evento.
+        // A reentrega, com outro instante, não muda o prazo; um token gravado depois do fim ganha o do cancelamento
+        // gravado na reserva.
         val late = register(cancelled)
         val redeliveredAt = clock.instant().plus(Duration.ofDays(1)).truncatedTo(ChronoUnit.MICROS)
         redeliver { it.on(cancelledEvent(cancelled, redeliveredAt)) }
         cards.purgeAfter(cancelledToken.id) shouldBe cancelledAt + window
-        cards.purgeAfter(late.id) shouldBe redeliveredAt + window
+        cards.purgeAfter(late.id) shouldBe cancelledAt + window
         cards.trail(SCHEDULE, cancelledToken.id) shouldHaveSize 1
 
         // O job: um microssegundo antes do prazo, nada; no prazo, o token é expurgado uma vez.
@@ -160,6 +161,41 @@ class ReservationCardTokenRetentionTest(
         // Passado o prazo que ele teve, o token segue ativo: só o teto pela validade (2030) vale.
         runJobAt(cancelledAt + window + Duration.ofDays(1), token.id)
         cards.status(token.id) shouldBe CardTokenStatus.ACTIVE
+    }
+
+    @Test
+    fun `a cancellation of an earlier cycle redelivered late gives the deadline of the current cancellation`() {
+        val (type, _) = support.inventory.roomTypeWithRooms(1, today)
+        val reservation = created(type, planFor(type), today.plusDays(5), today.plusDays(7))
+        val token = register(reservation)
+        val firstAt = endNow { with(support.billing) { support.cancel(reservation).expect(200) } }
+        awaitRetention(reservation, 1)
+        with(support.billing) { support.reactivate(reservation).expect(200) }
+        awaitRetention(reservation, 2)
+        val secondAt = endNow { with(support.billing) { support.cancel(reservation).expect(200) } }
+        awaitRetention(reservation, 3)
+        cards.purgeAfter(token.id) shouldBe secondAt + window
+
+        // O evento do primeiro ciclo entregue de novo: o prazo é o do cancelamento gravado na reserva, não o do evento.
+        val late = register(reservation)
+        redeliver { it.on(cancelledEvent(reservation, firstAt)) }
+        cards.purgeAfter(late.id) shouldBe secondAt + window
+        cards.purgeAfter(token.id) shouldBe secondAt + window
+    }
+
+    @Test
+    fun `a reactivation redelivered with the reservation already closed schedules nothing`() {
+        val (type, _) = support.inventory.roomTypeWithRooms(1, today)
+        val reservation = created(type, planFor(type), today.plusDays(5), today.plusDays(7))
+        endNow { with(support.billing) { support.cancel(reservation).expect(200) } }
+        awaitRetention(reservation, 1)
+        val late = register(reservation)
+        cards.purgeAfter(late.id).shouldBeNull()
+
+        redeliver { it.on(reactivatedEvent(reservation, clock.instant().plus(Duration.ofDays(1)))) }
+
+        cards.purgeAfter(late.id).shouldBeNull()
+        cards.trail(SCHEDULE, late.id).shouldBeEmpty()
     }
 
     private fun planFor(type: UUID): UUID {
@@ -230,6 +266,22 @@ class ReservationCardTokenRetentionTest(
         penaltyWaived = false,
         version = 2,
         cancelledAt = at,
+    )
+
+    /** A reativação da [reservation] em [at] (o ouvinte só lê a reserva e o instante). */
+    private fun reactivatedEvent(
+        reservation: UUID,
+        at: Instant,
+    ) = ReservationReactivated(
+        reservationId = reservation,
+        bookingId = UuidV7.generate(),
+        previousStatus = ReservationStatus.CANCELLED,
+        roomTypeId = UuidV7.generate(),
+        arrival = today,
+        departure = today.plusDays(1),
+        dayUse = false,
+        version = 3,
+        reactivatedAt = at,
     )
 
     /** Espera as [count] publicações do ouvinte para a [reservation] terminarem (uma `FAILED` não conta). */
