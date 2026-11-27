@@ -38,9 +38,20 @@ data class NewTerminalOperationRow(
 )
 
 /**
+ * Por que a verificação segurou a intenção (D5 da E18 do M7): a order não casa com ela ([MISMATCH]: outra referência,
+ * outro terminal ou outro valor), ou a situação seguiu desconhecida até a validade mais a janela do aviso tardio
+ * ([UNKNOWN_STATE]). A intenção segura sai da verificação automática, não vence e espera a conciliação (E05).
+ */
+enum class TerminalHoldReason {
+    MISMATCH,
+    UNKNOWN_STATE,
+}
+
+/**
  * A operação de terminal de uma intenção como está gravada, com o pedido da order (o `START_TERMINAL_OPERATION`): o
  * apelido, o id do terminal no adquirente gravado na criação (é ele que o envio manda e a verificação confere), o
- * pedido e a situação dele.
+ * pedido e a situação dele, o aviso pendente ([requestedAt]), a última situação vista da order ([lastState] e
+ * [lastFinal], nulos enquanto nenhuma order que casa foi vista) e o motivo de estar segura ([heldReason]).
  */
 data class TerminalOperationRecord(
     val intentId: PaymentIntentId,
@@ -48,6 +59,10 @@ data class TerminalOperationRecord(
     val terminalRef: String,
     val requestId: UUID,
     val requestStatus: ProviderRequestStatus,
+    val requestedAt: Instant?,
+    val lastState: TerminalOperationState?,
+    val lastFinal: Boolean?,
+    val heldReason: TerminalHoldReason?,
 )
 
 /** As operações de terminal (`payments.terminal_operation`) e a cadência delas, na transação corrente. */
@@ -57,6 +72,59 @@ interface TerminalOperationStore {
 
     /** A operação da intenção com o pedido dela; `null` se a intenção não tem operação de terminal ou pedido. */
     fun find(intentId: PaymentIntentId): TerminalOperationRecord?
+
+    /**
+     * As verificações devidas em [now], até [limit], as mais atrasadas primeiro (D8 da E18 do M7), nunca as seguras:
+     * as intenções `PENDING` (com [polling] falso, só as avisadas e as já vencidas pela validade) e as `EXPIRED` desde
+     * [lateSince] com a order enviada e a última vista não final (o aprovado tardio). Sem trava.
+     */
+    fun dueChecks(
+        now: Instant,
+        limit: Int,
+        polling: Boolean,
+        lateSince: Instant,
+    ): List<PaymentIntentId>
+
+    /**
+     * Uma verificação feita: `checks + 1`, a próxima em [nextCheckAt] e, com [served] (o provedor respondeu), o aviso
+     * pendente de até [startedAt] limpo.
+     */
+    fun recordCheck(
+        intentId: PaymentIntentId,
+        startedAt: Instant,
+        nextCheckAt: Instant,
+        served: Boolean,
+    )
+
+    /** A última situação da order vista pela consulta (só a que casa com a intenção). */
+    fun recordState(
+        intentId: PaymentIntentId,
+        state: TerminalOperationState,
+        final: Boolean,
+    )
+
+    /** Segura a intenção pelo [reason]; `false` se ela já estava segura (o primeiro motivo fica). */
+    fun hold(
+        intentId: PaymentIntentId,
+        reason: TerminalHoldReason,
+    ): Boolean
+
+    /** Limpa o aviso pendente de até [before] (a verificação que não consulta nada não deixa o aviso para sempre). */
+    fun clearRequested(
+        intentId: PaymentIntentId,
+        before: Instant,
+    )
+
+    /**
+     * O aviso de uma order (o webhook da E22): marca para já a verificação das intenções do [provider] cujo pedido
+     * tem a order [orderId] como id remoto, `PENDING` ou `EXPIRED` há no máximo a `late-notice-window`, nunca as
+     * seguras. Devolve as marcadas.
+     */
+    fun markRequested(
+        provider: PaymentProviderCode,
+        orderId: String,
+        now: Instant,
+    ): List<PaymentIntentId>
 }
 
 /**
@@ -153,7 +221,7 @@ class TerminalOperations(
                 intentId = it.intentId,
                 terminal = it.terminalAlias,
                 requestStatus = TerminalOperationRequestStatus.valueOf(it.requestStatus.name),
-                held = false,
+                held = it.heldReason != null,
             )
         }
 

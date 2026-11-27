@@ -29,3 +29,9 @@ zeny:
         # A verificação das devoluções só roda quando o teste a chama (M7 E16, como a das cobranças Pix): solta, ela
         # consultaria, no banco compartilhado, as devoluções de outros testes e gastaria as respostas do WireMock.
         initial-delay: PT24H
+    smart-pos:
+      checks:
+        # A verificação das operações de terminal só roda quando o teste a chama (M7 E18, como a das cobranças Pix):
+        # solta, ela consultaria, no banco compartilhado, as operações de outros testes e gastaria as respostas do
+        # WireMock global.
+        initial-delay: PT24H

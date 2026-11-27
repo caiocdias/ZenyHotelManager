@@ -14,6 +14,7 @@ import com.zeny.hotel.payments.PaymentsErrorCodes
 import com.zeny.hotel.payments.domain.CardTransaction
 import com.zeny.hotel.payments.domain.ConfirmationDiscrepancy
 import com.zeny.hotel.payments.domain.PaymentIntent
+import com.zeny.hotel.payments.domain.ProviderCardSale
 import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
@@ -25,6 +26,7 @@ import com.zeny.hotel.shared.InvalidInputException
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.Duration
@@ -46,16 +48,39 @@ interface CardTransactionStore {
         kind: CardTransactionKind,
     ): CardTransaction?
 
+    /** A transação do pagamento [providerPaymentId] do adquirente no [kind] (a venda do Smart POS); `null` se não. */
+    fun findByProviderPayment(
+        providerPaymentId: String,
+        kind: CardTransactionKind,
+    ): CardTransaction?
+
     /** As transações da intenção, da mais antiga à mais nova. */
     fun ofIntent(intentId: PaymentIntentId): List<CardTransaction>
 }
 
+/** O que a venda aprovada do Smart POS, achada pela consulta, fez com a intenção (D5 da E18 do M7). */
+enum class ProviderApprovalOutcome {
+    /** A venda foi gravada `RECORDED` e confirmou a intenção agora; `PaymentSucceeded` foi para o outbox. */
+    RECORDED,
+
+    /** O mesmo pagamento já confirmou esta intenção: nada mudou. */
+    ALREADY_RECORDED,
+
+    /** A intenção já estava final: a venda e a divergência `CARD_APPROVED_AFTER_FINAL` gravadas (ou já estavam). */
+    DISCREPANCY,
+
+    /** O pagamento já está gravado para outra intenção: nada gravado (a resposta não casa). */
+    OTHER_INTENT,
+}
+
 /**
  * O cartão no terminal TEF (D3 da E03 do M7), atrás da [com.zeny.hotel.payments.PaymentsApi]: [start] cria a intenção
- * `PENDING` do provedor `TEF` e [report] aplica o resultado que o terminal deu, idempotente por terminal e NSU. O
- * reporte trava a intenção (a ordem do envio e da confirmação do resto do módulo: a intenção primeiro) e decide pela
- * situação dela; a confirmação de cartão não passa pelo `ProviderObservations` do Pix. Não confere permissão. Nada de
- * texto do cliente em log, trilha ou evento.
+ * `PENDING` do provedor `TEF` (ou, no Smart POS, delega ao [TerminalOperations]) e [report] aplica o resultado que o
+ * terminal deu, idempotente por terminal e NSU; [recordProviderApproval] aplica a venda do Smart POS que a consulta ao
+ * provedor achou (E18 do M7). O reporte e a venda do provedor travam a intenção (a ordem do envio e da confirmação do
+ * resto do módulo: a intenção primeiro) e decidem pela situação dela; a confirmação de cartão não passa pelo
+ * `ProviderObservations` do Pix. Não confere permissão. Nada de texto do cliente ou do provedor em log, trilha ou
+ * evento.
  */
 @Service
 @Suppress("LongParameterList", "TooManyFunctions") // as portas do cartão e os passos do reporte
@@ -180,6 +205,67 @@ class CardPayments(
             report.approved -> approved(intent, report)
             else -> declined(intent, report)
         }
+    }
+
+    /**
+     * Aplica a venda aprovada do Smart POS que a consulta ao provedor achou (D5 da E18 do M7; ator: o sistema), em
+     * transação própria e com a intenção travada (a mesma trava do reporte do TEF e da expiração). O pagamento já
+     * gravado não grava de novo: confirmou esta intenção ([ProviderApprovalOutcome.ALREADY_RECORDED]), é a divergência
+     * já gravada dela ([ProviderApprovalOutcome.DISCREPANCY]) ou é de outra intenção
+     * ([ProviderApprovalOutcome.OTHER_INTENT]). Senão, com a intenção `PENDING`, grava a venda `RECORDED` no terminal
+     * [terminalAlias], pelo provedor da intenção, e a confirma com a referência dela mantida e o instante da aprovação
+     * limitado a `[criação da intenção, agora]`, com `PaymentSucceeded` no outbox; com a intenção já final
+     * (`EXPIRED`, `FAILED` ou `SUCCEEDED` por outro pagamento), grava a venda `DISCREPANCY` e a divergência
+     * `CARD_APPROVED_AFTER_FINAL`, sem pagamento nem evento. Quem chama já conferiu que a order casa com a intenção.
+     */
+    @Audited(PaymentsAudit.CONFIRM_INTENT)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    fun recordProviderApproval(
+        intentId: PaymentIntentId,
+        terminalAlias: String,
+        payment: TerminalPayment,
+    ): ProviderApprovalOutcome {
+        val intent = requireNotNull(intents.intentForUpdate(intentId)) { "Intenção $intentId inexistente" }
+        val known = transactions.findByProviderPayment(payment.paymentId, CardTransactionKind.SALE)
+        return if (known != null) {
+            audit.noChanges()
+            when {
+                known.intentId != intent.id -> ProviderApprovalOutcome.OTHER_INTENT
+                known.outcome == CardReportOutcome.RECORDED -> ProviderApprovalOutcome.ALREADY_RECORDED
+                else -> ProviderApprovalOutcome.DISCREPANCY
+            }
+        } else {
+            newProviderSale(intent, terminalAlias, payment)
+        }
+    }
+
+    /** A venda do provedor ainda não gravada: `RECORDED` e a confirmação, ou `DISCREPANCY` e a divergência. */
+    private fun newProviderSale(
+        intent: PaymentIntent,
+        terminalAlias: String,
+        payment: TerminalPayment,
+    ): ProviderApprovalOutcome {
+        val now = now()
+        val pending = intent.status == PaymentIntentStatus.PENDING
+        val outcome = if (pending) CardReportOutcome.RECORDED else CardReportOutcome.DISCREPANCY
+        val sale = ProviderCardSale(payment.amount, payment.brand, payment.last4, payment.authorizationCode)
+        val transaction =
+            CardTransaction.ofProvider(intent.id, terminalAlias, intent.provider, payment.paymentId, sale, outcome, now)
+        transactions.add(transaction)
+        audit.created(PaymentsAudit.CARD_TRANSACTION, transaction.id) { transaction.auditState() }
+        if (!pending) {
+            val discrepancy = ConfirmationDiscrepancy.ofCard(intent.id, transaction.id, transaction.amount, now)
+            audit.created(PaymentsAudit.CONFIRMATION_DISCREPANCY, discrepancy.id) { discrepancy.auditState() }
+            discrepancies.add(discrepancy)
+            return ProviderApprovalOutcome.DISCREPANCY
+        }
+        audit.track(PaymentsAudit.PAYMENT_INTENT, intent.id.value) { intent.auditState() }
+        val succeededAt =
+            payment.approvedAt.truncatedTo(ChronoUnit.MICROS).coerceIn(intent.createdAt, maxOf(intent.createdAt, now))
+        // A referência do servidor fica na intenção (a da order): o id do pagamento fica só na transação.
+        if (intent.markSucceeded(intent.providerReference, succeededAt)) events.publishEvent(intent.succeeded())
+        intents.flush()
+        return ProviderApprovalOutcome.RECORDED
     }
 
     /** As transações de cartão da intenção [intentId], da mais antiga à mais nova. */

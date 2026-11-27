@@ -164,9 +164,13 @@ enum class CardTransactionKind {
     SALE,
 }
 
-/** De onde veio a transação: o reporte do cliente (a E18 acrescenta a do provedor). */
+/**
+ * De onde veio a transação: o reporte do cliente TEF ([CLIENT_REPORT]) ou a consulta ao provedor da venda no terminal
+ * Smart POS ([PROVIDER], E18 do M7).
+ */
 enum class CardTransactionSource {
     CLIENT_REPORT,
+    PROVIDER,
 }
 
 /** O resultado que o terminal deu à venda. */
@@ -352,9 +356,11 @@ data class CardReport private constructor(
 }
 
 /**
- * Uma transação de cartão gravada (D2 da E03 do M7): o terminal, o adquirente, o NSU e a autorização (só quando o
- * terminal os deu), a bandeira, os 4 últimos dígitos, o valor, o resultado, o que o reporte fez ([outcome]) e o código
- * de recusa. O `toString` não mostra o NSU nem a autorização.
+ * Uma transação de cartão gravada (D2 da E03 do M7): o terminal (no Smart POS, o apelido), o adquirente (no Smart POS,
+ * o código do provedor), o NSU e a autorização (só quando o terminal os deu; o Smart POS não tem NSU), a bandeira, os 4
+ * últimos dígitos, o valor, o resultado, o que o reporte ou a verificação fez ([outcome]), o código de recusa e, no
+ * Smart POS, o id do pagamento no adquirente ([providerPaymentId], E18 do M7). O `toString` não mostra o NSU, a
+ * autorização nem o id do pagamento.
  */
 data class CardTransactionView(
     val id: UUID,
@@ -373,6 +379,7 @@ data class CardTransactionView(
     val outcome: CardReportOutcome,
     val declineCode: String?,
     val reportedAt: Instant,
+    val providerPaymentId: String? = null,
 ) {
     override fun toString(): String = "CardTransactionView(id=$id, intentId=$intentId, outcome=$outcome)"
 }
@@ -476,7 +483,7 @@ enum class TerminalOperationRequestStatus {
  * A operação de terminal de uma intenção Smart POS (D2 da E18 do M7): o apelido do terminal ([terminal], nunca o id
  * dele no adquirente), a situação do envio da order ([requestStatus]) e se a intenção está segura ([held]: a
  * verificação achou a order divergente ou desconhecida e a intenção espera a conciliação; mostrar a cobrança de novo
- * convidaria a um segundo pagamento). A verificação pela consulta é quem a segura; por ora [held] é sempre falso.
+ * convidaria a um segundo pagamento). Quem a segura é a verificação pela consulta (D5 da E18 do M7).
  */
 data class TerminalOperationView(
     val intentId: PaymentIntentId,

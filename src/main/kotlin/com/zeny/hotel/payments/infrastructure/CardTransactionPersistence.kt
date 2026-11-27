@@ -23,7 +23,7 @@ import java.util.UUID
 
 /**
  * As transações de cartão por SQL, na transação corrente: `payments.card_transaction` só recebe `INSERT`
- * (*append-only*, RN-03).
+ * (*append-only*, RN-03). A venda do Smart POS leva o id do pagamento no adquirente (D7 da E18 do M7).
  */
 @Component
 class JdbcCardTransactionStore(
@@ -34,9 +34,10 @@ class JdbcCardTransactionStore(
             .sql(
                 """
                 INSERT INTO payments.card_transaction (id, intent_id, mode, kind, source, terminal_id, acquirer, nsu,
-                    authorization_code, brand, last4, amount, result, outcome, decline_code, reported_by, reported_at)
+                    authorization_code, brand, last4, amount, result, outcome, decline_code, reported_by, reported_at,
+                    provider_payment_id)
                 VALUES (:id, :intent, :mode, :kind, :source, :terminal, :acquirer, :nsu, :authorization, :brand,
-                    :last4, :amount, :result, :outcome, :declineCode, :reportedBy, :reportedAt)
+                    :last4, :amount, :result, :outcome, :declineCode, :reportedBy, :reportedAt, :providerPayment)
                 """.trimIndent(),
             ).param("id", transaction.id)
             .param("intent", transaction.intentId.value)
@@ -55,6 +56,7 @@ class JdbcCardTransactionStore(
             .param("declineCode", transaction.declineCode, Types.VARCHAR)
             .param("reportedBy", transaction.reportedBy?.value, Types.OTHER)
             .param("reportedAt", transaction.reportedAt.atOffset(ZoneOffset.UTC))
+            .param("providerPayment", transaction.providerPaymentId, Types.VARCHAR)
             .update()
     }
 
@@ -67,6 +69,18 @@ class JdbcCardTransactionStore(
             .sql("$SELECT WHERE terminal_id = :terminal AND nsu = :nsu AND kind = :kind")
             .param("terminal", terminalId)
             .param("nsu", nsu)
+            .param("kind", kind.name)
+            .query { rs, _ -> rs.transaction() }
+            .optional()
+            .orElse(null)
+
+    override fun findByProviderPayment(
+        providerPaymentId: String,
+        kind: CardTransactionKind,
+    ): CardTransaction? =
+        jdbc
+            .sql("$SELECT WHERE provider_payment_id = :payment AND kind = :kind")
+            .param("payment", providerPaymentId)
             .param("kind", kind.name)
             .query { rs, _ -> rs.transaction() }
             .optional()
@@ -98,11 +112,13 @@ class JdbcCardTransactionStore(
             getString("decline_code"),
             getObject("reported_by", UUID::class.java)?.let(::UserId),
             checkNotNull(getObject("reported_at", OffsetDateTime::class.java)).toInstant(),
+            getString("provider_payment_id"),
         )
 
     private companion object {
         const val SELECT =
             "SELECT id, intent_id, mode, kind, source, terminal_id, acquirer, nsu, authorization_code, brand, last4, " +
-                "amount, result, outcome, decline_code, reported_by, reported_at FROM payments.card_transaction"
+                "amount, result, outcome, decline_code, reported_by, reported_at, provider_payment_id " +
+                "FROM payments.card_transaction"
     }
 }

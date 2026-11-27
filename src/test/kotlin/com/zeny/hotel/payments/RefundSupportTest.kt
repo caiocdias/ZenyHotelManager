@@ -85,6 +85,35 @@ class RefundSupportTest(
     }
 
     @Test
+    fun `a card sold on the Smart POS terminal is not supported until the card refund`() {
+        // A venda que a verificação pela consulta grava (E18): a intenção do provedor de cartão confirmada sem
+        // endToEndId, com a transação de cartão SMART_POS do provedor.
+        val intent = fakePspIntent(PaymentIntentStatus.SUCCEEDED, endToEndId = null)
+        jdbc
+            .sql(
+                """
+                INSERT INTO payments.card_transaction (id, intent_id, mode, kind, source, terminal_id, acquirer,
+                    amount, result, outcome, provider_payment_id, reported_at)
+                VALUES (:id, :intent, 'SMART_POS', 'SALE', 'PROVIDER', 'POS-1', 'FAKE_PSP', 150.00, 'APPROVED',
+                    'RECORDED', :payment, now())
+                """.trimIndent(),
+            ).param("id", UuidV7.generate())
+            .param("intent", intent.value)
+            .param(
+                "payment",
+                "PAY" +
+                    UuidV7
+                        .generate()
+                        .toString()
+                        .replace("-", "")
+                        .uppercase()
+                        .take(20),
+            ).update() shouldBe 1
+
+        payments.refundSupport(intent) shouldBe RefundSupport.NOT_SUPPORTED
+    }
+
+    @Test
     fun `a manual payment is not supported`() {
         val manual =
             checkNotNull(
