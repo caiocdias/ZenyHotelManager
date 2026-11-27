@@ -188,7 +188,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E16 | Devolução Pix no provedor | #concluida | E15 | `PaymentsApi` de devolução, envio ao provedor, verificação da situação com cadência, evento de recusa e divergências |
 | E17 | Reembolso integrado na conta | #concluida | E16 | Reembolso do `billing` pelo provedor da intenção, com aprovação, registrado na confirmação no turno da H4 ou "a alocar" |
 | E21 | Guarda de PAN nos DTOs e no log | #concluida | — | Recusa de sequência que pareça número de cartão nos DTOs de pagamento e máscara no log, nos dois formatos (H15) |
-| E03 | Cartão TEF | #em-andamento | E01, E14, E21 | Cartão reportado pelo cliente (TEF) em duas fases com "não verificado" e reembolso manual só sem devolução pelo provedor (H13, H14, H15) |
+| E03 | Cartão TEF | #concluida | E01, E14, E21 | Cartão reportado pelo cliente (TEF) em duas fases com "não verificado" e reembolso manual só sem devolução pelo provedor (H13, H14, H15) |
 | E18 | Cartão Smart POS pelo provedor | #pendente | E03 | Operação no terminal pela porta, resultado por webhook e polling (H13) |
 | E20 | Token de cartão para garantia | #pendente | E03 | Token do provedor para garantia de reserva, sem PAN (RF-PAG-04, H14 d) |
 | E19 | Pré-autorização, captura e cancelamento de cartão | #pendente | E03, E18 | Pré-autorização, captura parcial com liberação da sobra e cancelamento com aprovação nos dois modos (H13) |
@@ -865,7 +865,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E03 — Cartão TEF — #em-andamento
+## E03 — Cartão TEF — #concluida
 
 **Objetivo:** receber cartão integrado pelo modo TEF da ARCHITECTURE §12 — o servidor cria a intenção de cartão e o cliente desktop/PDV executa a transação e reporta o resultado — em duas fases (H14 a), sem que o servidor jamais receba número de cartão ou CVV. A guarda de PAN ficou na E21 (H15). O Smart POS ficou na E18, a pré-autorização, a captura e o cancelamento na E19 (H13), e a tokenização na E20 (H14 d).
 
@@ -911,12 +911,32 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- **Estado em 2026-11-27:** `#concluida` no quarto lote do M7.
+- Plano: `docs/superpowers/plans/2026-11-26-m7-pagamentos-fiscal-e03.md`, 3 fatias. Revisão de arquitetura **aprovada com notas** na rodada 2 (`revisor-arquitetura`, opus). Na rodada 0 (11 Importantes), duas decisões de system design foram ao usuário, que escolheu as opções recomendadas (H14: contrato TEF de duas fases com divergência; provedor `TEF` próprio com o adquirente gravado; e o reembolso manual de recebimento integrado só quando o provedor não devolve). A tokenização saiu para a E20 (H14 d) e, depois da rodada 1 (3 Importantes), a guarda de PAN para a E21 (H15), já concluída.
+- Commits (`179da91..5ee7a73` e o commit de fechamento; plano antes, em `5b12cff..f33ff4b` e `88b8b90`):
+  - Task 1 (`payments.card_transaction`, provedor `TEF`, `startCardIntent`, `reportCardResult` com `RECORDED`/`DECLINED`, idempotência e conflitos): `5fafc29`, `07c11d7` (correção: o par já gravado antes do valor; TEF fora da porta genérica; terminal em maiúsculas);
+  - Task 2 (job `payments-tef-expiry`, `DISCREPANCY` do aprovado tardio em `confirmation_discrepancy`, `refundSupport`): `bd7294b`;
+  - Task 3 (TEF na conta, `card-result` por `code` e estrito, `UNVERIFIED`, reembolso manual H14 c, §12.2): `2afab32` (testador prévio), `a333bb7`, `aa83e9f` (testador: guarda PCI do contrato), `729cef7` (correção: `card-result` delega sempre ao `payments`; corpo estrito);
+  - fim da etapa: `7927543`, `0ec7a96`, `fe6478e`, `19438ce`, `5ee7a73` (testador), `a04db6f` e `55320b6` (correções da revisão final).
+- Revisão das fatias (`revisor-seguranca`, sonnet): Task 1 limpa depois de 1 rodada (o valor conferido antes do par gravado mandaria desfazer uma venda registrada); Task 2 aprovada na primeira; Task 3 limpa depois de 1 rodada (o `409 NOT_AWAITING` antes da idempotência do `payments`; corpo do `card-result` frouxo).
+- Revisão final (`179da91..729cef7`, opus): **aprovado com ressalvas**, 0 Crítico, 2 Importantes no contrato de duas fases (o `403` mandava desfazer; aprovado contraditório a uma recusa do mesmo NSU sem rastro), mais um defeito de PCI achado pelo testador (PAN com CVV colado aceito em `terminalId`/`acquirer` e gravado na tabela *append-only*). Corrigidos em duas rodadas: texto do `403` e do `5xx`; o caso contraditório como custo aceito c2 com teste; `terminalId` e `acquirer` com no máximo 12 dígitos no total, no domínio e no `CHECK`. Re-revisões escopadas: todos resolvidos, sem quebra nova.
+- Critérios verificados:
+  - TEF: o cliente reporta o resultado de uma intenção de cartão; o reporte repetido com o mesmo NSU + terminal não gera segundo pagamento; o pagamento fica `UNVERIFIED` até a conciliação: `CardPaymentsTest`, `CardReportConcurrencyTest`, `CardReceiptRequestTest`, `CardResultAttackTest`;
+  - aprovado com a intenção já final vira divergência registrada, sem `409`; a intenção TEF expira pela validade: `CardDiscrepancyTest`, `TefExpiryJobTest`, `CardResultAttackTest` (corrida reporte × job com duas transações reais);
+  - reembolso manual de recebimento integrado só quando o provedor não devolve e sem pedido em andamento: `IntegratedManualRefundTest`, `RefundRequestAttackTest`, `RefundSupportTest`;
+  - sem colunas `pan`, `card_number` nem `cvv` nas migrações: `CardTransactionMigrationTest` (inspeção do texto dos `.sql`); nenhuma chave de PAN/CVV no contrato: `PaymentsApiTest`;
+  - gate `./gradlew build` no `5ee7a73`: BUILD SUCCESSFUL in 23m 16s, 5540 testes, 0 falhas (no `729cef7`: 21m 59s, 5529); `check-api-breaking.sh` sem `ERR`; `check_test_integrity.py --base 179da91` sem apontamento (aviso `SEM_SOUL` no `2afab32`, justificado pela revisão); `osv-scanner` 2.7.1 (`-L` nos dois lockfiles): 431 + 74 pacotes, 0 Critical, 0 High, 2 Medium e 3 Low, anteriores ao M7 (H8 b), lockfiles sem mudança.
+- Decisões para o usuário (tomadas pela opção recomendada; as do usuário estão na H14):
+  - **Contrato por `code` do `card-result`** (detalhamento da H14 a): `RECORDED` confirma; `DISCREPANCY` desfaz se puder; `DECLINED` nada a confirmar; `422 CARD_AMOUNT_MISMATCH` e os `400` desfazem; `409 CARD_REPORT_CONFLICT` não desfaz; `409 CONCURRENT_UPDATE` repete com a mesma chave; `5xx`/timeout repetem com chave nova; `403` não confirma e repete com operador autorizado; `404` desfaz.
+  - **Custos aceitos** (§12.2): aprovado na janela até a rodada do job fica `RECORDED`; aprovado contraditório a uma recusa do mesmo NSU dá `409` sem rastro além da linha `DECLINED` (a E05 concilia); o `422 CARD_AMOUNT_MISMATCH` não grava nada; o limite cumulativo do `/refund` manual com pedido em andamento deixou de ser alcançável (a H14 c recusa antes); a recusa TEF exige um pedido novo para outro cartão.
+  - **`terminalId` e `acquirer` com no máximo 12 dígitos no total** (regra do M3 para NSU e autorização).
+  - **Pontos da E21 decididos por delegação do usuário:** a recusa de PAN não se estende agora ao texto livre de `reservations`, `guests` e da recepção (registrado para o M8: o falso positivo derrubaria check-in; a máscara do log já cobre todos os módulos); a mensagem única de recusa nas credenciais fica; o hash sem chave do `IdempotencyFilter` vai para a M8 E15; tratar `_`, `.` e `/` como separadores no detector genérico fica para o M8.
+- Notas para a próxima etapa:
+  - **E18:** `mode = SMART_POS` e a `source` do provedor na `card_transaction`; a descrição de `terminalId`/`acquirer` no `CardResultRequest` do OpenAPI sem "no máximo 12 dígitos"; os primeiros dígitos da resposta do adquirente nunca gravados.
+  - **E19:** `kind` cresce (o índice único já inclui o `kind`); o estorno de cartão faz o `refundSupport` do TEF virar `SUPPORTED`.
+  - **E05:** conciliar o `UNVERIFIED` pela fonte do `acquirer` gravado; as divergências `CARD_APPROVED_AFTER_FINAL`; o aprovado contraditório a uma recusa (c2); o pedido `AWAITING_PAYMENT` de cartão com a intenção vencida; N+1 de `cardTransactions` na listagem de pagamentos.
+  - A migração `V2026_11_27_1000` foi editada no lugar na branch: um banco local que já a aplicou precisa ser recriado (checksum do Flyway); o Testcontainers sobe sempre limpo.
+  - O commit `2afab32` (testador prévio) tem o `Soul:` fora do bloco de trailers; a autoria está no corpo.
 
 ---
 
@@ -1606,3 +1626,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-11-26 (orquestrador, quarto lote): **H14 decidida pelo usuário** (contrato TEF de duas fases com divergência; provedor `TEF` próprio com o adquirente gravado; reembolso manual de recebimento integrado só quando o provedor não devolve, regra que entra na E03); a tokenização saiu da E03 para a etapa nova E20 (H14 d), e o gate E12 passa a depender dela. O M7 passa a ter 20 etapas. Nenhuma tag de etapa não executada mudou.
 - 2026-11-26 (orquestrador, quarto lote): H15 decidida por delegação do usuário: a guarda de PAN saiu da E03 para a etapa nova E21, antes dela; a E03 volta a `#pendente` até a E21 fechar. O M7 passa a ter 21 etapas. Nenhuma tag de etapa não executada mudou.
 - 2026-11-27 (orquestrador, quarto lote): E21 `#concluida` (guarda de PAN nos DTOs e no log).
+- 2026-11-27 (orquestrador, quarto lote): E03 `#concluida` (cartão TEF); fim do lote com E16, E17, E21 e E03 concluídas (limite de 4).
