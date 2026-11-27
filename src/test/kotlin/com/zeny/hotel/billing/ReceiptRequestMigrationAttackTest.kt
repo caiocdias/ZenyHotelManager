@@ -103,7 +103,7 @@ class ReceiptRequestMigrationAttackTest(
 
         listOf(awaiting, unallocated(), recorded).forEach { id ->
             listOf(
-                "method = 'CASH'",
+                "method = 'CREDIT_CARD'",
                 "requested_at = requested_at + interval '1 second'",
                 "id = gen_random_uuid()",
             ).forEach { change ->
