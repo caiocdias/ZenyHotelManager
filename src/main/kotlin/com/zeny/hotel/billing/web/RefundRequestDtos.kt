@@ -8,6 +8,7 @@ import com.zeny.hotel.billing.application.RefundRequestProvider
 import com.zeny.hotel.billing.application.RefundRequestView
 import com.zeny.hotel.shared.ExtensibleEnum
 import com.zeny.hotel.shared.Money
+import com.zeny.hotel.shared.NoCardNumber
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
@@ -38,6 +39,7 @@ data class RequestRefundRequest(
     )
     @field:NotBlank
     @field:Size(max = MAX_REASON_LENGTH)
+    @field:NoCardNumber
     val reason: String?,
 )
 

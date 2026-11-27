@@ -6,6 +6,7 @@ import com.zeny.hotel.billing.application.PaymentInput
 import com.zeny.hotel.billing.application.PaymentView
 import com.zeny.hotel.shared.ExtensibleEnum
 import com.zeny.hotel.shared.Money
+import com.zeny.hotel.shared.NoCardNumber
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
@@ -30,7 +31,8 @@ enum class PaymentMethodRequest {
 
 private const val REFERENCE_DESCRIPTION =
     "Até 20 letras e dígitos (guardado em maiúsculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dígitos " +
-        "tem cara de número de cartão e é recusada (400 `PAYMENT_INVALID`). Não existe no dinheiro."
+        "que passa no algoritmo de Luhn tem cara de número de cartão e é recusada (400 `CARD_NUMBER_NOT_ACCEPTED`); " +
+        "a que não passa fica fora do formato (400 `PAYMENT_INVALID`). Não existe no dinheiro."
 
 @Schema(
     description =
@@ -62,20 +64,24 @@ data class ReceivePaymentRequest(
     @field:Schema(description = "Marca o pagamento como depósito (sinal antes da chegada, RF-CTA-07).")
     val deposit: Boolean = false,
     @field:Schema(description = "NSU da transação. $REFERENCE_DESCRIPTION", maxLength = 20, example = "004512")
+    @field:NoCardNumber
     val nsu: String? = null,
     @field:Schema(description = "Código de autorização. $REFERENCE_DESCRIPTION", maxLength = 20, example = "A1B2C3")
+    @field:NoCardNumber
     val authorizationCode: String? = null,
     @field:Schema(
         description = "Só no cartão: a bandeira (só letras e espaços, até 20).",
         maxLength = 20,
         example = "VISA",
     )
+    @field:NoCardNumber
     val cardBrand: String? = null,
     @field:Schema(
         description = "Só no cartão: exatamente os 4 últimos dígitos (nunca o número completo).",
         pattern = "^[0-9]{4}$",
         example = "1234",
     )
+    @field:NoCardNumber
     val cardLast4: String? = null,
 ) {
     fun toInput() =
@@ -104,10 +110,13 @@ data class RefundPaymentRequest(
     @field:Schema(description = "Motivo (até 200 caracteres).", example = "Cancelamento dentro da política")
     @field:NotBlank
     @field:Size(max = 200)
+    @field:NoCardNumber
     val reason: String?,
     @field:Schema(description = "NSU da devolução. $REFERENCE_DESCRIPTION", maxLength = 20)
+    @field:NoCardNumber
     val nsu: String? = null,
     @field:Schema(description = "Autorização da devolução. $REFERENCE_DESCRIPTION", maxLength = 20)
+    @field:NoCardNumber
     val authorizationCode: String? = null,
 )
 

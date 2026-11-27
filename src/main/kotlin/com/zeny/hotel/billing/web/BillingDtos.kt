@@ -23,6 +23,7 @@ import com.zeny.hotel.billing.application.TransferView
 import com.zeny.hotel.shared.DocumentNumber
 import com.zeny.hotel.shared.ExtensibleEnum
 import com.zeny.hotel.shared.Money
+import com.zeny.hotel.shared.NoCardNumber
 import com.zeny.hotel.shared.Percent
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.Valid
@@ -39,10 +40,12 @@ data class TransactionCodeCreateRequest(
     @field:Schema(description = "Letras, dígitos, `_` e `-`, até 20; guardado em maiúsculas.", example = "FRIGOBAR")
     @field:NotBlank
     @field:Size(max = 20)
+    @field:NoCardNumber
     val code: String?,
     @field:Schema(example = "Frigobar")
     @field:NotBlank
     @field:Size(max = 80)
+    @field:NoCardNumber
     val name: String?,
     @field:Schema(description = "Natureza do lançamento; `CREDIT` lança valor negativo.")
     @field:NotNull
@@ -58,6 +61,7 @@ data class TransactionCodeCreateRequest(
     val serviceChargeRate: Percent? = null,
     @field:Schema(description = "Classificação fiscal em texto livre (até o perfil fiscal do M7).")
     @field:Size(max = 60)
+    @field:NoCardNumber
     val fiscalClassification: String? = null,
 ) {
     fun toCommand() =
@@ -79,14 +83,17 @@ data class TransactionCodeUpdateRequest(
     @field:Schema(description = "Letras, dígitos, `_` e `-`, até 20; guardado em maiúsculas.", example = "FRIGOBAR")
     @field:NotBlank
     @field:Size(max = 20)
+    @field:NoCardNumber
     val code: String?,
     @field:NotBlank
     @field:Size(max = 80)
+    @field:NoCardNumber
     val name: String?,
     val serviceChargeApplies: Boolean,
     @field:Schema(description = "Taxa de serviço própria (0 a 100); nula: a padrão do hotel.", example = "10.0000")
     val serviceChargeRate: Percent? = null,
     @field:Size(max = 60)
+    @field:NoCardNumber
     val fiscalClassification: String? = null,
 ) {
     fun toCommand() =
@@ -232,6 +239,7 @@ data class PostingRequest(
     val unitPrice: Money?,
     @field:Schema(description = "Descrição (até 200); vazia: o nome do código.")
     @field:Size(max = 200)
+    @field:NoCardNumber
     val description: String? = null,
 )
 
@@ -239,6 +247,7 @@ data class PostingRequest(
 data class ReversalRequest(
     @field:NotBlank
     @field:Size(max = 500)
+    @field:NoCardNumber
     val reason: String?,
 )
 
@@ -249,6 +258,7 @@ data class AdjustmentRequest(
     val amount: Money?,
     @field:NotBlank
     @field:Size(max = 500)
+    @field:NoCardNumber
     val reason: String?,
 )
 
@@ -365,6 +375,7 @@ data class TransferRequest(
     val postingIds: List<UUID>?,
     @field:Schema(description = "Motivo (opcional, até 500).")
     @field:Size(max = 500)
+    @field:NoCardNumber
     val reason: String? = null,
 )
 
@@ -390,6 +401,7 @@ data class SplitRequest(
     val parts: List<@Valid SplitPartDto>?,
     @field:Schema(description = "Motivo (opcional, até 500).")
     @field:Size(max = 500)
+    @field:NoCardNumber
     val reason: String? = null,
 )
 

@@ -18519,14 +18519,18 @@ components:
           type: string
           description: "Autorização da captura. Até 20 letras e dígitos (guardado\
             \ em maiúsculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dí\
-            gitos tem cara de número de cartão e é recusada (400 `PRE_AUTHORIZATION_INVALID`)."
+            gitos que passa no algoritmo de Luhn tem cara de número de cartão e é\
+            \ recusada (400 `CARD_NUMBER_NOT_ACCEPTED`); a que não passa fica fora\
+            \ do formato (400 `PRE_AUTHORIZATION_INVALID`)."
           maxLength: 20
           nullable: true
         nsu:
           type: string
           description: "NSU da captura. Até 20 letras e dígitos (guardado em maiú\
-            sculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dígitos tem\
-            \ cara de número de cartão e é recusada (400 `PRE_AUTHORIZATION_INVALID`)."
+            sculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dígitos que\
+            \ passa no algoritmo de Luhn tem cara de número de cartão e é recusada\
+            \ (400 `CARD_NUMBER_NOT_ACCEPTED`); a que não passa fica fora do formato\
+            \ (400 `PRE_AUTHORIZATION_INVALID`)."
           maxLength: 20
           nullable: true
       required:
@@ -28905,8 +28909,9 @@ components:
           type: string
           description: "Código de autorização. Até 20 letras e dígitos (guardado em\
             \ maiúsculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dígitos\
-            \ tem cara de número de cartão e é recusada (400 `PAYMENT_INVALID`). Nã\
-            o existe no dinheiro."
+            \ que passa no algoritmo de Luhn tem cara de número de cartão e é recusada\
+            \ (400 `CARD_NUMBER_NOT_ACCEPTED`); a que não passa fica fora do formato\
+            \ (400 `PAYMENT_INVALID`). Não existe no dinheiro."
           example: A1B2C3
           maxLength: 20
           nullable: true
@@ -28942,9 +28947,10 @@ components:
         nsu:
           type: string
           description: "NSU da transação. Até 20 letras e dígitos (guardado em maiú\
-            sculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dígitos tem\
-            \ cara de número de cartão e é recusada (400 `PAYMENT_INVALID`). Não existe\
-            \ no dinheiro."
+            sculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dígitos que\
+            \ passa no algoritmo de Luhn tem cara de número de cartão e é recusada\
+            \ (400 `CARD_NUMBER_NOT_ACCEPTED`); a que não passa fica fora do formato\
+            \ (400 `PAYMENT_INVALID`). Não existe no dinheiro."
           example: "004512"
           maxLength: 20
           nullable: true
@@ -29022,16 +29028,18 @@ components:
           type: string
           description: "Autorização da devolução. Até 20 letras e dígitos (guardado\
             \ em maiúsculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dí\
-            gitos tem cara de número de cartão e é recusada (400 `PAYMENT_INVALID`).\
-            \ Não existe no dinheiro."
+            gitos que passa no algoritmo de Luhn tem cara de número de cartão e é\
+            \ recusada (400 `CARD_NUMBER_NOT_ACCEPTED`); a que não passa fica fora\
+            \ do formato (400 `PAYMENT_INVALID`). Não existe no dinheiro."
           maxLength: 20
           nullable: true
         nsu:
           type: string
           description: "NSU da devolução. Até 20 letras e dígitos (guardado em maiú\
-            sculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dígitos tem\
-            \ cara de número de cartão e é recusada (400 `PAYMENT_INVALID`). Não existe\
-            \ no dinheiro."
+            sculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dígitos que\
+            \ passa no algoritmo de Luhn tem cara de número de cartão e é recusada\
+            \ (400 `CARD_NUMBER_NOT_ACCEPTED`); a que não passa fica fora do formato\
+            \ (400 `PAYMENT_INVALID`). Não existe no dinheiro."
           maxLength: 20
           nullable: true
         reason:
@@ -29184,8 +29192,9 @@ components:
           type: string
           description: "Código de autorização da pré-autorização (obrigatório). Até\
             \ 20 letras e dígitos (guardado em maiúsculas), com no máximo 12 dígitos:\
-            \ uma sequência de 13 a 19 dígitos tem cara de número de cartão e é recusada\
-            \ (400 `PRE_AUTHORIZATION_INVALID`)."
+            \ uma sequência de 13 a 19 dígitos que passa no algoritmo de Luhn tem\
+            \ cara de número de cartão e é recusada (400 `CARD_NUMBER_NOT_ACCEPTED`);\
+            \ a que não passa fica fora do formato (400 `PRE_AUTHORIZATION_INVALID`)."
           example: A1B2C3
           maxLength: 20
           nullable: true
@@ -29213,7 +29222,9 @@ components:
           type: string
           description: "NSU da pré-autorização. Até 20 letras e dígitos (guardado\
             \ em maiúsculas), com no máximo 12 dígitos: uma sequência de 13 a 19 dí\
-            gitos tem cara de número de cartão e é recusada (400 `PRE_AUTHORIZATION_INVALID`)."
+            gitos que passa no algoritmo de Luhn tem cara de número de cartão e é\
+            \ recusada (400 `CARD_NUMBER_NOT_ACCEPTED`); a que não passa fica fora\
+            \ do formato (400 `PRE_AUTHORIZATION_INVALID`)."
           example: "004512"
           maxLength: 20
           nullable: true

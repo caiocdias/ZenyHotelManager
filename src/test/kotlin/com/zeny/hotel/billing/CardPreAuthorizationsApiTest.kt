@@ -147,8 +147,9 @@ class CardPreAuthorizationsApiTest(
                 authorizationCode: String? = "AUT1",
                 cardLast4: String? = null,
                 cardBrand: String? = null,
+                code: String = "PRE_AUTHORIZATION_INVALID",
             ) = register(folio, cashier.auth, amount, expiresAt, nsu, authorizationCode, cardBrand, cardLast4)
-                .problem(400, "PRE_AUTHORIZATION_INVALID")["errors"][0]["field"]
+                .problem(400, code)["errors"][0]["field"]
                 .asString() shouldBe field
 
             refused("amount", amount = "0.00")
@@ -156,11 +157,11 @@ class CardPreAuthorizationsApiTest(
             refused("expiresAt", expiresAt = clock.instant().minusSeconds(1))
             refused("expiresAt", expiresAt = clock.instant().plus(Duration.ofDays(90)).plusSeconds(60))
             refused("authorizationCode", authorizationCode = null)
-            refused("authorizationCode", authorizationCode = "4111111111111111")
-            refused("nsu", nsu = "5555 4444 3333 1111".replace(" ", ""))
+            refused("authorizationCode", authorizationCode = "4111111111111111", code = PAN_CODE)
+            refused("nsu", nsu = "5555 4444 3333 1111".replace(" ", ""), code = PAN_CODE)
             refused("nsu", nsu = "12345678901234")
             refused("cardLast4", cardLast4 = "123")
-            refused("cardLast4", cardLast4 = "4111111111111111")
+            refused("cardLast4", cardLast4 = "4111111111111111", code = PAN_CODE)
             refused("cardBrand", cardBrand = "V1SA")
 
             withClue("um campo de cartão completo desconhecido é ignorado: não vai à resposta nem ao banco") {
@@ -904,6 +905,7 @@ class CardPreAuthorizationsApiTest(
     }
 
     private companion object {
+        const val PAN_CODE = "CARD_NUMBER_NOT_ACCEPTED" // o valor passa no Luhn: a guarda recusa antes do formato
         const val TIMEOUT_SECONDS = 30L
         const val SUFFIX_LENGTH = 8
         const val ROUNDS = 5

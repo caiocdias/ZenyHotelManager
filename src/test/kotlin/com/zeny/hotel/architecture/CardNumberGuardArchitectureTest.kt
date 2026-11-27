@@ -1,0 +1,156 @@
+package com.zeny.hotel.architecture
+
+import com.tngtech.archunit.core.importer.ClassFileImporter
+import com.tngtech.archunit.core.importer.ImportOption
+import com.zeny.hotel.frontdesk.web.CheckInPreAuthorizationRequest
+import com.zeny.hotel.shared.NoCardNumber
+import io.kotest.assertions.withClue
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldNotBeEmpty
+import org.junit.jupiter.api.Test
+import org.springframework.web.bind.annotation.RequestBody
+import java.lang.reflect.Field
+import java.lang.reflect.Modifier
+import java.lang.reflect.ParameterizedType
+import java.lang.reflect.Type
+
+/**
+ * A guarda de número de cartão (E21 do M7, RNF-10): todo texto de um corpo de request de pagamento ou de conta é
+ * recusado se parecer um PAN (`@NoCardNumber`). O teste lista os tipos alcançáveis pelos `@RequestBody` dos
+ * controllers de [GUARDED_PACKAGES] e dos [GUARDED_FRONTDESK_TYPES] e exige a anotação em cada propriedade de texto
+ * (ou coleção de texto). O M8 acrescenta `pos.web` a [GUARDED_PACKAGES].
+ */
+class CardNumberGuardArchitectureTest {
+    private val productionClasses =
+        ClassFileImporter()
+            .withImportOption(ImportOption.DoNotIncludeTests())
+            .importPackages("com.zeny.hotel")
+            .map { it.reflect() }
+
+    private fun bodyTypes(packagePrefix: String): Set<Class<*>> =
+        productionClasses
+            .filter { it.packageName == packagePrefix }
+            .flatMap { controller ->
+                (controller.declaredMethods.toList() + controller.methods)
+                    .flatMap { it.parameters.toList() }
+                    .filter { it.isAnnotationPresent(RequestBody::class.java) }
+                    .map { it.type }
+            }.toSet()
+
+    private fun closure(roots: Collection<Class<*>>): Set<Class<*>> {
+        val seen = linkedSetOf<Class<*>>()
+        val queue = ArrayDeque(roots)
+        while (queue.isNotEmpty()) {
+            val type = queue.removeFirst()
+            if (!type.name.startsWith("com.zeny.hotel") || type.isEnum || !seen.add(type)) continue
+            type.declaredFields
+                .filterNot { Modifier.isStatic(it.modifiers) }
+                .flatMap { referencedClasses(it.genericType) }
+                .forEach(queue::add)
+        }
+        return seen
+    }
+
+    private fun referencedClasses(type: Type): List<Class<*>> =
+        when (type) {
+            is Class<*> -> {
+                if (type.isArray) referencedClasses(type.componentType) else listOf(type)
+            }
+
+            is ParameterizedType -> {
+                referencedClasses(type.rawType) +
+                    type.actualTypeArguments.flatMap(::referencedClasses)
+            }
+
+            else -> {
+                emptyList()
+            }
+        }
+
+    private fun instanceFields(type: Class<*>): List<Field> =
+        type.declaredFields.filterNot { Modifier.isStatic(it.modifiers) || it.isSynthetic }
+
+    /** Texto, coleção de texto ou mapa para texto: os tipos que o validador aceita. */
+    private fun isTextual(type: Type): Boolean =
+        when (type) {
+            is Class<*> -> {
+                isText(type)
+            }
+
+            is ParameterizedType -> {
+                val raw = type.rawType as Class<*>
+                val arguments = type.actualTypeArguments
+                when {
+                    Iterable::class.java.isAssignableFrom(raw) -> arguments.all(::isText)
+                    Map::class.java.isAssignableFrom(raw) -> isText(arguments.last())
+                    else -> false
+                }
+            }
+
+            else -> {
+                false
+            }
+        }
+
+    private fun isText(type: Type) = type is Class<*> && CharSequence::class.java.isAssignableFrom(type)
+
+    private fun textualFieldsWithoutGuard(types: Collection<Class<*>>): List<String> =
+        types.flatMap { type ->
+            instanceFields(type)
+                .filter { isTextual(it.genericType) && !it.isAnnotationPresent(NoCardNumber::class.java) }
+                .map { "${type.name}.${it.name}" }
+        }
+
+    @Test
+    fun `every text property of a payment or billing request body carries @NoCardNumber`() {
+        val roots =
+            GUARDED_PACKAGES.flatMap { bodyTypes(it) } + GUARDED_FRONTDESK_TYPES
+        closure(roots).shouldNotBeEmpty()
+
+        textualFieldsWithoutGuard(closure(roots)).shouldBeEmptyListing()
+    }
+
+    @Test
+    fun `the guarded packages and types still reach the request bodies this test is about`() {
+        val names = closure(GUARDED_PACKAGES.flatMap { bodyTypes(it) } + GUARDED_FRONTDESK_TYPES).map { it.simpleName }
+
+        listOf(
+            "ReversalRequest",
+            "ReceivePaymentRequest",
+            "RegisterPreAuthorizationRequest",
+            "PaymentProviderSettingsRequest",
+            "PixWebhookRequest",
+            "CheckInPreAuthorizationRequest",
+        ).filterNot { it in names }.shouldBeEmptyListing()
+    }
+
+    @Test
+    fun `a frontdesk request type outside the guarded list has no card field`() {
+        val guarded = closure(GUARDED_FRONTDESK_TYPES)
+        val others = closure(bodyTypes("com.zeny.hotel.frontdesk.web")) - guarded
+
+        others
+            .flatMap { type ->
+                instanceFields(type).filter { it.name in CARD_FIELDS }.map { "${type.name}.${it.name}" }
+            }.shouldBeEmptyListing()
+    }
+
+    @Test
+    fun `@NoCardNumber appears only on text, a collection of text or a map of text`() {
+        productionClasses
+            .flatMap { type ->
+                instanceFields(type)
+                    .filter { it.isAnnotationPresent(NoCardNumber::class.java) && !isTextual(it.genericType) }
+                    .map { "${type.name}.${it.name}" }
+            }.shouldBeEmptyListing()
+    }
+
+    /** Falha listando todos os itens (o `shouldBeEmpty` mostra só o primeiro). */
+    private fun List<String>.shouldBeEmptyListing() = withClue(joinToString("\n", "\n")) { shouldBeEmpty() }
+
+    private companion object {
+        val GUARDED_PACKAGES = listOf("com.zeny.hotel.billing.web", "com.zeny.hotel.payments.web")
+        val GUARDED_FRONTDESK_TYPES: List<Class<*>> = listOf(CheckInPreAuthorizationRequest::class.java)
+        val CARD_FIELDS = setOf("nsu", "authorizationCode", "cardBrand", "cardLast4")
+    }
+}

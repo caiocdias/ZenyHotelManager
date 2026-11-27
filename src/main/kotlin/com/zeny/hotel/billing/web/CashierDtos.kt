@@ -12,6 +12,7 @@ import com.zeny.hotel.billing.application.DeclaredCount
 import com.zeny.hotel.shared.DocumentNumber
 import com.zeny.hotel.shared.ExtensibleEnum
 import com.zeny.hotel.shared.Money
+import com.zeny.hotel.shared.NoCardNumber
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
@@ -26,6 +27,7 @@ data class CashPointRequest(
     @field:Schema(description = "Nome único, sem diferenciar maiúsculas.", example = "Recepção")
     @field:NotBlank
     @field:Size(max = 80)
+    @field:NoCardNumber
     val name: String?,
     @field:Schema(
         description =
@@ -70,6 +72,7 @@ data class CashMovementRequest(
     @field:Schema(description = "Motivo (até 200 caracteres).", example = "Recolhimento ao cofre")
     @field:NotBlank
     @field:Size(max = 200)
+    @field:NoCardNumber
     val reason: String?,
 )
 

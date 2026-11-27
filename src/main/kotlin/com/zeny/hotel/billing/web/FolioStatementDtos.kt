@@ -18,6 +18,7 @@ import com.zeny.hotel.billing.application.StatementPreAuthorization
 import com.zeny.hotel.shared.DocumentNumber
 import com.zeny.hotel.shared.ExtensibleEnum
 import com.zeny.hotel.shared.Money
+import com.zeny.hotel.shared.NoCardNumber
 import com.zeny.hotel.shared.Percent
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
@@ -33,6 +34,7 @@ private const val UNKNOWN_VALUE = "A lista pode crescer (`x-extensible-enum`): t
 data class FolioReopenRequest(
     @field:NotBlank
     @field:Size(max = 500)
+    @field:NoCardNumber
     val reason: String?,
 )
 

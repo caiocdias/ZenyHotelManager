@@ -163,8 +163,9 @@ object BillingErrorCodes {
     /**
      * 400: pagamento ou reembolso fora do formato (com o campo): valor fora de 0,01 a 1.000.000,00, valor entregue
      * (`tendered`) fora do dinheiro ou menor que o valor, NSU ou autorização no dinheiro ou fora do formato (até 20
-     * letras e dígitos, com no máximo 12 dígitos: uma sequência de 13 a 19 dígitos tem cara de número de cartão e é
-     * recusada), bandeira ou últimos dígitos fora do cartão, últimos dígitos que não são exatamente 4, motivo vazio.
+     * letras e dígitos, com no máximo 12 dígitos; uma sequência de 13 a 19 dígitos que passa no Luhn é recusada antes,
+     * com `CARD_NUMBER_NOT_ACCEPTED`, e a que não passa cai aqui), bandeira ou últimos dígitos fora do cartão,
+     * últimos dígitos que não são exatamente 4, motivo vazio.
      */
     val PAYMENT_INVALID = ErrorCode("PAYMENT_INVALID")
 
