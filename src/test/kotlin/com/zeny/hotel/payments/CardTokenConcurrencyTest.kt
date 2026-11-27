@@ -41,7 +41,7 @@ class CardTokenConcurrencyTest(
     @Autowired private val tokens: CardTokens,
     @Autowired private val iam: IamTestSupport,
     @Autowired private val clock: MutableClock,
-    @Autowired private val jdbc: JdbcClient,
+    @Autowired jdbc: JdbcClient,
     @Autowired private val hotel: HotelApi,
     @Autowired private val properties: PaymentsProperties,
 ) : FakePspIntegrationTest() {
