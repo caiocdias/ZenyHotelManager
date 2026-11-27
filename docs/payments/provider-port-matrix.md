@@ -76,6 +76,9 @@ Notas para as etapas seguintes:
 - O id remoto da order (`ORD` + letras maiúsculas e dígitos) é um formato próprio do `CHECK` do `remote_ref` desde a `V2026_11_27_1300` (E18), nas duas tabelas; como os outros, nunca é gravado com cara de número de cartão.
 - A devolução de cartão é pelo id da order, não por `endToEndId`. A API documenta só o reembolso total (corpo vazio), e o reembolso parcial pode ser recusado (`unsupported_partially_refunds`): a E19 decide entre uma variante para cartão e uma capacidade própria.
 - Cancelar a order (`created` ou `at_terminal`) não tem operação na porta: entra na E19, junto com a captura e a renovação da pré-autorização.
+- Vários pagamentos numa order (E05 e E10): o falso só entende o único `processed` com tentativas `rejected` ou `failed`; dois `processed`, ou um pagamento em outra situação, é `UNKNOWN_OUTCOME`, e a intenção (pendente, vencida ou confirmada) fica segura como `UNKNOWN_STATE` ao fim da janela. A E10 confere o formato real de vários pagamentos numa order (segundo cartão, pagamento parcial) e a E05 concilia as seguras.
+- `date_approved` (E10): o falso só lê o instante com `Z`; um offset (`-03:00`) cai em `UNKNOWN_OUTCOME`. A E10 confere o formato do adquirente real.
+- Limite de dígitos (E10): o `CHECK` aceita o id do pagamento (`^[A-Z0-9]{1,40}$`) e o da order (`^ORD[0-9A-Z]{1,32}$`) sem limite de dígitos, e o servidor só recusa o que tem cara de número de cartão; a E10 decide se o formato real pede um limite (como os 12 dígitos do NSU), sem mudar o `CHECK` agora.
 - Volume de consultas (E10): a verificação consulta cada order pela cadência (30 s a 30 min) e segue consultando a intenção confirmada a cada 30 min por 1 dia (cerca de 48 consultas por venda, inclusive com `polling-enabled=false`), além do aprovado tardio da vencida; a cota e o limite de taxa do `GET /v1/orders/{id}` no adquirente real ficam para a E10 conferir.
 
 ## Formatos

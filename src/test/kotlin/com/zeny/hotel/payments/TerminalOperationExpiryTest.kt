@@ -404,6 +404,95 @@ class TerminalOperationExpiryTest(
     }
 
     @Test
+    fun `an order found for a dismissed or exhausted marked request holds the intent whatever its state`() {
+        val cases =
+            mapOf(
+                "dispensado, order aprovada" to
+                    Triple(
+                        listOf("status = 'FAILED', last_failure = 'UNKNOWN_OUTCOME'", "status = 'DISMISSED'"),
+                        "processed",
+                        true,
+                    ),
+                "esgotado, order pendente" to
+                    Triple(listOf("status = 'FAILED', last_failure = 'UNKNOWN_OUTCOME'"), "at_terminal", false),
+                "esgotado, order recusada" to
+                    Triple(listOf("status = 'FAILED', last_failure = 'UNKNOWN_OUTCOME'"), "failed", false),
+            )
+        cases.forEach { (name, case) ->
+            val (changes, status, approved) = case
+            withClue(name) {
+                val marked = markedWithoutSent()
+                changes.forEach { change ->
+                    jdbc
+                        .sql(
+                            "UPDATE payments.provider_request SET $change, claim_token = NULL, claimed_until = NULL " +
+                                "WHERE payment_intent_id = :id",
+                        ).param("id", marked.intentId.value)
+                        .update() shouldBe 1
+                }
+                requests.find(support.requestId(marked.intentId))?.inFlight shouldBe true
+                clock.advance(Duration.ofMinutes(4))
+                val orderPayments = if (approved) arrayOf(payment()) else emptyArray()
+                TerminalOperationTestSupport.stubSearch(
+                    marked.reference,
+                    order(marked.orderId, marked.reference, status, *orderPayments),
+                )
+
+                checks.check(marked.intentId) shouldBe TerminalCheckOutcome.Held(TerminalHoldReason.ORDER_NOT_RECORDED)
+
+                support.row(marked.intentId).heldReason shouldBe "ORDER_NOT_RECORDED"
+                support.intent(marked.intentId).status shouldBe PaymentIntentStatus.PENDING
+                support.cardTransactions(marked.intentId).shouldBeEmpty()
+                payments.terminalOperation(marked.intentId)?.held shouldBe true
+            }
+        }
+    }
+
+    @Test
+    fun `a second processed payment in the order of a succeeded intent is held at the end of the window`() {
+        val sent = support.sent()
+        support.stubOrder(sent.orderId, order(sent.orderId, sent.reference, "processed", payment()))
+        checks.check(sent.intentId) shouldBe TerminalCheckOutcome.Confirmed
+        // Dois pagamentos processed na mesma order: a resposta não se entende (UNKNOWN_OUTCOME).
+        support.stubOrder(
+            sent.orderId,
+            order(sent.orderId, sent.reference, "processed", payment(), payment(newPaymentId())),
+        )
+        clock.advance(Duration.ofHours(23))
+
+        checks.check(sent.intentId) shouldBe TerminalCheckOutcome.QueryFailed(ProviderFailure.UNKNOWN_OUTCOME)
+        support.row(sent.intentId).heldReason shouldBe null
+
+        clock.advance(Duration.ofMinutes(40))
+
+        checks.check(sent.intentId) shouldBe TerminalCheckOutcome.Held(TerminalHoldReason.UNKNOWN_STATE)
+
+        support.row(sent.intentId).heldReason shouldBe "UNKNOWN_STATE"
+        payments.terminalOperation(sent.intentId)?.held shouldBe true
+        support.intent(sent.intentId).status shouldBe PaymentIntentStatus.SUCCEEDED
+        support.cardTransactions(sent.intentId).size shouldBe 1
+        support.publications(sent.intentId) shouldBe 1
+    }
+
+    @Test
+    fun `a refunded order seen after the intent expired is held at the end of the late notice window`() {
+        val sent = expiredWithOrder()
+        support.stubOrder(sent.orderId, order(sent.orderId, sent.reference, "refunded", payment()))
+        clock.advance(Duration.ofHours(23))
+
+        checks.check(sent.intentId) shouldBe TerminalCheckOutcome.QueryFailed(ProviderFailure.UNKNOWN_OUTCOME)
+        support.row(sent.intentId).heldReason shouldBe null
+
+        clock.advance(Duration.ofMinutes(40))
+
+        checks.check(sent.intentId) shouldBe TerminalCheckOutcome.Held(TerminalHoldReason.UNKNOWN_STATE)
+
+        payments.terminalOperation(sent.intentId)?.held shouldBe true
+        support.intent(sent.intentId).status shouldBe PaymentIntentStatus.EXPIRED
+        support.cardTransactions(sent.intentId).shouldBeEmpty()
+    }
+
+    @Test
     fun `a final order without payment after the intent expired stops the queries, in both modes`() {
         modes().forEach { (mode, job) ->
             withClue(mode) {

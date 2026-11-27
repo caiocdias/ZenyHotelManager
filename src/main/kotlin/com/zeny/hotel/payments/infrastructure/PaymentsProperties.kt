@@ -52,7 +52,9 @@ data class PaymentsProperties(
      *   `^[A-Z0-9_-]{1,32}$` com no máximo 12 dígitos no total, como o `terminal_id` do M3) para o id dele no
      *   adquirente (`^[A-Za-z0-9_-]{1,64}$`; pode passar de 32 caracteres e de 12 dígitos). Vazio por
      *   padrão: nenhum terminal. Um apelido com `_` usa colchetes na chave (`terminals.[POS_1]`), porque o Spring
-     *   tira o `_` de uma chave de mapa.
+     *   tira o `_` de uma chave de mapa. Por variável de ambiente (`ZENY_PAYMENTS_SMARTPOS_TERMINALS_POS1`) o Spring
+     *   minuscula a chave, e o apelido minúsculo derruba o boot (falha fechada, fora do formato): configure os
+     *   terminais pelo arquivo ou por `SPRING_APPLICATION_JSON`.
      * - [intentValidity]: a validade padrão da intenção, de 1 a 60 minutos.
      * - [expiryGrace]: a margem depois da validade antes de vencer a intenção que a consulta diz sem pagamento.
      * - [lateNoticeWindow]: até quanto depois do vencimento o job segue consultando a intenção vencida cuja última

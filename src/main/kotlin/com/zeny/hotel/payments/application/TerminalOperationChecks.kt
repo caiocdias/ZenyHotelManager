@@ -88,13 +88,14 @@ data class TerminalCheckRun(
  *   `SMART_POS_DECLINED` ou `SMART_POS_CANCELED`; pendente além da validade mais a margem
  *   (`zeny.payments.smart-pos.expiry-grace`): vence ([ExpiryProof.NotPaid]).
  * - Resposta que não se entende (`UNKNOWN_OUTCOME`): nada gravado; a intenção segue consultada na cadência máxima, sem
- *   vencer, e só fica segura ([TerminalHoldReason.UNKNOWN_STATE]) depois da validade mais a `late-notice-window`.
+ *   vencer, e só fica segura ([TerminalHoldReason.UNKNOWN_STATE]) ao fim da janela: a pendente depois da validade
+ *   mais a `late-notice-window`; a vencida ou a confirmada na última consulta dentro da janela do aviso tardio.
  * - Pedido nunca marcado nem enviado e vencido além da margem: vence sem consultar ([ExpiryProof.NeverSent]). Marcado
  *   e nunca `SENT`, além da margem e com a marca no ambiente atual: busca a order pela referência; nenhuma prova que
  *   não existe ([ExpiryProof.NotFound]); exatamente uma que casa é gravada no pedido (pela conciliação do
- *   [PaymentRequestSender]) e aplicada como a consulta (a aprovada que o pedido não consegue gravar segura a
- *   intenção, [TerminalHoldReason.ORDER_NOT_RECORDED]); duas, ou uma que não casa, esperam; a busca que não se
- *   entende segue a regra da resposta desconhecida.
+ *   [PaymentRequestSender]) e aplicada como a consulta (a que o pedido esgotado ou dispensado não consegue gravar
+ *   segura a intenção, [TerminalHoldReason.ORDER_NOT_RECORDED]); duas, ou uma que não casa, esperam; a busca que não
+ *   se entende segue a regra da resposta desconhecida.
  * - Intenção `EXPIRED` com a order enviada e a última vista não final, dentro da `late-notice-window`: segue
  *   consultada (com ou sem aviso, com o polling ligado ou não), e o aprovado vira divergência (RNF-02: o aprovado
  *   tardio não depende do webhook); a order final sem pagamento encerra as consultas.
@@ -437,10 +438,11 @@ class TerminalOperationChecks(
      * A busca achou a order: o pedido a grava pela conciliação (a tomada do [PaymentRequestSender], que nunca reenvia
      * para uma intenção vencida) e, gravada, ela é aplicada como a consulta, já vencida além da margem; gravada com
      * outro id (a busca da conciliação achou outra order), é a gravada que se consulta. Se o pedido não a gravou: com
-     * ele `FAILED` e a marca presente (as tentativas se esgotaram, e a conciliação só toma pedido pendente), a order
-     * aprovada segura a intenção ([TerminalHoldReason.ORDER_NOT_RECORDED]: a venda existe e espera a conciliação); em
-     * qualquer outro caso (a conciliação tomada por outra execução, a segunda busca sem prova, o provedor sem conexão),
-     * é passageiro e espera a verificação seguinte.
+     * ele `FAILED` ou `DISMISSED` e a marca presente (as tentativas se esgotaram ou o pedido foi dispensado, e a
+     * conciliação só toma pedido pendente), a order segura a intenção ([TerminalHoldReason.ORDER_NOT_RECORDED]),
+     * qualquer que seja a situação dela: a order existe e espera a conciliação; em qualquer outro caso (a conciliação
+     * tomada por outra execução, a segunda busca sem prova, o provedor sem conexão), é passageiro e espera a
+     * verificação seguinte.
      */
     private fun foundOrder(
         state: OperationState,
@@ -462,8 +464,10 @@ class TerminalOperationChecks(
 
             else -> {
                 log.warn("Pagamentos: order da intenção {} achada pela busca e não gravada no pedido", state.intentId)
-                val exhausted = recorded?.requestStatus == ProviderRequestStatus.FAILED && recorded.inFlight
-                if (exhausted && order.state == TerminalOperationState.APPROVED) {
+                // Esgotado ou dispensado com a marca: nenhuma conciliação vai gravar a order, qualquer que seja a
+                // situação dela; sem segurar, a verificação ficaria a buscá-la para sempre.
+                val exhausted = recorded != null && recorded.inFlight && recorded.requestStatus in EXHAUSTED
+                if (exhausted) {
                     held(state, TerminalHoldReason.ORDER_NOT_RECORDED)
                 } else {
                     TerminalCheckOutcome.StillPending
@@ -537,20 +541,26 @@ class TerminalOperationChecks(
     }
 
     /**
-     * A consulta falhou. A resposta que não se entende numa intenção pendente além da validade mais a
-     * `late-notice-window` segura a intenção; o resto só vai ao log, com a falha estável.
+     * A consulta falhou. A resposta que não se entende segura a intenção ([TerminalHoldReason.UNKNOWN_STATE]) quando
+     * ela seguiu assim até o fim da janela: a pendente além da validade mais a `late-notice-window`; a vencida ou a
+     * confirmada na última consulta antes de a `late-notice-window` do vencimento ou da confirmação acabar (a próxima,
+     * na cadência máxima, já cairia fora dela, e o job a largaria sem rastro). O resto só vai ao log, com a falha
+     * estável.
      */
     private fun queryFailed(
         state: OperationState,
         failure: ProviderFailure,
         now: Instant,
     ): TerminalCheckOutcome {
-        val expiresAt = state.expiresAt
-        val unknownTooLong =
-            failure == ProviderFailure.UNKNOWN_OUTCOME &&
-                state.status == PaymentIntentStatus.PENDING &&
-                expiresAt != null &&
-                now >= expiresAt + properties.smartPos.lateNoticeWindow
+        val window = properties.smartPos.lateNoticeWindow
+        val holdFrom =
+            when (state.status) {
+                PaymentIntentStatus.PENDING -> state.expiresAt?.plus(window)
+                PaymentIntentStatus.EXPIRED -> state.expiredAt?.plus(window)?.minus(MAX_CHECK_DELAY)
+                PaymentIntentStatus.SUCCEEDED -> state.succeededAt?.plus(window)?.minus(MAX_CHECK_DELAY)
+                PaymentIntentStatus.FAILED -> null
+            }
+        val unknownTooLong = failure == ProviderFailure.UNKNOWN_OUTCOME && holdFrom != null && now >= holdFrom
         if (unknownTooLong) return held(state, TerminalHoldReason.UNKNOWN_STATE)
         log.warn("Pagamentos: consulta da order da intenção {} sem resposta: {}", state.intentId, failure)
         return TerminalCheckOutcome.QueryFailed(failure)
@@ -613,6 +623,9 @@ class TerminalOperationChecks(
         val MIN_CHECK_DELAY: Duration = Duration.ofSeconds(30)
         val MAX_CHECK_DELAY: Duration = Duration.ofMinutes(30)
         const val AGE_DIVISOR = 10L
+
+        /** O pedido que nenhuma conciliação toma mais (ela só toma o pendente). */
+        val EXHAUSTED = setOf(ProviderRequestStatus.FAILED, ProviderRequestStatus.DISMISSED)
 
         /** Os códigos estáveis da falha da intenção (nunca o texto do provedor). */
         const val DECLINED_CODE = "SMART_POS_DECLINED"
