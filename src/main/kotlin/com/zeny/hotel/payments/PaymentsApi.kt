@@ -213,7 +213,6 @@ data class CardReport private constructor(
         private val REFERENCE = Regex("^[A-Z0-9]{1,20}$")
         private val BRAND = Regex("^[A-Z][A-Z ]{0,19}$")
         private val LAST4 = Regex("^[0-9]{4}$")
-        private val DIGIT_RUN = Regex("[0-9]{13}")
         private val DECLINE_CODE = Regex("^[0-9A-Z]{1,6}$")
 
         @Suppress("LongParameterList", "CyclomaticComplexMethod") // um campo, uma conferência
@@ -259,11 +258,14 @@ data class CardReport private constructor(
             return report
         }
 
-        /** Dígitos demais no terminal e no adquirente: um PAN com o CVV colado (sem Luhn) não é gravado. */
+        /**
+         * Mais de 12 dígitos no total (qualquer separador) no terminal e no adquirente: a regra do M3 para o NSU; um
+         * PAN, com ou sem o CVV colado, `_` ou `-` entre os grupos, não é gravado.
+         */
         private fun longDigitRun(
             field: String,
             text: String,
-        ): Boolean = (field == "terminalId" || field == "acquirer") && DIGIT_RUN.containsMatchIn(text)
+        ): Boolean = (field == "terminalId" || field == "acquirer") && text.count(Char::isDigit) > MAX_REFERENCE_DIGITS
 
         private fun normalized(value: String?): String? = value?.trim()?.uppercase()?.ifEmpty { null }
 

@@ -32,8 +32,10 @@ CREATE TABLE payments.card_transaction
     CONSTRAINT card_transaction_mode_ck CHECK (mode IN ('TEF')),
     CONSTRAINT card_transaction_kind_ck CHECK (kind IN ('SALE')),
     CONSTRAINT card_transaction_source_ck CHECK (source IN ('CLIENT_REPORT')),
-    CONSTRAINT card_transaction_terminal_ck CHECK (terminal_id ~ '^[A-Z0-9_-]{1,32}$' AND terminal_id !~ '[0-9]{13}'),
-    CONSTRAINT card_transaction_acquirer_ck CHECK (acquirer IS NULL OR (acquirer ~ '^[A-Z0-9_]{1,30}$' AND acquirer !~ '[0-9]{13}')),
+    CONSTRAINT card_transaction_terminal_ck CHECK (terminal_id ~ '^[A-Z0-9_-]{1,32}$'
+        AND length(regexp_replace(terminal_id, '[^0-9]', '', 'g')) <= 12),
+    CONSTRAINT card_transaction_acquirer_ck CHECK (acquirer IS NULL OR (acquirer ~ '^[A-Z0-9_]{1,30}$'
+            AND length(regexp_replace(acquirer, '[^0-9]', '', 'g')) <= 12)),
     -- Os formatos do M3 (billing.payment): até 20 letras e dígitos, no máximo 12 dígitos (um número de cartão tem 13 ou
     -- mais), bandeira só de letras e espaços e exatamente 4 dígitos finais.
     CONSTRAINT card_transaction_nsu_ck CHECK (nsu IS NULL OR
