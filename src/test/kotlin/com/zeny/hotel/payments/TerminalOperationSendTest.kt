@@ -42,6 +42,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.context.TestPropertySource
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
+import java.util.UUID
 
 /**
  * O envio da operação de terminal (D4 da E18 do M7) contra o `FAKE_PSP` no WireMock: a order sai com o id do terminal
@@ -119,6 +120,8 @@ class TerminalOperationSendTest(
                 .withRequestBody(matchingJsonPath("$.config.point.terminal_id", equalTo(TERMINAL)))
                 .withRequestBody(matchingJsonPath("$.transactions.payments[0].amount", equalTo("75.50"))),
         )
+        // O registro de integração guarda o id da order como referência remota (a ida e a volta, sem texto do provedor).
+        remoteRefsOf(support.requestId(started.intentId)) shouldBe listOf(ORDER_ID)
         // O intent segue PENDING: quem confirma é a verificação pela consulta (Task 3), nunca o envio.
         payments.intent(started.intentId)?.status shouldBe PaymentIntentStatus.PENDING
     }
@@ -213,4 +216,14 @@ class TerminalOperationSendTest(
 
         support.creations(reference) shouldBe 1
     }
+
+    /** As referências remotas gravadas no registro de integração para as chamadas do pedido [requestId]. */
+    private fun remoteRefsOf(requestId: UUID): List<String?> =
+        jdbc
+            .sql(
+                "SELECT remote_ref FROM payments.integration_call WHERE operation = 'startOperation' " +
+                    "AND correlation_ref = :request ORDER BY id",
+            ).param("request", requestId.toString())
+            .query { rs, _ -> rs.getString("remote_ref") }
+            .list()
 }

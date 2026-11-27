@@ -7,6 +7,7 @@ import com.zeny.hotel.payments.application.PaymentIntegrationLog
 import com.zeny.hotel.payments.application.PaymentProviderLastFailure
 import com.zeny.hotel.payments.application.ProviderIds
 import com.zeny.hotel.payments.domain.PaymentIdentifiers
+import com.zeny.hotel.shared.CardNumbers
 import io.micrometer.core.instrument.MeterRegistry
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
@@ -129,11 +130,15 @@ class JdbcPaymentIntegrationLog(
         /** A nossa referência de correlação (um UUID, em geral): o que foge do formato vai como `NULL`. */
         val CORRELATION_REF = Regex("^[A-Za-z0-9._-]{1,100}$")
 
-        /** Os formatos que a tabela aceita: `txid`, `endToEndId`, id de devolução do servidor e `rtrId`. */
+        /**
+         * Os formatos que a tabela aceita: `txid`, `endToEndId`, id de devolução do servidor, `rtrId` e o id da order do
+         * terminal (`ORD…`, nunca com cara de número de cartão).
+         */
         fun isRemoteRef(value: String): Boolean =
             ProviderIds.isTxid(value) ||
                 PaymentIdentifiers.isEndToEndId(value) ||
                 ProviderIds.isServerReference(value) ||
-                ProviderIds.isReturnId(value)
+                ProviderIds.isReturnId(value) ||
+                (ProviderIds.isOrderId(value) && !CardNumbers.looksLikeCardNumber(value))
     }
 }
