@@ -32,6 +32,7 @@ import com.zeny.hotel.testsupport.MutableClockConfiguration
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
+import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -44,6 +45,8 @@ import java.sql.Timestamp
 import java.time.Clock
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * A expiração com prova e o aprovado tardio da operação de terminal (D6 e Review Focus 2 da E18 do M7), com o relógio
@@ -578,6 +581,45 @@ class TerminalOperationExpiryTest(
     }
 
     @Test
+    fun `a retry during an ambiguous search of an exhausted request keeps waiting without holding`() {
+        val marked = markedWithoutSent()
+        exhaustRequest(marked)
+        clock.advance(Duration.ofMinutes(4))
+        val orders =
+            listOf(
+                order(marked.orderId, marked.reference, "at_terminal"),
+                order(newOrderId(), marked.reference, "at_terminal"),
+            )
+        FakePspTestServer.server.stubFor(
+            get(urlEqualTo("$ORDERS?external_reference=${marked.reference}")).willReturn(
+                aResponse()
+                    .withHeader("Content-Type", "application/json")
+                    .withBody("""{"data":[${orders.joinToString(",")}]}""")
+                    .withFixedDelay(IN_AIR_DELAY_MS),
+            ),
+        )
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val check = pool.submit<TerminalCheckOutcome> { checks.check(marked.intentId) }
+            // A busca está no ar: o operador repete o pedido esgotado (a transição do `retry`).
+            await().atMost(Duration.ofSeconds(AWAIT_SECONDS)).until { support.searches(marked.reference) == 1 }
+            jdbc
+                .sql(
+                    "UPDATE payments.provider_request SET status = 'PENDING', attempts = 0, last_failure = NULL, " +
+                        "next_attempt_at = now() WHERE payment_intent_id = :id",
+                ).param("id", marked.intentId.value)
+                .update() shouldBe 1
+
+            check.get(AWAIT_SECONDS, TimeUnit.SECONDS) shouldBe TerminalCheckOutcome.StillPending
+        } finally {
+            pool.shutdownNow()
+        }
+
+        support.row(marked.intentId).heldReason shouldBe null
+        payments.terminalOperation(marked.intentId)?.held shouldBe false
+    }
+
+    @Test
     fun `a final order without payment after the intent expired stops the queries, in both modes`() {
         modes().forEach { (mode, job) ->
             withClue(mode) {
@@ -659,6 +701,7 @@ class TerminalOperationExpiryTest(
 
     private companion object {
         const val SEARCH_SCENARIO = "busca da order"
+        const val AWAIT_SECONDS = 10L
         const val SEARCH_STARTED = Scenario.STARTED
         const val SEARCH_SECOND = "segunda busca"
     }

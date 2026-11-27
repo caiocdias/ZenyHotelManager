@@ -24,8 +24,8 @@ import java.util.concurrent.RejectedExecutionException
  * 1. o principal do realm `payments-webhook` precisa ser a credencial do webhook do provedor do caminho
  *    ([requireWebhookOwner], a mesma do [PixWebhooks]); outro provedor, credencial que já não existe ou outro realm:
  *    `403 ACCESS_DENIED`, sem marcar nada;
- * 2. os ids fora do formato de order ([ProviderIds.isOrderId]) são ignorados e os repetidos contam uma vez; cada um,
- *    numa transação própria, marca a verificação das intenções do provedor cujo pedido gravou essa order
+ * 2. os ids fora do formato de order ([ProviderIds.isOrderId]) são ignorados e os repetidos contam uma vez; numa
+ *    transação própria, marca a verificação das intenções do provedor cujo pedido gravou cada uma dessas orders
  *    ([TerminalOperationStore.markRequested]); as demais (a order desconhecida, de outro provedor, de intenção segura
  *    ou já concluída fora da janela do aviso tardio, e a de uma order cuja resposta de criação se perdeu, que só a
  *    conciliação acha) são ignoradas, sem revelar se existem;

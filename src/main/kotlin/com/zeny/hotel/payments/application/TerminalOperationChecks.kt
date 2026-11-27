@@ -439,14 +439,18 @@ class TerminalOperationChecks(
     /**
      * A busca achou duas orders, ou uma que não casa com a intenção: com o pedido esgotado ou dispensado (nenhuma
      * conciliação o toma mais, e ele não gravou order nenhuma) a intenção fica segura
-     * ([TerminalHoldReason.ORDER_NOT_RECORDED]); senão, a verificação seguinte repete a busca.
+     * ([TerminalHoldReason.ORDER_NOT_RECORDED]); senão, a verificação seguinte repete a busca. O pedido é relido
+     * depois da busca, como em [foundOrder]: um `retry` do operador enquanto ela estava no ar o deixa pendente, e a
+     * intenção não fica segura.
      */
-    private fun unmatchedSearch(state: OperationState): TerminalCheckOutcome =
-        if (state.inFlight && state.requestStatus in EXHAUSTED) {
-            held(state, TerminalHoldReason.ORDER_NOT_RECORDED)
+    private fun unmatchedSearch(state: OperationState): TerminalCheckOutcome {
+        val current = reads.execute { stateOf(state.intentId) } ?: return TerminalCheckOutcome.StillPending
+        return if (current.inFlight && current.requestStatus in EXHAUSTED) {
+            held(current, TerminalHoldReason.ORDER_NOT_RECORDED)
         } else {
             TerminalCheckOutcome.StillPending
         }
+    }
 
     /**
      * A busca achou a order: o pedido a grava pela conciliação (a tomada do [PaymentRequestSender], que nunca reenvia
