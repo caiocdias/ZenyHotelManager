@@ -140,6 +140,45 @@ class CardTransactionMigrationTest(
     }
 
     @Test
+    fun `terminal and acquirer with 13 or more digits in a row are refused by the database, up to 12 are accepted`() {
+        val long = "1234567890123"
+        val withDigits = "T-123456789012"
+        assertSoftly {
+            roles.forEach { (role, client) ->
+                withClue("$role: terminal with 13 digits") {
+                    sqlStateOf { insert(client, intent(client), terminal = long) } shouldBe CHECK_VIOLATION
+                }
+                withClue("$role: terminal with 13 digits inside letters") {
+                    sqlStateOf { insert(client, intent(client), terminal = "T${long}X") } shouldBe CHECK_VIOLATION
+                }
+                withClue("$role: terminal with 19 digits (PAN and CVV)") {
+                    sqlStateOf { insert(client, intent(client), terminal = "4111111111111111123") } shouldBe
+                        CHECK_VIOLATION
+                }
+                withClue("$role: acquirer with 13 digits") {
+                    sqlStateOf { insert(client, intent(client), acquirer = long) } shouldBe CHECK_VIOLATION
+                }
+                withClue("$role: acquirer with 19 digits") {
+                    sqlStateOf { insert(client, intent(client), acquirer = "4111111111111111123") } shouldBe
+                        CHECK_VIOLATION
+                }
+                withClue("$role: terminal with 12 digits") {
+                    insert(client, intent(client), terminal = "123456789012") shouldBe 1
+                }
+                withClue("$role: terminal with 12 digits and more after a separator") {
+                    insert(client, intent(client), terminal = withDigits) shouldBe 1
+                }
+                withClue("$role: terminal split into groups below 13 digits") {
+                    insert(client, intent(client), terminal = "123456789012-1234567890") shouldBe 1
+                }
+                withClue("$role: acquirer with 12 digits") {
+                    insert(client, intent(client), acquirer = "123456789012") shouldBe 1
+                }
+            }
+        }
+    }
+
+    @Test
     fun `transactions are append-only for the owner and for the application role`() {
         appendOnly.flatMap { it.tables() } shouldContain "payments.card_transaction"
         val intent = intent(jdbc)

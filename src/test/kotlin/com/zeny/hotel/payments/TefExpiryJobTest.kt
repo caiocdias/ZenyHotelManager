@@ -91,6 +91,8 @@ class TefExpiryJobTest(
         val broken = support.intent(expiresIn = Duration.ofMinutes(1))
         val healthy = support.intent(expiresIn = Duration.ofMinutes(1))
         clock.advance(Duration.ofMinutes(2))
+        // Só as intenções deste teste: as vencidas de outros testes no banco compartilhado vêm antes na fila do lote.
+        parkOthers(listOf(broken, healthy))
         doThrow(IllegalStateException("falha de teste"))
             .`when`(expirations)
             .expire(broken, ExpiryProof.ValidityPassed)

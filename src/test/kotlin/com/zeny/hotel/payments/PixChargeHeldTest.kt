@@ -45,8 +45,8 @@ class PixChargeHeldTest(
                     if (kind in ConfirmationDiscrepancyKind.OF_CARD) {
                         // O de cartão nasce do segundo aprovado de uma intenção TEF; não segura pendente.
                         val card = cards.intent()
-                        payments.reportCardResult(card, cards.approved())
-                        payments.reportCardResult(card, cards.approved())
+                        payments.reportCardResult(card, cards.approved()) shouldBe CardReportOutcome.RECORDED
+                        payments.reportCardResult(card, cards.approved()) shouldBe CardReportOutcome.DISCREPANCY
                         charges.held(card) shouldBe false
                         return@withClue
                     }

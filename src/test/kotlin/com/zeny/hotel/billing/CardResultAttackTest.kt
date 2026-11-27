@@ -3,12 +3,15 @@ package com.zeny.hotel.billing
 import com.zeny.hotel.billing.application.PaymentSucceededListener
 import com.zeny.hotel.iam.IamTestConfiguration
 import com.zeny.hotel.iam.IamTestSupport
+import com.zeny.hotel.iam.TestGrant
 import com.zeny.hotel.payments.PaymentsApi
 import com.zeny.hotel.payments.infrastructure.TefExpiryJob
+import com.zeny.hotel.shared.PermissionScope.ALL
 import com.zeny.hotel.shared.UuidV7
 import com.zeny.hotel.testsupport.IntegrationTest
 import com.zeny.hotel.testsupport.MutableClock
 import com.zeny.hotel.testsupport.MutableClockConfiguration
+import com.zeny.hotel.testsupport.asUser
 import io.kotest.assertions.withClue
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotContain
@@ -42,7 +45,7 @@ import java.util.concurrent.TimeUnit
 @Import(IamTestConfiguration::class, MutableClockConfiguration::class)
 @Suppress("LongParameterList", "TooManyFunctions") // os beans do apoio; um cenário por ataque
 class CardResultAttackTest(
-    @Autowired iam: IamTestSupport,
+    @Autowired private val iam: IamTestSupport,
     @Autowired private val jdbc: JdbcClient,
     @Autowired mockMvc: MockMvc,
     @Autowired jsonMapper: JsonMapper,
@@ -244,6 +247,34 @@ class CardResultAttackTest(
                     receipts.paymentsOf(folio) shouldBe emptyList()
                 }
             }
+        }
+    }
+
+    @Test
+    fun `a 403 on the card-result writes nothing and an authorized operator can repeat the same report`() {
+        with(billing) {
+            val folio = openFolio()
+            val cashier = receipts.cashier()
+            openShift(cashier.auth)
+            val request = cardRequest(folio, cashier)
+            val outsider =
+                this@CardResultAttackTest.iam.createUserWith(
+                    TestGrant(BillingTestSupport.definition(BillingPermissions.FOLIOS_READ), ALL),
+                )
+            val body = approved()
+            val key = UuidV7.generate().toString()
+            val path = "/api/v1/folios/$folio/receipt-requests/$request/card-result"
+
+            call(POST, path, asUser(outsider.id.value), body, key).problem(403, "PERMISSION_DENIED")
+            rows(request) shouldBe 0L
+            // O 403 não fica guardado de modo que impeça a repetição: nem com a chave nova, nem com a mesma.
+            call(POST, path, cashier.auth, body, UuidV7.generate().toString())
+                .expect(200)["outcome"]
+                .asString() shouldBe "RECORDED"
+            val sameKey = call(POST, path, cashier.auth, body, key)
+            withClue(sameKey.getContentAsString(Charsets.UTF_8)) { sameKey.status shouldBe 200 }
+            sameKey.expect(200)["outcome"].asString() shouldBe "RECORDED"
+            rows(request) shouldBe 1L
         }
     }
 
