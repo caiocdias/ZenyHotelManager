@@ -213,7 +213,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
-| E11 | Ambiente de produção na nuvem (VPS) | #em-andamento | E10 | Override de produção com TLS Let's Encrypt, integrações não homologadas desligadas, backup no destino real, procedimento, smoke test e checklist mínimo de inauguração |
+| E11 | Ambiente de produção na nuvem (VPS) | #concluida | E10 | Override de produção com TLS Let's Encrypt, integrações não homologadas desligadas, backup no destino real, procedimento, smoke test e checklist mínimo de inauguração |
 | E12 | Teste de desempenho e tempo real | #pendente | E06, E08 | Medição de p95 < 300 ms com ~30 usuários e eventos em até 2 s |
 | E13 | Gate de inauguração (Fases 0–2) | #pendente | E09, E11, E12, E16, E17, E19 | Definição global de pronto, homologação da FNRH e cenário ponta a ponta das Fases 0–2 |
 
@@ -1132,7 +1132,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E11 — Ambiente de produção na nuvem (VPS) — #em-andamento
+## E11 — Ambiente de produção na nuvem (VPS) — #concluida
 
 **Objetivo:** preparar o ambiente de produção na VPS decidida na D2 (SPEC Q-06, 2026-11-27) para a inauguração de 03/12: HTTPS pelo Caddy com Let's Encrypt, SSE pelo proxy, segredos fora do repositório, integrações não homologadas desligadas, destino real do backup da E10 e o procedimento de implantação, com smoke test e checklist mínimo de inauguração, conforme a ARCHITECTURE §15.2.
 
@@ -1157,14 +1157,14 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Critérios de aceite:**
 
-- [ ] O override de produção sobe com o profile `prod` e o Caddy com TLS automático; contra um compose local com TLS de teste (CA interna do Caddy ou staging do Let's Encrypt, registrado no handoff), o script de smoke test passa: `/actuator/health/readiness` `UP` via TLS, login de um usuário de teste e um evento SSE recebido pelo proxy.
-- [ ] No profile `prod`, nenhum provedor falso fica ativo, o pagamento aceita só o registro manual e a FNRH fica desligada (teste ou conferência da configuração, registrada no handoff).
-- [ ] Swagger UI e endpoints sensíveis do actuator não respondem em produção.
-- [ ] O log de acesso do proxy e o da aplicação não trazem a query string (teste com uma busca de hóspede), e o `idle_in_transaction_session_timeout` está definido.
-- [ ] O backup e o espelhamento da E10 apontam para o destino configurado só por variáveis do host; `docs/operacao/implantacao.md` diz como conferir a primeira cópia no bucket real.
-- [ ] `docs/operacao/implantacao.md` cobre instalação, atualização, verificação, rollback e o monitor externo do host.
-- [ ] `docs/operacao/checklist-inauguracao-minima.md` lista as ações do usuário e o que o sistema não faz em 03/12.
-- [ ] Nenhum segredo no repositório nem no override; build e testes oficiais passam.
+- [x] O override de produção sobe com o profile `prod` e o Caddy com TLS automático; contra um compose local com TLS de teste (CA interna do Caddy ou staging do Let's Encrypt, registrado no handoff), o script de smoke test passa: `/actuator/health/readiness` `UP` via TLS, login de um usuário de teste e um evento SSE recebido pelo proxy.
+- [x] No profile `prod`, nenhum provedor falso fica ativo, o pagamento aceita só o registro manual e a FNRH fica desligada (teste ou conferência da configuração, registrada no handoff).
+- [x] Swagger UI e endpoints sensíveis do actuator não respondem em produção.
+- [x] O log de acesso do proxy e o da aplicação não trazem a query string (teste com uma busca de hóspede), e o `idle_in_transaction_session_timeout` está definido.
+- [x] O backup e o espelhamento da E10 apontam para o destino configurado só por variáveis do host; `docs/operacao/implantacao.md` diz como conferir a primeira cópia no bucket real.
+- [x] `docs/operacao/implantacao.md` cobre instalação, atualização, verificação, rollback e o monitor externo do host.
+- [x] `docs/operacao/checklist-inauguracao-minima.md` lista as ações do usuário e o que o sistema não faz em 03/12.
+- [x] Nenhum segredo no repositório nem no override; build e testes oficiais passam.
 
 **Validação obrigatória:**
 
@@ -1195,12 +1195,32 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- Plano: `docs/superpowers/plans/2026-11-28-m8-restaurante-distribuicao-e11.md` (3 fatias). Revisão de arquitetura obrigatória (registra a decisão de hospedagem na ARCHITECTURE e muda a topologia pública de produção): **aprovado com notas**, rodada 0, `revisor-arquitetura` em opus, sem Crítico; 11 Importantes e 6 Menores aplicados no plano sem re-revisão.
+- Commits: `d6f319a`, `0f5c9f0` (plano e revisão); Task 1 `36f138d`; Task 2 `e3d0e89`; Task 3 `5608000`, `fd3caee`, `85397ee`; testador `7665c4b`; correção da revisão final `ccb1447`.
+- Revisão final (`revisor-seguranca`, opus, `e252453..85397ee`): **aprovado com ressalvas**, 0 Crítico, 3 Importantes e 4 Menores, corrigidos numa rodada (`ccb1447`, conferida no diff pelo orquestrador; sem re-revisão, porque não houve Crítico): a restauração na VPS ganhou a composição do trio (base + produção + restauração, `ZENY_POSTGRES_IMAGE`, readiness por HTTPS); `restore-files.sh` respeita `ZENY_BACKUP_S3_URI_STYLE`; o risco de concorrência do `idle_in_transaction_session_timeout` ganhou teste (testador); Compose ≥ 2.24.4, senha do smoke por `read -rs`, preflight recusa destino de backup privado ou local, verificação do log por `jq`. Testador de etapa: 0 vermelhos; `IdleInTransactionTimeoutTest` novo.
+- Critérios verificados:
+  - gate `./gradlew build` no `ccb1447`: BUILD SUCCESSFUL in 24m 1s, 5686 testes, 0 falhas (no `85397ee`: 23m 50s, 5685, 0 falhas); `api/openapi.yaml` sem diferença desde `e252453`; o commit de fechamento só muda este roadmap;
+  - TLS de teste: **CA interna do Caddy** (`ZENY_TLS_ISSUER=internal`, só no harness). `docker/prod/run-tls-test.sh` (projeto Compose próprio, `compose.yaml` + `compose.prod.yaml` + `docker/prod/compose.tls-local.yaml`): 8 conferências da composição e 73 do roteiro, 0 falhas, em 54 s e 47 s (imagens em cache). A composição de produção publica só 80/tcp e 443/tcp, ambas do `proxy`, passa à `api` exatamente 18 chaves e roda todos os serviços com rotação de log. O smoke (`docker/prod/smoke-test.sh`, 15 itens) passa por HTTPS sem `-k`: redirecionamento HTTP→HTTPS, readiness `UP`, HSTS, login, `event: ready` e `: heartbeat` do SSE pelo proxy; Swagger, `/v3/api-docs`, `/actuator/prometheus`, `/actuator/health`, `/actuator/env` e `/actuator/heapdump` sem 200;
+  - profile `prod`: `ProdProfileConfigurationTest` (sem as fontes de ambiente) confere provedor falso desligado, `pix-provider`/`card-provider` vazios, TEF desligado, sem terminais Smart POS, springdoc desligado, actuator só `health` e `prometheus`, sem log de acesso do Tomcat, logs ECS; a FNRH não tem chave em configuração e o harness confere pela API que ela segue sem configuração (`configured`/`enabled` falsos);
+  - logs: busca de hóspede com marcador no nome e no e-mail, download pré-assinado (200, mesmo sha256) e a busca repetida com a `api` parada (502): o log do `proxy` tem a linha de `/api/v1/guests` sem query string e sem cabeçalhos (log de acesso, `http.log.error` e o log padrão do `reverse_proxy` filtrados), e o marcador e o `X-Amz-Signature` não aparecem em nenhum serviço. `idle_in_transaction_session_timeout=60s` em toda sessão do pool (`DatabaseSessionSettingsTest`: `1min` e `lock_timeout` `10s`; `IdleInTransactionTimeoutTest`: a sessão ociosa é encerrada e o pool volta a entregar conexão válida);
+  - backup: `ZENY_BACKUP_S3_URI_STYLE` (`path`/`host`) e `ZENY_BACKUP_FILES_S3_*` (credencial própria do espelho, com recuo para `ZENY_BACKUP_S3_*`) só por variáveis do host; `docker/backup/run-backup-test.sh` (E10) 188 conferências, 0 falhas, em 6 min 23 s; autotestes `run-backup-selftest` 115/0, `preflight-selftest` 190/0, `roteiro-guard` 7/0, `lib-edge` 27/0, `run-gate` 43/0;
+  - documentos: `docs/operacao/implantacao.md` (10 seções conferidas por `grep`), `docs/operacao/checklist-inauguracao-minima.md` (as duas listas), `docs/operacao/backup-e-restauracao.md` (destino na nuvem, imutabilidade, restauração na VPS), `docker/.env.prod.example`, `docker/prod/preflight.sh`; caminhos citados conferidos por `test -e`; ARCHITECTURE §2 (D20), §15.1–§15.3 e §18; SPEC §10 (Q-06 decidida);
+  - `check_test_integrity.py --base e252453`: sem apontamento (também depois da correção). `osv-scanner` 2.7.1 (`-L` nos dois lockfiles, sem mudança na etapa): 431 + 74 pacotes, 0 Critical, 0 High, 2 Medium e 3 Low, iguais à E10; nenhuma imagem nova.
+  - **Pendente do usuário (validação obrigatória):** o smoke test contra a VPS, a partir das 12:00 de 03/12, pelo `docs/operacao/implantacao.md`; resultado a registrar aqui.
+- Decisões para o usuário (tomadas pela opção recomendada, revisáveis):
+  - Hospedagem registrada como **D20** na ARCHITECTURE §2 (a "D2" deste roadmap colidiria com a D2 da linguagem); SPEC Q-06 decidida.
+  - Imutabilidade do backup: versionamento nos buckets do repositório e do espelho, expiração das versões não correntes em 30 dias e credenciais do pgBackRest e do espelho sem `s3:DeleteObjectVersion`, `PutBucketVersioning`, `PutLifecycleConfiguration` e `PutBucketPolicy`; Object Lock descartado (depende do provedor e briga com o `expire` do pgBackRest e o `--remove` do espelho). A configuração no provedor é sua (checklist).
+  - `idle_in_transaction_session_timeout=60s` só nas sessões do pool da aplicação (parâmetro de partida, como o `lock_timeout`), não no servidor: pgBackRest, Flyway e sessões manuais ficam de fora.
+  - Proxy de produção: HTTP/3 desligado (nenhuma porta UDP), HSTS de 1 ano sem `includeSubDomains` nem `preload`, log de acesso ligado em JSON sem query string e sem cabeçalhos (o IP do cliente fica no log).
+  - Imagens versionadas por `ZENY_VERSION` (obrigatória no override): o rollback é voltar a tag; o build é na VPS ou local com `docker save`/`docker load`.
+  - `docker/prod/preflight.sh` recusa configuração de teste no `.env` de produção (CA interna, `backup-target-local`, destino de backup local ou privado, segredos de desenvolvimento, `ZENY_PAYMENTS_*`/`ZENY_FNRH_*`).
+- Notas para a próxima etapa:
+  - **E19** é a próxima do recorte de inauguração.
+  - Configuração do PostgreSQL de produção: além do `idle_in_transaction_session_timeout`, nada foi ajustado (memória e conexões nos padrões da imagem, adequados a ~30 usuários num banco pequeno); revisar com os números da E12.
+  - Risco de leitura do testador: `DayReportsArchive.archiveOne` (reporting, no fechamento do dia) renderiza o PDF e envia ao MinIO dentro de uma transação `REQUIRES_NEW`; se passar de 60 s, a sessão cai e o fechamento falha, sem corrupção, e repete. Mover a renderização e o envio para fora da transação numa etapa futura.
+  - Não atacado pelo testador: sondagens extras do `.env` (`COMPOSE_PROFILES` com espaços, `$` em valores) e conferências próprias de log em 401/404/redirecionamento (o roteiro existente cobre os logs sem query string).
+  - O harness deixa as tags locais `zeny-hotel-manager:tls-test` e `zeny-postgres:tls-test` como cache (remoção em `docs/operacao/implantacao.md`).
+  - E18: alertas (até lá, o monitor externo do host do `implantacao.md`). E14 e E15: risco aceito do recorte.
 
 ---
 
