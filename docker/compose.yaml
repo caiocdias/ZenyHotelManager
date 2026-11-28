@@ -26,8 +26,8 @@ x-pgbackrest-env: &pgbackrest-env
   PGBACKREST_STANZA: zeny
   PGBACKREST_PG1_PATH: /var/lib/postgresql/18/docker
   PGBACKREST_PG1_SOCKET_PATH: /var/run/postgresql
-  # O superusuário do cluster é o dono dos schemas (o POSTGRES_USER); o papel postgres não existe.
-  PGBACKREST_PG1_USER: ${ZENY_DB_MIGRATION_USERNAME:?defina ZENY_DB_MIGRATION_USERNAME no docker/.env}
+  # O superusuário do cluster é o POSTGRES_USER (ZENY_DB_ADMIN_*); o papel postgres não existe.
+  PGBACKREST_PG1_USER: ${ZENY_DB_ADMIN_USERNAME:?defina ZENY_DB_ADMIN_USERNAME no docker/.env}
   PGBACKREST_PG1_DATABASE: ${ZENY_DB_NAME:-zeny}
   PGBACKREST_REPO1_TYPE: s3
   PGBACKREST_REPO1_PATH: /pgbackrest
@@ -58,12 +58,12 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: ${ZENY_PROFILE:-prod}
       ZENY_DB_URL: jdbc:postgresql://db:5432/${ZENY_DB_NAME:-zeny}
-      # Dois papéis (H4, ARCHITECTURE §11): a aplicação conecta com o papel restrito (só DML; sem
-      # UPDATE/DELETE na trilha de auditoria) e o Flyway com o dono dos schemas.
+      # A aplicação conecta com o papel restrito (H4, ARCHITECTURE §11: só DML; sem UPDATE/DELETE na trilha de
+      # auditoria). As migrações rodam no container migrate, com o dono dos schemas: a api nunca recebe
+      # ZENY_DB_MIGRATION_* e só valida o histórico do Flyway.
+      ZENY_FLYWAY_MODE: validate
       ZENY_DB_USERNAME: ${ZENY_DB_USERNAME:?defina ZENY_DB_USERNAME no docker/.env}
       ZENY_DB_PASSWORD: ${ZENY_DB_PASSWORD:?defina ZENY_DB_PASSWORD no docker/.env}
-      ZENY_DB_MIGRATION_USERNAME: ${ZENY_DB_MIGRATION_USERNAME:?defina ZENY_DB_MIGRATION_USERNAME no docker/.env}
-      ZENY_DB_MIGRATION_PASSWORD: ${ZENY_DB_MIGRATION_PASSWORD:?defina ZENY_DB_MIGRATION_PASSWORD no docker/.env}
       ZENY_ENCRYPTION_KEYS: ${ZENY_ENCRYPTION_KEYS:?defina ZENY_ENCRYPTION_KEYS no docker/.env (README.md)}
       ZENY_ENCRYPTION_ACTIVE_KEY_ID: ${ZENY_ENCRYPTION_ACTIVE_KEY_ID:?defina ZENY_ENCRYPTION_ACTIVE_KEY_ID no docker/.env}
       # Chaves RSA de assinatura do access token JWT (ARCHITECTURE §8.1).
@@ -92,14 +92,36 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       storage-init:
         condition: service_completed_successfully
     stop_grace_period: 40s
 
-  # O POSTGRES_USER da imagem é o dono dos schemas, usado só pelo Flyway (ZENY_DB_MIGRATION_*). Na
-  # primeira inicialização (volume vazio), o script de docker/postgres/initdb/ cria o papel da
-  # aplicação (ZENY_DB_USERNAME/ZENY_DB_PASSWORD); num volume antigo, recrie-o (down -v) ou crie o
-  # papel à mão (README.md).
+  # Aplica as migrações do Flyway e termina (M8 E14): entra pela MigrationMain da mesma imagem da api, com o dono dos
+  # schemas (ZENY_DB_MIGRATION_*, sem superusuário; a MigrationMain recusa um dono superusuário). Só ele tem a senha do
+  # dono: a api não a recebe. A cada `up` roda de novo (sem pendências, não muda nada); com falha, sai com 1, o erro fica
+  # no `docker compose logs migrate` (sem a senha) e a api não sobe. Sem chaves, JWT nem storage: nada além do banco.
+  migrate:
+    image: zeny-hotel-manager:dev
+    pull_policy: never
+    restart: "no"
+    entrypoint: ["java", "-XX:MaxRAMPercentage=75.0", "-cp", "/app/app.jar", "com.zeny.hotel.shared.infrastructure.persistence.MigrationMain"]
+    environment:
+      ZENY_DB_URL: jdbc:postgresql://db:5432/${ZENY_DB_NAME:-zeny}
+      ZENY_DB_MIGRATION_USERNAME: ${ZENY_DB_MIGRATION_USERNAME:?defina ZENY_DB_MIGRATION_USERNAME no docker/.env}
+      ZENY_DB_MIGRATION_PASSWORD: ${ZENY_DB_MIGRATION_PASSWORD:?defina ZENY_DB_MIGRATION_PASSWORD no docker/.env}
+      # Só o nome do papel da aplicação (o placeholder app_role das migrações); a senha dele não entra aqui.
+      ZENY_DB_USERNAME: ${ZENY_DB_USERNAME:?defina ZENY_DB_USERNAME no docker/.env}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Três papéis, todos distintos (M8 E14): o POSTGRES_USER da imagem é o superusuário do cluster
+  # (ZENY_DB_ADMIN_*), que só prepara o banco, e o pgBackRest usa; o dono dos schemas (ZENY_DB_MIGRATION_*), sem
+  # superusuário, só roda as migrações no container migrate; a aplicação (ZENY_DB_USERNAME/ZENY_DB_PASSWORD) só tem DML.
+  # Na primeira inicialização (volume vazio), os scripts de docker/postgres/initdb/ criam o dono e a aplicação; num
+  # volume antigo, recrie-o (down -v) ou crie os papéis à mão (README.md).
   # A imagem é a do docker/postgres/Dockerfile (postgres:18 + pgBackRest): o db arquiva o WAL no repositório
   # (archive_command) e, com archive_timeout, troca o segmento de WAL no máximo a cada ZENY_BACKUP_ARCHIVE_TIMEOUT
   # segundos (padrão 300), o que limita o RPO (RNF-07: ≤ 1h; a imagem recusa um valor fora de 1..3600). Destino fora do
@@ -128,8 +150,11 @@ services:
       <<: *pgbackrest-env
       ZENY_BACKUP_ARCHIVE_TIMEOUT: ${ZENY_BACKUP_ARCHIVE_TIMEOUT:-300}
       POSTGRES_DB: ${ZENY_DB_NAME:-zeny}
-      POSTGRES_USER: ${ZENY_DB_MIGRATION_USERNAME:?defina ZENY_DB_MIGRATION_USERNAME no docker/.env}
-      POSTGRES_PASSWORD: ${ZENY_DB_MIGRATION_PASSWORD:?defina ZENY_DB_MIGRATION_PASSWORD no docker/.env}
+      POSTGRES_USER: ${ZENY_DB_ADMIN_USERNAME:?defina ZENY_DB_ADMIN_USERNAME no docker/.env}
+      POSTGRES_PASSWORD: ${ZENY_DB_ADMIN_PASSWORD:?defina ZENY_DB_ADMIN_PASSWORD no docker/.env}
+      # Lidas só pelos scripts de inicialização (05 e 10), que criam o dono e a aplicação.
+      ZENY_DB_MIGRATION_USERNAME: ${ZENY_DB_MIGRATION_USERNAME:?defina ZENY_DB_MIGRATION_USERNAME no docker/.env}
+      ZENY_DB_MIGRATION_PASSWORD: ${ZENY_DB_MIGRATION_PASSWORD:?defina ZENY_DB_MIGRATION_PASSWORD no docker/.env}
       ZENY_DB_USERNAME: ${ZENY_DB_USERNAME:?defina ZENY_DB_USERNAME no docker/.env}
       ZENY_DB_PASSWORD: ${ZENY_DB_PASSWORD:?defina ZENY_DB_PASSWORD no docker/.env}
     volumes:

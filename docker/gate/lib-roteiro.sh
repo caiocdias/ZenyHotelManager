@@ -520,6 +520,7 @@ env_value() {
 # Os segredos do env do gate (banco, MinIO, chaves de cifragem e do JWT): redigidos na saída e procurados na varredura.
 register_env_secrets() {
     local v
+    secret "$(env_value ZENY_DB_ADMIN_PASSWORD)" "senha do banco"
     secret "$(env_value ZENY_DB_MIGRATION_PASSWORD)" "senha do banco"
     secret "$(env_value ZENY_DB_PASSWORD)" "senha do banco"
     secret "$(env_value ZENY_STORAGE_ROOT_PASSWORD)" "senha do MinIO"

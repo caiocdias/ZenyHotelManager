@@ -7,6 +7,7 @@
 #   porta publicada: exatamente 80/tcp e 443/tcp (sem HTTP/3, sem UDP). `!override` troca a lista de portas da base em
 #   vez de somá-la: sem ele a VPS publicaria também 127.0.0.1:80;
 # - a api roda sempre no profile prod e assina as URLs dos anexos com o domínio público;
+# - o migrate (as migrações do Flyway, com o dono dos schemas, antes da api) usa a mesma imagem da api;
 # - as imagens levam a tag ZENY_VERSION (obrigatória), e o rollback é trocar a tag;
 # - todos os serviços têm rotação do log do Docker (10 MB × 5 arquivos);
 # - o alertmanager não sobe sem o destino dos alertas (ZENY_ALERT_EMAIL_TO, _EMAIL_FROM, _SMTP_HOST, _SMTP_USERNAME e
@@ -28,6 +29,10 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: prod
       ZENY_STORAGE_PUBLIC_ENDPOINT: https://${ZENY_DOMAIN:?defina ZENY_DOMAIN no docker/.env (o domínio do hotel)}
+
+  migrate:
+    image: zeny-hotel-manager:${ZENY_VERSION:?defina ZENY_VERSION no docker/.env (a tag das imagens)}
+    logging: *logging
 
   db:
     image: zeny-postgres:${ZENY_VERSION:?defina ZENY_VERSION no docker/.env}

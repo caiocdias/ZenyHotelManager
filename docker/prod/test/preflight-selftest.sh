@@ -29,7 +29,7 @@ has() { if [[ $1 == *"$2"* ]]; then echo sim; else echo nao; fi; }
 [ -f "$example" ] || { echo "FALHA  não achei $example"; exit 1; }
 
 hex() { LC_ALL=C tr -dc 'a-f0-9' </dev/urandom | head -c "${1:-32}"; }
-SECRETS=(ZENY_DB_MIGRATION_PASSWORD ZENY_DB_PASSWORD ZENY_ENCRYPTION_KEYS ZENY_JWT_KEYS ZENY_STORAGE_ROOT_PASSWORD
+SECRETS=(ZENY_DB_ADMIN_PASSWORD ZENY_DB_MIGRATION_PASSWORD ZENY_DB_PASSWORD ZENY_ENCRYPTION_KEYS ZENY_JWT_KEYS ZENY_STORAGE_ROOT_PASSWORD
     ZENY_STORAGE_SECRET_KEY ZENY_STORAGE_MIRROR_SECRET_KEY ZENY_BACKUP_CIPHER_PASS ZENY_BACKUP_S3_SECRET_KEY
     ZENY_BACKUP_FILES_S3_SECRET_KEY)
 ALLVALUES=()
@@ -113,15 +113,23 @@ f=$(case_env modo2); chmod 640 "$f"; refuses "modo 640 recusado" "$f" modo
 f=$(case_env modo3); chmod 700 "$f"; refuses "modo 700 recusado" "$f" modo
 
 # ---------- obrigatórias ----------
-REQ=(ZENY_DOMAIN ZENY_ACME_EMAIL ZENY_VERSION ZENY_DB_MIGRATION_USERNAME ZENY_DB_USERNAME ZENY_ENCRYPTION_ACTIVE_KEY_ID
+REQ=(ZENY_DOMAIN ZENY_ACME_EMAIL ZENY_VERSION ZENY_DB_ADMIN_USERNAME ZENY_DB_MIGRATION_USERNAME ZENY_DB_USERNAME ZENY_ENCRYPTION_ACTIVE_KEY_ID
     ZENY_JWT_ACTIVE_KEY_ID ZENY_STORAGE_ROOT_USER ZENY_STORAGE_ACCESS_KEY ZENY_STORAGE_MIRROR_ACCESS_KEY ZENY_BACKUP_S3_ENDPOINT
     ZENY_BACKUP_S3_REGION ZENY_BACKUP_S3_BUCKET ZENY_BACKUP_S3_ACCESS_KEY ZENY_BACKUP_FILES_BUCKET
-    ZENY_DB_MIGRATION_PASSWORD ZENY_DB_PASSWORD ZENY_ENCRYPTION_KEYS ZENY_JWT_KEYS ZENY_STORAGE_ROOT_PASSWORD ZENY_STORAGE_SECRET_KEY
+    ZENY_DB_ADMIN_PASSWORD ZENY_DB_MIGRATION_PASSWORD ZENY_DB_PASSWORD ZENY_ENCRYPTION_KEYS ZENY_JWT_KEYS ZENY_STORAGE_ROOT_PASSWORD ZENY_STORAGE_SECRET_KEY
     ZENY_STORAGE_MIRROR_SECRET_KEY ZENY_BACKUP_CIPHER_PASS ZENY_BACKUP_S3_SECRET_KEY)
 for v in "${REQ[@]}"; do
     f=$(case_env "falta-$v"); delvar "$f" "$v"; refuses "ausente: $v" "$f" "$v"
     f=$(case_env "vazia-$v"); setvar "$f" "$v" ""; refuses "vazia: $v" "$f" "$v"
 done
+
+# ---------- papéis do banco distintos dois a dois (E14) ----------
+f=$(case_env papel-admin-dono); setvar "$f" ZENY_DB_ADMIN_USERNAME dono_x; setvar "$f" ZENY_DB_MIGRATION_USERNAME dono_x
+refuses "ZENY_DB_ADMIN_USERNAME igual a ZENY_DB_MIGRATION_USERNAME recusado" "$f" ZENY_DB_ADMIN_USERNAME
+f=$(case_env papel-dono-app); setvar "$f" ZENY_DB_MIGRATION_USERNAME app_x; setvar "$f" ZENY_DB_USERNAME app_x
+refuses "ZENY_DB_MIGRATION_USERNAME igual a ZENY_DB_USERNAME recusado" "$f" ZENY_DB_MIGRATION_USERNAME
+f=$(case_env papel-admin-app); setvar "$f" ZENY_DB_ADMIN_USERNAME app_x; setvar "$f" ZENY_DB_USERNAME app_x
+refuses "ZENY_DB_ADMIN_USERNAME igual a ZENY_DB_USERNAME recusado" "$f" ZENY_DB_ADMIN_USERNAME
 
 # ---------- destino dos alertas (E18) ----------
 for v in "${ALERT_REQ[@]}"; do
@@ -160,7 +168,7 @@ f=$(case_env ca2); setvar "$f" ZENY_BACKUP_S3_CA_FILE ""; refuses "ZENY_BACKUP_S
 
 # ---------- segredos de desenvolvimento e curtos ----------
 for v in "${SECRETS[@]}"; do
-    for dev in zeny zeny_app zeny-app-dev-only minioadmin; do
+    for dev in zeny zeny_admin zeny_app zeny-app-dev-only minioadmin; do
         f=$(case_env "dev-$v-$dev"); setvar "$f" "$v" "$dev"; refuses "$v=$dev (valor público) recusado" "$f" "$v"
     done
     f=$(case_env "curto-$v"); setvar "$f" "$v" "$(hex 15)"; refuses "$v com 15 caracteres recusado" "$f" "$v"
