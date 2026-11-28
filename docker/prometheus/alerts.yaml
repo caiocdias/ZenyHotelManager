@@ -1,5 +1,5 @@
 # Regras de alerta do Prometheus para o servidor Zeny (ARCHITECTURE §16). O serviço prometheus do docker/compose.yaml
-# (docker/prometheus/prometheus.yaml) carrega este arquivo, raspa a api (job `api`, http://api:8080/actuator/prometheus) e o
+# (docker/prometheus/prometheus.yml) carrega este arquivo, raspa a api (job `api`, http://api:8080/actuator/prometheus) e o
 # coletor do backup (job `backup`, http://backup:9188/metrics) e entrega os alertas ao Alertmanager.
 # Conferir: bash docker/prometheus/test/run-rules-test.sh (promtool check rules e testes de unidade)
 groups:
