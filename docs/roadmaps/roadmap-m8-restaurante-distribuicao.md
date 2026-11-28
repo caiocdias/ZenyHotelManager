@@ -201,7 +201,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
-| E10 | Backup contínuo e restauração testada | #pendente | — | Serviço `backup` no compose, WAL contínuo com cópia externa, espelhamento do bucket, restauração documentada |
+| E10 | Backup contínuo e restauração testada | #em-andamento | — | Serviço `backup` no compose, WAL contínuo com cópia externa, espelhamento do bucket, restauração documentada |
 | E14 | Migrações fora da `api` | #pendente | — | Migração em container de uso único e `api` sem as credenciais do dono dos schemas |
 | E15 | Re-cifragem de todos os valores cifrados | #pendente | — | Job para cada valor cifrado, com toda chave antiga retirável do anel |
 | E16 | Expurgo dos dados sensíveis da FNRH | #pendente | — | Job de expurgo no prazo da Q-07, com simulação, auditoria e guarda de submissão pendente |
@@ -748,7 +748,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E10 — Backup contínuo e restauração testada — #pendente
+## E10 — Backup contínuo e restauração testada — #em-andamento
 
 **Objetivo:** cumprir a RNF-07 e a ARCHITECTURE §15.3: backup completo diário e arquivamento contínuo de WAL do PostgreSQL para armazenamento externo, espelhamento do bucket de arquivos e um procedimento de restauração documentado e testado.
 
