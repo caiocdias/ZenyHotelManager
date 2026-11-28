@@ -14,8 +14,21 @@ set -eu
 : "${ZENY_BACKUP_S3_ENDPOINT:?defina ZENY_BACKUP_S3_ENDPOINT}"
 : "${ZENY_BACKUP_S3_PORT:?defina ZENY_BACKUP_S3_PORT}"
 : "${ZENY_BACKUP_FILES_BUCKET:?defina ZENY_BACKUP_FILES_BUCKET}"
-: "${ZENY_BACKUP_S3_ACCESS_KEY:?defina ZENY_BACKUP_S3_ACCESS_KEY no docker/.env}"
-: "${ZENY_BACKUP_S3_SECRET_KEY:?defina ZENY_BACKUP_S3_SECRET_KEY no docker/.env}"
+# A credencial do espelho (ZENY_BACKUP_FILES_S3_*) vale antes da do pgBackRest (ZENY_BACKUP_S3_*), como no storage-mirror.
+ZENY_BACKUP_FILES_S3_ACCESS_KEY=${ZENY_BACKUP_FILES_S3_ACCESS_KEY:-${ZENY_BACKUP_S3_ACCESS_KEY:-}}
+ZENY_BACKUP_FILES_S3_SECRET_KEY=${ZENY_BACKUP_FILES_S3_SECRET_KEY:-${ZENY_BACKUP_S3_SECRET_KEY:-}}
+: "${ZENY_BACKUP_FILES_S3_ACCESS_KEY:?defina ZENY_BACKUP_FILES_S3_ACCESS_KEY (ou ZENY_BACKUP_S3_ACCESS_KEY) no docker/.env}"
+: "${ZENY_BACKUP_FILES_S3_SECRET_KEY:?defina ZENY_BACKUP_FILES_S3_SECRET_KEY (ou ZENY_BACKUP_S3_SECRET_KEY) no docker/.env}"
+
+# O estilo de URI do destino é o mesmo do pgBackRest e do espelho (ZENY_BACKUP_S3_URI_STYLE: path, o padrão, ou host).
+case "${ZENY_BACKUP_S3_URI_STYLE:-path}" in
+    path) path_flag="on" ;;
+    host) path_flag="off" ;;
+    *)
+        echo "ZENY_BACKUP_S3_URI_STYLE inválido (use path ou host): ${ZENY_BACKUP_S3_URI_STYLE}" >&2
+        exit 1
+        ;;
+esac
 
 export MC_CONFIG_DIR="${MC_CONFIG_DIR:-/tmp/zeny-mc}"
 trap 'rm -rf "$MC_CONFIG_DIR"' EXIT
@@ -26,8 +39,8 @@ if [ -n "${ZENY_BACKUP_S3_CA_FILE:-}" ]; then
 fi
 
 printf '%s\n%s\n' "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" | mc alias set dst "$ZENY_STORAGE_RESTORE_ENDPOINT" >/dev/null
-printf '%s\n%s\n' "$ZENY_BACKUP_S3_ACCESS_KEY" "$ZENY_BACKUP_S3_SECRET_KEY" |
-    mc alias set src "https://$ZENY_BACKUP_S3_ENDPOINT:$ZENY_BACKUP_S3_PORT" >/dev/null
+printf '%s\n%s\n' "$ZENY_BACKUP_FILES_S3_ACCESS_KEY" "$ZENY_BACKUP_FILES_S3_SECRET_KEY" |
+    mc alias set src "https://$ZENY_BACKUP_S3_ENDPOINT:$ZENY_BACKUP_S3_PORT" --path "$path_flag" >/dev/null
 
 echo "restore-files: copiando $ZENY_BACKUP_FILES_BUCKET (espelho) para $ZENY_STORAGE_BUCKET (storage restaurado)"
 mc mirror --overwrite "src/$ZENY_BACKUP_FILES_BUCKET" "dst/$ZENY_STORAGE_BUCKET"

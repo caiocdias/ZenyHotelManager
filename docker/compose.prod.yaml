@@ -1,0 +1,73 @@
+# Override de produção (M8 E11, ARCHITECTURE §15.1, D2): o ambiente da VPS é a base mais este arquivo,
+#
+#   docker compose -f docker/compose.yaml -f docker/compose.prod.yaml up -d
+#
+# com o docker/.env do host (modo 600) como única fonte de segredos. Muda em relação ao desenvolvimento:
+# - o proxy (Caddy) fala HTTPS por Let's Encrypt para ZENY_DOMAIN (docker/caddy/Caddyfile.prod) e é a única peça com
+#   porta publicada: exatamente 80/tcp e 443/tcp (sem HTTP/3, sem UDP). `!override` troca a lista de portas da base em
+#   vez de somá-la: sem ele a VPS publicaria também 127.0.0.1:80;
+# - a api roda sempre no profile prod e assina as URLs dos anexos com o domínio público;
+# - as imagens levam a tag ZENY_VERSION (obrigatória), e o rollback é trocar a tag;
+# - todos os serviços têm rotação do log do Docker (10 MB × 5 arquivos).
+# Não liga o profile backup-target-local (o destino do backup é o S3 da nuvem) nem acrescenta variável de integração
+# (provedores de pagamento, FNRH): a api só recebe as chaves da base. docker/prod/run-tls-test.sh confere isso tudo.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+services:
+  api:
+    image: zeny-hotel-manager:${ZENY_VERSION:?defina ZENY_VERSION no docker/.env (a tag das imagens)}
+    logging: *logging
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      ZENY_STORAGE_PUBLIC_ENDPOINT: https://${ZENY_DOMAIN:?defina ZENY_DOMAIN no docker/.env (o domínio do hotel)}
+
+  db:
+    image: zeny-postgres:${ZENY_VERSION:?defina ZENY_VERSION no docker/.env}
+    logging: *logging
+
+  storage:
+    logging: *logging
+
+  storage-init:
+    logging: *logging
+
+  proxy:
+    logging: *logging
+    ports: !override
+      - "80:80/tcp"
+      - "443:443/tcp"
+    environment:
+      ZENY_DOMAIN: ${ZENY_DOMAIN:?defina ZENY_DOMAIN no docker/.env (o domínio do hotel)}
+      ZENY_ACME_EMAIL: ${ZENY_ACME_EMAIL:?defina ZENY_ACME_EMAIL no docker/.env (o e-mail da conta ACME)}
+      # acme (padrão: Let's Encrypt) ou internal (CA interna do Caddy, só o teste local).
+      ZENY_TLS_ISSUER: ${ZENY_TLS_ISSUER:-acme}
+      ZENY_ACME_CA: ${ZENY_ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}
+    volumes:
+      # Os mesmos nomes de destino da base: substituem o Caddyfile local; o trecho de rotas é o mesmo. Os certificados
+      # persistem em proxy-data.
+      - ./caddy/Caddyfile.prod:/etc/caddy/Caddyfile:ro
+      - ./caddy/routes.caddy:/etc/caddy/routes.caddy:ro
+      - proxy-data:/data
+      - proxy-config:/config
+
+  backup:
+    image: zeny-postgres:${ZENY_VERSION:?defina ZENY_VERSION no docker/.env}
+    logging: *logging
+
+  storage-mirror:
+    logging: *logging
+
+  backup-target-certs:
+    image: zeny-postgres:${ZENY_VERSION:?defina ZENY_VERSION no docker/.env}
+    logging: *logging
+
+  backup-target:
+    logging: *logging
+
+  backup-target-init:
+    logging: *logging

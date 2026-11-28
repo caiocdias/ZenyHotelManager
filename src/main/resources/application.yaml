@@ -57,7 +57,9 @@ spring:
         # Espera máxima por uma trava (ARCHITECTURE §11, D1 da M6 E21): toda sessão do pool abre com
         # lock_timeout de 10 s (parâmetro de partida, que um RESET não desfaz). Esgotado, o 55P03 vira
         # 409 CONCURRENT_UPDATE; um SET LOCAL vale por cima na transação. O Flyway não herda (conexão própria).
-        options: "-c lock_timeout=10s"
+        # idle_in_transaction_session_timeout de 60 s (M8 E11): transação aberta e ociosa além disso derruba a sessão,
+        # liberando travas e linhas; nenhuma chamada externa nem long-poll (30 s) fica dentro de transação.
+        options: "-c lock_timeout=10s -c idle_in_transaction_session_timeout=60s"
 
   jpa:
     open-in-view: false

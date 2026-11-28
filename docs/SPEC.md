@@ -2944,7 +2944,7 @@ Não há data definida. As fases seguem a ordem de dependência. **Para a inaugu
 | Q-03 | Município do hotel: usa o emissor nacional de NFS-e ou sistema próprio? Qual a alíquota de ISS? Existe taxa municipal de turismo? | Middleware abstrai; taxa de turismo configurável e desligada |
 | Q-04 | Consumo de A&B lançado no quarto: NFC-e no consumo ou no check-out? Café incluso na diária entra na NFS-e (regime de hotelaria)? Validar com o contador. | NFC-e no check-out, agrupada; café incluso na NFS-e da hospedagem |
 | Q-05 | Fornecedores: channel manager (HotelRunner, Omnibees, outro), PSP Pix, adquirente (TEF ou Smart POS), middleware fiscal | Interfaces neutras; decidir antes da Fase 2 |
-| Q-06 | Onde roda o servidor: nuvem ou local? | Suportar ambos; decidir antes da Fase 2 |
+| Q-06 | Onde roda o servidor: nuvem ou local? | **Decidida em 2026-11-27: VPS na nuvem, com HTTPS pelo Caddy e Let's Encrypt (D20 da ARCHITECTURE §2).** O código segue suportando o servidor no hotel (ARCHITECTURE §15.2) |
 | Q-07 | Retenção local dos dados sensíveis da FNRH (raça/cor, deficiência) e prazo de anonimização dos perfis | Expurgar 30 dias após o checkout; perfis anonimizados 5 anos após a última estadia |
 | Q-08 | Taxa de serviço: em quais pontos de venda? Incide sobre a diária? Qual % de retenção para encargos (até 20% no Simples, 33% nos demais)? | Apenas A&B; retenção configurável |
 | Q-09 | Política de overbooking | Proibido |
