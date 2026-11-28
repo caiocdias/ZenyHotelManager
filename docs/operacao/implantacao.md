@@ -4,7 +4,7 @@ Procedimento de implantação do Zeny Hotel Manager na VPS do hotel (M8 E11, dec
 
 Documentos ligados: [`backup-e-restauracao.md`](backup-e-restauracao.md) (destino do backup, imutabilidade, restauração, chaves) e [`checklist-inauguracao-minima.md`](checklist-inauguracao-minima.md) (o que o usuário prepara e o que o sistema não faz em 03/12).
 
-Resumo do que sobe: `proxy` (Caddy, **única** peça com porta publicada: 80/tcp e 443/tcp), `api`, `db` (PostgreSQL 18 com pgBackRest), `storage` (MinIO) e `storage-init`, `backup` e `storage-mirror`. O `docker/compose.prod.yaml` fixa o profile `prod` da `api` (sem Swagger UI nem `/v3/api-docs`, actuator só com liveness, readiness e prometheus, nenhum provedor falso, FNRH não configurada), a rotação do log do Docker (10 MB × 5 arquivos por serviço) e a tag das imagens (`ZENY_VERSION`).
+Resumo do que sobe: `proxy` (Caddy, **única** peça com porta publicada: 80/tcp e 443/tcp), `api`, `db` (PostgreSQL 18 com pgBackRest), `storage` (MinIO) e `storage-init`, `backup` e `storage-mirror`, mais `prometheus` e `alertmanager` (alertas por e-mail, sem porta publicada; seção "Alertas"). O `docker/compose.prod.yaml` fixa o profile `prod` da `api` (sem Swagger UI nem `/v3/api-docs`, actuator só com liveness, readiness e prometheus, nenhum provedor falso, FNRH não configurada), a rotação do log do Docker (10 MB × 5 arquivos por serviço) e a tag das imagens (`ZENY_VERSION`).
 
 ## Pré-requisitos
 
@@ -27,16 +27,17 @@ Resumo do que sobe: `proxy` (Caddy, **única** peça com porta publicada: 80/tcp
    DC="docker compose -f docker/compose.yaml -f docker/compose.prod.yaml"
    ```
 
-3. **Crie o `.env`** a partir do modelo, com modo 600 desde a criação, e preencha-o (cada segredo tem o comando `openssl` no cabeçalho do modelo; domínio, e-mail, `ZENY_VERSION` e os dados do bucket são seus):
+3. **Crie o `.env`** a partir do modelo, com modo 600 desde a criação, e preencha-o (cada segredo tem o comando `openssl` no cabeçalho do modelo; domínio, e-mail, `ZENY_VERSION` os dados do bucket e o destino dos alertas são seus):
 
    ```bash
    install -m 600 docker/.env.prod.example docker/.env
-   # edite docker/.env: ZENY_DOMAIN, ZENY_ACME_EMAIL, ZENY_VERSION e ZENY_BACKUP_S3_*/ZENY_BACKUP_FILES_* do provedor;
+   # edite docker/.env: ZENY_DOMAIN, ZENY_ACME_EMAIL, ZENY_VERSION, ZENY_BACKUP_S3_*/ZENY_BACKUP_FILES_* do provedor
+   # e as ZENY_ALERT_* (seção "Alertas", abaixo);
    # depois gere os segredos com os comandos do cabeçalho do modelo
    ```
 
    **Copie as chaves e senhas para o cofre agora** (`ZENY_ENCRYPTION_KEYS`, `ZENY_JWT_KEYS`, `ZENY_BACKUP_CIPHER_PASS` e as credenciais do bucket). O `.env` nunca vai ao Git; não o cole em chat, issue ou e-mail.
-4. **Rode a conferência prévia:** `docker/prod/preflight.sh docker/.env`. Ela lê o arquivo sem executá-lo, não imprime valores e recusa (saída 1, uma linha por problema) modo diferente de 600, variável obrigatória faltando, segredo de desenvolvimento ou com menos de 16 caracteres, `ZENY_TLS_ISSUER` diferente de `acme`, `COMPOSE_PROFILES` com `backup-target-local`, destino do backup de teste, `ZENY_BACKUP_S3_CA_FILE` definida e qualquer `ZENY_PAYMENTS_*`/`ZENY_FNRH_*`. **Só siga com saída 0.** Os avisos (`AVISO`) merecem leitura (senha do admin preenchida, staging, porta 9000, credencial do espelho igual à do repositório).
+4. **Rode a conferência prévia:** `docker/prod/preflight.sh docker/.env`. Ela lê o arquivo sem executá-lo, não imprime valores e recusa (saída 1, uma linha por problema) modo diferente de 600, variável obrigatória faltando (inclusive o destino dos alertas, `ZENY_ALERT_*`), `ZENY_ALERT_SMTP_REQUIRE_TLS` diferente de `true`, segredo de desenvolvimento ou com menos de 16 caracteres, `ZENY_TLS_ISSUER` diferente de `acme`, `COMPOSE_PROFILES` com `backup-target-local`, destino do backup de teste, `ZENY_BACKUP_S3_CA_FILE` definida e qualquer `ZENY_PAYMENTS_*`/`ZENY_FNRH_*`. **Só siga com saída 0.** Os avisos (`AVISO`) merecem leitura (senha do admin preenchida, staging, porta 9000, credencial do espelho igual à do repositório).
 5. **Valide a composição sem imprimir valores:** `$DC config -q` (sai 0 e nada na tela; o `config` sem `-q` imprime segredos, não o use).
 6. **Construa as imagens.** A composição usa `zeny-hotel-manager:<ZENY_VERSION>` (a `api`, `docker/Dockerfile`) e `zeny-postgres:<ZENY_VERSION>` (o `db`, o `backup`, `docker/postgres/Dockerfile`), construídas do commit em que o clone está. Duas formas:
    - **Na própria VPS** (a mais simples; o build da `api` compila o projeto e leva alguns minutos e os 4 GB de RAM dos pré-requisitos): `$DC build`. Ele lê o `ZENY_VERSION` do `docker/.env`.
@@ -125,7 +126,7 @@ Antes de abrir o hotel, confira que a primeira cópia chegou ao **bucket real** 
    No console do provedor, o bucket de backup tem `pgbackrest/backup/zeny/` e `pgbackrest/archive/zeny/` com objetos. Erro de endpoint, de estilo de URI (`ZENY_BACKUP_S3_URI_STYLE`: `path` ou `host`, conforme o provedor), de região ou de credencial aparece no `check` e em `$DC logs db backup` (o pgBackRest não registra segredos).
 2. **Espelho dos anexos.** `$DC logs --tail 20 storage-mirror` sem `RECUSA` nem erro repetido; envie um anexo pequeno pelo sistema (ou pelo `POST /api/v1/files`) e confira que o objeto aparece no **bucket de espelho** (`ZENY_BACKUP_FILES_BUCKET`) em segundos. A contagem do espelho contra o banco está em "Verificação do backup" de `backup-e-restauracao.md`.
 3. **Imutabilidade.** Com a credencial do pgBackRest (num cliente `mc` ou `aws` à parte, nunca no servidor), confirme que apagar uma **versão** de objeto e alterar a política ou o ciclo de vida do bucket são negados (seção "Destino na nuvem (produção)").
-4. **Idade da última cópia na verificação diária.** Todo dia, o responsável confere o `pgbackrest info` (base completa com `timestamp stop` de menos de 25 h) e o `pg_stat_archiver` (WAL arquivado há minutos), como na seção "Verificação do backup (diária, manual, até a E18)" de `backup-e-restauracao.md`. Até a E18 não há alerta: é a pessoa, ou o monitor externo abaixo.
+4. **Idade da última cópia.** Os alertas `zeny-backup` (seção "Alertas") avisam base completa velha, WAL parado e coletor mudo; **toda semana**, o responsável ainda confere o `pgbackrest info` (base completa com `timestamp stop` de menos de 25 h) e o `pg_stat_archiver` (WAL arquivado há minutos), como na seção "Verificação do backup (alertas e conferência semanal)" de `backup-e-restauracao.md`.
 5. **Restauração.** Rode `docker/backup/run-backup-test.sh <workdir fora do repositório> <porta>` **na VPS antes de abrir** (~10 min, num projeto Compose próprio, com o destino simulado dele; confirma a imagem e o fluxo de restauração no servidor real), e agende a restauração com dados reais (`backup-e-restauracao.md`, "Periodicidade do teste de restauração").
 
 ## Depois do ensaio geral: limpar o banco e a data operacional da abertura
@@ -175,7 +176,7 @@ Cada versão nova é uma tag nova em `ZENY_VERSION`, construída do commit da `m
 
 1. **Backup antes.** Faça uma base completa agora e confira: `$DC exec backup pgbackrest --stanza=zeny --type=full backup` (ou espere a base diária, se a última tem menos de 24 h e o `check` passa) e `info`. Anote o commit e a tag em uso (o ponto de rollback) e o horário.
 2. **Migrações só aditivas.** Até a E14 a `api` aplica as migrações Flyway ao subir, com as credenciais do dono dos schemas (`ZENY_DB_MIGRATION_*`). Por isso toda versão que vá a produção tem migração **só aditiva** (colunas e tabelas novas, nunca remover ou renomear o que a versão anterior usa): a imagem anterior tem de continuar funcionando sobre o banco migrado (é o que torna o rollback possível). Migração destrutiva exige duas versões e decisão explícita.
-3. **Traga o commit novo e construa as imagens dele.** A imagem, o `Caddyfile.prod`, o `routes.caddy` e os scripts que a composição monta do checkout (`docker/backup/backup-entrypoint.sh`, `docker/backup/mirror-entrypoint.sh`, `docker/storage/init-storage.sh` e `docker/postgres/initdb/`) têm de ser do **mesmo commit**: por isso o checkout vem antes do build e do `up`.
+3. **Traga o commit novo e construa as imagens dele.** A imagem, o `Caddyfile.prod`, o `routes.caddy` e os scripts que a composição monta do checkout (`docker/backup/backup-entrypoint.sh`, `docker/backup/mirror-entrypoint.sh`, `docker/storage/init-storage.sh`, `docker/postgres/initdb/`, `docker/prometheus/prometheus.yml`, `docker/prometheus/alerts.yaml` e `docker/alertmanager/alertmanager-entrypoint.sh`) têm de ser do **mesmo commit**: por isso o checkout vem antes do build e do `up`.
 
    ```bash
    git fetch origin
@@ -185,7 +186,7 @@ Cada versão nova é uma tag nova em `ZENY_VERSION`, construída do commit da `m
    ```
 
    **Mude `ZENY_VERSION` no `docker/.env`** para a tag nova, rode `docker/prod/preflight.sh docker/.env` e construa as imagens com a tag nova (Instalação, passo 6: `$DC build` na VPS, ou `docker load` do arquivo construído na sua máquina no mesmo commit).
-4. **Suba a versão nova:** `$DC up -d --no-build` (com `--no-build`, uma tag que não foi construída faz o `up` falhar em vez de construir outra imagem; recria só o que mudou; o `db` e o `backup`, que usam a imagem `zeny-postgres`, também recriam: o `db` reinicia com uma pequena parada). **Logo depois**, recrie os serviços que só montam arquivos do checkout: `$DC up -d --no-build --force-recreate proxy storage-mirror storage-init`. O Compose não recria um serviço cuja configuração não mudou (ele não olha o conteúdo dos arquivos montados), e o bind mount de um arquivo único fica preso ao inode antigo depois do `git checkout`, que grava o arquivo novo em outro inode. Sem a recriação, o `proxy` seguiria com o `Caddyfile.prod` e o `routes.caddy` antigos, o `storage-mirror` com o `mirror-entrypoint.sh` antigo e o `storage-init` (de uso único e idempotente: roda de novo) com o `init-storage.sh` antigo. A `api`, o `db` e o `backup` já foram recriados pela troca da tag; o `proxy` fica alguns segundos fora. Acompanhe: `$DC logs -f --tail 50 api` até a readiness, e `docker/prod/smoke-test.sh` (seção acima).
+4. **Suba a versão nova:** `$DC up -d --no-build` (com `--no-build`, uma tag que não foi construída faz o `up` falhar em vez de construir outra imagem; recria só o que mudou; o `db` e o `backup`, que usam a imagem `zeny-postgres`, também recriam: o `db` reinicia com uma pequena parada). **Logo depois**, recrie os serviços que só montam arquivos do checkout: `$DC up -d --no-build --force-recreate proxy storage-mirror storage-init prometheus alertmanager`. O Compose não recria um serviço cuja configuração não mudou (ele não olha o conteúdo dos arquivos montados), e o bind mount de um arquivo único fica preso ao inode antigo depois do `git checkout`, que grava o arquivo novo em outro inode. Sem a recriação, o `proxy` seguiria com o `Caddyfile.prod` e o `routes.caddy` antigos, o `storage-mirror` com o `mirror-entrypoint.sh` antigo o `storage-init` (de uso único e idempotente: roda de novo) com o `init-storage.sh` antigo, e o `prometheus` e o `alertmanager` com as regras, a configuração e o entrypoint antigos. A `api`, o `db` e o `backup` já foram recriados pela troca da tag; o `proxy` fica alguns segundos fora. Acompanhe: `$DC logs -f --tail 50 api` até a readiness, e `docker/prod/smoke-test.sh` (seção acima).
 5. **Verificação pós-implantação** (próxima seção). Se falhar: rollback.
 
 Evite atualizar com o hotel em operação (recepção e PDV ficam sem o servidor por alguns minutos; os apps com modo offline seguem).
@@ -194,7 +195,14 @@ Evite atualizar com o hotel em operação (recepção e PDV ficam sem o servidor
 
 Depois de qualquer subida (primeira ou atualização):
 
-- `$DC ps`: `api`, `db`, `storage`, `proxy`, `backup` e `storage-mirror` em execução e `healthy` onde há healthcheck; `storage-init` terminou com saída 0.
+- `$DC ps`: `api`, `db`, `storage`, `proxy`, `backup`, `storage-mirror`, `prometheus` e `alertmanager` em execução (`running`) e `healthy` onde há healthcheck; `storage-init` terminou com saída 0.
+- Alertas: os alvos `api` e `backup` do Prometheus estão `up`:
+
+  ```bash
+  $DC exec prometheus wget -qO- http://localhost:9090/api/v1/targets | jq -r '.data.activeTargets[] | "\(.labels.job) \(.health)"'
+  ```
+
+  A saída tem as linhas `api up` e `backup up` (o nome do job é o do `docker/prometheus/prometheus.yml`). O envio de verdade se prova com o alerta de teste da seção "Alertas".
 - Readiness por HTTPS: `curl -fsS https://hotel.exemplo.com.br/actuator/health/readiness` devolve `{"status":"UP"}`; `/actuator/prometheus` devolve 404 pelo proxy; `/swagger-ui.html` e `/v3/api-docs` não devolvem 200.
 - `docker/prod/smoke-test.sh` com `ok` em todos os itens.
 - A versão certa no ar: `curl -fsS https://hotel.exemplo.com.br/api/v1/meta/version`.
@@ -220,7 +228,7 @@ Voltar de versão **não muda dados** e só funciona porque as migrações são 
    docker image ls 'zeny-*'         # as imagens com a tag anterior ainda estão no host?
    ```
 
-2. `$DC up -d --no-build` (recria `api`, `db` e `backup` com a tag anterior) e, logo depois, `$DC up -d --no-build --force-recreate proxy storage-mirror storage-init`, para o `Caddyfile.prod`, o `routes.caddy` e os scripts do commit anterior valerem (o motivo está no passo 4 da atualização); depois, a verificação. **Nunca sem o `--no-build`:** com a tag ausente do host, o `up -d` sozinho constrói uma imagem nova a partir da árvore atual e a rotula com a tag antiga, e o "rollback" subiria outro código com o nome da versão anterior. Com o `--no-build`, a tag ausente faz o `up` falhar (o Compose tenta baixar a imagem de um registro e não a acha). Nesse caso, reconstrua a partir do commit registrado, já no checkout do passo 1 (`$DC build`), ou `docker load` o arquivo guardado daquela versão (Instalação, passo 6), confira com `docker image ls 'zeny-*'` e repita o `$DC up -d --no-build`.
+2. `$DC up -d --no-build` (recria `api`, `db` e `backup` com a tag anterior) e, logo depois, `$DC up -d --no-build --force-recreate proxy storage-mirror storage-init prometheus alertmanager`, para o `Caddyfile.prod`, o `routes.caddy` e os scripts do commit anterior valerem (o motivo está no passo 4 da atualização); depois, a verificação. **Nunca sem o `--no-build`:** com a tag ausente do host, o `up -d` sozinho constrói uma imagem nova a partir da árvore atual e a rotula com a tag antiga, e o "rollback" subiria outro código com o nome da versão anterior. Com o `--no-build`, a tag ausente faz o `up` falhar (o Compose tenta baixar a imagem de um registro e não a acha). Nesse caso, reconstrua a partir do commit registrado, já no checkout do passo 1 (`$DC build`), ou `docker load` o arquivo guardado daquela versão (Instalação, passo 6), confira com `docker image ls 'zeny-*'` e repita o `$DC up -d --no-build`.
 3. Se a versão nova **gravou dados que a anterior não entende** ou o banco foi danificado, o caminho é o backup: restauração em ponto no tempo logo antes da atualização (`backup-e-restauracao.md`, "Restauração em ponto no tempo"), com o `T` anotado no passo 1 da atualização. Isso perde o que foi gravado depois de `T`.
 4. Registre o motivo do rollback e o commit.
 
@@ -228,11 +236,61 @@ Voltar de versão **não muda dados** e só funciona porque as migrações são 
 
 Os logs dos contêineres ficam no driver `json-file` do Docker, com rotação por serviço (`max-size: 10m`, `max-file: 5`, no `docker/compose.prod.yaml`): no máximo 50 MB por serviço no disco da VPS, os mais antigos descartados. Para guardar mais tempo, o usuário exporta os logs (por exemplo, `$DC logs --since 24h > arquivo` num cron) ou usa um coletor próprio; o log de acesso não traz a query string (só método, caminho e status), então não carrega dado pessoal da busca. O banco **não** é log: ele tem o backup.
 
+## Alertas
+
+O `prometheus` raspa a `api` (`/actuator/prometheus`) e o `backup` (`backup:9188`, o coletor de métricas do backup) a cada 30 s e avalia `docker/prometheus/alerts.yaml`; o `alertmanager` entrega por **e-mail (SMTP)**. Nenhum dos dois publica porta, e a `api` não alcança o Alertmanager. O destino é obrigatório: o `docker/compose.prod.yaml` não sobe sem as cinco variáveis abaixo, e o pré-voo as confere.
+
+1. **Configure o destino no `docker/.env`** (use uma conta de envio só para isso). Exemplo com o Gmail (verificação em duas etapas ligada e uma **senha de app** de 16 letras, criada na conta Google):
+
+   ```bash
+   ZENY_ALERT_EMAIL_TO=dono@exemplo.com.br,gerente@exemplo.com.br
+   ZENY_ALERT_EMAIL_FROM=alertas.hotel@gmail.com
+   ZENY_ALERT_SMTP_HOST=smtp.gmail.com:587
+   ZENY_ALERT_SMTP_USERNAME=alertas.hotel@gmail.com
+   ZENY_ALERT_SMTP_PASSWORD='abcdefghijklmnop'
+   ZENY_ALERT_SMTP_REQUIRE_TLS=true
+   ```
+
+   - A senha vai **entre aspas simples**: o Compose interpreta `$` no `.env`, e as aspas simples a deixam como está (`$`, `"`, `\`, `:` e espaço chegam inteiros ao Alertmanager). O Alertmanager **apara os espaços das pontas** da senha (o entrypoint avisa no log); uma senha que começa ou termina com espaço não funciona.
+   - `ZENY_ALERT_EMAIL_TO` aceita uma lista separada por vírgula, **sem espaço depois da vírgula**.
+   - `ZENY_ALERT_SMTP_REQUIRE_TLS` fica `true` (o override de produção o fixa, e o pré-voo recusa outro valor).
+   - A senha SMTP é um segredo: vai ao cofre com os demais (Instalação, passo 3), nunca a chat, issue ou e-mail. Ela existe no `.env`, num arquivo de modo 600 num tmpfs do contêiner e no ambiente do contêiner do Alertmanager criado pelo Compose (por isso aparece em `docker inspect` e em `docker compose config` sem `-q`); nunca na configuração gerada nem nos logs. Não cole a saída desses dois comandos em chat, issue ou e-mail (use `docker compose config -q` para só validar).
+2. **Rode o pré-voo e suba:** `docker/prod/preflight.sh docker/.env` e `$DC up -d --no-build alertmanager prometheus` (na primeira instalação, o `up -d` completo já os sobe).
+3. **Envie o alerta de teste** e **confira a caixa de entrada** de cada destinatário. Esse e-mail é a **única prova** de que a autenticação SMTP funciona (nenhum teste automático fala com o servidor real):
+
+   ```bash
+   $DC exec alertmanager amtool alert add ZenyAlertTest severity=warning \
+       --annotation='summary="Alerta de teste do Zeny"' --alertmanager.url=http://localhost:9093
+   ```
+
+   O e-mail chega em alguns minutos (o Alertmanager agrupa por 30 s). Procure também na caixa de spam. Se não chegar: `$DC logs --tail 50 alertmanager` (o erro de autenticação ou de conexão aparece sem a senha); confira a senha de app, o host:porta e o `ZENY_ALERT_EMAIL_FROM`.
+4. **Manutenção (silêncio).** Antes de uma parada planejada (atualização, restauração, troca do destino do backup), silencie os alertas pelo tempo necessário, e **confira que o silêncio expirou** depois:
+
+   ```bash
+   $DC exec alertmanager amtool silence add alertname=~".+" --duration=2h --comment="manutenção: <motivo>" \
+       --author="<seu nome>" --alertmanager.url=http://localhost:9093
+   $DC exec alertmanager amtool silence query --alertmanager.url=http://localhost:9093
+   # restauração antecipada: amtool silence expire <id> (o id vem do query)
+   ```
+
+   Sem o silêncio, uma atualização com `api` fora do ar manda `ZenyApiDown`. Depois da manutenção, o alerta que seguir de pé é real.
+5. **Ver o Prometheus e o Alertmanager sem porta pública.** Pelo `exec` (alertas ativos, alvos e regras):
+
+   ```bash
+   $DC exec prometheus wget -qO- http://localhost:9090/api/v1/alerts
+   $DC exec prometheus wget -qO- http://localhost:9090/api/v1/rules | jq -r '.data.groups[].rules[] | "\(.name) \(.health)"'
+   $DC exec alertmanager amtool alert query --alertmanager.url=http://localhost:9093
+   ```
+
+   Para a interface web, um túnel SSH até o contêiner (sem abrir porta na VPS): `ssh -L 9090:<ip do contêiner prometheus>:9090 usuario@vps`, com o IP de `docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' <contêiner>`; o mesmo vale para o Alertmanager na 9093.
+
+Os alertas são os do grupo `zeny-backup` (base completa velha ou ausente, arquivamento do WAL falhando ou parado, métricas do backup paradas ou com a coleta falhando) e os da `api` (`ZenyApiDown`, outbox, fechamento do dia). Nenhum leva dado pessoal: só contagens, durações e nomes técnicos.
+
 ## Monitor externo
 
-Até a E18 (alertas entregues) nada avisa uma pessoa quando algo cai. O usuário mantém um **monitor externo simples**, **fora da VPS** (se a VPS cai, um monitor dentro dela cai junto), que faz pelo menos:
+O Alertmanager roda **dentro** da VPS: se a VPS inteira cai, ou se o próprio caminho do alerta quebra, ninguém é avisado. O usuário mantém por isso um **monitor externo simples**, **fora da VPS** (se a VPS cai, um monitor dentro dela cai junto), que faz pelo menos:
 
-- **Readiness via HTTPS**, a cada 1 a 5 minutos: `curl -fsS --max-time 10 https://hotel.exemplo.com.br/actuator/health/readiness` com resposta `{"status":"UP"}`. Serve qualquer serviço de monitoramento de URL (inclusive os gratuitos) com alerta por e-mail ou mensagem.
+- **Readiness via HTTPS**, a cada 1 a 5 minutos: `curl -fsS --max-time 10 https://hotel.exemplo.com.br/actuator/health/readiness` com resposta `{"status":"UP"}`. Serve qualquer serviço de monitoramento de URL (inclusive os gratuitos) com alerta por e-mail ou mensagem. É o que cobre a VPS inteira fora do ar.
 - **Idade da última cópia**, uma vez por dia, rodando **na VPS** (cron do host) e avisando por um serviço de "heartbeat" externo (o aviso vem da falta do sinal): só envia o sinal se a última base completa tem menos de 26 h.
 
   ```bash
@@ -242,9 +300,25 @@ Até a E18 (alertas entregues) nada avisa uma pessoa quando algo cai. O usuário
   [ -n "$ts" ] && [ "$ts" != null ] && [ $(( $(date +%s) - ts )) -lt 93600 ] && curl -fsS --max-time 10 <url-do-heartbeat> >/dev/null
   ```
 
+- **Caminho do alerta** (heartbeat, no mesmo cron): só envia o sinal se o Prometheus e o Alertmanager respondem prontos e o Alertmanager não falhou ao notificar. Sem o sinal, o serviço externo avisa.
+
+  ```bash
+  DC="docker compose -f docker/compose.yaml -f docker/compose.prod.yaml"
+  $DC exec -T prometheus wget -qO- http://localhost:9090/-/ready >/dev/null \
+    && $DC exec -T alertmanager wget -qO- http://localhost:9093/-/ready >/dev/null \
+    && [ "$($DC exec -T alertmanager wget -qO- http://localhost:9093/metrics | awk '/^alertmanager_notifications_failed_total/ {s+=$2} END {print s+0}')" -le "$(cat /var/tmp/zeny-notif-failed 2>/dev/null || echo 0)" ] \
+    && curl -fsS --max-time 10 <url-do-heartbeat-do-alerta> >/dev/null
+  # guarda o contador atual para a próxima rodada (o "sem aumento" compara com o da rodada anterior; o `-le` faz o
+  # reinício do Alertmanager, que zera o contador, contar como "sem aumento" em vez de disparar um falso alarme; falhas
+  # logo depois de um reinício só aparecem quando o contador passa do valor guardado, então o alerta de teste mensal
+  # continua sendo a prova de que a entrega funciona)
+  $DC exec -T alertmanager wget -qO- http://localhost:9093/metrics | awk '/^alertmanager_notifications_failed_total/ {s+=$2} END {print s+0}' >/var/tmp/zeny-notif-failed
+  ```
+
+- **Alerta de teste mensal:** no primeiro dia do mês, repita o comando de alerta de teste (seção "Alertas", passo 3) e confira que o e-mail chegou. Um e-mail que não chega é o único sinal de senha de app revogada ou conta bloqueada.
 - Opcional: espaço em disco da VPS (alerta acima de 80%).
 
-Esse monitor é a **compensação do risco aceito** (abaixo); ele some quando a E18 entrar.
+Esse monitor cobre o que o Alertmanager não cobre: a VPS inteira fora do ar e o caminho do alerta quebrado.
 
 ## Contingência de internet (4G da recepção)
 
@@ -256,10 +330,9 @@ As chaves e senhas (`ZENY_ENCRYPTION_KEYS`, `ZENY_JWT_KEYS`, `ZENY_BACKUP_CIPHER
 
 ## Risco aceito do recorte de inauguração
 
-Por decisão de prazo (2026-11-27), a inauguração de 03/12 vai sem as etapas E14, E15 e E18 do M8, que entram logo depois:
+Por decisão de prazo (2026-11-27), a inauguração de 03/12 vai sem as etapas E14 e E15 do M8, que entram logo depois:
 
 - **E14:** a `api` ainda recebe as credenciais de migração (`ZENY_DB_MIGRATION_*`), do dono dos schemas; quem comprometer a `api` tem esse acesso ao banco. Compensação: a `api` não publica porta, o firewall só abre 80 e 443 e a imagem roda como usuário não-root.
 - **E15:** não há re-cifragem na rotação de chaves; uma chave de cifragem comprometida não sai do anel sem perder dado. Compensação: a chave está só no `.env` do host e no cofre do usuário.
-- **E18:** nenhum alerta é entregue a uma pessoa. Compensação: o monitor externo acima e a verificação diária do backup.
 
-Esses riscos ficam abertos até as três etapas serem concluídas.
+Esses riscos ficam abertos até as duas etapas serem concluídas.

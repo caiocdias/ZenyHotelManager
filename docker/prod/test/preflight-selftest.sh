@@ -33,6 +33,8 @@ SECRETS=(ZENY_DB_MIGRATION_PASSWORD ZENY_DB_PASSWORD ZENY_ENCRYPTION_KEYS ZENY_J
     ZENY_STORAGE_SECRET_KEY ZENY_STORAGE_MIRROR_SECRET_KEY ZENY_BACKUP_CIPHER_PASS ZENY_BACKUP_S3_SECRET_KEY
     ZENY_BACKUP_FILES_S3_SECRET_KEY)
 ALLVALUES=()
+# destino dos alertas (E18): a senha SMTP só não pode ser vazia (a de app do Gmail tem 16 letras, outras têm menos)
+ALERT_REQ=(ZENY_ALERT_EMAIL_TO ZENY_ALERT_EMAIL_FROM ZENY_ALERT_SMTP_HOST ZENY_ALERT_SMTP_USERNAME ZENY_ALERT_SMTP_PASSWORD)
 
 # setvar <arquivo> <VAR> <valor>: troca a linha da variável (ou acrescenta); delvar <arquivo> <VAR>: tira a linha.
 setvar() {
@@ -55,6 +57,11 @@ setvar "$good" ZENY_BACKUP_S3_BUCKET zeny-hotel-backup
 setvar "$good" ZENY_BACKUP_S3_ACCESS_KEY AKIAEXEMPLO0001
 setvar "$good" ZENY_BACKUP_FILES_BUCKET zeny-hotel-files-mirror
 setvar "$good" ZENY_BACKUP_FILES_S3_ACCESS_KEY AKIAEXEMPLO0002
+setvar "$good" ZENY_ALERT_EMAIL_TO ops@example.com,dono@example.com
+setvar "$good" ZENY_ALERT_EMAIL_FROM alertas@example.com
+setvar "$good" ZENY_ALERT_SMTP_HOST smtp.example.com:587
+setvar "$good" ZENY_ALERT_SMTP_USERNAME alertas@example.com
+alertpw=$(hex 8); ALLVALUES+=("$alertpw"); setvar "$good" ZENY_ALERT_SMTP_PASSWORD "'$alertpw'"
 chmod 600 "$good"
 
 # case_env <nome>: copia o env bom (modo 600) para $base/<nome>.env e imprime o caminho.
@@ -79,7 +86,8 @@ tpl=$(case_env tpl); cp "$example" "$tpl"
 for v in "${SECRETS[@]}"; do setvar "$tpl" "$v" "$(hex 40)"; done
 for kv in ZENY_DOMAIN=hotel.example.com ZENY_ACME_EMAIL=ops@example.com ZENY_VERSION=2026.12.03-1 ZENY_BACKUP_S3_ENDPOINT=s3.example.com \
     ZENY_BACKUP_S3_REGION=us-east-1 ZENY_BACKUP_S3_BUCKET=b1 ZENY_BACKUP_S3_ACCESS_KEY=AKIAEXEMPLO0001 ZENY_BACKUP_FILES_BUCKET=b2 \
-    ZENY_BACKUP_FILES_S3_ACCESS_KEY=AKIAEXEMPLO0002; do setvar "$tpl" "${kv%%=*}" "${kv#*=}"; done
+    ZENY_BACKUP_FILES_S3_ACCESS_KEY=AKIAEXEMPLO0002 ZENY_ALERT_EMAIL_TO=ops@example.com ZENY_ALERT_EMAIL_FROM=a@example.com \
+    ZENY_ALERT_SMTP_HOST=smtp.example.com:587 ZENY_ALERT_SMTP_USERNAME=a@example.com ZENY_ALERT_SMTP_PASSWORD=curta; do setvar "$tpl" "${kv%%=*}" "${kv#*=}"; done
 chmod 600 "$tpl"
 run "$tpl"
 check "o modelo preenchido passa" 0 "$rc"
@@ -88,7 +96,7 @@ check "o modelo preenchido passa" 0 "$rc"
 raw=$base/raw.env; cp "$example" "$raw"; chmod 600 "$raw"
 run "$raw"
 check "o modelo cru falha" 1 "$rc"
-for v in "${SECRETS[@]}" ZENY_DOMAIN ZENY_ACME_EMAIL ZENY_VERSION ZENY_BACKUP_S3_ENDPOINT; do
+for v in "${SECRETS[@]}" "${ALERT_REQ[@]}" ZENY_DOMAIN ZENY_ACME_EMAIL ZENY_VERSION ZENY_BACKUP_S3_ENDPOINT; do
     [ "$v" == ZENY_BACKUP_FILES_S3_SECRET_KEY ] && continue   # opcional (cai na credencial do pgBackRest)
     check "o modelo cru nomeia $v" sim "$(has "$out" "$v")"
 done
@@ -114,6 +122,19 @@ for v in "${REQ[@]}"; do
     f=$(case_env "falta-$v"); delvar "$f" "$v"; refuses "ausente: $v" "$f" "$v"
     f=$(case_env "vazia-$v"); setvar "$f" "$v" ""; refuses "vazia: $v" "$f" "$v"
 done
+
+# ---------- destino dos alertas (E18) ----------
+for v in "${ALERT_REQ[@]}"; do
+    f=$(case_env "falta-$v"); delvar "$f" "$v"; refuses "ausente: $v" "$f" "$v"
+    f=$(case_env "vazia-$v"); setvar "$f" "$v" ""; refuses "vazia: $v" "$f" "$v"
+done
+f=$(case_env alertpw-curta); setvar "$f" ZENY_ALERT_SMTP_PASSWORD "'abc123'"; run "$f"
+check "ZENY_ALERT_SMTP_PASSWORD curta (sem o mínimo de 16) passa" 0 "$rc"
+f=$(case_env alertpw-vazia-aspas); setvar "$f" ZENY_ALERT_SMTP_PASSWORD "''"; refuses "ZENY_ALERT_SMTP_PASSWORD só aspas (vazia) recusada" "$f" ZENY_ALERT_SMTP_PASSWORD
+f=$(case_env tls-false); setvar "$f" ZENY_ALERT_SMTP_REQUIRE_TLS false; refuses "ZENY_ALERT_SMTP_REQUIRE_TLS=false recusado" "$f" ZENY_ALERT_SMTP_REQUIRE_TLS
+f=$(case_env tls-vazia); setvar "$f" ZENY_ALERT_SMTP_REQUIRE_TLS ""; refuses "ZENY_ALERT_SMTP_REQUIRE_TLS vazia (definida) recusada" "$f" ZENY_ALERT_SMTP_REQUIRE_TLS
+f=$(case_env tls-true); setvar "$f" ZENY_ALERT_SMTP_REQUIRE_TLS true; run "$f"; check "ZENY_ALERT_SMTP_REQUIRE_TLS=true passa" 0 "$rc"
+f=$(case_env tls-ausente); delvar "$f" ZENY_ALERT_SMTP_REQUIRE_TLS; run "$f"; check "ZENY_ALERT_SMTP_REQUIRE_TLS ausente (vale true) passa" 0 "$rc"
 
 # ---------- ZENY_TLS_ISSUER ----------
 f=$(case_env tls1); setvar "$f" ZENY_TLS_ISSUER internal; refuses "ZENY_TLS_ISSUER=internal recusado" "$f" ZENY_TLS_ISSUER
@@ -209,6 +230,9 @@ check "o modelo não traz segredo literal" "" \
 check "o modelo não define ZENY_PROFILE" "" "$(grep -E '^ZENY_PROFILE=' "$example" || true)"
 check "o modelo não traz ZENY_PAYMENTS_*/ZENY_FNRH_*" "" "$(grep -E '^(ZENY_PAYMENTS_|ZENY_FNRH_)' "$example" || true)"
 check "o modelo não define ZENY_BACKUP_S3_CA_FILE" "" "$(grep -E '^ZENY_BACKUP_S3_CA_FILE=' "$example" || true)"
+check "o modelo não traz valor do destino dos alertas" "" \
+    "$(grep -E "^($(IFS='|'; echo "${ALERT_REQ[*]}"))=.+" "$example" || true)"
+check "o modelo liga ZENY_ALERT_SMTP_REQUIRE_TLS=true" ZENY_ALERT_SMTP_REQUIRE_TLS=true "$(grep -E '^ZENY_ALERT_SMTP_REQUIRE_TLS=' "$example")"
 check "o modelo liga ZENY_TLS_ISSUER=acme" ZENY_TLS_ISSUER=acme "$(grep -E '^ZENY_TLS_ISSUER=' "$example")"
 check "o modelo deixa COMPOSE_PROFILES vazio" COMPOSE_PROFILES= "$(grep -E '^COMPOSE_PROFILES=' "$example")"
 

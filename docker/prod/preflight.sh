@@ -9,7 +9,9 @@
 # Recusa: arquivo que não seja modo 600 e do usuário; variável obrigatória ausente ou vazia; ZENY_TLS_ISSUER definida e
 # diferente de acme; COMPOSE_PROFILES com backup-target-local; destino do backup vazio, backup-target ou local;
 # ZENY_BACKUP_S3_CA_FILE definida; segredo com valor público de desenvolvimento ou com menos de 16 caracteres;
-# ZENY_PAYMENTS_* ou ZENY_FNRH_* (nenhuma integração está homologada). Avisa: ZENY_ADMIN_PASSWORD preenchida (só serve na
+# destino dos alertas (ZENY_ALERT_EMAIL_TO, _EMAIL_FROM, _SMTP_HOST, _SMTP_USERNAME e _SMTP_PASSWORD ausentes ou vazios;
+# a senha SMTP não passa pelo mínimo de 16 caracteres, só não pode ser vazia) e ZENY_ALERT_SMTP_REQUIRE_TLS definida e
+# diferente de true; ZENY_PAYMENTS_* ou ZENY_FNRH_* (nenhuma integração está homologada). Avisa: ZENY_ADMIN_PASSWORD preenchida (só serve na
 # primeira implantação), ZENY_ACME_CA de staging, ZENY_BACKUP_S3_PORT 9000 com destino remoto, credencial do espelho
 # ausente (cai na do pgBackRest). Requer bash e o stat do coreutils (GNU).
 set -uo pipefail
@@ -64,6 +66,14 @@ for v in ZENY_DOMAIN ZENY_ACME_EMAIL ZENY_VERSION ZENY_DB_MIGRATION_USERNAME ZEN
     ZENY_BACKUP_S3_BUCKET ZENY_BACKUP_S3_ACCESS_KEY ZENY_BACKUP_FILES_BUCKET; do
     filled "$v" || err "$v: ausente ou vazia"
 done
+
+# ---------- destino dos alertas (E18): o Alertmanager entrega por e-mail; a senha só não pode ser vazia ----------
+for v in ZENY_ALERT_EMAIL_TO ZENY_ALERT_EMAIL_FROM ZENY_ALERT_SMTP_HOST ZENY_ALERT_SMTP_USERNAME ZENY_ALERT_SMTP_PASSWORD; do
+    filled "$v" || err "$v: ausente ou vazia (o destino dos alertas é obrigatório em produção)"
+done
+if isset ZENY_ALERT_SMTP_REQUIRE_TLS && [ "$(val ZENY_ALERT_SMTP_REQUIRE_TLS)" != true ]; then
+    err "ZENY_ALERT_SMTP_REQUIRE_TLS: definida e diferente de true (só o harness de teste dos alertas dispensa o TLS)"
+fi
 
 # ---------- segredos: presentes, não públicos e com 16 caracteres ou mais ----------
 check_secret() {

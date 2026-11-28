@@ -41,6 +41,11 @@ handle @stream {
 	}
 }
 
+# O Caddy manda X-Forwarded-Host com a porta, mas não X-Forwarded-Port: sem ele o RemoteIpValve do Tomcat (profile prod)
+# perde a porta, e a URL de download do anexo sensível sai sem ela (http://localhost/… num proxy fora da 80/443).
+# {http.request.port} é a porta do cabeçalho Host (vazia no domínio sem porta; o Tomcat ignora o valor vazio).
 handle {
-	reverse_proxy api:8080
+	reverse_proxy api:8080 {
+		header_up X-Forwarded-Port {http.request.port}
+	}
 }

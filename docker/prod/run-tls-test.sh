@@ -10,7 +10,8 @@
 # Passos: (1) env sorteado pelo docker/gate/gate-env.sh num diretório temporário fora do repositório (modo 600), mais o
 # domínio zeny-tls.localhost, o emissor internal e a tag das imagens do teste (a :dev do usuário nunca é regravada);
 # (2) confere a composição de produção SEM o override de teste (só o proxy publica porta, exatamente 80/tcp e 443/tcp, a
-# lista de chaves da api, a rotação do log em todos os serviços) e a de teste (nenhuma porta fora de 127.0.0.1), só por
+# lista de chaves da api, a rotação do log em todos os serviços, o destino dos alertas obrigatório e o TLS do SMTP fixo
+# em true) e a de teste (nenhuma porta fora de 127.0.0.1), só por
 # nomes e booleanos (nunca imprime valores); (3) up -d --build, copia a raiz da CA interna do volume do Caddy e espera o
 # readiness por TLS; (4) o roteiro (troca da senha do admin, smoke-test.sh, busca de hóspede, anexo pela URL
 # pré-assinada, FNRH sem configuração, api parada e a busca de novo, logs do proxy sem query string e dos serviços sem o
@@ -91,6 +92,16 @@ ZENY_VERSION=$VERSION
 ZENY_TLS_TEST_HTTP_PORT=$HTTP_PORT
 ZENY_TLS_TEST_HTTPS_PORT=$HTTPS_PORT
 EOT
+# O destino dos alertas (E18) é obrigatório no override de produção: valores falsos, que nunca se imprimem. A entrega não
+# precisa funcionar aqui (o SMTP não existe); só a composição e o smoke contam.
+ALERT_VARS=(ZENY_ALERT_EMAIL_TO ZENY_ALERT_EMAIL_FROM ZENY_ALERT_SMTP_HOST ZENY_ALERT_SMTP_USERNAME ZENY_ALERT_SMTP_PASSWORD)
+cat >>"$EXTRA_ENV" <<'EOT'
+ZENY_ALERT_EMAIL_TO=tls-test@example.com
+ZENY_ALERT_EMAIL_FROM=zeny-tls-test@example.com
+ZENY_ALERT_SMTP_HOST=smtp.invalid:587
+ZENY_ALERT_SMTP_USERNAME=zeny-tls-test@example.com
+ZENY_ALERT_SMTP_PASSWORD='senha-falsa-do-teste-tls'
+EOT
 # O profile do destino do backup simulado vem do gate.env (COMPOSE_PROFILES); o segundo --env-file vale sobre o primeiro.
 DC_PROD=(docker compose -p "$PROJECT" --env-file "$ENV_FILE" --env-file "$EXTRA_ENV" -f "$ROOT/docker/compose.yaml"
     -f "$ROOT/docker/compose.prod.yaml")
@@ -162,7 +173,23 @@ pre_check "produção: imagens versionadas pela ZENY_VERSION (api, db, backup, b
 pre_check "produção: o proxy monta o Caddyfile.prod e o trecho de rotas, só leitura" \
     "$(jq_ok "$prod_json" '[.services.proxy.volumes[] | select(.target == "/etc/caddy/Caddyfile" or .target == "/etc/caddy/routes.caddy")
         | select(.read_only == true) | .source | split("/") | last] | sort == ["Caddyfile.prod", "routes.caddy"]')"
+pre_check "produção: prometheus e alertmanager existem, ambos sem porta publicada" \
+    "$(jq_ok "$prod_json" '(.services | has("prometheus") and has("alertmanager"))
+        and ([.services.prometheus, .services.alertmanager] | all((.ports // []) | length == 0))')"
+pre_check "produção: ZENY_ALERT_SMTP_REQUIRE_TLS do alertmanager é \"true\" (fixo no override)" \
+    "$(jq_ok "$prod_json" '.services.alertmanager.environment.ZENY_ALERT_SMTP_REQUIRE_TLS == "true"')"
 unset prod_json
+
+# Sem cada variável do destino dos alertas, a composição de produção recusa e a mensagem nomeia a variável (só o nome sai).
+for v in "${ALERT_VARS[@]}"; do
+    grep -v "^$v=" "$EXTRA_ENV" >"$WORKDIR/sem-alerta.env"
+    msg=$(docker compose -p "$PROJECT" --env-file "$ENV_FILE" --env-file "$WORKDIR/sem-alerta.env" \
+        -f "$ROOT/docker/compose.yaml" -f "$ROOT/docker/compose.prod.yaml" --profile '*' config -q 2>&1)
+    rc=$?
+    if [ "$rc" -ne 0 ] && [[ $msg == *"$v"* ]]; then pre_check "produção: sem $v a composição recusa e nomeia a variável" ok
+    else pre_check "produção: sem $v a composição recusa e nomeia a variável" falha; fi
+done
+rm -f "$WORKDIR/sem-alerta.env"
 
 echo "== config (composição do teste)"
 "${DC[@]}" config -q || { echo "FALHA  config -q da composição do teste"; exit 1; }
@@ -321,6 +348,54 @@ echo "== roteiro tls"
         check "[4] o conteúdo baixado tem o mesmo sha256 do enviado" "$want" "$got"
     }
 
+    # sensitive_download_url <file_id> [host]: pede a URL de download e deixa em $URL e em $ST o que a API devolveu; com
+    # [host], manda o cabeçalho Host sobrescrito (o --connect-to continua levando ao proxy).
+    sensitive_download_url() {
+        local hostargs=()
+        [ -n "${2:-}" ] && hostargs=(-H "Host: $2")
+        ST=$(curl -s --max-time 60 -o "$T/body" -w '%{http_code}' -H "@$T/auth-admin" "${hostargs[@]}" \
+            "$API/files/$1/download-url") || true
+        [ -n "$ST" ] || ST=000
+        URL=$(jb .url)
+        [ -z "$URL" ] || secret "$URL" "URL assinada de download"
+    }
+
+    # url_starts <prefixo>: a URL devolvida ($URL) começa com o prefixo (sem a URL em argumento de processo além do prefixo).
+    url_starts() {
+        [[ $URL == "$1"* ]]
+    }
+
+    s4b_sensitive_attachment() {
+        section "4b. Anexo sensível: a URL devolvida pela API (/content, via proxy de produção) e o efeito do Host com porta"
+        local want got file_id odd_port=8443
+        # PDF mínimo (sem reencode) com bytes únicos: o sha256 confere o conteúdo decifrado de ponta a ponta.
+        printf '%%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%%%EOF\n%%%s\n' "$(openssl rand -hex 16)" \
+            >"$T/doc.pdf"
+        want=$(sha256sum <"$T/doc.pdf" | cut -d' ' -f1)
+        ST=$(curl -s --max-time 60 -o "$T/body" -D "$T/headers" -w '%{http_code}' -H "@$T/auth-admin" \
+            -H "Idempotency-Key: $(uuid)" -F "file=@$T/doc.pdf;type=application/pdf;filename=doc.pdf" \
+            -F "purpose=guests.document-pdf" "$API/files") || true
+        [ -n "$ST" ] || ST=000
+        check_http "[4b] upload do anexo sensível (guests.document-pdf)" 201
+        file_id=$(jb .id)
+        # (b) primeiro o pedido com a porta estranha no Host: a porta aparece só na URL devolvida a quem pediu.
+        sensitive_download_url "$file_id" "$DOMAIN:$odd_port"
+        check_http "[4b] URL de download com Host de porta estranha" 200
+        check "[4b] a URL do pedido com Host :$odd_port leva a porta" true \
+            "$(bool url_starts "https://$DOMAIN:$odd_port/api/v1/files/$file_id/content?token=")"
+        # (a) depois o pedido normal: a URL sai no domínio sem porta (nada contaminado pelo pedido anterior).
+        sensitive_download_url "$file_id"
+        check_http "[4b] URL de download do anexo sensível" 200
+        check "[4b] a URL do pedido seguinte (Host sem porta) não leva a porta do outro" true \
+            "$(bool url_starts "https://$DOMAIN/api/v1/files/$file_id/content?token=")"
+        URL=$URL jq -rn '"url = \(env.URL | @json)"' >"$T/url.cfg"
+        ST=$(curl -s --max-time 60 -o "$T/body" -w '%{http_code}' -K "$T/url.cfg") || true
+        rm -f -- "$T/url.cfg"
+        check "[4b] download do anexo sensível pela URL devolvida, pelo proxy de produção → 200" 200 "$ST"
+        got=$(sha256sum <"$T/body" | cut -d' ' -f1)
+        check "[4b] o conteúdo baixado (decifrado) tem o mesmo sha256 do enviado" "$want" "$got"
+    }
+
     s5_fnrh() {
         section "5. A FNRH segue sem configuração (nada de integração ligado por engano)"
         req GET /fnrh/status admin
@@ -374,7 +449,7 @@ echo "== roteiro tls"
         leak_sweep 9 12
     }
 
-    SECTIONS=(s1_admin s2_smoke s3_guest_search s4_attachment s5_fnrh s6_api_down s7_proxy_log s8_no_marker s9_sweep)
+    SECTIONS=(s1_admin s2_smoke s3_guest_search s4_attachment s4b_sensitive_attachment s5_fnrh s6_api_down s7_proxy_log s8_no_marker s9_sweep)
     run_sections
 )
 rc=$?

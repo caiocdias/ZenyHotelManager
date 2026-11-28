@@ -1,0 +1,52 @@
+# Override do harness de alertas (M8 E18): o ambiente completo, mais um Mailpit (receptor SMTP de teste) na rede do
+# alertmanager. Só para docker/alertmanager/run-alert-test.sh; fora da imagem (.dockerignore) e da CI. Uso:
+#
+#   docker compose -p <projeto> --env-file <dir>/gate.env --env-file <dir>/alert-test.env \
+#       -f docker/compose.yaml -f docker/alertmanager/compose.alert-test.yaml up -d --build
+#
+# Os caminhos relativos valem a partir do diretório do primeiro arquivo (docker/). O que só vale aqui:
+# - ZENY_ALERT_SMTP_REQUIRE_TLS=false no alertmanager (o Mailpit não fala TLS); em produção o padrão é true e o
+#   compose.prod.yaml não o repassa;
+# - a janela de catch-up do gatilho automático do fechamento da api em 1 minuto (zeny.endofday.trigger.catch-up-window,
+#   relaxed binding; o mínimo aceito é positivo, máximo 7 dias): com o horário do fechamento mais de 1 h no passado, o automático não
+#   fecha a data e o ZenyEndOfDayNotRun dispara pela regra real;
+# - tags próprias das imagens (o harness não regrava a :dev do usuário);
+# - o Mailpit exige a credencial do ZENY_ALERT_SMTP_USERNAME/PASSWORD (guardada como {SHA} no alert-test.env: a senha
+#   do teste tem espaço, que o Mailpit não aceita em texto) e não publica porta: só o alertmanager o alcança.
+
+name: zeny-alert-test
+
+services:
+  api:
+    image: zeny-hotel-manager:alert-test
+    environment:
+      ZENY_ENDOFDAY_TRIGGER_CATCHUPWINDOW: PT1M
+
+  db:
+    image: zeny-postgres:alert-test
+
+  backup:
+    image: zeny-postgres:alert-test
+
+  backup-target-certs:
+    image: zeny-postgres:alert-test
+
+  alertmanager:
+    environment:
+      ZENY_ALERT_SMTP_REQUIRE_TLS: "false"
+
+  mailpit:
+    image: axllent/mailpit:v1.34.0
+    restart: "no"
+    expose: ["1025", "8025"]
+    environment:
+      MP_SMTP_AUTH: ${ZENY_ALERT_TEST_MAILPIT_AUTH:?defina ZENY_ALERT_TEST_MAILPIT_AUTH (o harness grava no alert-test.env)}
+      MP_SMTP_AUTH_ALLOW_INSECURE: "true"
+    networks:
+      - alerting
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s

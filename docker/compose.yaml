@@ -11,6 +11,10 @@
 # (um segundo MinIO com TLS, profile backup-target-local, simulando o storage externo); em produção, o endereço e a
 # credencial do storage S3 da nuvem vêm do docker/.env e o profile fica desligado. Nenhuma credencial fica neste arquivo:
 # todas vêm do docker/.env, que o Git ignora; sem elas o compose para com a mensagem da variável que falta.
+# Alertas (E18 do M8, ARCHITECTURE D19 e §16): o prometheus raspa a api (/actuator/prometheus) e o backup (backup:9188) e avalia
+# docker/prometheus/alerts.yaml; o alertmanager entrega por e-mail (SMTP, ZENY_ALERT_* do docker/.env; sem
+# ZENY_ALERT_EMAIL_TO ele sobe sem entrega e avisa no log, só para desenvolvimento). Nenhum dos dois publica porta: o
+# alertmanager fica numa rede própria (alerting) só com o prometheus, e a api não o alcança.
 # TLS público e a escolha nuvem × local ficam para o M8.
 
 name: zeny
@@ -81,7 +85,7 @@ services:
       # Firebase em base64. Opcional: vazia, o push fica desligado e só o painel é entregue.
       ZENY_FCM_CREDENTIALS: ${ZENY_FCM_CREDENTIALS:-}
     # Sem porta publicada: o acesso de fora passa pelo proxy. Na rede do compose, a API fica em
-    # http://api:8080 (o Prometheus raspa http://api:8080/actuator/prometheus).
+    # http://api:8080 (o serviço prometheus raspa http://api:8080/actuator/prometheus, que o proxy não repassa).
     expose:
       - "8080"
     # O HEALTHCHECK (readiness) vem da imagem.
@@ -218,6 +222,8 @@ services:
     user: postgres
     entrypoint: ["/bin/sh", "/zeny/backup-entrypoint.sh"]
     command: []
+    # Métricas do backup (E18 do M8): o Prometheus raspa backup:9188/metrics na rede interna; nada é publicado no host.
+    expose: ["9188"]
     environment:
       <<: *pgbackrest-env
       ZENY_BACKUP_ARCHIVE_TIMEOUT: ${ZENY_BACKUP_ARCHIVE_TIMEOUT:-300}
@@ -273,6 +279,63 @@ services:
       backup-target-init:
         condition: service_completed_successfully
         required: false
+
+  # prometheus (E18 do M8): raspa a api e o backup a cada 30 s e avalia as regras (docker/prometheus/alerts.yaml). Sem porta
+  # publicada (a consulta é por `docker compose exec prometheus wget -qO- http://localhost:9090/api/v1/...`). Sem depends_on
+  # de saúde da api ou do backup: um destino S3 fora na primeira subida não pode calar os alertas (o ZenyApiDown e o
+  # ZenyBackupDown cobrem o alvo parado). Retenção de 15 dias no volume prometheus-data.
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    expose: ["9090"]
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yaml:/etc/prometheus/alerts.yaml:ro
+      - prometheus-data:/prometheus
+    networks:
+      - default
+      - alerting
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  # alertmanager (E18 do M8): entrega os alertas por e-mail. A configuração é gerada na partida por
+  # docker/alertmanager/alertmanager-entrypoint.sh a partir das ZENY_ALERT_* (validadas; a senha SMTP só no arquivo 600
+  # do tmpfs /run/zeny-alert, nunca no volume alertmanager-data). Só na rede alerting (com o prometheus): a api não alcança
+  # a API do Alertmanager, e uma instância só (sem cluster). O destino é opcional aqui e obrigatório no compose.prod.yaml.
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/zeny/alertmanager-entrypoint.sh"]
+    expose: ["9093"]
+    environment:
+      ZENY_ALERT_EMAIL_TO: ${ZENY_ALERT_EMAIL_TO:-}
+      ZENY_ALERT_EMAIL_FROM: ${ZENY_ALERT_EMAIL_FROM:-}
+      ZENY_ALERT_SMTP_HOST: ${ZENY_ALERT_SMTP_HOST:-}
+      ZENY_ALERT_SMTP_USERNAME: ${ZENY_ALERT_SMTP_USERNAME:-}
+      ZENY_ALERT_SMTP_PASSWORD: ${ZENY_ALERT_SMTP_PASSWORD:-}
+      ZENY_ALERT_SMTP_REQUIRE_TLS: ${ZENY_ALERT_SMTP_REQUIRE_TLS:-true}
+    volumes:
+      - ./alertmanager/alertmanager-entrypoint.sh:/zeny/alertmanager-entrypoint.sh:ro
+      - alertmanager-data:/alertmanager
+    # A senha SMTP em RAM, só do processo (o entrypoint recusa um diretório que não seja tmpfs).
+    tmpfs:
+      - /run/zeny-alert:mode=700,uid=65534,gid=65534
+    networks:
+      - alerting
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9093/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
 
   # --- Destino externo simulado (só desenvolvimento, profile backup-target-local) -------------------------------------
   # Em produção, o repositório é o storage S3 da nuvem (ZENY_BACKUP_S3_*) e o profile fica desligado.
@@ -345,7 +408,14 @@ services:
         condition: service_healthy
     restart: "no"
 
+# Rede só do prometheus e do alertmanager (e do mailpit, no harness de alertas). Não é `internal`: o alertmanager precisa
+# alcançar o servidor SMTP externo; o que a isola é a api e os demais serviços não estarem nela.
+networks:
+  alerting:
+
 volumes:
+  prometheus-data:
+  alertmanager-data:
   db-data:
   db-socket:
   backup-target-data:

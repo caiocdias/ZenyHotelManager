@@ -218,7 +218,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E15 | Re-cifragem de todos os valores cifrados | #pendente | — | Job para cada valor cifrado, com toda chave antiga retirável do anel |
 | E16 | Expurgo dos dados sensíveis da FNRH | #pendente | — | Job de expurgo no prazo da Q-07, com simulação, auditoria e guarda de submissão pendente |
 | E17 | Cadeia de dependências pronta para produção | #pendente | — | `opentelemetry-api` corrigido, decisões de checksums e de scanner no CI aplicadas |
-| E18 | Coleta e entrega de alertas | #pendente | E10 | Prometheus e Alertmanager no compose, com alerta entregue a uma pessoa |
+| E18 | Coleta e entrega de alertas | #concluida | E10 | Prometheus e Alertmanager no compose, com alerta entregue a uma pessoa |
 | E19 | Pendências da FNRH agrupadas com a integração desligada | #concluida | — | Uma pendência por tipo no fechamento, em vez de uma por submissão, enquanto a FNRH não estiver configurada |
 | E20 | Correções da verificação de 28/11 | #concluida | — | Procedimentos de implantação e de backup corrigidos, teto próprio de transação ociosa (30 min) nas etapas do fechamento e cabeçalhos do proxy aceitos no `prod` |
 
@@ -1051,7 +1051,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E18 — Coleta e entrega de alertas — #pendente
+## E18 — Coleta e entrega de alertas — #concluida
 
 **Objetivo:** fazer os alertas chegarem a uma pessoa, com Prometheus e Alertmanager no compose e o destino de entrega configurável (ARCHITECTURE D19).
 
@@ -1065,13 +1065,13 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Critérios de aceite:**
 
-- [ ] A métrica de idade do último backup está exposta e a regra de backup atrasado está em `docker/prometheus/alerts.yaml`.
-- [ ] Num compose isolado, parar o `backup` faz o alerta chegar a um receptor de teste dentro do prazo da regra.
-- [ ] Impedir um fechamento faz o alerta do fechamento chegar ao mesmo receptor (relógio ou regra de teste, registrado no handoff).
-- [ ] `/actuator/prometheus` continua respondendo 404 pelo proxy, e nem o Prometheus nem o Alertmanager têm porta pública.
-- [ ] Sem destino configurado, o compose não sobe no profile de produção (`${VAR:?…}`), para não haver alerta perdido em silêncio.
-- [ ] O override de produção recebe o destino por variável do host, e `docs/operacao/implantacao.md` diz como configurá-lo e testá-lo na VPS; o procedimento e o checklist mínimo deixam de listar a E18 entre os riscos aceitos.
-- [ ] Nenhum alerta leva dado pessoal; nenhum segredo no repositório; build e testes oficiais passam.
+- [x] A métrica de idade do último backup está exposta e a regra de backup atrasado está em `docker/prometheus/alerts.yaml`.
+- [x] Num compose isolado, parar o `backup` faz o alerta chegar a um receptor de teste dentro do prazo da regra.
+- [x] Impedir um fechamento faz o alerta do fechamento chegar ao mesmo receptor (relógio ou regra de teste, registrado no handoff).
+- [x] `/actuator/prometheus` continua respondendo 404 pelo proxy, e nem o Prometheus nem o Alertmanager têm porta pública.
+- [x] Sem destino configurado, o compose não sobe no profile de produção (`${VAR:?…}`), para não haver alerta perdido em silêncio.
+- [x] O override de produção recebe o destino por variável do host, e `docs/operacao/implantacao.md` diz como configurá-lo e testá-lo na VPS; o procedimento e o checklist mínimo deixam de listar a E18 entre os riscos aceitos.
+- [x] Nenhum alerta leva dado pessoal; nenhum segredo no repositório; build e testes oficiais passam.
 
 **Validação obrigatória:**
 
@@ -1089,12 +1089,26 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- Plano: `docs/superpowers/plans/2026-11-28-m8-restaurante-distribuicao-e18.md`. Revisão de arquitetura (obrigatória: Prometheus e Alertmanager são peças novas de runtime, ainda que decididas na D19): **aprovado com notas**, rodada 0, `revisor-arquitetura` em opus, sem Crítico; 11 Importantes e 10 Menores aplicados no plano. `Riscos:` dado pessoal ou segredo (credencial SMTP, corpo do e-mail) e parsing de entrada externa (o `Host` do cliente vira `X-Forwarded-Port`, acrescentado em `eabfcb4`).
+- Commits (`2c4519e..a01e886`, branch `roadmap/m8-restaurante-distribuicao`): `26c8558`, `0de4259` plano; `c64a867` métricas do backup (coletor e `busybox httpd` em `backup:9188`), `35298b0` regras `ZenyBackupDown`, `ZenyBackupFullMissing`, `ZenyBackupMetricsStale`, `ZenyApiDown` com testes do `promtool`, `99d9869` `X-Forwarded-Port` no `routes.caddy` (Task 1); `6019357`, `475a405`, `b58fcac` entrypoint do Alertmanager (destino validado, senha só em arquivo 600 num tmpfs), `801d331` `prometheus` e `alertmanager` no compose sem porta publicada e com a rede `alerting`, `90b1e13` harness `docker/alertmanager/run-alert-test.sh` com Mailpit (Task 2); `c17cd64` destino obrigatório no override de produção e no pré-voo, `21e6d11` procedimento, checklist e ARCHITECTURE §15.1 e §16 (Task 3); `1d04682` selftests de ataque do testador; rodada de correção `ef96928`, `d20da86`, `d00ffdd` (desenvolvedor) e `8fab616`, `a01e886` (testador).
+- Ajuste ao código registrado na conferência (sincronização restrita): a regressão do anexo sensível no `run-backup-test.sh` (193/2 em `2c4519e`) vinha da E20 (`616f306`, `forward-headers-strategy: native` sem a porta do `Host`); corrigida com `header_up X-Forwarded-Port {http.request.port}` no `docker/caddy/routes.caddy`, que o `Caddyfile.prod` importa (vale também em produção).
+- Revisão final (`revisor-seguranca`, opus, sobre `2c4519e..1d04682`): **bloqueado só pelo gate** (C1: o gate de `21e6d11` ficou vermelho por um teste instável do M7, sem defeito de código; "aprovado com ressalvas" com o gate verde), 4 Importantes e 6 Menores. Rodada única de correção: I1 (imagens sem scanner) → `osv-scanner` nas imagens fixadas (abaixo); I2 (`X-Forwarded-Port` sem teste do caminho de produção) → seção 4b do `docker/prod/run-tls-test.sh` (`a01e886`): anexo sensível baixado pela URL devolvida, pelo `Caddyfile.prod`, com o mesmo sha256, e o `Host` com `:8443` só na URL de quem pediu; I3 → `run-backup-test.sh` 193/0 no HEAD `d00ffdd`; I4 (`PaymentRequestAlertsTest` instável) → confere o id na forma mascarada do log (`8fab616`, 3/3 verde); M1, M2 (caso negativo do AUTH: Alertmanager com senha errada recebe `535 5.7.8` do Mailpit e nada é entregue), M3, M4, M6 corrigidos. Sem Crítico de código corrigido, sem re-revisão escopada (C1 se resolve com o gate verde, como o próprio achado prescreve).
+- Testador de etapa: verde, 0 defeitos (`alertmanager-entrypoint-extra-selftest.sh` 89/89, `backup-metrics-extra-selftest.sh` 28/28, `amtool silence` contra Alertmanager real). Não atacado: `run-alert-test.sh` e `run-tls-test.sh` pelo testador na primeira passada (rodados pelo desenvolvedor e na correção); `docker inspect` com a senha no ambiente, que fica documentado (M3).
+- Critérios verificados:
+  - Métrica de idade do backup e regra de backup atrasado: `zeny_backup_*` em `backup:9188`, regras em `docker/prometheus/alerts.yaml`, `run-rules-test.sh` → `SUCCESS`; `backup-metrics-selftest` 41/0.
+  - Parar o `backup` → `ZenyBackupDown` no Mailpit em ~204–216 s (limite 5 min); fechamento impedido → `ZenyEndOfDayNotRun` pela **regra real** em ~109–129 s, com `ZENY_ENDOFDAY_TRIGGER_CATCHUPWINDOW=PT1M` só no override de teste e `endOfDayTime` gravado 70 min antes do relógio (o harness recusa rodar entre 00:00 e 01:15 de São Paulo). Última execução, depois da correção: `alertas por e-mail: 56/56 OK, 0 falha(s)`, `sobras: contêineres 0, volumes 0, redes 0`.
+  - `/actuator/prometheus` pelo proxy → 404; nenhuma porta publicada para `prometheus`, `alertmanager` e `mailpit` (conferido no `run-alert-test.sh` e, no override de produção, no `run-tls-test.sh`: 80/443 só do `proxy`).
+  - Sem destino, o profile de produção não sobe: as 5 `ZENY_ALERT_*` com `${VAR:?…}` no `docker/compose.prod.yaml`; `run-tls-test.sh` confere a recusa de `config -q` sem cada uma, e o pré-voo reprova ausente, vazia ou `ZENY_ALERT_SMTP_REQUIRE_TLS` ≠ `true` (`preflight-selftest` 213/0).
+  - `docs/operacao/implantacao.md` (seção Alertas: configurar, alerta de teste com `amtool`, silêncio, heartbeat do caminho do alerta no monitor externo) e `docs/operacao/checklist-inauguracao-minima.md`; a E18 saiu dos riscos aceitos.
+  - Sem dado pessoal nem segredo: corpo dos e-mails e logs de `alertmanager`, `prometheus` e `mailpit` varridos contra o login e as senhas do admin, as `ZENY_*` secretas, a senha SMTP, o CPF e o marcador do hóspede de teste (0 ocorrências); a senha só no `.env`, no arquivo 600 do tmpfs e no ambiente do contêiner criado pelo Compose.
+  - Gate do projeto no HEAD `a01e886`: `./gradlew build` → `BUILD SUCCESSFUL in 26m 46s`, 5708 testes, 0 falhas, 0 pulados (a primeira execução nesse HEAD estourou o limite de 30 min em `:test`, sem falha, e foi repetida com 45 min); `.github/scripts/check-api-breaking.sh main` → `No changes detected`. Integridade desde `2c4519e`: exit 1, só `TESTADOR_PRODUCAO` em `a01e886` (`docker/prod/run-tls-test.sh`, harness de teste pedido pelo I2). Scanner: `osv-scanner` 2.7.1 nos lockfiles → 0 Critical, 0 High (2 Medium e 3 Low, iguais à base); imagens `prom/prometheus:v3.16.0` → 0 Critical, 2 High (GO-2026-5264 no próprio módulo, lido como pseudo-versão `0.0.0-…+dirty`: falso positivo, a v3.16.0 é o módulo 0.316.0 > 0.305.2 corrigida) e `prom/alertmanager:v0.35.1` → 0 Critical, 0 High.
+- Decisões para o usuário (já tomadas, revisáveis):
+  - **Canal de entrega: e-mail SMTP** (nativo do Alertmanager, sem fornecedor novo). Contra: e-mail pode ir ao spam ou demorar; trocar por Telegram ou webhook custa cerca de uma fatia, só no entrypoint do Alertmanager.
+  - **Imagens oficiais fixadas aceitas** (`prom/prometheus:v3.16.0`, `prom/alertmanager:v0.35.1`, `axllent/mailpit:v1.34.0` só no teste): os High do Prometheus são falso positivo e os `Unknown` são de dependências Go num serviço sem porta pública. Contra: CVE real no Prometheus interno; mitigação: trocar a tag numa atualização.
+  - **`X-Forwarded-Port` no Caddy** (`routes.caddy`, também em produção), fora do plano original: corrige a regressão da E20 que quebrava o download do anexo sensível pela URL devolvida. Contra: o `Host` do cliente define a porta só na URL devolvida a quem pediu (provado na seção 4b do teste TLS).
+  - **Heartbeat do caminho do alerta com `-le`**: depois de um reinício do Alertmanager o contador de falhas zera, e falhas logo depois só aparecem quando ele passa do valor guardado; o alerta de teste mensal continua sendo a prova da entrega.
+- Dívida: `CardNumbers.mask` mascara no log um UUID que passa no Luhn (o id do pedido some do log de vez em quando; o teste agora confere a forma mascarada, sem mudar a produção). A autenticação SMTP com o servidor real só é provada pelo alerta de teste na VPS (o Mailpit só oferece LOGIN sem TLS, e o PLAIN do Go falha sem TLS uma tentativa de vez em quando). Os comandos de silêncio, de consulta aos alvos, do túnel SSH e o heartbeat da documentação não rodaram numa VPS. O Menor M5 da revisão final não entrou na rodada de correção (a lista da sessão anterior não o traz).
+- Notas para a próxima etapa: o alerta de falha da E16 e os das integrações entram pelo mesmo caminho (regra em `docker/prometheus/alerts.yaml`, entrega pelo Alertmanager). A E17 (próxima do recorte) precisa entrar antes de 03/12: o `opentelemetry-api` com a GHSA-ccrj-gw8r-854m foi aceito só até a operação real. O gate do projeto já leva cerca de 26–27 min nesta máquina: planeje o limite de tempo do gate com folga. Captura do brain: `ZenyHotelManager - atualização m8-restaurante-distribuicao E18`.
 
 ---
 

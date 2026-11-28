@@ -20,6 +20,15 @@ log() {
     printf '%s backup: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"
 }
 
+# Métricas (E18 do M8): o coletor e o `busybox httpd` sobem antes do preparo, para o Prometheus ver o backup mesmo com o destino
+# fora (collect_success 0). O httpd serve só o docroot www (o arquivo metrics), na porta 9188 da rede interna; o EXIT os encerra.
+metrics_dir=${ZENY_METRICS_DIR:-/tmp/zeny-metrics}
+metrics_bin=/usr/local/bin/zeny-backup-metrics.sh
+mkdir -p "$metrics_dir/www"
+sh "$metrics_bin" &
+busybox httpd -f -p 9188 -h "$metrics_dir/www" &
+trap 'rc=$?; kill $(jobs -p) 2>/dev/null || true; exit $rc' EXIT
+
 # Dorme <segundos> sem prender o sinal: o TERM do docker stop encerra o serviço na hora.
 trap 'kill $(jobs -p) 2>/dev/null; exit 0' TERM INT
 nap() {
@@ -49,6 +58,7 @@ until prepare; do
     log "preparo falhou (destino fora do ar ou configuração errada?): nova tentativa em 60 s"
     nap 60
 done
+sh "$metrics_bin" --once || true
 touch "$ready_file"
 log "repositório pronto; próxima base completa às ${full_hour}:00 UTC"
 
@@ -61,4 +71,5 @@ while :; do
         nap 900
     done
     log "base completa concluída"
+    sh "$metrics_bin" --once || true
 done
