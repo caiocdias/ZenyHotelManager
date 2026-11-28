@@ -3,6 +3,7 @@ package com.zeny.hotel.architecture
 import com.tngtech.archunit.core.importer.ClassFileImporter
 import com.tngtech.archunit.core.importer.ImportOption
 import com.zeny.hotel.frontdesk.web.CheckInPreAuthorizationRequest
+import com.zeny.hotel.reservations.web.ReservationCardTokensController
 import com.zeny.hotel.shared.NoCardNumber
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -26,8 +27,8 @@ import java.lang.reflect.WildcardType
 /**
  * A guarda de número de cartão (E21 do M7, RNF-10): todo texto de um corpo de request de pagamento ou de conta é
  * recusado se parecer um PAN (`@NoCardNumber`). O teste lista os tipos alcançáveis pelos `@RequestBody` dos
- * controllers de [GUARDED_PACKAGES] e dos [GUARDED_FRONTDESK_TYPES] e exige a anotação em cada propriedade de texto
- * (ou coleção de texto). O M8 acrescenta `pos.web` a [GUARDED_PACKAGES].
+ * controllers de [GUARDED_PACKAGES], dos [GUARDED_CONTROLLERS] e dos [GUARDED_FRONTDESK_TYPES] e exige a anotação em
+ * cada propriedade de texto (ou coleção de texto). O M8 acrescenta `pos.web` a [GUARDED_PACKAGES].
  */
 class CardNumberGuardArchitectureTest {
     private val productionClasses =
@@ -37,8 +38,18 @@ class CardNumberGuardArchitectureTest {
             .map { it.reflect() }
 
     private fun bodyParameters(packagePrefix: String): List<Parameter> =
-        productionClasses
-            .filter { it.packageName == packagePrefix }
+        bodyParametersOf(productionClasses.filter { it.packageName == packagePrefix })
+
+    /** Os `@RequestBody` dos pacotes guardados e dos controllers guardados um a um (o token de cartão da reserva). */
+    private fun guardedBodyParameters(): List<Parameter> =
+        GUARDED_PACKAGES.flatMap { bodyParameters(it) } + bodyParametersOf(GUARDED_CONTROLLERS.map { it.java })
+
+    private fun guardedRoots(): List<Class<*>> =
+        guardedBodyParameters().flatMap { referencedClasses(it.parameterizedType) }.distinct() +
+            GUARDED_FRONTDESK_TYPES
+
+    private fun bodyParametersOf(controllers: List<Class<*>>): List<Parameter> =
+        controllers
             .flatMap { controller ->
                 (controller.declaredMethods.toList() + controller.methods)
                     .flatMap { it.parameters.toList() }
@@ -130,8 +141,7 @@ class CardNumberGuardArchitectureTest {
 
     @Test
     fun `every text property of a payment or billing request body carries @NoCardNumber`() {
-        val roots =
-            GUARDED_PACKAGES.flatMap { bodyTypes(it) } + GUARDED_FRONTDESK_TYPES
+        val roots = guardedRoots()
         closure(roots).shouldNotBeEmpty()
 
         textualFieldsWithoutGuard(closure(roots)).shouldBeEmptyListing()
@@ -139,7 +149,7 @@ class CardNumberGuardArchitectureTest {
 
     @Test
     fun `the guarded packages and types still reach the request bodies this test is about`() {
-        val names = closure(GUARDED_PACKAGES.flatMap { bodyTypes(it) } + GUARDED_FRONTDESK_TYPES).map { it.simpleName }
+        val names = closure(guardedRoots()).map { it.simpleName }
 
         listOf(
             "ReversalRequest",
@@ -148,6 +158,7 @@ class CardNumberGuardArchitectureTest {
             "PaymentProviderSettingsRequest",
             "PixWebhookRequest",
             "CheckInPreAuthorizationRequest",
+            "CardTokenRequest",
         ).filterNot { it in names }.shouldBeEmptyListing()
     }
 
@@ -174,7 +185,7 @@ class CardNumberGuardArchitectureTest {
 
     @Test
     fun `no request body type reached by the guard has a wildcard or a type variable that hides a nested type`() {
-        val roots = GUARDED_PACKAGES.flatMap { bodyTypes(it) } + GUARDED_FRONTDESK_TYPES
+        val roots = guardedRoots()
         closure(roots)
             .flatMap { type ->
                 instanceFields(type)
@@ -208,8 +219,7 @@ class CardNumberGuardArchitectureTest {
 
     @Test
     fun `every request body parameter of the guarded controllers carries @Valid`() {
-        GUARDED_PACKAGES
-            .flatMap { bodyParameters(it) }
+        guardedBodyParameters()
             .filterNot { it.isAnnotationPresent(Valid::class.java) }
             .map { "${it.declaringExecutable.declaringClass.name}.${it.declaringExecutable.name}(${it.name})" }
             .shouldBeEmptyListing()
@@ -222,8 +232,8 @@ class CardNumberGuardArchitectureTest {
                 instanceFields(t).any { it.isAnnotationPresent(NoCardNumber::class.java) }
             }
         }
-        val roots = GUARDED_PACKAGES.flatMap { bodyTypes(it) } + GUARDED_FRONTDESK_TYPES
-        GUARDED_PACKAGES.flatMap { bodyParameters(it) }.shouldNotBeEmpty()
+        val roots = guardedRoots()
+        guardedBodyParameters().shouldNotBeEmpty()
         closure(roots)
             .flatMap { type ->
                 instanceFields(type).flatMap { field ->
@@ -239,7 +249,7 @@ class CardNumberGuardArchitectureTest {
     @Test
     fun `no guarded request carries an untyped container the guard cannot see through`() {
         val roots =
-            GUARDED_PACKAGES.flatMap { bodyParameters(it) }.map { it.parameterizedType } +
+            guardedBodyParameters().map { it.parameterizedType } +
                 GUARDED_FRONTDESK_TYPES
         val rootProblems = roots.filter(::isUntyped).map { "body: ${it.typeName}" }
         val fieldProblems =
@@ -302,6 +312,7 @@ class CardNumberGuardArchitectureTest {
 
     private companion object {
         val GUARDED_PACKAGES = listOf("com.zeny.hotel.billing.web", "com.zeny.hotel.payments.web")
+        val GUARDED_CONTROLLERS = listOf(ReservationCardTokensController::class)
         val GUARDED_FRONTDESK_TYPES: List<Class<*>> = listOf(CheckInPreAuthorizationRequest::class.java)
         val CARD_FIELDS = setOf("nsu", "authorizationCode", "cardBrand", "cardLast4")
     }
