@@ -14,7 +14,10 @@ import java.time.LocalDate
  * - **Transação:** [execute] roda dentro da transação que marca a etapa concluída
  *   ([EndOfDayRunTransitions.complete]), com a linha da execução (`endofday.run`) travada por ela. Uma exceção que
  *   escapa de [execute] (inclusive *checked*) falha a etapa e desfaz tudo o que ela fez nessa transação, inclusive as
- *   pendências e os avisos levantados nela.
+ *   pendências e os avisos levantados nela. Essa transação tem `idle_in_transaction_session_timeout` de 30 min
+ *   ([EndOfDayRunTransitions.STEP_IDLE_IN_TRANSACTION_TIMEOUT], por `SET LOCAL`, feito por `set_config(…, true)`),
+ *   não os 60 s da sessão: fica ociosa enquanto o trabalho por item roda em `REQUIRES_NEW`. Enquanto dura, segura o
+ *   download offline de todas as fontes.
  * - **Idempotência:** [execute] pode rodar de novo para a mesma data (uma retomada depois de falha ou de queda repete
  *   a etapa que não chegou a concluir). Precisa ser idempotente, com a chave pela **data**
  *   ([EndOfDayStepContext.businessDate]), **nunca** pelo `runId`.

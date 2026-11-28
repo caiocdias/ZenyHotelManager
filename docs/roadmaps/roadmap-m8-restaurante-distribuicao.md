@@ -220,7 +220,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E17 | Cadeia de dependências pronta para produção | #pendente | — | `opentelemetry-api` corrigido, decisões de checksums e de scanner no CI aplicadas |
 | E18 | Coleta e entrega de alertas | #pendente | E10 | Prometheus e Alertmanager no compose, com alerta entregue a uma pessoa |
 | E19 | Pendências da FNRH agrupadas com a integração desligada | #concluida | — | Uma pendência por tipo no fechamento, em vez de uma por submissão, enquanto a FNRH não estiver configurada |
-| E20 | Correções da verificação de 28/11 | #pendente | — | Procedimentos de implantação e de backup corrigidos, transação ociosa sem limite nas etapas do fechamento e cabeçalhos do proxy aceitos no `prod` |
+| E20 | Correções da verificação de 28/11 | #concluida | — | Procedimentos de implantação e de backup corrigidos, teto próprio de transação ociosa (30 min) nas etapas do fechamento e cabeçalhos do proxy aceitos no `prod` |
 
 **Implantação e inauguração**
 
@@ -1166,7 +1166,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E20 — Correções da verificação de 28/11 — #pendente
+## E20 — Correções da verificação de 28/11 — #concluida
 
 **Objetivo:** corrigir o que a verificação independente de 2026-11-28, sobre a `main` em `ab32050`, achou no procedimento de implantação, no fechamento do dia sob o `idle_in_transaction_session_timeout` e em dois pontos menores, antes da build de 03/12.
 
@@ -1190,9 +1190,9 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Critérios de aceite:**
 
-- [ ] Um teste segura a transação externa de uma etapa do fechamento ociosa por mais que o `idle_in_transaction_session_timeout` em vigor (reduzido no teste, se preciso) enquanto o trabalho por item roda em `REQUIRES_NEW`, e a etapa conclui; sem a correção, o mesmo teste falha (registrado no handoff). Cobre NoShow, RoomCharges e Reports, ou o ponto comum que as três usam.
-- [ ] Revisão do diff dos documentos e da configuração, item a item contra o Escopo: `docs/operacao/implantacao.md`, `docs/operacao/backup-e-restauracao.md` e o `server.forward-headers-strategy: native` no perfil `prod`.
-- [ ] Gate do projeto verde: `./gradlew build` e verificação do contrato.
+- [x] Um teste segura a transação externa de uma etapa do fechamento ociosa por mais que o `idle_in_transaction_session_timeout` em vigor (reduzido no teste, se preciso) enquanto o trabalho por item roda em `REQUIRES_NEW`, e a etapa conclui; sem a correção, o mesmo teste falha (registrado no handoff). Cobre NoShow, RoomCharges e Reports, ou o ponto comum que as três usam.
+- [x] Revisão do diff dos documentos e da configuração, item a item contra o Escopo: `docs/operacao/implantacao.md`, `docs/operacao/backup-e-restauracao.md` e o `server.forward-headers-strategy: native` no perfil `prod`.
+- [x] Gate do projeto verde: `./gradlew build` e verificação do contrato.
 
 **Validação obrigatória:**
 
@@ -1220,12 +1220,21 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- Plano: `docs/superpowers/plans/2026-11-28-m8-restaurante-distribuicao-e20.md`. Revisão de arquitetura (obrigatória na dúvida: exceção ao limite de 60 s da ARCHITECTURE §15 e efeito no cursor offline da §9): **aprovado com notas**, rodada 0, `revisor-arquitetura` em opus, sem Crítico; as 4 notas Importantes e 3 Menores foram aplicadas no plano (teto finito de 30 min em vez de 0, texto da §9/§15, decisão do `native` na §15, `Riscos:` ampliado).
+- Commits (`af43dc8..d9aa78c`, branch `roadmap/m8-restaurante-distribuicao`): `2fd301a` teto de transação ociosa das etapas do fechamento (Task 1); `616f306` `forward-headers-strategy: native` no `prod` e `62e5c25` procedimentos de implantação e backup (Task 2); `c30e594` testes de ataque do testador; `644ce22` HSTS só no Caddy e `d9aa78c` procedimento com a revisão final (rodada de correção). Commits do orquestrador: `af43dc8` (início), `8ea2500` e `d624261` (plano).
+- Ajuste ao código registrado na conferência (sincronização restrita): o ponto comum das etapas é `EndOfDayRunTransitions.complete` (único chamador de `handler.execute`, `EndOfDayEngine.kt:149`), e não `EndOfDaySteps.kt`; o ajuste é `set_config('idle_in_transaction_session_timeout', '30min', true)` em `EndOfDayRunRepository.limitIdleInTransaction`, no padrão do `limitLockWait` (efeito de `SET LOCAL`). Valor: **30 min**, não 0 (o teto derruba uma transação presa e solta a trava de `endofday.run` e o horizonte do snapshot; o ShedLock com *keep-alive* não faz isso).
+- Revisão final (`revisor-seguranca`, opus, sobre `af43dc8..62e5c25`): **With fixes**, 0 Crítico, 2 Importantes e 6 Menores. Importantes, corrigidos na rodada única: (1) o `native` ligava o HSTS do Spring Security (segundo `Strict-Transport-Security` com `includeSubDomains`, que faria o smoke test falhar): desligado nas duas cadeias (`SecurityConfiguration.proxyOwnsHsts`, teste `HstsOwnedByProxyTest` vermelho 2/2 antes, verde depois); (2) Atualização e Rollback não recriavam os serviços que só montam arquivos do checkout: `$DC up -d --no-build --force-recreate proxy storage-mirror storage-init` depois do `up`. Menores 1 a 5 corrigidos; o 6 ficou na dívida. Sem Crítico, sem re-revisão: o orquestrador conferiu no diff da correção que os dois Importantes foram tratados.
+- Testador de etapa (`Riscos:` concorrência e outros): verde, `EndOfDayIdleTransactionAttackTest` (7 testes: controle sem o ajuste derrubado, retentativa depois de falha, não vazamento para o item em `REQUIRES_NEW` e para a conexão concorrente, `lock_timeout` 10 s dentro da etapa, conclusão recusada sem vazamento, motor real com 30 min). Não atacados: `X-Forwarded-*` com Tomcat real (fica para o ensaio geral; o item novo da "Verificação" confere a URL `https://` de um anexo sensível), procedimentos em documento, etapa presa por 30 min reais.
+- Critérios verificados:
+  - Teste da transação ociosa: `EndOfDayIdleTransactionTest` (limite de 300 ms na transação externa, item de 1,5 s em `REQUIRES_NEW`): **sem a correção falhou** com `FATAL: terminating connection due to idle-in-transaction timeout` no `update endofday.run` (e o de não vazamento com `expected:<30min> but was:<1min>`); com a correção, 3/3 verdes. Cobre o ponto comum de NoShow, RoomCharges e Reports.
+  - Revisão do diff item a item contra o Escopo: feita pela revisão final (tabela item a item, todos `ok`, com os 2 Importantes corrigidos); `docker/prod/run-tls-test.sh` depois da correção: composição 8/0, smoke 15/0 (HSTS `max-age=31536000`), roteiro 73 conferências, 0 falhas.
+  - Gate do projeto no HEAD `d9aa78c`: `./gradlew build` → `BUILD SUCCESSFUL in 24m 10s`, 5708 testes, 0 falhas, 0 pulados; `.github/scripts/check-api-breaking.sh main` → `No changes detected`, nenhuma mudança `ERR` em `/api/v1`. Integridade dos testes desde `af43dc8`: exit 0 (avisos `SEM_SOUL` só nos dois commits do plano, justificados pela revisora). Scanner (`osv-scanner` 2.7.1 com `-L` nos 3 lockfiles): 505 pacotes, 0 Critical, 0 High, 2 Medium, 3 Low, todos anteriores à etapa.
+- Decisões para o usuário (já tomadas, revisáveis):
+  - **Teto de 30 min** para a transação das etapas do fechamento, em vez de 0 (recomendação da revisão de arquitetura). Contra: uma etapa real acima de 30 min falharia em toda nova tentativa (com 30 UHs, as etapas levam segundos); mitigação: subir a constante em `EndOfDayRunTransitions`.
+  - **HSTS só no Caddy**: a aplicação deixa de emitir `Strict-Transport-Security` (nunca o emitia atrás do proxy antes do `native`). Contra: se a `api` for exposta sem o Caddy, fica sem HSTS (a composição não publica a porta da `api`).
+  - **Ensaio geral com dois buckets novos**: depois do ensaio, o backup e o espelho passam a usar buckets novos (`ZENY_BACKUP_S3_BUCKET`, `ZENY_BACKUP_FILES_BUCKET`), porque o caminho `/pgbackrest` e a stanza `zeny` são fixos no compose e o bucket não deixa apagar versões. Alternativa: uma variável de prefixo no compose (etapa nova). Contra: o usuário cria dois buckets a mais com as mesmas políticas.
+- Dívida: `docs/operacao/backup-e-restauracao.md` ainda tem `docker compose` sem o `-f docker/compose.prod.yaml` em "Antes de começar" (passo 4), em "Restauração só dos anexos" e no `MC=` (Menor 6 da revisão; a E18 e a E14 editam o mesmo procedimento). O fechamento do dia num hotel recém-criado e vazio não foi provado (a seção do ensaio avisa e diz o que fazer).
+- Notas para a próxima etapa: a E18 e a E14 partem do procedimento corrigido (Atualização e Rollback com checkout, `--no-build` e a recriação de `proxy`, `storage-mirror` e `storage-init`). Alerta da revisão: o `opentelemetry-api` com a GHSA-ccrj-gw8r-854m foi aceito na M5 E14 (a) só até a operação real (03/12); a E17 precisa entrar antes da abertura ou o usuário renova o aceite. Captura do brain: `ZenyHotelManager - atualização m8-restaurante-distribuicao E20`.
 
 ---
 

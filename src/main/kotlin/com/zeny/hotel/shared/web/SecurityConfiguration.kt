@@ -18,6 +18,7 @@ import org.springframework.security.authorization.AuthenticatedAuthorizationMana
 import org.springframework.security.authorization.AuthorityAuthorizationManager
 import org.springframework.security.authorization.AuthorizationManagers
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
+import org.springframework.security.config.annotation.web.configurers.HeadersConfigurer
 import org.springframework.security.config.http.SessionCreationPolicy
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.oauth2.jwt.JwtDecoder
@@ -89,6 +90,7 @@ class SecurityConfiguration {
             .formLogin { it.disable() }
             .logout { it.disable() }
             .requestCache { it.disable() }
+            .headers { proxyOwnsHsts(it) }
             .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
             .oauth2ResourceServer { resourceServer ->
                 resourceServer.bearerTokenResolver(PublicEndpointsIgnoringBearerTokenResolver())
@@ -160,6 +162,7 @@ class SecurityConfiguration {
             .formLogin { it.disable() }
             .logout { it.disable() }
             .requestCache { it.disable() }
+            .headers { proxyOwnsHsts(it) }
             .anonymous { it.disable() }
             .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
             .addFilterBefore(ServiceCredentialAuthenticationFilter(realms, entryPoint), AuthorizationFilter::class.java)
@@ -169,6 +172,16 @@ class SecurityConfiguration {
                 requests.anyRequest().authenticated()
             }.exceptionHandling { it.authenticationEntryPoint(entryPoint) }
         return http.build()
+    }
+
+    /**
+     * Sem `Strict-Transport-Security` da aplicação: o dono do cabeçalho é o proxy (`docker/caddy/Caddyfile.prod`,
+     * `max-age=31536000` sem `includeSubDomains`). Em `prod`, o `forward-headers-strategy: native` torna segura a
+     * requisição que chega do Caddy com `X-Forwarded-Proto: https`, e o padrão do Spring Security escreveria um
+     * segundo HSTS, com `includeSubDomains`, junto do do Caddy. Os demais cabeçalhos padrão continuam.
+     */
+    private fun proxyOwnsHsts(headers: HeadersConfigurer<HttpSecurity>) {
+        headers.httpStrictTransportSecurity { it.disable() }
     }
 
     private fun unauthenticatedEntryPoint(writer: ProblemWriter) =

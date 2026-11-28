@@ -8,20 +8,26 @@ Resumo do que sobe: `proxy` (Caddy, **única** peça com porta publicada: 80/tcp
 
 ## Pré-requisitos
 
-- **VPS** com Linux, Docker Engine e Docker Compose v2 **2.24.4 ou mais** (o override usa `!override`; confira com `docker compose version`), `git`, `curl`, `jq` e `openssl`. Espaço em disco para o banco, os anexos, o `pg_wal` (cresce se o destino do backup cair) e as imagens.
-- **Domínio com o DNS apontado para a VPS antes de subir** (registro A, e AAAA se a VPS tiver IPv6): sem isso o Let's Encrypt não emite o certificado e o limite de tentativas falhas do provedor pode travar a emissão por um tempo. Confira: `dig +short hotel.exemplo.com.br` devolve o IP da VPS.
+- **VPS** com Linux, **pelo menos 4 GB de RAM** e espaço em disco para o banco, os anexos, o `pg_wal` (cresce se o destino do backup cair) e as imagens. Os 4 GB vêm da construção da imagem da `api` na VPS: o Gradle roda com `-Xmx2g` (`GRADLE_OPTS` do `docker/Dockerfile`, o mesmo valor de `org.gradle.jvmargs` no `gradle.properties`), e na atualização ele roda com o `db`, o `storage` e a `api` no ar. Relógio sincronizado (NTP): `timedatectl` mostra `System clock synchronized: yes` (o fuso da VPS não importa; a data operacional usa o fuso do hotel).
+- **Docker Engine e Docker Compose v2 2.24.4 ou mais** (o override usa `!override`), instalados pelo repositório oficial do Docker para a distribuição da VPS, conforme <https://docs.docker.com/engine/install/> (no Ubuntu, <https://docs.docker.com/engine/install/ubuntu/>: os pacotes `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin` e `docker-compose-plugin`). Confira com `docker version` e `docker compose version`.
+- **Ferramentas na VPS:** `git`, `curl`, `jq`, `openssl` e `dig`. No Debian ou Ubuntu: `sudo apt-get install -y git curl jq openssl dnsutils` (o `dig` vem no `dnsutils`, ou `bind9-dnsutils` nas versões novas; no RHEL ou Fedora, `bind-utils`). Sem o `dig`, `getent ahosts <domínio>` ou `host <domínio>` servem para o DNS.
+- **`nmap` numa máquina fora da VPS** (a sua), para conferir as portas abertas vistas de fora: `sudo apt-get install -y nmap` (ou o instalador de <https://nmap.org/download>). Sem o `nmap`, teste porta a porta de fora: `nc -vz -w 5 <ip> 5432` (e 8080, 9000) tem de falhar, e `curl -sI http://<domínio>` responder.
+- **Domínio com o DNS apontado para a VPS antes de subir** (registro A, e AAAA se a VPS tiver IPv6): sem isso o Let's Encrypt não emite o certificado e o limite de tentativas falhas do provedor pode travar a emissão por um tempo. Confira: `dig +short hotel.exemplo.com.br` (ou `getent ahosts hotel.exemplo.com.br`) devolve o IP da VPS.
 - **Firewall do provedor e do host: só 80, 443 e o SSH do usuário** (de preferência o SSH restrito ao IP do usuário). Aviso: o Docker publica portas escrevendo regras próprias no `iptables`, que **contornam o `ufw`**; um `ufw deny` numa porta publicada pelo Docker não a fecha. A barreira real é a composição publicar só 80 e 443 (o `docker/compose.prod.yaml` troca a lista de portas do `proxy` com `!override`, e `api`, `db`, `storage` e o backup não publicam nenhuma). Use o firewall do provedor (grupo de segurança) como segunda camada.
 - **Bucket S3 do backup** (repositório do pgBackRest e espelho dos anexos), com versionamento, expiração de 30 dias das versões não correntes e duas credenciais sem `s3:DeleteObjectVersion` (seção "Destino na nuvem (produção)" de `backup-e-restauracao.md`).
 - **Cofre de senhas** (fora da VPS) para as chaves e senhas (seção "Chaves fora do servidor" de `backup-e-restauracao.md`).
-- **Onde se faz o build das imagens.** A composição usa as imagens `zeny-hotel-manager:<ZENY_VERSION>` (a `api`, `docker/Dockerfile`) e `zeny-postgres:<ZENY_VERSION>` (o `db`, o `backup`, `docker/postgres/Dockerfile`), construídas a partir do commit que se vai implantar (a `main` com o gate verde). Duas formas:
-  - **Na própria VPS** (a mais simples; o build da `api` compila o projeto e leva alguns minutos e memória): `docker compose -f docker/compose.yaml -f docker/compose.prod.yaml build`.
-  - **Na sua máquina**, mandando as imagens prontas: com o mesmo `ZENY_VERSION` no ambiente, `docker compose -f docker/compose.yaml -f docker/compose.prod.yaml build` e `docker save zeny-hotel-manager:$ZENY_VERSION zeny-postgres:$ZENY_VERSION | gzip > zeny-$ZENY_VERSION.tar.gz`; envie o arquivo à VPS (`scp`) e rode lá `gunzip -c zeny-$ZENY_VERSION.tar.gz | docker load`. Nesse caso, suba depois com `up -d --no-build`.
-  - Registre o commit de cada versão (`git rev-parse HEAD` no momento do build): é o que o rollback precisa saber.
+- **O commit a implantar:** o da `main` com o gate verde. A imagem é construída na instalação (passo 6), a partir dele.
 
 ## Instalação
 
 1. **Clone** o repositório na VPS no commit da versão: `git clone <url> zeny && cd zeny && git checkout <commit>`.
-2. **Crie o `.env`** a partir do modelo, com modo 600 desde a criação, e preencha-o (cada segredo tem o comando `openssl` no cabeçalho do modelo; domínio, e-mail, `ZENY_VERSION` e os dados do bucket são seus):
+2. **Defina `DC`**, a composição de produção, usada por todos os comandos seguintes deste documento. Rode-a na raiz do repositório e **de novo em cada sessão de shell nova** na VPS (atualização, verificação, rollback):
+
+   ```bash
+   DC="docker compose -f docker/compose.yaml -f docker/compose.prod.yaml"
+   ```
+
+3. **Crie o `.env`** a partir do modelo, com modo 600 desde a criação, e preencha-o (cada segredo tem o comando `openssl` no cabeçalho do modelo; domínio, e-mail, `ZENY_VERSION` e os dados do bucket são seus):
 
    ```bash
    install -m 600 docker/.env.prod.example docker/.env
@@ -30,27 +36,66 @@ Resumo do que sobe: `proxy` (Caddy, **única** peça com porta publicada: 80/tcp
    ```
 
    **Copie as chaves e senhas para o cofre agora** (`ZENY_ENCRYPTION_KEYS`, `ZENY_JWT_KEYS`, `ZENY_BACKUP_CIPHER_PASS` e as credenciais do bucket). O `.env` nunca vai ao Git; não o cole em chat, issue ou e-mail.
-3. **Rode a conferência prévia:** `docker/prod/preflight.sh docker/.env`. Ela lê o arquivo sem executá-lo, não imprime valores e recusa (saída 1, uma linha por problema) modo diferente de 600, variável obrigatória faltando, segredo de desenvolvimento ou com menos de 16 caracteres, `ZENY_TLS_ISSUER` diferente de `acme`, `COMPOSE_PROFILES` com `backup-target-local`, destino do backup de teste, `ZENY_BACKUP_S3_CA_FILE` definida e qualquer `ZENY_PAYMENTS_*`/`ZENY_FNRH_*`. **Só siga com saída 0.** Os avisos (`AVISO`) merecem leitura (senha do admin preenchida, staging, porta 9000, credencial do espelho igual à do repositório).
-4. **Valide a composição sem imprimir valores:** `docker compose -f docker/compose.yaml -f docker/compose.prod.yaml config -q` (sai 0 e nada na tela; o `config` sem `-q` imprime segredos, não o use).
-5. **Primeiro `up` com o staging do Let's Encrypt**, para testar o DNS e a emissão sem gastar o limite do provedor. Acrescente ao `docker/.env` a linha `ZENY_ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory` e suba:
+4. **Rode a conferência prévia:** `docker/prod/preflight.sh docker/.env`. Ela lê o arquivo sem executá-lo, não imprime valores e recusa (saída 1, uma linha por problema) modo diferente de 600, variável obrigatória faltando, segredo de desenvolvimento ou com menos de 16 caracteres, `ZENY_TLS_ISSUER` diferente de `acme`, `COMPOSE_PROFILES` com `backup-target-local`, destino do backup de teste, `ZENY_BACKUP_S3_CA_FILE` definida e qualquer `ZENY_PAYMENTS_*`/`ZENY_FNRH_*`. **Só siga com saída 0.** Os avisos (`AVISO`) merecem leitura (senha do admin preenchida, staging, porta 9000, credencial do espelho igual à do repositório).
+5. **Valide a composição sem imprimir valores:** `$DC config -q` (sai 0 e nada na tela; o `config` sem `-q` imprime segredos, não o use).
+6. **Construa as imagens.** A composição usa `zeny-hotel-manager:<ZENY_VERSION>` (a `api`, `docker/Dockerfile`) e `zeny-postgres:<ZENY_VERSION>` (o `db`, o `backup`, `docker/postgres/Dockerfile`), construídas do commit em que o clone está. Duas formas:
+   - **Na própria VPS** (a mais simples; o build da `api` compila o projeto e leva alguns minutos e os 4 GB de RAM dos pré-requisitos): `$DC build`. Ele lê o `ZENY_VERSION` do `docker/.env`.
+   - **Na sua máquina**, mandando as imagens prontas, no mesmo commit e com o mesmo `ZENY_VERSION` no shell (sem precisar de um `.env` de produção lá):
+
+     ```bash
+     git checkout <commit>
+     docker build -f docker/Dockerfile -t "zeny-hotel-manager:$ZENY_VERSION" .
+     docker build -t "zeny-postgres:$ZENY_VERSION" docker/postgres
+     docker save "zeny-hotel-manager:$ZENY_VERSION" "zeny-postgres:$ZENY_VERSION" | gzip > "$HOME/zeny-$ZENY_VERSION.tar.gz"
+     ```
+
+     O arquivo fica **fora do clone** (aqui, no `$HOME`), dos dois lados: dentro dele, o `git status --short` da atualização e do rollback deixaria de sair vazio. Envie-o à VPS (`scp "$HOME/zeny-$ZENY_VERSION.tar.gz" <usuário>@<vps>:`, que grava no `$HOME` de lá) e rode lá `gunzip -c "$HOME/zeny-$ZENY_VERSION.tar.gz" | docker load`. Guarde o arquivo: ele serve ao rollback.
+   - **Registre o commit de cada versão** (`git rev-parse HEAD` no momento do build) junto da tag: é o que a atualização e o rollback precisam saber.
+7. **Primeiro `up` com o staging do Let's Encrypt**, para testar o DNS e a emissão sem gastar o limite do provedor. Acrescente ao `docker/.env` a linha `ZENY_ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory` e suba. O `--no-build` garante que sobem as imagens do passo 6: com uma tag ausente, o `up` falha em vez de construir outra imagem por conta própria.
 
    ```bash
-   docker compose -f docker/compose.yaml -f docker/compose.prod.yaml up -d      # (--no-build se as imagens vieram por docker load)
-   docker compose -f docker/compose.yaml -f docker/compose.prod.yaml ps
-   docker compose -f docker/compose.yaml -f docker/compose.prod.yaml logs --tail 50 proxy   # procure "certificate obtained successfully"
+   $DC up -d --no-build
+   $DC ps
+   $DC logs --tail 50 proxy   # procure "certificate obtained successfully"
    ```
 
    Com o staging, o navegador e o `curl` recusam o certificado (a CA de staging não é confiável): o teste é só ver o proxy obter o certificado. Se falhar, veja o DNS, o firewall (80 e 443 abertos de fora) e o e-mail; **não repita o `up` em laço**. Falhas seguidas contam no limite do Let's Encrypt.
-6. **Produção:** apague a linha `ZENY_ACME_CA` do `.env` (o padrão é o Let's Encrypt de produção), rode `preflight.sh` de novo (o aviso de staging some) e recrie o proxy para pedir o certificado verdadeiro: `docker compose -f docker/compose.yaml -f docker/compose.prod.yaml up -d --force-recreate proxy`. O Caddy guarda os certificados por emissor no volume `proxy-data`, então o de staging não atrapalha o de produção, e a renovação é automática (confira o `logs proxy`: `certificate obtained successfully` com o emissor de produção; o `curl -sI https://<domínio>` agora passa sem `-k`).
-7. **Confirme que só 80 e 443 estão publicadas:** `docker compose -f docker/compose.yaml -f docker/compose.prod.yaml ps --format '{{.Name}} {{.Ports}}'`: só o `proxy` mostra portas (`0.0.0.0:80->80/tcp` e `0.0.0.0:443->443/tcp`). De outra máquina, `nmap -Pn -p 1-10000 <ip>` mostra só 80 e 443 (e o SSH, se na faixa).
+8. **Produção:** apague a linha `ZENY_ACME_CA` do `.env` (o padrão é o Let's Encrypt de produção), rode `preflight.sh` de novo (o aviso de staging some) e recrie o proxy para pedir o certificado verdadeiro: `$DC up -d --no-build --force-recreate proxy`. O Caddy guarda os certificados por emissor no volume `proxy-data`, então o de staging não atrapalha o de produção, e a renovação é automática (confira o `logs proxy`: `certificate obtained successfully` com o emissor de produção; o `curl -sI https://<domínio>` agora passa sem `-k`).
+9. **Confirme que só 80 e 443 estão publicadas:** `$DC ps --format '{{.Name}} {{.Ports}}'`: só o `proxy` mostra portas (`0.0.0.0:80->80/tcp` e `0.0.0.0:443->443/tcp`). De outra máquina, `nmap -Pn -p 1-10000 <ip>` mostra só 80 e 443 (e o SSH, se na faixa); sem `nmap`, o teste com `nc` dos pré-requisitos.
 
 ## Primeiro boot
 
-No primeiro boot (banco sem usuários) a `api` cria o administrador inicial com `ZENY_ADMIN_LOGIN` e `ZENY_ADMIN_PASSWORD` (12 a 128 caracteres), com o Flyway aplicando as migrações antes. Se o `up` falhou nesse ponto, a causa está em `docker compose ... logs api`.
+No primeiro boot (banco sem usuários) a `api` cria o administrador inicial com `ZENY_ADMIN_LOGIN` e `ZENY_ADMIN_PASSWORD` (12 a 128 caracteres), com o Flyway aplicando as migrações antes. Se o `up` falhou nesse ponto, a causa está em `$DC logs api`.
 
-1. **Troque a senha do administrador imediatamente.** O primeiro login volta com `passwordChangeRequired: true`; a senha só vale para trocar:
-   - `POST https://<domínio>/api/v1/auth/login` com `login`, `password` e `device` (`id` e `name`) devolve o `accessToken`; depois `POST /api/v1/auth/password` (com `Authorization: Bearer …`) define a senha nova e `POST /api/v1/auth/refresh` renova os tokens (o front desktop faz isso no primeiro login).
-   - Não coloque a senha em argumento de processo nem no histórico do shell (leia-a de uma variável com `read -rs`).
+1. **Troque a senha do administrador imediatamente.** O primeiro login volta com `passwordChangeRequired: true`; a senha só vale para trocar. O front desktop faz isso no primeiro login; pela linha de comando, na VPS ou na sua máquina (`bash`, `curl` 7.55 ou mais e `jq`):
+
+   ```bash
+   BASE=https://hotel.exemplo.com.br
+   read -rs -p 'Senha inicial do admin: ' ZENY_OLD_PASSWORD; echo        # a ZENY_ADMIN_PASSWORD do docker/.env
+   read -rs -p 'Senha nova (12 a 128 caracteres): ' ZENY_NEW_PASSWORD; echo
+   export ZENY_OLD_PASSWORD ZENY_NEW_PASSWORD
+   # login (o "admin" é o ZENY_ADMIN_LOGIN do docker/.env); recusado, nada mais é enviado
+   if login=$(jq -n '{login: "admin", password: env.ZENY_OLD_PASSWORD, device: {id: "implantacao-vps", name: "Implantação na VPS"}}' \
+       | curl -fsS --max-time 30 -H 'Content-Type: application/json' --data-binary @- "$BASE/api/v1/auth/login"); then
+       jq '.passwordChangeRequired' <<<"$login"                               # true
+       # troca da senha com o accessToken do login
+       jq -n '{currentPassword: env.ZENY_OLD_PASSWORD, newPassword: env.ZENY_NEW_PASSWORD}' \
+           | curl -fsS --max-time 30 -o /dev/null -w '%{http_code}\n' -H 'Content-Type: application/json' \
+               -H @<(jq -r '"Authorization: Bearer " + .accessToken' <<<"$login") \
+               --data-binary @- "$BASE/api/v1/auth/password"                   # 204
+       # refresh: o access token novo já vem sem a pendência; depois, sai da sessão
+       renewed=$(jq '{refreshToken}' <<<"$login" \
+           | curl -fsS --max-time 30 -H 'Content-Type: application/json' --data-binary @- "$BASE/api/v1/auth/refresh")
+       jq '.passwordChangeRequired' <<<"$renewed"                             # false
+       curl -fsS --max-time 30 -o /dev/null -w '%{http_code}\n' -X POST \
+           -H @<(jq -r '"Authorization: Bearer " + .accessToken' <<<"$renewed") "$BASE/api/v1/auth/logout"   # 204
+   else
+       echo 'login recusado: confira a senha inicial antes de tentar de novo (falhas seguidas bloqueiam a conta)' >&2
+   fi
+   unset ZENY_OLD_PASSWORD ZENY_NEW_PASSWORD login renewed
+   ```
+
+   As senhas são lidas por `read -rs` (sem eco e fora do histórico do shell) e vão no corpo pela entrada padrão do `curl` (`--data-binary @-`); o token vai no cabeçalho por um arquivo do próprio shell (`-H @<(…)`). Nenhuma senha nem token aparece em argumento de processo. Os campos são os do contrato (`LoginRequest`, `ChangePasswordRequest`, `RefreshRequest` e `TokenResponse` em `api/openapi.yaml`). Um `curl: (22) ... 401` no login é senha errada (falhas seguidas bloqueiam a conta por um tempo); na troca, um 400 é senha nova fora de 12 a 128 caracteres e um 422 é senha nova igual à atual.
 2. **Apague `ZENY_ADMIN_PASSWORD` do `docker/.env`** (`sed -i 's|^ZENY_ADMIN_PASSWORD=.*|ZENY_ADMIN_PASSWORD=|' docker/.env`) e **registre a senha nova no cofre**. Depois do primeiro boot a variável é ignorada, mas deixá-la no arquivo é um segredo à toa (o `preflight.sh` avisa enquanto ela estiver preenchida); a `api` só deixa de ter a variável no ambiente quando for recriada, na próxima atualização.
 3. Cadastre os usuários reais pelas telas (front desktop) e **desative ou troque o uso do `admin`** conforme a política do hotel.
 
@@ -72,7 +117,7 @@ Antes de abrir o hotel, confira que a primeira cópia chegou ao **bucket real** 
 1. **Banco (pgBackRest).** O `backup` cria o *stanza* e a primeira base completa na subida (alguns minutos). Confira:
 
    ```bash
-   DC="docker compose -f docker/compose.yaml -f docker/compose.prod.yaml"
+   DC="docker compose -f docker/compose.yaml -f docker/compose.prod.yaml"   # o mesmo da Instalação, passo 2
    $DC exec backup pgbackrest --stanza=zeny check     # sai 0
    $DC exec backup pgbackrest --stanza=zeny info      # "full backup" com timestamp stop recente e "wal archive min/max"
    ```
@@ -83,14 +128,64 @@ Antes de abrir o hotel, confira que a primeira cópia chegou ao **bucket real** 
 4. **Idade da última cópia na verificação diária.** Todo dia, o responsável confere o `pgbackrest info` (base completa com `timestamp stop` de menos de 25 h) e o `pg_stat_archiver` (WAL arquivado há minutos), como na seção "Verificação do backup (diária, manual, até a E18)" de `backup-e-restauracao.md`. Até a E18 não há alerta: é a pessoa, ou o monitor externo abaixo.
 5. **Restauração.** Rode `docker/backup/run-backup-test.sh <workdir fora do repositório> <porta>` **na VPS antes de abrir** (~10 min, num projeto Compose próprio, com o destino simulado dele; confirma a imagem e o fluxo de restauração no servidor real), e agende a restauração com dados reais (`backup-e-restauracao.md`, "Periodicidade do teste de restauração").
 
+## Depois do ensaio geral: limpar o banco e a data operacional da abertura
+
+O ensaio geral roda na própria VPS, com hóspedes, reservas, contas e anexos de teste. Antes da abertura real, o banco e os anexos são **recriados do zero**, e o backup passa a ir para buckets novos. Faça isto **no dia da abertura** (motivo no passo 5).
+
+**Aviso: os passos 1 e 2 apagam tudo do servidor**: hóspedes, reservas, contas, caixa, usuários, configuração do hotel, trilha de auditoria e anexos. Não há volta pelo servidor; o que foi do ensaio fica só nos buckets do backup do ensaio (passo 3). Não faça isto depois de começar a operar de verdade.
+
+1. **Pare tudo, sem apagar os certificados.** `$DC down` (**sem `-v`**: o `-v` apagaria também o `proxy-data`, com os certificados do Let's Encrypt, e o novo pedido gastaria o limite do provedor).
+2. **Apague os volumes do banco e dos anexos** (o projeto Compose se chama `zeny`, `name:` do `docker/compose.yaml`):
+
+   ```bash
+   docker volume ls --filter name=zeny_             # zeny_db-data, zeny_storage-data, zeny_proxy-data, ...
+   docker volume rm zeny_db-data zeny_storage-data  # APAGA o banco e os anexos do ensaio
+   ```
+
+   Os demais volumes (`zeny_proxy-data`, `zeny_proxy-config`, `zeny_db-socket` e, se existir, `zeny_backup-target-certs`, que só o destino de teste usa) ficam.
+3. **Aponte o backup para dois buckets novos.** O repositório do pgBackRest e o espelho dos anexos guardam o ensaio, e não servem ao banco novo:
+   - O banco recriado tem outro *system identifier*, e o *stanza* `zeny` que já existe no repositório recusa: o `stanza-create` e o `check` do `backup` falham (o log repete `preparo falhou ... nova tentativa em 60 s`) e o `archive-push` do `db` também, com o WAL acumulando no `pg_wal`.
+   - O espelho, com o `storage` novo vazio e o bucket de espelho cheio, recusa o `--remove` (`RECUSA` no log) e mantém os anexos do ensaio como correntes.
+   - O caminho do repositório no bucket é fixo (`PGBACKREST_REPO1_PATH: /pgbackrest` e `PGBACKREST_STANZA: zeny`, no `docker/compose.yaml` e no `docker/backup/compose.restore.yaml`); o que o `docker/.env` muda é o bucket. Crie no provedor **dois buckets novos** com a mesma configuração dos primeiros (versionamento, expiração das versões não correntes em 30 dias; `backup-e-restauracao.md`, "Destino na nuvem (produção)"), dê às duas credenciais as mesmas permissões sobre os buckets novos (ainda sem `s3:DeleteObjectVersion`) e troque no `docker/.env` `ZENY_BACKUP_S3_BUCKET` e `ZENY_BACKUP_FILES_BUCKET` pelos nomes novos. A `ZENY_BACKUP_CIPHER_PASS` pode continuar a mesma (já está no cofre).
+   - Os buckets do ensaio: as credenciais do servidor não apagam versões (é a imutabilidade do backup), então limpá-los é ação sua, no console do provedor, com a conta dona e fora da VPS, quando não precisar mais deles.
+4. **Primeiro boot de novo.** O banco novo não tem usuários, e a `api` só sobe com o administrador inicial: preencha de novo `ZENY_ADMIN_PASSWORD` no `docker/.env` (o comando `openssl` do cabeçalho do `docker/.env.prod.example`), rode `docker/prod/preflight.sh docker/.env` (saída 0; o aviso da senha do admin é esperado agora) e `$DC up -d --no-build`. O Flyway aplica as migrações no banco vazio, a `api` cria o administrador e o hotel, e o `storage-init` cria o bucket dos anexos. Depois siga, na ordem: "Primeiro boot" (trocar a senha do admin e apagar `ZENY_ADMIN_PASSWORD` do `.env`), "Smoke test" e "Primeira cópia do backup" (itens 1 a 3, agora nos buckets novos).
+5. **Data operacional da abertura.** O hotel nasce no primeiro boot com a data operacional igual a **hoje no fuso do hotel** (`America/Sao_Paulo`), e a data só avança pelo fechamento do dia (RN-01). O fechamento automático roda a cada minuto e fecha a data quando vence o `endOfDayTime` das configurações operacionais do hotel (padrão 03:00; antes de 12:00 é a madrugada seguinte), até 24 h depois do vencimento (`zeny.endofday.trigger.catch-up-window: PT24H` no `application.yaml`). Por isso o banco é recriado **no dia da abertura**: recriado na véspera, o hotel nasce com a data da véspera, e o fechamento automático das 03:00 teria de fechar um dia vazio antes da abertura. Antes do primeiro check-in, confira com qualquer usuário (aqui, o admin com a senha nova):
+
+   ```bash
+   BASE=https://hotel.exemplo.com.br
+   read -rs -p 'Senha do admin: ' ZENY_ADMIN_SECRET; echo; export ZENY_ADMIN_SECRET
+   if login=$(jq -n '{login: "admin", password: env.ZENY_ADMIN_SECRET, device: {id: "implantacao-vps", name: "Implantação na VPS"}}' \
+       | curl -fsS --max-time 30 -H 'Content-Type: application/json' --data-binary @- "$BASE/api/v1/auth/login"); then
+       curl -fsS --max-time 30 -H @<(jq -r '"Authorization: Bearer " + .accessToken' <<<"$login") \
+           "$BASE/api/v1/hotel/business-date" | jq .                          # {"businessDate": "<hoje>", "timezone": "America/Sao_Paulo"}
+       curl -fsS --max-time 30 -o /dev/null -w '%{http_code}\n' -X POST \
+           -H @<(jq -r '"Authorization: Bearer " + .accessToken' <<<"$login") "$BASE/api/v1/auth/logout"   # 204
+   else
+       echo 'login recusado: confira a senha antes de tentar de novo' >&2
+   fi
+   unset ZENY_ADMIN_SECRET login
+   ```
+
+   O `businessDate` tem de ser o dia da abertura. **Se vier a véspera, não lance nada antes de fechá-la.** Depois do `endOfDayTime`, o fechamento automático a fecha em até 1 min (com a `api` no ar): confira de novo. Para fechar já, rode o fechamento manual da véspera pelo front ou por `POST /api/v1/end-of-day/runs`, com o corpo `{"businessDate": "<véspera>"}` e um `Idempotency-Key` (o admin tem `endofday.runs.execute`). A resposta traz `status` `COMPLETED`; `RUNNING` quer dizer que o fechamento continua, e você acompanha por `GET /api/v1/end-of-day/runs/{id}`; `FAILED` mostra nas `steps` a etapa que falhou. Depois, confira o `businessDate` de novo. Aviso: o fechamento de um hotel recém-criado e vazio não foi exercitado antes da inauguração. Se ele falhar, o caminho conhecido é recriar o banco no próprio dia: os passos 1 a 4, de novo com dois buckets novos, porque o banco recriado tem outro *system identifier*.
+6. **Cadastros de novo.** O banco novo só tem o administrador e o hotel com os padrões: o cadastro do hotel, as UHs, as tarifas, os usuários e as impressoras feitos no ensaio precisam ser refeitos pelo front antes de abrir.
+
 ## Atualização
 
 Cada versão nova é uma tag nova em `ZENY_VERSION`, construída do commit da `main` com o gate verde. **Antes de atualizar, o backup:**
 
 1. **Backup antes.** Faça uma base completa agora e confira: `$DC exec backup pgbackrest --stanza=zeny --type=full backup` (ou espere a base diária, se a última tem menos de 24 h e o `check` passa) e `info`. Anote o commit e a tag em uso (o ponto de rollback) e o horário.
 2. **Migrações só aditivas.** Até a E14 a `api` aplica as migrações Flyway ao subir, com as credenciais do dono dos schemas (`ZENY_DB_MIGRATION_*`). Por isso toda versão que vá a produção tem migração **só aditiva** (colunas e tabelas novas, nunca remover ou renomear o que a versão anterior usa): a imagem anterior tem de continuar funcionando sobre o banco migrado (é o que torna o rollback possível). Migração destrutiva exige duas versões e decisão explícita.
-3. **Construa as imagens** (seção "Pré-requisitos") com o `ZENY_VERSION` novo e **mude a tag no `.env`**. Rode `docker/prod/preflight.sh docker/.env`.
-4. **Suba a versão nova:** `$DC up -d` (recria só o que mudou; o `db` e o `backup`, que usam a imagem `zeny-postgres`, também recriam: o `db` reinicia com uma pequena parada). Acompanhe: `$DC logs -f --tail 50 api` até a readiness, e `docker/prod/smoke-test.sh` (seção acima).
+3. **Traga o commit novo e construa as imagens dele.** A imagem, o `Caddyfile.prod`, o `routes.caddy` e os scripts que a composição monta do checkout (`docker/backup/backup-entrypoint.sh`, `docker/backup/mirror-entrypoint.sh`, `docker/storage/init-storage.sh` e `docker/postgres/initdb/`) têm de ser do **mesmo commit**: por isso o checkout vem antes do build e do `up`.
+
+   ```bash
+   git fetch origin
+   git checkout <commit>            # o da main com o gate verde
+   git status --short               # vazio: nenhuma mudança local (o docker/.env é ignorado; os .tar.gz ficam fora do clone)
+   git rev-parse HEAD               # registre o commit com a tag nova
+   ```
+
+   **Mude `ZENY_VERSION` no `docker/.env`** para a tag nova, rode `docker/prod/preflight.sh docker/.env` e construa as imagens com a tag nova (Instalação, passo 6: `$DC build` na VPS, ou `docker load` do arquivo construído na sua máquina no mesmo commit).
+4. **Suba a versão nova:** `$DC up -d --no-build` (com `--no-build`, uma tag que não foi construída faz o `up` falhar em vez de construir outra imagem; recria só o que mudou; o `db` e o `backup`, que usam a imagem `zeny-postgres`, também recriam: o `db` reinicia com uma pequena parada). **Logo depois**, recrie os serviços que só montam arquivos do checkout: `$DC up -d --no-build --force-recreate proxy storage-mirror storage-init`. O Compose não recria um serviço cuja configuração não mudou (ele não olha o conteúdo dos arquivos montados), e o bind mount de um arquivo único fica preso ao inode antigo depois do `git checkout`, que grava o arquivo novo em outro inode. Sem a recriação, o `proxy` seguiria com o `Caddyfile.prod` e o `routes.caddy` antigos, o `storage-mirror` com o `mirror-entrypoint.sh` antigo e o `storage-init` (de uso único e idempotente: roda de novo) com o `init-storage.sh` antigo. A `api`, o `db` e o `backup` já foram recriados pela troca da tag; o `proxy` fica alguns segundos fora. Acompanhe: `$DC logs -f --tail 50 api` até a readiness, e `docker/prod/smoke-test.sh` (seção acima).
 5. **Verificação pós-implantação** (próxima seção). Se falhar: rollback.
 
 Evite atualizar com o hotel em operação (recepção e PDV ficam sem o servidor por alguns minutos; os apps com modo offline seguem).
@@ -103,6 +198,7 @@ Depois de qualquer subida (primeira ou atualização):
 - Readiness por HTTPS: `curl -fsS https://hotel.exemplo.com.br/actuator/health/readiness` devolve `{"status":"UP"}`; `/actuator/prometheus` devolve 404 pelo proxy; `/swagger-ui.html` e `/v3/api-docs` não devolvem 200.
 - `docker/prod/smoke-test.sh` com `ok` em todos os itens.
 - A versão certa no ar: `curl -fsS https://hotel.exemplo.com.br/api/v1/meta/version`.
+- URL de anexo sensível em `https://`: envie um anexo sensível de teste (por exemplo, a foto do documento de um hóspede de teste) e peça a URL de download pelo front ou por `GET /api/v1/files/{id}/download-url`. O campo `url` tem de começar por `https://hotel.exemplo.com.br/api/v1/files/`. Começando por `http://`, a `api` não está aceitando os cabeçalhos do proxy (`server.forward-headers-strategy: native` do profile `prod`, ARCHITECTURE §15); o anexo comum aponta direto para o armazenamento, pelo `ZENY_STORAGE_PUBLIC_ENDPOINT`, e não serve de prova. Confira na primeira subida (ou no ensaio geral) e depois de cada atualização.
 - Backup: `pgbackrest check` com saída 0, idade da última base completa e do último WAL (seção "Primeira cópia do backup", item 4) e o espelho sem erro repetido.
 - Logs sem a query string: depois de uma busca de hóspede por nome, o log de acesso do proxy (JSON) não pode ter `?` no `request.uri`; o resultado esperado é `0`:
 
@@ -115,8 +211,16 @@ Depois de qualquer subida (primeira ou atualização):
 
 Voltar de versão **não muda dados** e só funciona porque as migrações são aditivas:
 
-1. Volte `ZENY_VERSION` no `docker/.env` para a tag anterior (as imagens anteriores ficam no host enquanto você não as remover: `docker image ls 'zeny-*'`; se já foram apagadas, reconstrua do commit registrado ou `docker load` o arquivo guardado).
-2. `$DC up -d` (recria `api`, `db` e `backup` com a tag anterior), depois a verificação.
+1. **Volte o checkout para o commit registrado da versão anterior** (o do passo 1 da atualização), para o `Caddyfile.prod`, o `routes.caddy` e os scripts montados voltarem junto com a imagem, e volte `ZENY_VERSION` no `docker/.env` para a tag anterior:
+
+   ```bash
+   git fetch origin                 # só se o commit anterior não estiver no clone
+   git checkout <commit anterior>
+   git status --short               # vazio
+   docker image ls 'zeny-*'         # as imagens com a tag anterior ainda estão no host?
+   ```
+
+2. `$DC up -d --no-build` (recria `api`, `db` e `backup` com a tag anterior) e, logo depois, `$DC up -d --no-build --force-recreate proxy storage-mirror storage-init`, para o `Caddyfile.prod`, o `routes.caddy` e os scripts do commit anterior valerem (o motivo está no passo 4 da atualização); depois, a verificação. **Nunca sem o `--no-build`:** com a tag ausente do host, o `up -d` sozinho constrói uma imagem nova a partir da árvore atual e a rotula com a tag antiga, e o "rollback" subiria outro código com o nome da versão anterior. Com o `--no-build`, a tag ausente faz o `up` falhar (o Compose tenta baixar a imagem de um registro e não a acha). Nesse caso, reconstrua a partir do commit registrado, já no checkout do passo 1 (`$DC build`), ou `docker load` o arquivo guardado daquela versão (Instalação, passo 6), confira com `docker image ls 'zeny-*'` e repita o `$DC up -d --no-build`.
 3. Se a versão nova **gravou dados que a anterior não entende** ou o banco foi danificado, o caminho é o backup: restauração em ponto no tempo logo antes da atualização (`backup-e-restauracao.md`, "Restauração em ponto no tempo"), com o `T` anotado no passo 1 da atualização. Isso perde o que foi gravado depois de `T`.
 4. Registre o motivo do rollback e o commit.
 
