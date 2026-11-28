@@ -214,7 +214,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
 | E10 | Backup contínuo e restauração testada | #concluida | — | Serviço `backup` no compose, WAL contínuo com cópia externa, espelhamento do bucket, restauração documentada |
-| E14 | Migrações fora da `api` | #pendente | — | Migração em container de uso único e `api` sem as credenciais do dono dos schemas |
+| E14 | Migrações fora da `api` | #em-andamento | — | Migração em container de uso único e `api` sem as credenciais do dono dos schemas |
 | E15 | Re-cifragem de todos os valores cifrados | #pendente | — | Job para cada valor cifrado, com toda chave antiga retirável do anel |
 | E16 | Expurgo dos dados sensíveis da FNRH | #pendente | — | Job de expurgo no prazo da Q-07, com simulação, auditoria e guarda de submissão pendente |
 | E17 | Cadeia de dependências pronta para produção | #concluida | — | `opentelemetry-api` corrigido, decisões de checksums e de scanner no CI aplicadas |
@@ -839,7 +839,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E14 — Migrações fora da `api` — #pendente
+## E14 — Migrações fora da `api` — #em-andamento
 
 **Objetivo:** rodar as migrações Flyway num container de uso único, com o dono dos schemas, e tirar da `api` as credenciais `ZENY_DB_MIGRATION_*`.
 
