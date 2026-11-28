@@ -217,7 +217,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E14 | Migrações fora da `api` | #pendente | — | Migração em container de uso único e `api` sem as credenciais do dono dos schemas |
 | E15 | Re-cifragem de todos os valores cifrados | #pendente | — | Job para cada valor cifrado, com toda chave antiga retirável do anel |
 | E16 | Expurgo dos dados sensíveis da FNRH | #pendente | — | Job de expurgo no prazo da Q-07, com simulação, auditoria e guarda de submissão pendente |
-| E17 | Cadeia de dependências pronta para produção | #pendente | — | `opentelemetry-api` corrigido, decisões de checksums e de scanner no CI aplicadas |
+| E17 | Cadeia de dependências pronta para produção | #em-andamento | — | `opentelemetry-api` corrigido, decisões de checksums e de scanner no CI aplicadas |
 | E18 | Coleta e entrega de alertas | #concluida | E10 | Prometheus e Alertmanager no compose, com alerta entregue a uma pessoa |
 | E19 | Pendências da FNRH agrupadas com a integração desligada | #concluida | — | Uma pendência por tipo no fechamento, em vez de uma por submissão, enquanto a FNRH não estiver configurada |
 | E20 | Correções da verificação de 28/11 | #concluida | — | Procedimentos de implantação e de backup corrigidos, teto próprio de transação ociosa (30 min) nas etapas do fechamento e cabeçalhos do proxy aceitos no `prod` |
@@ -1005,7 +1005,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E17 — Cadeia de dependências pronta para produção — #pendente
+## E17 — Cadeia de dependências pronta para produção — #em-andamento
 
 **Objetivo:** fechar antes da operação real os riscos de dependência que os lotes do M5 deixaram com prazo.
 
