@@ -12,7 +12,8 @@ Marque cada item; os de provisionamento ficam prontos **antes** de qui 03/12, e 
 - [ ] **Domínio e DNS:** registrar o domínio do hotel e apontá-lo para o IP da VPS **antes** do primeiro `up` (o Let's Encrypt só emite com o DNS certo); conferir com `dig +short`.
 - [ ] **Buckets de backup** no S3 da nuvem: um para o repositório do pgBackRest e um para o espelho dos anexos, **ambos com versionamento** e expiração das versões não correntes em 30 dias; **duas credenciais** (pgBackRest e espelho), sem `s3:DeleteObjectVersion`, `s3:PutBucketVersioning`, `s3:PutLifecycleConfiguration` nem `s3:PutBucketPolicy` (`backup-e-restauracao.md`, "Destino na nuvem (produção)"). Anotar o endpoint, a região e o estilo de URI (`path` ou `host`) do provedor.
 - [ ] **Cofre de senhas fora da VPS** e cópia offline para as chaves e senhas (`ZENY_ENCRYPTION_KEYS`, `ZENY_JWT_KEYS`, `ZENY_BACKUP_CIPHER_PASS`, as credenciais do bucket): sem elas o backup não restaura.
-- [ ] **Monitor externo** da readiness por HTTPS e da idade da última cópia (`implantacao.md`, "Monitor externo"): não há alerta entregue a ninguém em 03/12.
+- [ ] **Conta de e-mail de envio dos alertas** (por exemplo, o Gmail com verificação em duas etapas e senha de app) e os endereços que recebem: as `ZENY_ALERT_*` do `docker/.env` (`implantacao.md`, "Alertas").
+- [ ] **Monitor externo** da readiness por HTTPS, da idade da última cópia e do caminho do alerta (`implantacao.md`, "Monitor externo"): cobre a VPS inteira fora do ar e o Alertmanager quebrado.
 - [ ] **4G de reserva** para a recepção e o PDV, testado (`implantacao.md`, "Contingência de internet").
 
 **Implantação (03/12, a partir das 12:00)**
@@ -20,6 +21,7 @@ Marque cada item; os de provisionamento ficam prontos **antes** de qui 03/12, e 
 - [ ] `docker/.env` do modelo de produção, `docker/prod/preflight.sh docker/.env` com saída 0, primeiro `up` com o staging do Let's Encrypt e depois com o de produção (`implantacao.md`, "Instalação").
 - [ ] Primeiro boot: **trocar a senha do administrador**, apagar `ZENY_ADMIN_PASSWORD` do `.env` e guardar a senha nova no cofre ("Primeiro boot").
 - [ ] `docker/prod/smoke-test.sh` contra a VPS, com todos os itens `ok` ("Smoke test").
+- [ ] **Alerta de teste recebido no destino real:** o comando de alerta de teste de `implantacao.md` ("Alertas", passo 3) e o e-mail na caixa de entrada de cada destinatário (é a única prova da autenticação SMTP); os alvos `api` e `backup` do Prometheus `up`.
 - [ ] Primeira cópia no **bucket real** (`pgbackrest check` e `info`, objeto de teste no espelho, negação da exclusão de versão) e `docker/backup/run-backup-test.sh` na VPS antes de abrir ("Primeira cópia do backup").
 
 **Dados do hotel (pelas telas do front)**
@@ -39,7 +41,6 @@ Nada disto é falha: o recorte de 2026-11-27 deixou para depois da inauguração
 - **Pagamento integrado (Pix e cartão):** o pagamento é **só o registro manual**; nenhum provedor está ativo (o `prod` recusa provedor falso e as chaves `ZENY_PAYMENTS_*` ficam fora do `.env`).
 - **NFS-e e NFC-e:** não são emitidas pelo sistema (NFS-e pelo portal da prefeitura).
 - **FNRH integrada:** **não configurada em 03/12**; as submissões ficam paradas como "sem integração configurada" (as pendências são agrupadas pela E19, depois). O hóspede se registra à mão no sistema da FNRH até lá.
-- **Entrega de alertas (E18):** o sistema calcula as métricas e as regras, mas nada chega a uma pessoa; vale o monitor externo e a verificação diária do backup.
 - **Re-cifragem e rotação de chaves (E15):** uma chave de cifragem comprometida não sai do anel sem perder dado.
 - **Migrações fora da `api` (E14):** a `api` aplica as migrações e guarda as credenciais do dono dos schemas; toda versão tem migração só aditiva.
 - **Expurgo automático de dados (E16), com prazo-limite de 2026-12-20:** o job de expurgo da LGPD ainda não existe; depois de restaurar um backup, a reaplicação é manual. Se a E16 não estiver concluída até **2026-12-20**, o assunto volta ao usuário para decisão.
