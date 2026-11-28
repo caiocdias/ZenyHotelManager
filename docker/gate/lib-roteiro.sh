@@ -15,6 +15,8 @@
 # (nome do roteiro, do .out, do diretório temporário e do dispositivo do login), OPERATORS (quem o ensure_tokens
 # renova; padrão admin recepcao gerente, o roteiro pode trocar depois do source), o segundo argumento do new_guest
 # (o perfil extra, em JSON) e o limiar do leak_sweep. O roteiro termina com SECTIONS=(...) e run_sections.
+# Pontos de variação da varredura (leak_sweep), com o valor dos roteiros do gate por padrão: SWEEP_SERVICES (os serviços
+# cujos logs são varridos) e SWEEP_MOCK (1 confere o diário do fnrh-mock; o roteiro do backup põe 0 e não toca no mock).
 
 [ -n "${ROTEIRO:-}" ] || { echo "lib-roteiro.sh: defina ROTEIRO antes do source" >&2; exit 2; }
 
@@ -55,6 +57,10 @@ while :; do
 done
 
 DC=(docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f "$ROOT/docker/compose.yaml" -f "$ROOT/docker/gate/compose.gate.yaml")
+
+# A varredura de vazamento (leak_sweep): os serviços varridos e se o diário do fnrh-mock entra (o roteiro troca depois do source).
+SWEEP_SERVICES=(api db proxy storage storage-init)
+SWEEP_MOCK=1
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/$ROTEIRO-roteiro.XXXXXX")
 trap 'rm -rf -- "$T"' EXIT
@@ -517,6 +523,9 @@ register_env_secrets() {
     secret "$(env_value ZENY_DB_PASSWORD)" "senha do banco"
     secret "$(env_value ZENY_STORAGE_ROOT_PASSWORD)" "senha do MinIO"
     secret "$(env_value ZENY_STORAGE_SECRET_KEY)" "chave do MinIO"
+    secret "$(env_value ZENY_BACKUP_CIPHER_PASS)" "senha de cifragem do backup"
+    secret "$(env_value ZENY_BACKUP_S3_SECRET_KEY)" "chave do destino do backup"
+    secret "$(env_value ZENY_BACKUP_TARGET_ROOT_PASSWORD)" "senha do destino do backup"
     v=$(env_value ZENY_ENCRYPTION_KEYS)
     secret "${v#*:}" "chave de cifragem"
     v=$(env_value ZENY_JWT_KEYS)
@@ -642,7 +651,7 @@ log_review() {
 
 # leak_sweep <seção> <mínimo de valores>: a varredura, sempre a última seção. Antes dela, a revisão do log da api
 # (log_review): a lista dos WARN e ERROR distintos, as linhas que não são JSON, nenhum ERROR e nenhum WARN fora de
-# WARN_ALLOWED. Os logs da api, do db, do proxy, do storage e do storage-init (o fnrh-mock fica de fora: faz o papel
+# WARN_ALLOWED. Os logs dos serviços de SWEEP_SERVICES (api, db, proxy, storage e storage-init; o fnrh-mock fica de fora: faz o papel
 # do Serpro) e a própria saída do roteiro (com a lista) não contêm nenhum valor registrado com secret nem o prefixo de
 # um JWT; na falha, só o tipo do valor achado. O mínimo conta valores distintos.
 leak_sweep() {
@@ -661,12 +670,12 @@ leak_sweep() {
     rm -f -- "$T/log-groups" "$T/log-unexpected"
     check "[$n] log da api: nenhum ERROR" 0 "$LOG_ERRORS"
     check "[$n] log da api: nenhum WARN nem linha fora do JSON fora da lista permitida" 0 "$LOG_UNEXPECTED"
-    check "[$n] fnrh-mock: nenhum pedido não casado até o fim" 0 "$(mock_unmatched)"
+    [ "$SWEEP_MOCK" -eq 0 ] || check "[$n] fnrh-mock: nenhum pedido não casado até o fim" 0 "$(mock_unmatched)"
     distinct=$(distinct_secret_values)
     printf 'valores procurados distintos: %d\n' "$distinct"
     check "[$n] valores procurados distintos (≥ $min)" true "$(bool [ "$distinct" -ge "$min" ])"
     local svc rc
-    for svc in api db proxy storage storage-init; do
+    for svc in "${SWEEP_SERVICES[@]}"; do
         "${DC[@]}" logs --no-color "$svc" >"$T/log-$svc" 2>"$T/compose.out"
         rc=$?
         check "[$n] logs do $svc lidos" 0 "$rc"
