@@ -218,6 +218,8 @@ services:
     user: postgres
     entrypoint: ["/bin/sh", "/zeny/backup-entrypoint.sh"]
     command: []
+    # Métricas do backup (E18 do M8): o Prometheus raspa backup:9188/metrics na rede interna; nada é publicado no host.
+    expose: ["9188"]
     environment:
       <<: *pgbackrest-env
       ZENY_BACKUP_ARCHIVE_TIMEOUT: ${ZENY_BACKUP_ARCHIVE_TIMEOUT:-300}

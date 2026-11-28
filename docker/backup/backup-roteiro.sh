@@ -90,6 +90,34 @@ s1_full_backup() {
     check "[1] backup.info baixado do destino: sem o cabeçalho em texto claro" 0 "$(grep -c '^\[backrest' <<<"$head")"
 }
 
+# --- 1b. Métricas do backup (E18) ---------------------------------------------------------------------------------
+
+# is_epoch <valor>: um instante em segundos (inteiro ou decimal; o bool não aceita [[).
+is_epoch() {
+    [[ $1 =~ ^[0-9]+(\.[0-9]+)?$ ]]
+}
+
+# is_epoch_within <instante> <agora> <segundos>: o instante é numérico e tem menos de <segundos> de idade.
+is_epoch_within() {
+    is_epoch "$1" && [ $(($2 - ${1%%.*})) -lt "$3" ]
+}
+
+# O coletor e o `busybox httpd` do serviço backup (porta 9188, só na rede interna; o Debian não cria os links dos applets).
+s1b_metrics() {
+    section "1b. Métricas do backup: base completa recente e coleta boa"
+    local body full now
+    body=$("${DC[@]}" exec -T backup busybox wget -qO- http://127.0.0.1:9188/metrics 2>/dev/null)
+    check "[1b] o endpoint de métricas do backup responde" true "$(bool [ -n "$body" ])"
+    full=$(awk '$1 == "zeny_backup_last_full_completion_timestamp_seconds" { print $2 }' <<<"$body")
+    now=$(date +%s)
+    printf 'instante da base completa: %s (agora: %s)\n' "${full:-ausente}" "$now"
+    check "[1b] zeny_backup_last_full_completion_timestamp_seconds é numérico" true \
+        "$(bool is_epoch "${full:-x}")"
+    check "[1b] a base completa tem menos de 1 h" true "$(bool is_epoch_within "${full:-x}" "$now" 3600)"
+    check "[1b] zeny_backup_collect_success 1" 1 "$(awk '$1 == "zeny_backup_collect_success" { print $2 }' <<<"$body")"
+    check "[1b] nenhuma credencial do repositório nas métricas" 0 "$(grep -ci 'secret\|cipher\|password' <<<"$body")"
+}
+
 # --- 2. RPO --------------------------------------------------------------------------------------------------------
 
 # O que se grava depois da base, só para o db gerar WAL (tabela de teste do roteiro).
@@ -591,7 +619,7 @@ s9_restored_sweep() {
 
 # ==================================================================================================================
 
-SECTIONS=(s1_full_backup s2_rpo s3_files_mirror s4_refusals s5_load s6_origin_sweep s7_restore s8_check_restored s9_restored_sweep)
+SECTIONS=(s1_full_backup s1b_metrics s2_rpo s3_files_mirror s4_refusals s5_load s6_origin_sweep s7_restore s8_check_restored s9_restored_sweep)
 # shellcheck disable=SC2206
 [ -z "${BACKUP_ROTEIRO_SECTIONS:-}" ] || SECTIONS=($BACKUP_ROTEIRO_SECTIONS)
 
