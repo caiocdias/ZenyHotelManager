@@ -217,7 +217,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E14 | Migrações fora da `api` | #pendente | — | Migração em container de uso único e `api` sem as credenciais do dono dos schemas |
 | E15 | Re-cifragem de todos os valores cifrados | #pendente | — | Job para cada valor cifrado, com toda chave antiga retirável do anel |
 | E16 | Expurgo dos dados sensíveis da FNRH | #pendente | — | Job de expurgo no prazo da Q-07, com simulação, auditoria e guarda de submissão pendente |
-| E17 | Cadeia de dependências pronta para produção | #pendente | — | `opentelemetry-api` corrigido, decisões de checksums e de scanner no CI aplicadas |
+| E17 | Cadeia de dependências pronta para produção | #concluida | — | `opentelemetry-api` corrigido, decisões de checksums e de scanner no CI aplicadas |
 | E18 | Coleta e entrega de alertas | #concluida | E10 | Prometheus e Alertmanager no compose, com alerta entregue a uma pessoa |
 | E19 | Pendências da FNRH agrupadas com a integração desligada | #concluida | — | Uma pendência por tipo no fechamento, em vez de uma por submissão, enquanto a FNRH não estiver configurada |
 | E20 | Correções da verificação de 28/11 | #concluida | — | Procedimentos de implantação e de backup corrigidos, teto próprio de transação ociosa (30 min) nas etapas do fechamento e cabeçalhos do proxy aceitos no `prod` |
@@ -1005,7 +1005,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E17 — Cadeia de dependências pronta para produção — #pendente
+## E17 — Cadeia de dependências pronta para produção — #concluida
 
 **Objetivo:** fechar antes da operação real os riscos de dependência que os lotes do M5 deixaram com prazo.
 
@@ -1019,11 +1019,11 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Critérios de aceite:**
 
-- [ ] `opentelemetry-api` ≥ 1.67.0 no `productionRuntimeClasspath`, pelo Boot ou por restrição, com a ponte do Micrometer testada; o scanner não aponta mais a GHSA.
-- [ ] `commons-lang3` ≥ 3.18.0 no classpath do buildscript e `logback-core` ≥ 1.5.34 na configuração do `ktlint`, ou a versão vinda do plugin registrada como risco aceito pelo usuário, com prazo; o scanner não aponta mais essas GHSAs.
-- [ ] 0 Critical e 0 High no scanner na data da etapa, salvo risco aceito pelo usuário e registrado com prazo.
-- [ ] A verificação de checksums (`gradle/verification-metadata.xml`) e o `osv-scanner` no CI estão ligados, ou o handoff registra a decisão de não ligar, com prós e contras.
-- [ ] `./gradlew build` e `docker build -f docker/Dockerfile .` passam.
+- [x] `opentelemetry-api` ≥ 1.67.0 no `productionRuntimeClasspath`, pelo Boot ou por restrição, com a ponte do Micrometer testada; o scanner não aponta mais a GHSA.
+- [x] `commons-lang3` ≥ 3.18.0 no classpath do buildscript e `logback-core` ≥ 1.5.34 na configuração do `ktlint`, ou a versão vinda do plugin registrada como risco aceito pelo usuário, com prazo; o scanner não aponta mais essas GHSAs.
+- [x] 0 Critical e 0 High no scanner na data da etapa, salvo risco aceito pelo usuário e registrado com prazo.
+- [x] A verificação de checksums (`gradle/verification-metadata.xml`) e o `osv-scanner` no CI estão ligados, ou o handoff registra a decisão de não ligar, com prós e contras.
+- [x] `./gradlew build` e `docker build -f docker/Dockerfile .` passam.
 
 **Validação obrigatória:**
 
@@ -1042,14 +1042,25 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
-
----
+- Plano: `docs/superpowers/plans/2026-11-28-m8-restaurante-distribuicao-e17.md`. Revisão de arquitetura **dispensada** (sem ADR nem decisão da ARCHITECTURE afetada, sem contrato, migração, fronteira de módulo ou peça nova de runtime; só build e CI), dispensa confirmada pela `revisor-seguranca` contra o diff. `Riscos:` parsing de entrada externa não confiável (`traceparent`/`tracestate`), com testador de etapa em sonnet.
+- Commits (`ac3b308..3b93f10`, branch `roadmap/m8-restaurante-distribuicao`): `0b98e5e` plano; `fc543ec` família `io.opentelemetry` 1.62.0 → 1.67.0 pela plataforma `opentelemetry-bom` e `TracingPropagationTest` (Task 1); `4ef3360` restrições de `commons-lang3` 3.20.0 no buildscript e de `logback-core`/`logback-classic` 1.5.38 na configuração `ktlint` (o `slf4j-api` dela subiu sozinho para 2.0.17), `osv-scanner.toml` e `.github/workflows/dependency-scan.yml` (Task 2); `5c6e0c0` `gradle/verification-metadata.xml`, sha256, 678 componentes (Task 3); `f160278` `TracingPropagationAttackTest` (testador); `3b93f10` rodada de correção.
+- Ajuste ao código registrado na conferência (sincronização restrita): o `osv-scanner scan source -r .` da validação obrigatória não vê pacotes dentro do worktree (`No package sources found`); valeu `-L gradle.lockfile -L buildscript-gradle.lockfile`, como na nota do brain (o `settings-gradle.lockfile` não tem extrator).
+- Revisão final (`revisor-seguranca`, opus, sobre `ac3b308..5c6e0c0`): **With fixes**, 0 Crítico, 2 Importantes e 6 Menores. Rodada única de correção (`3b93f10`): I1 (geração dos checksums não reproduzível com cache quente do Gradle) → comentários do `build.gradle.kts` e do `ci.yml` mandam gerar em home limpa (`GRADLE_USER_HOME="$(mktemp -d)" ./gradlew --write-verification-metadata sha256 help`) e revisar o diff (sha256 diferente para a mesma versão é alerta; o modo de escrita não remove entradas velhas); I2 (o `tracestate` hostil não tinha o vetor do GHSA) → caso com 8 KiB de espaços e tabs sem vírgula, verde na 1.67.0, e KDoc corrigido: não provado vermelho na 1.62.0, a guarda de regressão é a guarda de versão do testador; M1 imagem construída com o cache de montagem do builder limpo; M2 e M5 corrigidos. Sem Crítico corrigido, sem re-revisão escopada; I1 e I2 conferidos pelo orquestrador no diff.
+- Testador de etapa: verde, 0 defeito de produção (`TracingPropagationAttackTest`, 16 casos em Tomcat real: `traceparent` válido no MDC, 9 inválidos com trace novo, ausente, duplicado sem 5xx, `tracestate` de ~7,6 KiB mantém o traceId, acima de 16 KiB dá 4xx e nunca 5xx; guarda de versão que lê o `Implementation-Version` dos jars `io.opentelemetry` em runtime e exige a família alinhada e ≥ 1.67.0). Não atacado: a cadeia real de filtros do Boot com `@SpringBootTest` (precisa de Postgres e MinIO), o workflow, o `verification-metadata.xml` (provado por build) e a mutação para a 1.62.0.
+- Critérios verificados:
+  - `opentelemetry-api` e toda a família `io.opentelemetry` em 1.67.0 no `productionRuntimeClasspath` (`gradle.lockfile`); ponte do Micrometer testada (`TracingPropagationTest`, `TracingPropagationAttackTest`); GHSA-ccrj-gw8r-854m fora do scanner.
+  - `commons-lang3` 3.20.0 no `buildscript-gradle.lockfile` e `logback-core` 1.5.38 na configuração `ktlint`; o ktlint segue analisando (violação temporária reprovou o `ktlintCheck`); GHSA-j288-q9x7-2f5v, GHSA-jhq6-gfmj-v8fx, GHSA-p47f-322f-whfh e GHSA-qqpg-mvqg-649v fora do scanner.
+  - Scanner (`osv-scanner` 2.7.1, `-L` nos 2 lockfiles, 430 + 74 pacotes, com e sem `--config osv-scanner.toml`): `No issues found`, 0 Critical, 0 High, 0 Medium, 0 Low (base `ac3b308`: 2 Medium e 3 Low).
+  - Checksums ligados (sha256, sem PGP; prova: sha256 do `spring-core` trocado → `Dependency verification failed`) e `osv-scanner` no CI ligado (workflow próprio: push na `main`, PR, segunda 09:00 UTC e `workflow_dispatch`; binário com sha256 conferido no release oficial; falha com qualquer vulnerabilidade fora do `osv-scanner.toml`, onde exceção só entra com `reason` e `ignoreUntil`).
+  - Gate do projeto no HEAD `3b93f10`: `./gradlew build` → `BUILD SUCCESSFUL in 29m 49s`, 5727 testes, 0 falhas, 0 pulados (a execução anterior nesse HEAD teve 1 falha instável em `FnrhIntegrationLogAttackTest`, do M5, fora do diff, que rodou antes dos testes novos e passou 3/3 isolado; repetida uma vez); `.github/scripts/check-api-breaking.sh main` → `No changes detected`. Gate do fim da construção em `5c6e0c0`: `BUILD SUCCESSFUL in 24m 32s`, 5710 testes, 0 falhas. `docker build -f docker/Dockerfile .` → sucesso em `5c6e0c0` e, com o cache de montagem limpo, no HEAD da correção. Integridade dos testes desde `ac3b308`: exit 0, sem apontamentos.
+- Decisões para o usuário (já tomadas, revisáveis):
+  - **`osv-scanner` no CI ligado** (inverte a M5 E13 c). Prós: com operação real a partir de 03/12, CVE nova numa dependência já travada aparece em até uma semana, sem esperar a revisão de uma etapa; o push na `main` não é bloqueado pela CI, então a CVE alheia à mudança vira sinal, não bloqueio; o risco aceito ganha prazo no `osv-scanner.toml`. Contras: job vermelho quando sair CVE nova, até alguém triar. Desfazer: apagar o workflow.
+  - **Verificação de checksums ligada** (inverte a M5 E13 d). Prós: fecha a troca de artefato com a mesma versão, inclusive no build da imagem que vai à VPS. Contras: um comando a mais, em home limpa, por mudança de dependência; esquecido, o build (local, CI ou imagem) para com `Dependency verification failed`. Desfazer: apagar `gradle/verification-metadata.xml`.
+  - **Correção por restrição, não por subida de versão** (Boot, plugin do Boot, ktlint-cli ficam como estão): cada restrição tem condição de saída no catálogo. `commons-lang3` ficou em 3.20.0 (a do runtime) e o logback em 1.5.38 (a do Boot), acima do mínimo corrigido, para um só valor por biblioteca.
+  - Recomendação: instalar `actionlint` (e, se quiser, `zizmor`) para validar os workflows; nesta etapa o workflow novo foi validado só como YAML e revisado à mão.
+- Dívida: `FnrhIntegrationLogAttackTest` ("each outcome leaves exactly one table row and one log line") instável, com HTTP 403 sem a linha de log capturada numa execução do gate; o caso com o vetor real do GHSA no `TracingPropagationTest` não foi provado vermelho na 1.62.0 (a verificação de checksums recusa o grafo antigo); a ponte do Micrometer está testada com um filtro que imita o do Boot, não pela cadeia real de filtros com `@SpringBootTest` (Menor M3 da revisão); o `dependency-scan.yml` ainda não rodou no GitHub.
+- Captura do brain: `00 Inbox/2026-11-28 - ZenyHotelManager - atualização m8-restaurante-distribuicao E17 - 795c75c9.md` (notas `Ambiente, banco, chaves e build`, `Docker, observabilidade e CI` e `Estado por marco`).
+- Notas para a próxima etapa: depois do push, dispare o `dependency-scan.yml` por `workflow_dispatch` para a primeira execução real. Mudança de dependência agora regrava os lockfiles **e** o `verification-metadata.xml` (em home limpa) no mesmo commit; a E14 e a E16 (próximas do recorte) não devem precisar de dependência nova. O gate leva 25–30 min nesta máquina: use limite de 45 min.
 
 ## E18 — Coleta e entrega de alertas — #concluida
 

@@ -1,0 +1,18 @@
+# Configuração do osv-scanner (workflow .github/workflows/dependency-scan.yml).
+# Sem exceções ativas: qualquer vulnerabilidade nos lockfiles falha o scan.
+#
+# Uma exceção só entra como [[IgnoredVulns]] com os três campos abaixo, sempre com prazo:
+#   id          GHSA ou CVE aceito
+#   reason      risco aceito, por quem e por quê
+#   ignoreUntil prazo (a exceção volta a falhar depois dele)
+#
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# reason = "Risco aceito por <quem>: <por que não é explorável aqui>."
+# ignoreUntil = 2026-12-31
+#
+# O osv-scanner carrega este arquivo sozinho quando está ao lado dos lockfiles: toda rodada local
+# (com ou sem --config) aplica as exceções acima.
+#
+# Comando local, com o mesmo resultado do CI:
+#   osv-scanner scan source --config osv-scanner.toml -L gradle.lockfile -L buildscript-gradle.lockfile
