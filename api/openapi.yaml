@@ -11972,6 +11972,151 @@ paths:
       summary: Cancelar uma reserva
       tags:
       - reservations
+  /api/v1/reservations/{id}/card-tokens:
+    get:
+      description: "Os tokens de cartão para garantia da reserva, do mais novo ao\
+        \ mais antigo, em qualquer situação da reserva e do token. Traz a bandeira,\
+        \ os 4 últimos, a validade, a situação e o prazo de expurgo; o titular só\
+        \ no token `ACTIVE`; **nunca** o token do provedor. Exige `reservations.reservations.read`.\
+        \ Reserva inexistente: 404 `RESERVATION_NOT_FOUND`."
+      operationId: listReservationCardTokens
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CardTokensResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Listar os tokens de cartão da reserva
+      tags:
+      - reservations
+    post:
+      description: "Guarda cifrado o token que o componente do provedor gerou, com\
+        \ a bandeira, os 4 últimos, o titular e a validade. **Nunca** o número do\
+        \ cartão nem o CVV: o que parecer número de cartão em qualquer campo é 400\
+        \ `CARD_NUMBER_NOT_ACCEPTED`, sem eco e sem gravar. Exige `reservations.reservations.manage`\
+        \ e `Idempotency-Key` (repetir devolve a mesma resposta, que não leva o token\
+        \ nem o titular). Reserva inexistente: 404 `RESERVATION_NOT_FOUND`; encerrada,\
+        \ cancelada ou no-show: 409 `RESERVATION_CARD_TOKEN_NOT_ALLOWED`; campo fora\
+        \ do formato ou cartão vencido: 400 `PAYMENT_CARD_TOKEN_INVALID` ou `VALIDATION_FAILED`\
+        \ (com o campo); sem provedor de cartão com conexão: 422 `PAYMENT_CARD_PROVIDER_NOT_CONFIGURED`."
+      operationId: registerReservationCardToken
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CardTokenRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CardTokenResponse"
+          description: "O token guardado, sem o token do provedor nem o titular."
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_IN_USE`: a requisição com esta chave ainda\
+            \ está em andamento."
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_REUSED`: a chave já foi usada com outra requisiç\
+            ão."
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Registrar um token de cartão na reserva
+      tags:
+      - reservations
+  /api/v1/reservations/{id}/card-tokens/{tokenId}/remove:
+    post:
+      description: "`ACTIVE` vira `REMOVED` e o token e o titular são apagados na\
+        \ hora (ficam a bandeira, os 4 últimos e a validade). Vale em qualquer situaç\
+        ão da reserva. Exige `reservations.reservations.manage` e `Idempotency-Key`.\
+        \ Reserva inexistente: 404 `RESERVATION_NOT_FOUND`; token inexistente ou de\
+        \ outra reserva: 404 `CARD_TOKEN_NOT_FOUND`; já removido ou expurgado: 409\
+        \ `CARD_TOKEN_NOT_ACTIVE`."
+      operationId: removeReservationCardToken
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: tokenId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CardTokenResponse"
+          description: OK
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_IN_USE`: a requisição com esta chave ainda\
+            \ está em andamento."
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_REUSED`: a chave já foi usada com outra requisiç\
+            ão."
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Remover um token de cartão da reserva
+      tags:
+      - reservations
   /api/v1/reservations/{id}/check-in:
     post:
       description: "Numa transação só (tudo ou nada; ARCHITECTURE §6.1): confere os\
@@ -18991,6 +19136,166 @@ components:
           example: POS-1
       required:
       - terminal
+    CardTokenListItemResponse:
+      type: object
+      description: "Um token de cartão na listagem da reserva: o titular só no ativo;\
+        \ nunca o token do provedor."
+      properties:
+        brand:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        endedAt:
+          type: string
+          format: date-time
+          description: Quando foi removido ou expurgado; nulo no ativo.
+          nullable: true
+        expiryMonth:
+          type: integer
+          format: int32
+        expiryYear:
+          type: integer
+          format: int32
+        holderName:
+          type: string
+          description: O titular; só no token `ACTIVE`.
+          nullable: true
+        id:
+          type: string
+          format: uuid
+        last4:
+          type: string
+        purgeAfter:
+          type: string
+          format: date-time
+          description: Quando o expurgo pela finalidade acontece; nulo sem prazo.
+          nullable: true
+        status:
+          type: string
+          description: "`ACTIVE`, `REMOVED` ou `PURGED`. A lista pode crescer (`x-extensible-enum`)."
+          x-extensible-enum:
+          - ACTIVE
+          - REMOVED
+          - PURGED
+      required:
+      - brand
+      - createdAt
+      - expiryMonth
+      - expiryYear
+      - id
+      - last4
+      - status
+    CardTokenRequest:
+      type: object
+      description: "O token de cartão para garantia, gerado pelo componente do provedor.\
+        \ Entrada estrita: campo desconhecido, número onde se espera texto e texto\
+        \ onde se espera número são `400 VALIDATION_FAILED` com o campo. **Nunca**\
+        \ envie o número do cartão nem o CVV (PCI-DSS, RNF-10): o que parecer número\
+        \ de cartão em qualquer campo de texto é `400 CARD_NUMBER_NOT_ACCEPTED`, sem\
+        \ eco do valor."
+      properties:
+        brand:
+          type: string
+          description: "A bandeira (só letras e espaços, até 20; guardada em maiú\
+            sculas)."
+          example: VISA
+          nullable: true
+        expiryMonth:
+          type: integer
+          format: int32
+          description: "O mês da validade, de 1 a 12."
+          example: 12
+          nullable: true
+        expiryYear:
+          type: integer
+          format: int32
+          description: "O ano da validade, de 2000 a 2099. O cartão vale até o fim\
+            \ do mês."
+          example: 2030
+          nullable: true
+        holderName:
+          type: string
+          description: "O titular (de 1 a 100 letras, espaços e `.'-`; sem dígitos)."
+          nullable: true
+        last4:
+          type: string
+          description: Exatamente os 4 últimos dígitos do cartão.
+          example: "4242"
+          nullable: true
+        token:
+          type: string
+          description: "O token do provedor (`A-Z a-z 0-9 _ . : -`, de 8 a 255)."
+          nullable: true
+      required:
+      - brand
+      - expiryMonth
+      - expiryYear
+      - holderName
+      - last4
+      - token
+    CardTokenResponse:
+      type: object
+      description: "Um token de cartão guardado, como as escritas o devolvem: **nunca**\
+        \ o token do provedor nem o titular (a resposta fica guardada pela `Idempotency-Key`)."
+      properties:
+        brand:
+          type: string
+          description: "A bandeira, em maiúsculas."
+          example: VISA
+        createdAt:
+          type: string
+          format: date-time
+        endedAt:
+          type: string
+          format: date-time
+          description: Quando foi removido ou expurgado; nulo no ativo.
+          nullable: true
+        expiryMonth:
+          type: integer
+          format: int32
+        expiryYear:
+          type: integer
+          format: int32
+        id:
+          type: string
+          format: uuid
+        last4:
+          type: string
+          description: Os 4 últimos dígitos.
+          example: "4242"
+        purgeAfter:
+          type: string
+          format: date-time
+          description: Quando o expurgo pela finalidade acontece; nulo sem prazo.
+          nullable: true
+        status:
+          type: string
+          description: "`ACTIVE`, `REMOVED` (removido por quem opera) ou `PURGED`\
+            \ (expurgado pela retenção). A lista pode crescer (`x-extensible-enum`)."
+          x-extensible-enum:
+          - ACTIVE
+          - REMOVED
+          - PURGED
+      required:
+      - brand
+      - createdAt
+      - expiryMonth
+      - expiryYear
+      - id
+      - last4
+      - status
+    CardTokensResponse:
+      type: object
+      description: "Os tokens de cartão da reserva, do mais novo ao mais antigo, em\
+        \ qualquer situação."
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CardTokenListItemResponse"
+      required:
+      - items
     CashCountRequest:
       type: object
       description: O valor declarado de uma forma de pagamento na contagem do fechamento.

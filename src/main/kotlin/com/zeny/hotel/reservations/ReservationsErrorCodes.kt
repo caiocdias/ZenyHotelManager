@@ -346,6 +346,14 @@ object ReservationsErrorCodes {
      */
     val CONFIRMATION_UNAVAILABLE = ErrorCode("CONFIRMATION_UNAVAILABLE")
 
+    // --- Token de cartão para garantia (M7 E20) --------------------------------------------------------------------
+
+    /**
+     * 409: a reserva `CHECKED_OUT`, `CANCELLED` ou `NO_SHOW` não aceita token de cartão novo (a listagem e a remoção
+     * valem em qualquer situação). O problema traz a situação em `reservationStatus`.
+     */
+    val RESERVATION_CARD_TOKEN_NOT_ALLOWED = ErrorCode("RESERVATION_CARD_TOKEN_NOT_ALLOWED")
+
     // 422: a estadia não é vendável no canal da origem (`RatesApi.isSellable`). O `code` é o do primeiro motivo do
     // `rates` (`RATE_PLAN_INACTIVE`, `SALES_CHANNEL_NOT_ALLOWED`, `ROOM_TYPE_NOT_IN_PLAN`, `ROOM_TYPE_INACTIVE`,
     // `OCCUPANCY_EXCEEDS_ROOM_TYPE`, `ARRIVAL_BEFORE_BUSINESS_DATE`, `MIN_ADVANCE_NOT_MET`, `MAX_ADVANCE_EXCEEDED`,
