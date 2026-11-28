@@ -170,6 +170,16 @@ reset; out=$(env ZENY_STORAGE_RESTORE_ENDPOINT=http://x ZENY_STORAGE_BUCKET=b MI
 check "restore-files: segredos fora do argv" nao "$(has "$(cat "$MC_ARGV")" SEGREDO)"
 check "restore-files: segredos fora da saída" nao "$(has "$out" SEGREDO)"
 check "restore-files não usa --remove" nao "$(has "$(cat "$MC_ARGV")" --remove)"
+# a credencial do espelho (ZENY_BACKUP_FILES_S3_*) vale antes da do pgBackRest (ZENY_BACKUP_S3_*), como no storage-mirror
+rf_env=(ZENY_STORAGE_RESTORE_ENDPOINT=http://x ZENY_STORAGE_BUCKET=b MINIO_ROOT_USER=r MINIO_ROOT_PASSWORD=$ROOTPW ZENY_BACKUP_S3_ENDPOINT=t
+    ZENY_BACKUP_S3_PORT=9000 ZENY_BACKUP_FILES_BUCKET=m MC_CONFIG_DIR=$base/mc5)
+reset; out=$(env "${rf_env[@]}" ZENY_BACKUP_FILES_S3_ACCESS_KEY=fk ZENY_BACKUP_FILES_S3_SECRET_KEY=fsec-SEGREDO-5 sh "$bk/restore-files.sh" 2>&1); rc=$?
+check "restore-files: só a credencial do espelho basta" "0:sim" "$rc:$(has "$(cat "$MC_STDIN")" fsec-SEGREDO-5)"
+reset; out=$(env "${rf_env[@]}" ZENY_BACKUP_S3_ACCESS_KEY=bk ZENY_BACKUP_S3_SECRET_KEY=$BKSEC ZENY_BACKUP_FILES_S3_ACCESS_KEY=fk \
+    ZENY_BACKUP_FILES_S3_SECRET_KEY=fsec-SEGREDO-5 sh "$bk/restore-files.sh" 2>&1); rc=$?
+check "restore-files: a do espelho tem precedência" "0:sim:nao" "$rc:$(has "$(cat "$MC_STDIN")" fsec-SEGREDO-5):$(has "$(cat "$MC_STDIN")" "$BKSEC")"
+reset; out=$(env "${rf_env[@]}" sh "$bk/restore-files.sh" 2>&1); rc=$?
+check "restore-files: sem nenhuma credencial recusa nomeando a variável" "recusa:sim" "$([ "$rc" -ne 0 ] && echo recusa):$(has "$out" ZENY_BACKUP_FILES_S3_ACCESS_KEY)"
 
 # ---------- ZENY_BACKUP_ARCHIVE_TIMEOUT (db e backup) ----------
 sed "s|/usr/local/share/zeny|$dk/postgres|" "$dk/postgres/zeny-entrypoint.sh" >"$base/zeny-entrypoint.sh"
