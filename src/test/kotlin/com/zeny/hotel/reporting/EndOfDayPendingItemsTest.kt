@@ -5,6 +5,9 @@ import com.zeny.hotel.hotel.HotelApi
 import com.zeny.hotel.iam.IamTestSupport
 import com.zeny.hotel.reservations.ReservationsTestSupport
 import com.zeny.hotel.testsupport.EndOfDayIntegrationTest
+import com.zeny.hotel.testsupport.FnrhTestConfiguration
+import com.zeny.hotel.testsupport.enableFnrh
+import com.zeny.hotel.testsupport.resetFnrhSettings
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.string.shouldNotContain
@@ -21,11 +24,11 @@ import tools.jackson.databind.json.JsonMapper
  * (o que o teste deixa vira pendência nos fechamentos seguintes): afirma só pelos ids dos próprios dados.
  */
 @EndOfDayIntegrationTest
-@Import(EndOfDayRealStepsTestConfiguration::class)
+@Import(EndOfDayRealStepsTestConfiguration::class, FnrhTestConfiguration::class)
 class EndOfDayPendingItemsTest(
     @Autowired private val reporting: ReportingApi,
-    @Autowired iam: IamTestSupport,
-    @Autowired jdbc: JdbcClient,
+    @Autowired private val iam: IamTestSupport,
+    @Autowired private val jdbc: JdbcClient,
     @Autowired hotel: HotelApi,
     @Autowired mockMvc: MockMvc,
     @Autowired jsonMapper: JsonMapper,
@@ -35,8 +38,15 @@ class EndOfDayPendingItemsTest(
     @Test
     fun `one item per kind carries the opaque reference and a detail without personal data or balance`() {
         val seeded = seeds.seed()
-
-        val items = reporting.endOfDayPendingItems()
+        // Com a integração desligada as submissões viram um item só (EndOfDayFnrhGroupedPendingTest): este teste
+        // confere o item por submissão, da integração ligada. O WireMock do FnrhTestServer evita rede real.
+        iam.enableFnrh()
+        val items =
+            try {
+                reporting.endOfDayPendingItems()
+            } finally {
+                jdbc.resetFnrhSettings()
+            }
 
         val mine = items.filter { it.reference in setOf(seeded.folioId, seeded.shiftId, seeded.reservationId) }
 

@@ -207,7 +207,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E16 | Expurgo dos dados sensíveis da FNRH | #pendente | — | Job de expurgo no prazo da Q-07, com simulação, auditoria e guarda de submissão pendente |
 | E17 | Cadeia de dependências pronta para produção | #pendente | — | `opentelemetry-api` corrigido, decisões de checksums e de scanner no CI aplicadas |
 | E18 | Coleta e entrega de alertas | #pendente | E10 | Prometheus e Alertmanager no compose, com alerta entregue a uma pessoa |
-| E19 | Pendências da FNRH agrupadas com a integração desligada | #pendente | — | Uma pendência por tipo no fechamento, em vez de uma por submissão, enquanto a FNRH não estiver configurada |
+| E19 | Pendências da FNRH agrupadas com a integração desligada | #concluida | — | Uma pendência por tipo no fechamento, em vez de uma por submissão, enquanto a FNRH não estiver configurada |
 
 **Implantação e inauguração**
 
@@ -1078,7 +1078,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E19 — Pendências da FNRH agrupadas com a integração desligada — #pendente
+## E19 — Pendências da FNRH agrupadas com a integração desligada — #concluida
 
 **Objetivo:** enquanto a FNRH estiver sem integração configurada (Q-12), o fechamento do dia registra as submissões acumuladas como pendências agrupadas por tipo, com a contagem, em vez de uma pendência por submissão; com a integração configurada, volta a uma pendência por submissão.
 
@@ -1094,12 +1094,12 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Critérios de aceite:**
 
-- [ ] Com a FNRH sem integração configurada e N submissões pendentes de um mesmo tipo, um fechamento registra uma única pendência desse tipo, com a contagem no `detail`, só com número, código e status (teste com o fechamento real em `@EndOfDayIntegrationTest`).
-- [ ] O fechamento seguinte, com a situação igual, repete a mesma pendência agrupada (mesma referência estável), sem multiplicá-la (teste).
-- [ ] Com a integração configurada, cada submissão pendente volta a ser uma pendência própria (teste).
-- [ ] `GET /api/v1/reports/end-of-day-pending` lista cada submissão nos dois casos (teste).
-- [ ] As arestas não mudam: `endofday → reporting` só com as três operações da `ReportingApi` (H24 a do M6), e o `reporting` lendo só views (`ModularityTest`, `ReportingViewsOnlyTest`).
-- [ ] Build, testes e verificação do contrato passam.
+- [x] Com a FNRH sem integração configurada e N submissões pendentes de um mesmo tipo, um fechamento registra uma única pendência desse tipo, com a contagem no `detail`, só com número, código e status (teste com o fechamento real em `@EndOfDayIntegrationTest`).
+- [x] O fechamento seguinte, com a situação igual, repete a mesma pendência agrupada (mesma referência estável), sem multiplicá-la (teste).
+- [x] Com a integração configurada, cada submissão pendente volta a ser uma pendência própria (teste).
+- [x] `GET /api/v1/reports/end-of-day-pending` lista cada submissão nos dois casos (teste).
+- [x] As arestas não mudam: `endofday → reporting` só com as três operações da `ReportingApi` (H24 a do M6), e o `reporting` lendo só views (`ModularityTest`, `ReportingViewsOnlyTest`).
+- [x] Build, testes e verificação do contrato passam.
 
 **Validação obrigatória:**
 
@@ -1123,12 +1123,26 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- Plano: `docs/superpowers/plans/2026-11-28-m8-restaurante-distribuicao-e19.md` (2 fatias, `Riscos: nenhum`, sem testador de etapa). Revisão de arquitetura **dispensada** (view aditiva no padrão `report_*`, sem ADR, sem contrato público quebrado, sem aresta nem runtime novos); a revisão final conferiu a dispensa contra o diff: válida.
+- Ajuste ao código (sincronização restrita do recorte): a view `fnrh.report_submissions` não deixa sinal da integração desligada (`NOT_CONFIGURED` não vira `last_failure`; as submissões ficam `PENDING`), então o `fnrh` publica a view nova `fnrh.report_integration_status` (coluna `configured`), lida pelo `reporting` por `ReportingQueries.fnrhIntegrationConfigured()`, como as notas para o plano previam.
+- Commits: `1bce4ed` (plano e início); Task 1 `b78a3a5` (view, migração `fnrh/V2026_11_27_1800__create_fnrh_report_integration_status.sql`, porta); Task 2 `9dc845c` (agrupamento em `ReportingApiService.endOfDayPendingItems()`, constante `EndOfDayPendingItem.FNRH_NOT_CONFIGURED_REFERENCE`); correção da revisão final `dc29219`.
+- Revisão final (`revisor-seguranca`, opus, `7e2254b..9dc845c`): **aprovado com ressalvas**, 0 Crítico, 0 Importante, 6 Menores. Os cinco de código foram corrigidos numa rodada (`dc29219`, conferida no diff pelo orquestrador; sem re-revisão, porque não houve Crítico): o aviso do item agrupado sai `"FNRH_SUBMISSION_PENDING: FNRH sem integração configurada"` em vez da UUID sentinela; teste de contrato da view nova (só `configured`, só `SELECT`); caso sem linha na view; helper `resetFnrhSettings()` reaproveitado; `enableFnrh()` dentro do `try`. O sexto (documentar a view nova) foi para a captura do brain.
+- Critérios verificados:
+  - agrupamento, referência estável entre fechamentos, uma pendência por submissão com a integração ligada e o relatório HTTP listando cada submissão: `EndOfDayFnrhGroupedPendingTest` (fechamento real, `@EndOfDayIntegrationTest`) e `EndOfDayFnrhGroupingTest` (unitário); detalhe `"FNRH sem integração configurada: N submissões (PENDING n, FAILED n, INVALID n)"`, só contagem e status;
+  - arestas: `ModularityTest` e `ReportingViewsOnlyTest` verdes, sem dependência de módulo nova;
+  - gate `./gradlew build` no `dc29219`: BUILD SUCCESSFUL in 29m 2s, 5695 testes, 0 falhas (no `9dc845c`: 23m 58s, 5693, 0 falhas); `.github/scripts/check-api-breaking.sh main`: "No changes detected", sem `ERR`; o commit de fechamento só muda este roadmap;
+  - a primeira rodada do gate no `dc29219` falhou só em `payments.PaymentRequestAlertsTest` (intermitente, anterior à etapa, ver notas) e passou na repetição;
+  - `check_test_integrity.py --base 7e2254b`: sem apontamento, com o aviso `SEM_SOUL` no `1bce4ed` (commit do orquestrador, só `.md`, trailer fora do último parágrafo; justificado na revisão). Os testes existentes alterados (`EndOfDayPendingItemsTest`, `EndOfDayPendingIssuesTest`, `EndOfDayPendingFormatTest`, `FnrhReportViewsTest`) ligam a FNRH pela API com o WireMock `FnrhTestServer` ou acrescentam a view nova, sem asserção removida (conferido pela revisão);
+  - `osv-scanner` 2.7.1 nos lockfiles (sem mudança na etapa): 431 + 74 pacotes, 0 Critical, 0 High, 2 Medium e 3 Low, iguais à E11.
+- Captura do brain: `00 Inbox/2026-11-28 - ZenyHotelManager - atualização m8-restaurante-distribuicao E19 - 91cfab92.md` (reporting, endofday, fnrh, schemas e migrações, estado por marco).
+- Decisões para o usuário (tomadas pela opção recomendada, revisáveis):
+  - "Por tipo" = o tipo da pendência: com a FNRH sem integração, **uma** pendência `FNRH_SUBMISSION_PENDING` com a contagem por status, inclusive `FAILED` e `INVALID` remanescentes de quando ela estava ligada (o envio não roda desligado); a alternativa (tipo e operação da FNRH) daria até 7 linhas por fechamento.
+  - Referência estável fixa `00000000-0000-0000-0000-00000000e019` no lugar do id da reserva no item agrupado (o contrato declara `reference` opaca).
+  - Migração com timestamp `V2026_11_27_1800`, antes da data da etapa, para ficar depois das migrações da branch estacionada do M7 (até `V2026_11_27_1700`) e a integração futura do M7 não ficar fora de ordem no Flyway num banco de produção; migração nova no M7 precisa de timestamp posterior.
+- Notas para a próxima etapa:
+  - O recorte de inauguração (E10, E11, E19) está completo; nenhuma outra etapa deste roadmap é elegível pelo recorte. Fora dele, as próximas na ordem do documento dependem do pré-requisito do cabeçalho (gate do M7), que não está concluído: a entrega da build de 03/12 é a `main` com este lote.
+  - Teste intermitente do M7: `PaymentRequestAlertsTest` ("when the alert fails the FAILED and the attempt stay saved and the log has only the exception class") falha quando o UUID aleatório do pedido tem dígitos que o `CardNumberLogMasking` toma por PAN (`01a22187-6956-7658-9544-…` saiu `01a*****-****-7658-****-…`). Além do teste, o mascaramento esconde UUIDs nos logs de produção de vez em quando; corrigir o teste (id fixo) ou o mascaramento (não mascarar UUID) numa etapa futura.
+  - Testes que precisem da FNRH ligada usam `iam.enableFnrh()` com o `FnrhTestServer` e restauram com `resetFnrhSettings()` em `finally`; com a semente desligada, a FNRH entra agrupada nas pendências do fechamento.
 
 ---
 

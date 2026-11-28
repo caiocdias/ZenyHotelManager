@@ -278,6 +278,13 @@ class JdbcReportingQueries(
                 )
             }.list()
 
+    override fun fnrhIntegrationConfigured(): Boolean =
+        jdbc
+            .sql("SELECT configured FROM fnrh.report_integration_status")
+            .query(Boolean::class.java)
+            .list()
+            .any { it == true }
+
     override fun unallocatedReceiptRequests(): List<UnallocatedReceiptRequestRow> =
         jdbc
             .sql(
