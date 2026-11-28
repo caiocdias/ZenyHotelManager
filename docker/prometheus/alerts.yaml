@@ -54,8 +54,8 @@ groups:
         annotations:
           summary: "Métricas do outbox indisponíveis"
           description: "O servidor não consegue ler shared.event_publication."
-  # Fechamento do dia (M6 E10). A entrega do alerta a uma pessoa (Alertmanager e canal) é da M8 E18; aqui ficam só as
-  # regras. Sem etapa registrada o atraso é 0, então nada dispara antes de o fechamento ter o que rodar.
+  # Fechamento do dia (M6 E10). A entrega a uma pessoa é do Alertmanager por e-mail (M8 E18, docker/alertmanager/). Sem
+  # etapa registrada o atraso é 0, então nada dispara antes de o fechamento ter o que rodar.
   - name: zeny-end-of-day
     rules:
       - alert: ZenyEndOfDayFailed
