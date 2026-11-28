@@ -10,7 +10,7 @@
 
 **Spec:** seção "E18 — Coleta e entrega de alertas" de `docs/roadmaps/roadmap-m8-restaurante-distribuicao.md` (cópia em `etapa.md` do workspace), ARCHITECTURE D19 e §16, `docker/prometheus/alerts.yaml`, `docs/operacao/implantacao.md`, `docs/operacao/checklist-inauguracao-minima.md`, `docs/operacao/backup-e-restauracao.md`; nota do brain `ZenyHotelManager - Docker, observabilidade e CI`.
 
-**Riscos:** dado pessoal ou segredo (credencial SMTP do destino; corpo do e-mail de alerta).
+**Riscos:** dado pessoal ou segredo (credencial SMTP do destino; corpo do e-mail de alerta); parsing de entrada externa não confiável (o cabeçalho `Host` do cliente vira `X-Forwarded-Port` no Caddy, correção da regressão da E20 acrescentada na Task 1 durante a execução).
 
 ## Global Constraints
 
