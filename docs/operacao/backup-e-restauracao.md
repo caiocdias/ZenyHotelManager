@@ -43,24 +43,28 @@ Alternativa descartada: **Object Lock**. Depende do provedor, obriga a definir a
 
 ## Verificação do backup (diária, manual, até a E18)
 
-A métrica e o alerta de backup atrasado ficam na E18. Até lá, confira **todo dia**, na verificação diária da implantação:
+A métrica e o alerta de backup atrasado ficam na E18. Até lá, confira **todo dia**, na verificação diária da implantação. Os comandos usam `$DC`, a composição em uso: na VPS de produção, a base mais o `docker/compose.prod.yaml` (a mesma definição de `implantacao.md`, "Instalação", passo 2); no desenvolvimento, só a base.
 
 ```bash
 cd <raiz do repositório>
-docker compose -f docker/compose.yaml ps backup storage-mirror          # os dois em execução (o healthy do backup só diz que a primeira base existe; a idade da base está no info, abaixo)
-docker compose -f docker/compose.yaml exec backup pgbackrest --stanza=zeny check
-docker compose -f docker/compose.yaml exec backup pgbackrest --stanza=zeny info
+DC="docker compose -f docker/compose.yaml -f docker/compose.prod.yaml"   # produção (VPS)
+# DC="docker compose -f docker/compose.yaml"                            # desenvolvimento
+$DC ps backup storage-mirror          # os dois em execução (o healthy do backup só diz que a primeira base existe; a idade da base está no info, abaixo)
+$DC exec backup pgbackrest --stanza=zeny check
+$DC exec backup pgbackrest --stanza=zeny info
 ```
 
-- `check` sai 0 (o `db` arquiva e o `backup` alcança o repositório). Saída diferente de 0: o arquivamento está quebrado; veja `docker compose logs db backup` (o pgBackRest nunca escreve segredos no log).
-- **Idade da última base completa**: no `info`, `full backup` com `timestamp stop` de menos de 25 h (a base é diária). Mais velha: veja `docker compose logs backup` (o serviço registra a falha e tenta de novo em 15 min).
+Na produção, não use a base sozinha (`docker compose -f docker/compose.yaml ...`): sem o `docker/compose.prod.yaml`, o Compose enxerga a configuração de desenvolvimento (imagens com a tag `:dev`, o Caddyfile local, sem rotação de log), e um `up` com ela recriaria os serviços nessa configuração, construindo a imagem `:dev` da árvore atual se ela não existir.
+
+- `check` sai 0 (o `db` arquiva e o `backup` alcança o repositório). Saída diferente de 0: o arquivamento está quebrado; veja `$DC logs db backup` (o pgBackRest nunca escreve segredos no log).
+- **Idade da última base completa**: no `info`, `full backup` com `timestamp stop` de menos de 25 h (a base é diária). Mais velha: veja `$DC logs backup` (o serviço registra a falha e tenta de novo em 15 min).
 - **Idade do último WAL**: `info` mostra `wal archive min/max`; o `max` tem de acompanhar o segmento atual. Em SQL: `SELECT last_archived_wal, last_archived_time, last_failed_wal, last_failed_time FROM pg_stat_archiver;` (`last_archived_time` de poucos minutos; `last_failed_time` vazio ou anterior ao arquivado).
-- **Disco do `db`** (o WAL que não saiu fica no `pg_wal`): `docker compose exec db du -sh /var/lib/postgresql/18/docker/pg_wal` e `df -h` do volume. Crescendo sem parar = o destino está fora do ar ou recusando.
-- **Espelho dos anexos**: `docker compose logs --tail 20 storage-mirror` (sem `RECUSA` nem erro repetido) e a contagem do espelho contra o banco:
+- **Disco do `db`** (o WAL que não saiu fica no `pg_wal`): `$DC exec db du -sh /var/lib/postgresql/18/docker/pg_wal` e `df -h` do volume. Crescendo sem parar = o destino está fora do ar ou recusando.
+- **Espelho dos anexos**: `$DC logs --tail 20 storage-mirror` (sem `RECUSA` nem erro repetido) e a contagem do espelho contra o banco:
   ```bash
-  docker compose -f docker/compose.yaml exec storage-mirror \
+  $DC exec storage-mirror \
       sh -c 'mc ls --recursive "dst/$ZENY_BACKUP_FILES_BUCKET" | wc -l'
-  docker compose -f docker/compose.yaml exec db sh -c \
+  $DC exec db sh -c \
       'psql -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT count(*) FROM files.stored_file WHERE deleted_at IS NULL"'
   ```
   Os dois números ficam próximos (diferença de objetos recém-gravados, que chegam em segundos).
@@ -161,10 +165,23 @@ $MC cp --rewind 7d --recursive dst/zeny-files-mirror/ <destino local ou bucket> 
 
 ## Depois de restaurar
 
-1. **Nova base completa e arquivamento.** O ambiente restaurado sobe com `archive_mode=off` e o `backup` parado. Quando decidir que ele é o servidor de verdade: derrube o override e suba o compose normal (`docker compose -f docker/compose.yaml up -d db backup`), de modo que o `db` volte com `archive_mode=on`, confira `pgbackrest check` e **faça uma base completa na hora** (`docker compose exec backup pgbackrest --stanza=zeny backup --type=full`): a recuperação criou uma nova linha do tempo (`T` promove o banco numa timeline nova), e só a base completa nova garante um ponto de partida limpo dela. Este passo não faz parte do script de teste; confira o `check` e o `info` depois dele.
+1. **Nova base completa e arquivamento.** O ambiente restaurado sobe com `archive_mode=off` e o `backup` parado. Quando decidir que ele é o servidor de verdade: derrube o override da restauração e suba a composição normal, de modo que o `db` volte com `archive_mode=on`, confira `pgbackrest check` e **faça uma base completa na hora**. Na VPS de produção, a composição normal é a base mais o `docker/compose.prod.yaml` (o `$DC` de "Verificação do backup"); no desenvolvimento, só a base:
+
+   ```bash
+   # produção (VPS): as imagens com a tag ZENY_VERSION já estão no host (passo "Restauração na VPS")
+   DC="docker compose -f docker/compose.yaml -f docker/compose.prod.yaml"
+   $DC up -d --no-build db backup
+   # desenvolvimento:
+   # DC="docker compose -f docker/compose.yaml"; $DC up -d db backup
+   $DC exec backup pgbackrest --stanza=zeny check
+   $DC exec backup pgbackrest --stanza=zeny backup --type=full
+   $DC exec backup pgbackrest --stanza=zeny info
+   ```
+
+   Por quê: a recuperação criou uma nova linha do tempo (`T` promove o banco numa timeline nova), e só a base completa nova garante um ponto de partida limpo dela. Este passo não faz parte do script de teste; confira o `check` e o `info` depois dele.
 2. **Reaplicar o expurgo manualmente** (próxima seção): o banco voltou a `T`, e tudo o que foi apagado depois dele reapareceu.
 3. **Conferir que o espelho não reintroduziu anexos expurgados**: o `restore-files` só copia versões correntes, mas um anexo expurgado na origem depois do último ciclo do espelho (ou com o espelho parado) ainda pode estar nele. Compare os dois lados (objetos do espelho sem linha em `files.stored_file` são sobras; a limpeza de órfãos da `api` e o expurgo cuidam do banco, e as sobras do bucket se removem com `mc rm`).
-4. Religue o `storage-mirror` e o `backup` (`docker compose up -d storage-mirror backup`) e confira a verificação diária. O espelho recusa o `--remove` com a origem vazia e o destino cheio e, depois dessa **recusa**, segue **sem `--remove`** até o `mc` sair: o expurgo na origem não é refletido no espelho nesse intervalo. Se o espelho estiver nesse estado (o log mostra `RECUSA`), reinicie-o depois de restaurar os anexos (`docker compose restart storage-mirror`): ao recomeçar ele reavalia a origem e volta ao `--remove`.
+4. Religue o `storage-mirror` e o `backup` (`$DC up -d --no-build storage-mirror backup`, com o `$DC` do passo 1) e confira a verificação diária. O espelho recusa o `--remove` com a origem vazia e o destino cheio e, depois dessa **recusa**, segue **sem `--remove`** até o `mc` sair: o expurgo na origem não é refletido no espelho nesse intervalo. Se o espelho estiver nesse estado (o log mostra `RECUSA`), reinicie-o depois de restaurar os anexos (`$DC restart storage-mirror`): ao recomeçar ele reavalia a origem e volta ao `--remove`.
 5. Registre `T`, o tempo e o motivo da restauração.
 
 ## Expurgo (LGPD): o dado apagado continua no backup e no espelho por um prazo
