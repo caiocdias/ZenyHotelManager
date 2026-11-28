@@ -6,6 +6,7 @@
 #   - api-compatibility: oasdiff contra a branch principal; falha em breaking change de /api/v1.
 #   - image: build da imagem docker/Dockerfile, sem push.
 # Não publica imagem nem faz deploy (M8). Nenhum segredo é usado.
+# A varredura de vulnerabilidades dos lockfiles fica no workflow próprio dependency-scan.yml (osv-scanner).
 name: CI
 
 on:

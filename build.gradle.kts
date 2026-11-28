@@ -8,13 +8,20 @@ buildscript {
         lockAllConfigurations()
         lockMode = LockMode.STRICT
     }
-    // Restrição do freemarker que o kover arrasta (GHSA-27j2-h3m2-8237); motivo e saída no catálogo.
+    // Restrições do freemarker que o kover arrasta (GHSA-27j2-h3m2-8237) e do commons-lang3 do plugin do Spring Boot;
+    // motivo e saída no catálogo.
     dependencies {
         constraints {
             classpath(libs.freemarker) {
                 because(
                     "O kover 0.9.11 traz o freemarker 2.3.32 (GHSA-27j2-h3m2-8237); " +
                         "sai quando o kover trouxer o freemarker >= 2.3.35",
+                )
+            }
+            classpath(libs.commons.lang3) {
+                because(
+                    "O plugin do Spring Boot 4.1.2 traz o commons-lang3 3.16.0 (via commons-compress); " +
+                        "sai quando o plugin do Spring Boot trouxer o commons-lang3 >= 3.18.0",
                 )
             }
         }
@@ -260,6 +267,19 @@ detekt {
 
 ktlint {
     version = libs.versions.ktlint.cli
+}
+
+// Restrição do logback na configuração ktlint (o ktlint-cli 1.8.0 resolve o 1.3.16); motivo e saída no catálogo.
+// O logback-core e o logback-classic sobem juntos, o que o logback exige.
+dependencies {
+    constraints {
+        add("ktlint", libs.logback.core) {
+            because("O ktlint-cli 1.8.0 traz o logback 1.3.16; sai quando o ktlint-cli trouxer o logback >= 1.5.34")
+        }
+        add("ktlint", libs.logback.classic) {
+            because("O ktlint-cli 1.8.0 traz o logback 1.3.16; sai quando o ktlint-cli trouxer o logback >= 1.5.34")
+        }
+    }
 }
 
 // O plugin do detekt liga ao `check` só a análise sem resolução de tipos; as tarefas com
