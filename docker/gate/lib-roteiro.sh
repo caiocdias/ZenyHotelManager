@@ -526,6 +526,7 @@ register_env_secrets() {
     secret "$(env_value ZENY_BACKUP_CIPHER_PASS)" "senha de cifragem do backup"
     secret "$(env_value ZENY_BACKUP_S3_SECRET_KEY)" "chave do destino do backup"
     secret "$(env_value ZENY_BACKUP_TARGET_ROOT_PASSWORD)" "senha do destino do backup"
+    secret "$(env_value ZENY_STORAGE_MIRROR_SECRET_KEY)" "chave de leitura do espelho dos anexos"
     v=$(env_value ZENY_ENCRYPTION_KEYS)
     secret "${v#*:}" "chave de cifragem"
     v=$(env_value ZENY_JWT_KEYS)

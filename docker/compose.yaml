@@ -178,6 +178,9 @@ services:
       ZENY_STORAGE_BUCKET: ${ZENY_STORAGE_BUCKET:-zeny-files}
       ZENY_STORAGE_ACCESS_KEY: ${ZENY_STORAGE_ACCESS_KEY:?defina ZENY_STORAGE_ACCESS_KEY no docker/.env}
       ZENY_STORAGE_SECRET_KEY: ${ZENY_STORAGE_SECRET_KEY:?defina ZENY_STORAGE_SECRET_KEY no docker/.env}
+      # O usuário de só leitura do espelho dos anexos (storage-mirror).
+      ZENY_STORAGE_MIRROR_ACCESS_KEY: ${ZENY_STORAGE_MIRROR_ACCESS_KEY:?defina ZENY_STORAGE_MIRROR_ACCESS_KEY no docker/.env}
+      ZENY_STORAGE_MIRROR_SECRET_KEY: ${ZENY_STORAGE_MIRROR_SECRET_KEY:?defina ZENY_STORAGE_MIRROR_SECRET_KEY no docker/.env}
     volumes:
       - ./storage/init-storage.sh:/zeny/init-storage.sh:ro
     depends_on:
@@ -236,6 +239,36 @@ services:
       timeout: 5s
       retries: 30
       start_period: 60s
+
+  # storage-mirror (RNF-07, ARCHITECTURE §15.3): espelha o bucket dos anexos no bucket de espelho do destino externo
+  # (mc mirror --watch --overwrite --remove; docker/backup/mirror-entrypoint.sh). Lê a origem com o usuário de só leitura
+  # do storage-init e escreve no destino com o usuário ZENY_BACKUP_S3_*, por HTTPS com o certificado verificado (a CA do
+  # backup-target em desenvolvimento; vazia, as CAs do sistema). Recusa o --remove com a origem vazia e o destino não.
+  storage-mirror:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    restart: unless-stopped
+    init: true
+    entrypoint: ["/bin/sh", "/zeny/mirror-entrypoint.sh"]
+    environment:
+      ZENY_STORAGE_MIRROR_ENDPOINT: http://storage:9000
+      ZENY_STORAGE_BUCKET: ${ZENY_STORAGE_BUCKET:-zeny-files}
+      ZENY_STORAGE_MIRROR_ACCESS_KEY: ${ZENY_STORAGE_MIRROR_ACCESS_KEY:?defina ZENY_STORAGE_MIRROR_ACCESS_KEY no docker/.env}
+      ZENY_STORAGE_MIRROR_SECRET_KEY: ${ZENY_STORAGE_MIRROR_SECRET_KEY:?defina ZENY_STORAGE_MIRROR_SECRET_KEY no docker/.env}
+      ZENY_BACKUP_S3_ENDPOINT: ${ZENY_BACKUP_S3_ENDPOINT:-backup-target}
+      ZENY_BACKUP_S3_PORT: ${ZENY_BACKUP_S3_PORT:-9000}
+      ZENY_BACKUP_FILES_BUCKET: ${ZENY_BACKUP_FILES_BUCKET:-zeny-files-mirror}
+      ZENY_BACKUP_S3_ACCESS_KEY: ${ZENY_BACKUP_S3_ACCESS_KEY:?defina ZENY_BACKUP_S3_ACCESS_KEY no docker/.env}
+      ZENY_BACKUP_S3_SECRET_KEY: ${ZENY_BACKUP_S3_SECRET_KEY:?defina ZENY_BACKUP_S3_SECRET_KEY no docker/.env}
+      ZENY_BACKUP_S3_CA_FILE: ${ZENY_BACKUP_S3_CA_FILE:-}
+    volumes:
+      - backup-target-certs:/zeny/certs:ro
+      - ./backup/mirror-entrypoint.sh:/zeny/mirror-entrypoint.sh:ro
+    depends_on:
+      storage-init:
+        condition: service_completed_successfully
+      backup-target-init:
+        condition: service_completed_successfully
+        required: false
 
   # --- Destino externo simulado (só desenvolvimento, profile backup-target-local) -------------------------------------
   # Em produção, o repositório é o storage S3 da nuvem (ZENY_BACKUP_S3_*) e o profile fica desligado.
@@ -297,6 +330,7 @@ services:
       MINIO_ROOT_PASSWORD: ${ZENY_BACKUP_TARGET_ROOT_PASSWORD:-}
       ZENY_BACKUP_S3_BUCKET: ${ZENY_BACKUP_S3_BUCKET:-zeny-backup}
       ZENY_BACKUP_FILES_BUCKET: ${ZENY_BACKUP_FILES_BUCKET:-zeny-files-mirror}
+      ZENY_BACKUP_FILES_NONCURRENT_DAYS: ${ZENY_BACKUP_FILES_NONCURRENT_DAYS:-30}
       ZENY_BACKUP_S3_ACCESS_KEY: ${ZENY_BACKUP_S3_ACCESS_KEY:-}
       ZENY_BACKUP_S3_SECRET_KEY: ${ZENY_BACKUP_S3_SECRET_KEY:-}
     volumes:

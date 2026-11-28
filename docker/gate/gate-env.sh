@@ -86,12 +86,13 @@ storage_secret_key=$(openssl rand -hex 24)
 backup_cipher_pass=$(openssl rand -hex 24)
 backup_s3_secret_key=$(openssl rand -hex 24)
 backup_target_root_password=$(openssl rand -hex 24)
+storage_mirror_secret_key=$(openssl rand -hex 24)
 
 # As variáveis que este script define saem do modelo e vão, com os valores do gate, no bloco do fim.
 generated='^(ZENY_PROFILE|ZENY_HTTP_PORT|ZENY_HTTP_ADDRESS|ZENY_DB_MIGRATION_PASSWORD|ZENY_DB_PASSWORD|'
 generated+='ZENY_ENCRYPTION_KEYS|ZENY_ENCRYPTION_ACTIVE_KEY_ID|ZENY_JWT_KEYS|ZENY_JWT_ACTIVE_KEY_ID|'
 generated+='ZENY_ADMIN_PASSWORD|ZENY_STORAGE_ROOT_PASSWORD|ZENY_STORAGE_SECRET_KEY|ZENY_STORAGE_PUBLIC_ENDPOINT|'
-generated+='ZENY_BACKUP_CIPHER_PASS|ZENY_BACKUP_S3_SECRET_KEY|ZENY_BACKUP_TARGET_ROOT_PASSWORD|COMPOSE_PROFILES|'
+generated+='ZENY_BACKUP_CIPHER_PASS|ZENY_BACKUP_S3_SECRET_KEY|ZENY_BACKUP_TARGET_ROOT_PASSWORD|ZENY_STORAGE_MIRROR_SECRET_KEY|COMPOSE_PROFILES|'
 generated+='ZENY_FCM_CREDENTIALS)='
 
 tmp_file=$(mktemp "$target_real/.gate.env.XXXXXX")
@@ -115,6 +116,7 @@ trap 'rm -f -- "$tmp_file"' EXIT
     printf 'ZENY_BACKUP_CIPHER_PASS=%s\n' "$backup_cipher_pass"
     printf 'ZENY_BACKUP_S3_SECRET_KEY=%s\n' "$backup_s3_secret_key"
     printf 'ZENY_BACKUP_TARGET_ROOT_PASSWORD=%s\n' "$backup_target_root_password"
+    printf 'ZENY_STORAGE_MIRROR_SECRET_KEY=%s\n' "$storage_mirror_secret_key"
     # O destino do backup simulado (segundo MinIO com TLS) sobe junto, como no .env de desenvolvimento.
     printf 'COMPOSE_PROFILES=backup-target-local\n'
     printf 'ZENY_FCM_CREDENTIALS=\n'

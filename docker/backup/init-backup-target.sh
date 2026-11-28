@@ -6,6 +6,10 @@
 # do usuário. A CA do backup-target (volume de certificados) entra no mc; a credencial vai pela entrada padrão, nunca na
 # linha de comando.
 #
+# O bucket do espelho dos anexos ganha versionamento e a expiração das versões não correntes em
+# ZENY_BACKUP_FILES_NONCURRENT_DAYS (padrão 30): a remoção espelhada vira uma marca de exclusão e a versão fica
+# recuperável por esse prazo (em produção, o mesmo vem do ciclo de vida do S3 da nuvem, E11).
+#
 # Variáveis: ZENY_BACKUP_INIT_ENDPOINT (https://backup-target:9000), MINIO_ROOT_USER / MINIO_ROOT_PASSWORD (o root do
 # destino), ZENY_BACKUP_S3_BUCKET, ZENY_BACKUP_FILES_BUCKET, ZENY_BACKUP_S3_ACCESS_KEY / ZENY_BACKUP_S3_SECRET_KEY.
 set -eu
@@ -17,6 +21,14 @@ set -eu
 : "${ZENY_BACKUP_FILES_BUCKET:?defina ZENY_BACKUP_FILES_BUCKET}"
 : "${ZENY_BACKUP_S3_ACCESS_KEY:?defina ZENY_BACKUP_S3_ACCESS_KEY no docker/.env}"
 : "${ZENY_BACKUP_S3_SECRET_KEY:?defina ZENY_BACKUP_S3_SECRET_KEY no docker/.env}"
+
+noncurrent_days="${ZENY_BACKUP_FILES_NONCURRENT_DAYS:-30}"
+case "$noncurrent_days" in
+    '' | *[!0-9]* | 0)
+        echo "ZENY_BACKUP_FILES_NONCURRENT_DAYS precisa ser um número de dias maior que 0 (recebi '$noncurrent_days')" >&2
+        exit 1
+        ;;
+esac
 
 if [ "$ZENY_BACKUP_S3_ACCESS_KEY" = "$MINIO_ROOT_USER" ]; then
     echo "ZENY_BACKUP_S3_ACCESS_KEY precisa ser diferente de ZENY_BACKUP_TARGET_ROOT_USER" >&2
@@ -44,13 +56,18 @@ for bucket in "$ZENY_BACKUP_S3_BUCKET" "$ZENY_BACKUP_FILES_BUCKET"; do
     mc anonymous set none "target/$bucket" >/dev/null
 done
 
+mc version enable "target/$ZENY_BACKUP_FILES_BUCKET" >/dev/null
+# Regrava a regra a cada subida (o mc acumularia regras iguais): a de expiração das versões não correntes é a única.
+mc ilm rule rm --all --force "target/$ZENY_BACKUP_FILES_BUCKET" >/dev/null 2>&1 || true
+mc ilm rule add --noncurrent-expire-days "$noncurrent_days" "target/$ZENY_BACKUP_FILES_BUCKET" >/dev/null
+
 cat >"$policy_file" <<POLICY
 {
   "Version": "2012-10-17",
   "Statement": [
     {
       "Effect": "Allow",
-      "Action": ["s3:GetBucketLocation", "s3:ListBucket"],
+      "Action": ["s3:GetBucketLocation", "s3:ListBucket", "s3:GetBucketVersioning", "s3:ListBucketVersions"],
       "Resource": ["arn:aws:s3:::$ZENY_BACKUP_S3_BUCKET", "arn:aws:s3:::$ZENY_BACKUP_FILES_BUCKET"]
     },
     {
