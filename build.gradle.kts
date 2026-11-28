@@ -82,6 +82,8 @@ dependencies {
     implementation(platform(libs.aws.sdk.bom))
     // Jackson 2 do springdoc em versão corrigida; motivo e advisories no catálogo (versão jackson2).
     implementation(platform(libs.jackson2.bom))
+    // OpenTelemetry alinhado na 1.67.0 (GHSA-ccrj-gw8r-854m); motivo e saída no catálogo (versão opentelemetry).
+    implementation(platform(libs.opentelemetry.bom))
 
     implementation(libs.spring.boot.starter)
     implementation(libs.spring.modulith.starter.core)
