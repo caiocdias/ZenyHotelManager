@@ -348,6 +348,54 @@ echo "== roteiro tls"
         check "[4] o conteúdo baixado tem o mesmo sha256 do enviado" "$want" "$got"
     }
 
+    # sensitive_download_url <file_id> [host]: pede a URL de download e deixa em $URL e em $ST o que a API devolveu; com
+    # [host], manda o cabeçalho Host sobrescrito (o --connect-to continua levando ao proxy).
+    sensitive_download_url() {
+        local hostargs=()
+        [ -n "${2:-}" ] && hostargs=(-H "Host: $2")
+        ST=$(curl -s --max-time 60 -o "$T/body" -w '%{http_code}' -H "@$T/auth-admin" "${hostargs[@]}" \
+            "$API/files/$1/download-url") || true
+        [ -n "$ST" ] || ST=000
+        URL=$(jb .url)
+        [ -z "$URL" ] || secret "$URL" "URL assinada de download"
+    }
+
+    # url_starts <prefixo>: a URL devolvida ($URL) começa com o prefixo (sem a URL em argumento de processo além do prefixo).
+    url_starts() {
+        [[ $URL == "$1"* ]]
+    }
+
+    s4b_sensitive_attachment() {
+        section "4b. Anexo sensível: a URL devolvida pela API (/content, via proxy de produção) e o efeito do Host com porta"
+        local want got file_id odd_port=8443
+        # PDF mínimo (sem reencode) com bytes únicos: o sha256 confere o conteúdo decifrado de ponta a ponta.
+        printf '%%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%%%EOF\n%%%s\n' "$(openssl rand -hex 16)" \
+            >"$T/doc.pdf"
+        want=$(sha256sum <"$T/doc.pdf" | cut -d' ' -f1)
+        ST=$(curl -s --max-time 60 -o "$T/body" -D "$T/headers" -w '%{http_code}' -H "@$T/auth-admin" \
+            -H "Idempotency-Key: $(uuid)" -F "file=@$T/doc.pdf;type=application/pdf;filename=doc.pdf" \
+            -F "purpose=guests.document-pdf" "$API/files") || true
+        [ -n "$ST" ] || ST=000
+        check_http "[4b] upload do anexo sensível (guests.document-pdf)" 201
+        file_id=$(jb .id)
+        # (b) primeiro o pedido com a porta estranha no Host: a porta aparece só na URL devolvida a quem pediu.
+        sensitive_download_url "$file_id" "$DOMAIN:$odd_port"
+        check_http "[4b] URL de download com Host de porta estranha" 200
+        check "[4b] a URL do pedido com Host :$odd_port leva a porta" true \
+            "$(bool url_starts "https://$DOMAIN:$odd_port/api/v1/files/$file_id/content?token=")"
+        # (a) depois o pedido normal: a URL sai no domínio sem porta (nada contaminado pelo pedido anterior).
+        sensitive_download_url "$file_id"
+        check_http "[4b] URL de download do anexo sensível" 200
+        check "[4b] a URL do pedido seguinte (Host sem porta) não leva a porta do outro" true \
+            "$(bool url_starts "https://$DOMAIN/api/v1/files/$file_id/content?token=")"
+        URL=$URL jq -rn '"url = \(env.URL | @json)"' >"$T/url.cfg"
+        ST=$(curl -s --max-time 60 -o "$T/body" -w '%{http_code}' -K "$T/url.cfg") || true
+        rm -f -- "$T/url.cfg"
+        check "[4b] download do anexo sensível pela URL devolvida, pelo proxy de produção → 200" 200 "$ST"
+        got=$(sha256sum <"$T/body" | cut -d' ' -f1)
+        check "[4b] o conteúdo baixado (decifrado) tem o mesmo sha256 do enviado" "$want" "$got"
+    }
+
     s5_fnrh() {
         section "5. A FNRH segue sem configuração (nada de integração ligado por engano)"
         req GET /fnrh/status admin
@@ -401,7 +449,7 @@ echo "== roteiro tls"
         leak_sweep 9 12
     }
 
-    SECTIONS=(s1_admin s2_smoke s3_guest_search s4_attachment s5_fnrh s6_api_down s7_proxy_log s8_no_marker s9_sweep)
+    SECTIONS=(s1_admin s2_smoke s3_guest_search s4_attachment s4b_sensitive_attachment s5_fnrh s6_api_down s7_proxy_log s8_no_marker s9_sweep)
     run_sections
 )
 rc=$?
