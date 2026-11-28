@@ -73,6 +73,15 @@ interface EndOfDayRunRepository : JpaRepository<EndOfDayRun, UUID> {
     @Transactional(propagation = Propagation.MANDATORY)
     @Query("SELECT set_config('lock_timeout', :timeout, true)", nativeQuery = true)
     fun limitLockWait(timeout: String): String
+
+    /**
+     * Troca, até o fim da transação, o `idle_in_transaction_session_timeout` da sessão por [timeout] (no formato do
+     * PostgreSQL, como `30min`): é o `SET LOCAL`, por `set_config(…, true)`, como [limitLockWait]. Desfeito no commit
+     * ou no rollback, não vaza para a conexão devolvida ao pool. Fora de uma transação, falha antes de consultar.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    @Query("SELECT set_config('idle_in_transaction_session_timeout', :timeout, true)", nativeQuery = true)
+    fun limitIdleInTransaction(timeout: String): String
 }
 
 /** A restrição única da data operacional da execução (RN-21: uma execução por data). */

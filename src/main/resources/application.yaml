@@ -59,6 +59,9 @@ spring:
         # 409 CONCURRENT_UPDATE; um SET LOCAL vale por cima na transação. O Flyway não herda (conexão própria).
         # idle_in_transaction_session_timeout de 60 s (M8 E11): transação aberta e ociosa além disso derruba a sessão,
         # liberando travas e linhas; nenhuma chamada externa nem long-poll (30 s) fica dentro de transação.
+        # Exceção (M8 E20): a transação de cada etapa do fechamento (EndOfDayRunTransitions.complete) sobe o limite para
+        # 30 min com SET LOCAL (só nela), porque fica ociosa enquanto os itens rodam em REQUIRES_NEW; com xid desde o
+        # FOR NO KEY UPDATE de endofday.run, ela segura o download offline de todas as fontes enquanto dura, até o teto.
         options: "-c lock_timeout=10s -c idle_in_transaction_session_timeout=60s"
 
   jpa:
