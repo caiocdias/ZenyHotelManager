@@ -486,13 +486,14 @@ pay() {
 
 # new_guest <rótulo ASCII> [perfil extra em JSON]: a Recepcionista cadastra um hóspede adulto brasileiro com CPF
 # sorteado e os dados que a FNRH exige. Nome, CPF e e-mail viram dado de hóspede (secret) e entram no jq pelo ambiente.
-# Deixa o id em GUEST_ID e o status em ST.
+# Deixa o id em GUEST_ID, o CPF (sem máscara) em GUEST_CPF e o status em ST. Quem cadastra é GUEST_ACTOR (padrão recepcao).
 new_guest() {
     local suffix cpf name email
     suffix=$(openssl rand -hex 3)
     cpf=$(new_cpf)
     name="$1 Gate $suffix"
     email="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]').$suffix@example.com"
+    GUEST_CPF=$cpf
     secret "$cpf" hóspede
     secret "${cpf:0:3}.${cpf:3:3}.${cpf:6:3}-${cpf:9:2}" hóspede
     secret "$name" hóspede
@@ -508,7 +509,7 @@ new_guest() {
             companyId: null} + (env.G_EXTRA | fromjson)),
           documents: [{type: "CPF", issuingCountry: null, number: env.G_CPF}],
           sensitiveData: {raceColor: "BROWN"}}' >"$T/req.json"
-    req POST /guests recepcao "$T/req.json"
+    req POST /guests "${GUEST_ACTOR:-recepcao}" "$T/req.json"
     GUEST_ID=$(jb .id)
 }
 
