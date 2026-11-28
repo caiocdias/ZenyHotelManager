@@ -1,8 +1,8 @@
 package com.zeny.hotel.shared.infrastructure.persistence
 
 import org.flywaydb.core.api.configuration.FluentConfiguration
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.flyway.autoconfigure.FlywayConfigurationCustomizer
-import org.springframework.core.io.support.PathMatchingResourcePatternResolver
 import org.springframework.stereotype.Component
 
 /**
@@ -10,18 +10,19 @@ import org.springframework.stereotype.Component
  * `db/migration/<módulo>/` com arquivos `V<aaaa>_<mm>_<dd>_<hhmm>__<descricao>.sql`, e o nome
  * da pasta é o schema do módulo.
  *
- * Este customizador descobre as pastas no classpath e entrega a lista ao Flyway como
- * `schemas`: o Flyway cria os schemas que faltarem antes de migrar. Um módulo novo só precisa
- * criar a pasta. As versões são globais (um único histórico, `shared.flyway_schema_history`),
- * então a ordem de aplicação é a do timestamp, não a das pastas.
+ * Este customizador entrega ao Flyway da aplicação a mesma configuração do ponto de entrada de
+ * migração ([ZenyFlywayConfiguration]): os schemas descobertos nas pastas (o Flyway cria os que
+ * faltarem antes de migrar), o histórico no schema `shared` e o placeholder `app_role` com o
+ * papel da aplicação (`spring.datasource.username`). Um módulo novo só precisa criar a pasta. As
+ * versões são globais (um único histórico, `shared.flyway_schema_history`), então a ordem de
+ * aplicação é a do timestamp, não a das pastas.
  */
 @Component
-class ModuleSchemasFlywayCustomizer : FlywayConfigurationCustomizer {
-    @Suppress("SpreadOperator") // a API do Flyway é vararg; roda uma vez, no boot
+class ModuleSchemasFlywayCustomizer(
+    @Value("\${spring.datasource.username}") private val appRole: String,
+) : FlywayConfigurationCustomizer {
     override fun customize(configuration: FluentConfiguration) {
-        val resolver = PathMatchingResourcePatternResolver(configuration.classLoader)
-        val schemas = moduleSchemas(resolver.getResources("classpath*:$ROOT/*/*.sql").map { it.url.toString() })
-        configuration.schemas(*schemas.toTypedArray())
+        ZenyFlywayConfiguration.apply(configuration, appRole)
     }
 
     companion object {

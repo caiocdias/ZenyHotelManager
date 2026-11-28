@@ -185,6 +185,9 @@ configurations.configureEach {
 // Gera META-INF/build-info.properties (versão do servidor em GET /api/v1/meta/version). Sem o
 // horário do build, para a tarefa não ficar desatualizada a cada execução.
 springBoot {
+    // A aplicação; o ponto de entrada de migração (MigrationMain, M8 E14) também tem `main`, e sem isto o plugin não
+    // escolhe entre os dois. O container de migração chama o MigrationMain com `java -cp`.
+    mainClass = "com.zeny.hotel.ZenyHotelApplicationKt"
     buildInfo {
         excludes.add("time")
     }

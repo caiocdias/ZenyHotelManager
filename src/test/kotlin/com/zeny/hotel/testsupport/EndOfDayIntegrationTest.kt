@@ -97,6 +97,7 @@ class EndOfDayDatabaseInitializer : ApplicationContextInitializer<ConfigurableAp
                 "spring.datasource.password=${PostgresContainer.appPassword}",
                 "spring.flyway.user=${PostgresContainer.ownerUsername}",
                 "spring.flyway.password=${PostgresContainer.ownerPassword}",
+                "zeny.flyway.mode=migrate",
             ).applyTo(context)
     }
 }

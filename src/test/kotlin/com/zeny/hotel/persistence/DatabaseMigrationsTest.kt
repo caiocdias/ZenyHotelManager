@@ -63,7 +63,7 @@ class DatabaseMigrationsTest(
     fun `keeps the migration history in the shared schema`() {
         flyway.configuration.defaultSchema shouldBe "shared"
 
-        // O histórico é só do dono dos schemas (o Flyway); o papel da aplicação não o lê (DatabaseRolesTest).
+        // O histórico é escrito só pelo dono dos schemas; o papel da aplicação só o lê (DatabaseRolesTest).
         val failed =
             JdbcClient
                 .create(flyway.configuration.dataSource)

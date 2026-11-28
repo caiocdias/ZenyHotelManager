@@ -105,7 +105,6 @@ class DatabaseRolesTest(
                     "TRUNCATE iam.rotated_refresh_token",
                     "DROP TRIGGER user_account_authorization_version ON iam.user_account",
                     "CREATE INDEX ddl_probe_idx ON iam.user_account (name)",
-                    "SELECT count(*) FROM shared.flyway_schema_history",
                 )
 
         assertSoftly {
@@ -162,6 +161,16 @@ class DatabaseRolesTest(
                 withClue(table) { privilegesOn(table) shouldBe expected }
             }
         }
+    }
+
+    /**
+     * O papel da aplicação só lê o histórico do Flyway (M8 E14): a partida no modo `validate` confere o banco com o
+     * DataSource da aplicação; escrever no histórico continua só com o dono dos schemas.
+     */
+    @Test
+    fun `the application role only reads the flyway history`() {
+        privilegesOn("shared.flyway_schema_history") shouldBe setOf("SELECT")
+        jdbc.sql("SELECT count(*) FROM shared.flyway_schema_history").query(Int::class.java).single() shouldNotBe 0
     }
 
     /**

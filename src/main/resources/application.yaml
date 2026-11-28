@@ -35,9 +35,10 @@ spring:
     locale-resolver: fixed
 
   # Banco (ARCHITECTURE §11), com dois papéis (H4 do roadmap do M1): a aplicação conecta com o
-  # papel restrito (ZENY_DB_*: só DML, sem DDL e sem UPDATE/DELETE nas tabelas append-only) e o
-  # Flyway com o dono dos schemas (ZENY_DB_MIGRATION_*, abaixo). Sem valor padrão: em `prod` a
-  # aplicação não sobe sem as variáveis, e o DatabaseRoleGuard recusa a partida com o papel dono.
+  # papel restrito (ZENY_DB_*: só DML, sem DDL e sem UPDATE/DELETE nas tabelas append-only); as
+  # migrações rodam com o dono dos schemas no container de migração (MigrationMain, M8 E14), e a
+  # aplicação não recebe as credenciais dele. Sem valor padrão: em `prod` a aplicação não sobe sem
+  # as variáveis, e o DatabaseRoleGuard recusa a partida com o papel dono.
   datasource:
     url: ${ZENY_DB_URL}
     username: ${ZENY_DB_USERNAME}
@@ -78,17 +79,14 @@ spring:
       hibernate.type.java_time_use_direct_jdbc: true
 
   # Migrações: uma pasta por módulo em db/migration/<módulo>/, versão por timestamp. O schema
-  # de cada módulo é o nome da pasta e o Flyway o cria (ModuleSchemasFlywayCustomizer). O
-  # histórico fica em shared.flyway_schema_history. Passo a passo no CLAUDE.md.
+  # de cada módulo é o nome da pasta e o Flyway o cria; o histórico fica em
+  # shared.flyway_schema_history; as migrações concedem os privilégios ao papel da aplicação, cujo
+  # nome chega pelo placeholder ${app_role} (spring.datasource.username). Schemas, histórico e
+  # placeholder vêm do ZenyFlywayConfiguration, o mesmo do ponto de entrada de migração.
+  # Sem spring.flyway.user/password aqui: no modo `validate` (zeny.flyway.mode, abaixo) o Flyway só
+  # confere o banco, com o DataSource da aplicação.
   flyway:
     locations: classpath:db/migration
-    default-schema: shared
-    # O Flyway usa o dono dos schemas, com conexão própria na mesma URL; as migrações concedem os
-    # privilégios ao papel da aplicação, cujo nome chega pelo placeholder ${app_role}.
-    user: ${ZENY_DB_MIGRATION_USERNAME}
-    password: ${ZENY_DB_MIGRATION_PASSWORD}
-    placeholders:
-      "[app_role]": ${spring.datasource.username}
 
   modulith:
     events:
@@ -182,6 +180,12 @@ logging:
     org.hibernate.orm.jdbc.error: ERROR
 
 zeny:
+  # O que o Flyway faz na partida (M8 E14, FlywayModeStrategy; variável ZENY_FLYWAY_MODE): `validate` só confere o banco
+  # (migração pendente impede a partida; uma aditiva mais nova já aplicada, não) e `migrate` migra com o dono dos schemas
+  # de spring.flyway.user/password (só o profile `local` e os testes). As migrações da implantação rodam antes, no
+  # container de migração (MigrationMain).
+  flyway:
+    mode: validate
   events:
     resubmission:
       # Reprocessamento das publicações com falha (ARCHITECTURE §13, H13 do roadmap do M2): o job roda a
@@ -484,6 +488,8 @@ spring:
     url: ${ZENY_DB_URL:jdbc:postgresql://localhost:5432/zeny}
     username: ${ZENY_DB_USERNAME:zeny_app}
     password: ${ZENY_DB_PASSWORD:zeny_app}
+  # No `local` (bootRun) a aplicação migra na partida (zeny.flyway.mode: migrate, abaixo), com o
+  # dono dos schemas do banco de desenvolvimento (o POSTGRES_USER do container, zeny/zeny).
   flyway:
     user: ${ZENY_DB_MIGRATION_USERNAME:zeny}
     password: ${ZENY_DB_MIGRATION_PASSWORD:zeny}
@@ -491,6 +497,8 @@ spring:
 # MinIO local em localhost:9000, com o usuário de serviço do docker/storage/init-storage.sh; valores
 # só de desenvolvimento, não são segredos (README.md).
 zeny:
+  flyway:
+    mode: migrate
   payments:
     tef:
       enabled: true
