@@ -1,6 +1,7 @@
-# Regras de alerta do Prometheus para o servidor Zeny (ARCHITECTURE §16). Ainda não há
-# Prometheus no compose: carregue este arquivo em `rule_files` do Prometheus que raspar
-# http://api:8080/actuator/prometheus. Conferir: promtool check rules docker/prometheus/alerts.yaml
+# Regras de alerta do Prometheus para o servidor Zeny (ARCHITECTURE §16). O serviço prometheus do docker/compose.yaml
+# (docker/prometheus/prometheus.yaml) carrega este arquivo, raspa a api (job `api`, http://api:8080/actuator/prometheus) e o
+# coletor do backup (job `backup`, http://backup:9188/metrics) e entrega os alertas ao Alertmanager.
+# Conferir: bash docker/prometheus/test/run-rules-test.sh (promtool check rules e testes de unidade)
 groups:
   - name: zeny-outbox
     rules:
@@ -81,3 +82,88 @@ groups:
         annotations:
           summary: "Métricas do fechamento do dia indisponíveis"
           description: "O servidor não consegue ler endofday.run."
+  # Backup (M8 E18; RNF-07: RPO de 1 h e uma base completa por dia). As métricas vêm do coletor do serviço backup
+  # (docker/postgres/backup-metrics.sh). Sem raspagem do backup nenhum dos outros alertas fala; por isso o ZenyBackupDown.
+  - name: zeny-backup
+    rules:
+      # Idade (s) da base completa mais nova e do último WAL arquivado. A do WAL é só informativa: com o banco ocioso
+      # ela cresce sem defeito (nenhum segmento novo), então nenhum alerta a usa (veja ZenyBackupWalArchiveStuck).
+      - record: zeny:backup_last_full_age_seconds
+        expr: time() - zeny_backup_last_full_completion_timestamp_seconds
+      - record: zeny:backup_wal_last_archived_age_seconds
+        expr: time() - zeny_backup_wal_last_archived_timestamp_seconds
+      - alert: ZenyBackupDown
+        expr: up{job="backup"} == 0 or absent(up{job="backup"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "O serviço de backup não responde ao Prometheus"
+          description: "O Prometheus não raspa o backup há mais de 2 minutos: sem as métricas, uma base completa atrasada ou um WAL parado passam sem alerta. Veja docker compose logs backup."
+      # Uma base completa por dia (ZENY_BACKUP_FULL_HOUR): 26 h = o dia mais 2 h de folga para a base em andamento.
+      - alert: ZenyBackupFullTooOld
+        expr: time() - zeny_backup_last_full_completion_timestamp_seconds > 93600
+        labels:
+          severity: critical
+        annotations:
+          summary: "A última base completa do backup tem mais de 26 horas"
+          description: "A base completa mais nova do pgBackRest tem {{ $value | humanizeDuration }} (o esperado é uma por dia). Veja docker compose logs backup e o destino do backup."
+      # A métrica fica ausente enquanto o repositório não tem base completa; o backup de pé por 2 h sem nenhuma é falha.
+      - alert: ZenyBackupFullMissing
+        expr: up{job="backup"} == 1 unless on() zeny_backup_last_full_completion_timestamp_seconds
+        for: 2h
+        labels:
+          severity: critical
+        annotations:
+          summary: "O backup está de pé há 2 horas e o repositório não tem base completa"
+          description: "O pgBackRest não lista nenhuma base completa: o primeiro backup não terminou (destino fora ou configuração errada). Veja docker compose logs backup."
+      - alert: ZenyBackupWalArchiveFailing
+        expr: >-
+          zeny_backup_wal_last_failed_timestamp_seconds > zeny_backup_wal_last_archived_timestamp_seconds
+          or (zeny_backup_wal_last_failed_timestamp_seconds unless zeny_backup_wal_last_archived_timestamp_seconds)
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "O arquivamento do WAL está falhando há mais de 10 minutos"
+          description: "A última falha do archive_command é mais nova que o último WAL arquivado: o RPO (RNF-07) está em risco. Veja pg_stat_archiver e os logs do db."
+      # Mede o segmento .ready pendente mais velho, não a idade do último arquivado: o banco ocioso não gera segmento
+      # (a métrica fica ausente com a contagem 0) e não deve alarmar.
+      - alert: ZenyBackupWalArchiveStuck
+        expr: time() - zeny_backup_wal_oldest_ready_timestamp_seconds > 3600
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Há segmento de WAL esperando arquivamento há mais de 1 hora"
+          description: "O segmento .ready mais velho espera há {{ $value | humanizeDuration }}; o RPO (RNF-07) é de 1 hora. Veja pg_stat_archiver e o destino do backup."
+      # Duas condições com o mesmo nome, distintas pelo rótulo `cause`: coleta parada (o coletor morreu ou travou) e leitura
+      # falhando (collect_success 0).
+      - alert: ZenyBackupMetricsStale
+        expr: time() - zeny_backup_metrics_collected_timestamp_seconds > 900
+        labels:
+          severity: warning
+          cause: collection_stalled
+        annotations:
+          summary: "O coletor de métricas do backup parou há mais de 15 minutos"
+          description: "A última coleta do coletor do backup tem mais de 15 minutos: os alertas do backup estão cegos. Veja docker compose logs backup."
+      - alert: ZenyBackupMetricsStale
+        expr: zeny_backup_collect_success == 0
+        for: 15m
+        labels:
+          severity: warning
+          cause: read_failing
+        annotations:
+          summary: "O coletor do backup não consegue ler o pgBackRest ou o banco há 15 minutos"
+          description: "zeny_backup_collect_success está em 0: o destino do backup ou o banco estão fora. O instante da última base completa mostrado é o da última leitura boa."
+  - name: zeny-api
+    rules:
+      # Sem a raspagem da api, os alertas do outbox e do fechamento do dia calam.
+      - alert: ZenyApiDown
+        expr: up{job="api"} == 0 or absent(up{job="api"})
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "O Prometheus não consegue raspar a api há mais de 5 minutos"
+          description: "Sem a raspagem da api, os alertas do outbox e do fechamento do dia calam. Veja docker compose ps e os logs da api."
