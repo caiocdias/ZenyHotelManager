@@ -4,7 +4,7 @@
 >
 > Marco 8 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · anterior: [M7 — Pagamentos integrados e fiscal](roadmap-m7-pagamentos-fiscal.md) · próximo: [M9 — Suprimentos](roadmap-m9-suprimentos.md)
 >
-> **Pré-requisito:** o gate do marco M7 (E12 de `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md`) está `#concluida`. Exceção controlada: se o gate de M7 ainda estiver pendente **apenas** porque os adaptadores reais de fornecedores (M7 E09, E10, E11) esperam a SPEC Q-05, as etapas E01–E08, E10, E12 e E14–E19 deste marco podem começar com M7 E01–E08 `#concluida`, usando os adaptadores falsos. O gate E13 deste marco exige o gate de M7 concluído e a homologação da FNRH (M5 E09). Para a inauguração de 03/12/2026 vale a exceção da seção "Recorte de inauguração (03/12/2026)", logo abaixo.
+> **Pré-requisito:** o gate do marco M7 (E12 de `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md`) está `#concluida`. Exceção controlada: se o gate de M7 ainda estiver pendente **apenas** porque os adaptadores reais de fornecedores (M7 E09, E10, E11) esperam a SPEC Q-05, as etapas E01–E08, E10, E12 e E14–E20 deste marco podem começar com M7 E01–E08 `#concluida`, usando os adaptadores falsos (a E20 entrou em 2026-11-28, pelo mesmo motivo das E14–E19). O gate E13 deste marco exige o gate de M7 concluído e a homologação da FNRH (M5 E09). Para a inauguração de 03/12/2026 vale a exceção da seção "Recorte de inauguração (03/12/2026)", logo abaixo.
 
 ## Recorte de inauguração (03/12/2026)
 
@@ -12,28 +12,33 @@ Decisão de prazo do usuário em 2026-11-27: um hotel real começa a usar o sist
 
 - **Ordem do recorte:** E10 (backup e restauração), E11 (ambiente de produção na VPS) e E19 (pendências da FNRH agrupadas), esta como terceira, se couber. As três ficaram `#concluida` na madrugada de 28/11.
 - **Segunda leva antes de 03/12 (extensão de 2026-11-28):** como a primeira leva acabou antes do previsto, o recorte segue, nesta ordem, até a linha de corte:
-  1. **E18 (coleta e entrega de alertas):** com a produção na VPS, uma falha do backup ou do fechamento precisa chegar a uma pessoa, e hoje nenhum alerta é entregue (só há o monitor externo do host, a cargo do usuário). É elegível: depende só da E10 e da M6 E10, ambas `#concluida`. No recorte, a etapa também leva o destino de entrega ao override de produção (por variável do host) e atualiza o procedimento da E11 (`docs/operacao/implantacao.md`) e o `docs/operacao/checklist-inauguracao-minima.md`; o destino real continua sendo configurado pelo usuário na VPS.
-  2. **E17 (cadeia de dependências pronta para produção):** a decisão M5 E14 (a) aceitou o `opentelemetry-api` com a GHSA-ccrj-gw8r-854m, alcançável sem autenticação, só até a operação real, que começa em 03/12.
-  3. **E14 (migrações fora da `api`):** a `api`, exposta à rede, deixa de ter as credenciais do dono dos schemas. Conflita com o procedimento de implantação da E11, que supõe as migrações aplicadas pela `api` (`docs/operacao/implantacao.md`, `docker/compose.prod.yaml` e o pré-voo e o teste TLS em `docker/prod/` exigem `ZENY_DB_MIGRATION_*`); por isso a E14 atualiza esse procedimento e o checklist mínimo (ver a etapa). Entra antes da implantação, quando ainda não há dado real a preservar. Tem "Revisão humana: sim": o lote para ao concluí-la.
-  4. **E16 (expurgo dos dados sensíveis da FNRH):** fica por último, porque é irreversível e tem "Revisão humana: sim". O prazo-limite de 2026-12-20 continua valendo; a primeira execução real só acontece depois que o usuário revisar a simulação (nota da decisão revisável na etapa).
+  1. **E20 (correções da verificação de 28/11):** a verificação independente de 2026-11-28, sobre a `main` em `ab32050`, achou passos do procedimento de implantação que constroem a imagem a partir da árvore errada, a falta da seção de limpeza do banco depois do ensaio geral e uma etapa do fechamento do dia que falharia em toda nova tentativa com dado real (`idle_in_transaction_session_timeout`). Entra antes da E18 para que a E18 e a E14 partam do procedimento corrigido. Não tem dependência.
+  2. **E18 (coleta e entrega de alertas):** com a produção na VPS, uma falha do backup ou do fechamento precisa chegar a uma pessoa, e hoje nenhum alerta é entregue (só há o monitor externo do host, a cargo do usuário). É elegível: depende só da E10 e da M6 E10, ambas `#concluida`. No recorte, a etapa também leva o destino de entrega ao override de produção (por variável do host) e atualiza o procedimento da E11 (`docs/operacao/implantacao.md`) e o `docs/operacao/checklist-inauguracao-minima.md`; o destino real continua sendo configurado pelo usuário na VPS.
+  3. **E17 (cadeia de dependências pronta para produção):** a decisão M5 E14 (a) aceitou o `opentelemetry-api` com a GHSA-ccrj-gw8r-854m, alcançável sem autenticação, só até a operação real, que começa em 03/12.
+  4. **E14 (migrações fora da `api`):** a `api`, exposta à rede, deixa de ter as credenciais do dono dos schemas. Conflita com o procedimento de implantação da E11, que supõe as migrações aplicadas pela `api` (`docs/operacao/implantacao.md`, `docker/compose.prod.yaml` e o pré-voo e o teste TLS em `docker/prod/` exigem `ZENY_DB_MIGRATION_*`); por isso a E14 atualiza esse procedimento e o checklist mínimo (ver a etapa). Entra antes da implantação, quando ainda não há dado real a preservar. Desde 2026-11-28 tem "Revisão humana: não" (as cadeias de lotes rodam sem o usuário): o procedimento de migração é revisado por ele antes de implantar (lista "Revisões antes de implantar" do `docs/roadmaps/README.md`).
+  5. **E16 (expurgo dos dados sensíveis da FNRH):** fica por último, porque é irreversível. Desde 2026-11-28 tem "Revisão humana: não" (as cadeias de lotes rodam sem o usuário): o job nasce em modo simulação ou desligado em produção até o usuário ligá-lo, e ele revisa a simulação antes da primeira execução real (lista "Revisões antes de implantar" do `docs/roadmaps/README.md`). O prazo-limite de 2026-12-20 continua valendo (nota da decisão revisável na etapa).
 
   O que da segunda leva não estiver `#concluida` até a linha de corte fica para depois da inauguração, como o resto.
-- **Calendário:** de sáb 28/11 a qua 02/12, execução das etapas do recorte, uma por sessão, em paralelo com o front desktop; qui 03/12 até as 12:00, entrega da build (ver abaixo), sem etapa nova; a partir das 12:00 de qui 03/12, o usuário implanta na VPS, cadastra os dados reais pelas telas, valida no Windows com o roteiro de inauguração do front e faz o ensaio geral. O ritmo medido é de cerca de 3 h por etapa, e os lotes param por cota: o recorte é conservador de propósito.
+- **Calendário:** de sáb 28/11 a qua 02/12, execução das etapas do recorte, uma por sessão, em paralelo com o front desktop; qui 03/12 até as 12:00, entrega da build (ver abaixo), sem etapa nova do recorte; a partir das 12:00 de qui 03/12, o usuário implanta na VPS, cadastra os dados reais pelas telas, valida no Windows com o roteiro de inauguração do front e faz o ensaio geral. O ritmo medido é de cerca de 3 h por etapa, e os lotes param por cota: o recorte é conservador de propósito.
 - **Linha de corte:** o que não estiver `#concluida` até a noite de qua 02/12 sai do recorte e fica para depois da inauguração. O que dele for configuração vira carga pela etapa de carga inicial do front (M7 E17 do `ZenyHotelManager-DesktopFront`).
-- **Entrega da build (qui 03/12, até as 12:00):** a `main` com o gate do projeto verde no HEAD, a imagem da `api` gerada a partir dele e o override de produção e o procedimento da E11 (com as atualizações das etapas da segunda leva concluídas), com o commit registrado no handoff da última etapa concluída. Nenhuma etapa começa depois da linha de corte. Na manhã de 03/12, só se fecha e integra o lote em andamento e se gera a build.
-- **Exceção ao pré-requisito do cabeçalho:** o M7 parou com E04 a E08 (e a E19 do M7) pendentes e a E20 estacionada `#em-andamento` na branch `roadmap/m7-pagamentos-fiscal`, sem merge, por decisão de prazo. As etapas do recorte podem começar mesmo assim, porque não dependem de pagamento integrado nem do fiscal: em 03/12 o pagamento é só manual e a NFS-e é emitida no portal da prefeitura (E11). A exceção vale só para E10, E11 e E19 e, desde 2026-11-28, para as etapas da segunda leva (E18, E17, E14 e E16), pelo mesmo motivo: nenhuma depende de pagamento integrado nem do fiscal (E18 depende só da E10 e da M6 E10; E17, E14 e E16 não têm dependência dentro deste roadmap, e a E16 só consulta as submissões do `fnrh`, do M5). As demais etapas seguem o pré-requisito do cabeçalho.
-- **Escolha:** enquanto o recorte tiver etapa não concluída, o passo "Escolha" do protocolo pega a primeira etapa elegível na ordem do recorte, não na do documento.
-- **Sincronização com o código (regra 2 do `docs/roadmaps/README.md`):** fica restrita à etapa em execução e é feita na conferência dela: o planejador ajusta a etapa ao código e registra o ajuste no handoff, sem parar. O resto do roadmap é sincronizado depois da inauguração.
+- **Entrega da build (qui 03/12, até as 12:00):** a tag `inauguracao-2026-12-03` (item seguinte), com o gate do projeto verde no commit dela, a imagem da `api` gerada a partir desse commit e o override de produção e o procedimento da E11 (com as atualizações das etapas da segunda leva concluídas), com a tag e o commit registrados no handoff da última etapa do recorte. Nenhuma etapa do recorte começa depois da linha de corte; as de fora dele podem seguir na cadeia de lotes, porque não entram na build. Na manhã de 03/12, só se fecha e integra o lote do recorte em andamento, se houver, e se cria a tag, se ainda não existir.
+- **Tag de inauguração (decisão do usuário em 2026-11-28):** a build de 03/12 sai da tag anotada local `inauguracao-2026-12-03`, não da `main`.
+  - O orquestrador que fechar a última etapa do recorte (segunda leva incluída) cria a tag anotada no commit de merge dela na `main` (`git tag -a inauguracao-2026-12-03` com o hash do merge), sem push, e registra a tag e o commit no handoff da etapa. Se a linha de corte chegar antes, o recorte termina na última etapa dele integrada até ali, e o primeiro orquestrador deste roadmap que abrir sessão depois da linha de corte cria a tag no merge dela, antes de escolher etapa.
+  - O que entrar na `main` depois da tag (o resto deste marco, o M7 e os marcos seguintes) vai à VPS numa atualização posterior, pelo procedimento da E11 (`docs/operacao/implantacao.md`, "Atualização").
+  - Correção para a build depois da tag vai numa branch `hotfix/inauguracao` criada da tag: a correção é integrada nela com merge, a tag é movida para esse merge (`git tag -fa`), e a branch volta à `main` por merge. Sem push: push, nova build e deploy ficam com o usuário.
+- **Exceção ao pré-requisito do cabeçalho:** o M7 parou com E04 a E08 (e a E19 do M7) pendentes e a E20 estacionada `#em-andamento` na branch `roadmap/m7-pagamentos-fiscal`, sem merge, por decisão de prazo. As etapas do recorte podem começar mesmo assim, porque não dependem de pagamento integrado nem do fiscal: em 03/12 o pagamento é só manual e a NFS-e é emitida no portal da prefeitura (E11). A exceção vale só para E10, E11 e E19 e, desde 2026-11-28, para as etapas da segunda leva (E20, E18, E17, E14 e E16), pelo mesmo motivo: nenhuma depende de pagamento integrado nem do fiscal (E18 depende só da E10 e da M6 E10; E20, E17, E14 e E16 não têm dependência dentro deste roadmap; a E20 só mexe na documentação de operação, na configuração do `prod` e nas transações do fechamento, e a E16 só consulta as submissões do `fnrh`, do M5). As demais etapas seguem o pré-requisito do cabeçalho.
+- **Escolha:** enquanto o recorte tiver etapa não concluída, o passo "Escolha" do protocolo pega a primeira etapa elegível na ordem do recorte, não na do documento. Concluído o recorte (ou encerrado pela linha de corte), a "Escolha" volta à ordem do documento, e as demais etapas seguem o pré-requisito do cabeçalho, com a exceção dele mantida: E01–E08, E10, E12 e E14–E20 ficam elegíveis com M7 E01–E08 `#concluida`. Antes disso, não há etapa elegível neste roadmap, e o lote termina sem etapa.
+- **Sincronização com o código (regra 2 do `docs/roadmaps/README.md`), em todo o marco:** fica restrita à etapa em execução e é feita na conferência dela: o planejador ajusta a etapa ao código e registra o ajuste no handoff, sem parar. Até 2026-11-28 valia só no recorte, e o resto do roadmap seria sincronizado depois da inauguração; desde então (decisão do usuário, cadeia automática de lotes), vale para todas as etapas deste marco, dentro e fora do recorte, sem sincronização do roadmap inteiro.
 - **Produção antes do gate:** a partir de 03/12 há dado real. Toda etapa, deste e dos próximos marcos, passa a seguir a restrição de produção do README (migração só aditiva ou em duas fases, backup e procedimento de implantação antes de cada versão).
-- **Fica para depois da inauguração:** restaurante E01 a E06; distribuição E07 a E09 (as reservas entram à mão na recepção, decisão do usuário: captação manual até o fornecedor de channel manager da Q-05); E12; o gate E13 completo; E15; e as etapas da segunda leva (E18, E17, E14 e E16) que não estiverem `#concluida` até a linha de corte (a E16 com o prazo-limite de 2026-12-20, ver a etapa).
+- **Fica para depois da inauguração:** restaurante E01 a E06; distribuição E07 a E09 (as reservas entram à mão na recepção, decisão do usuário: captação manual até o fornecedor de channel manager da Q-05); E12; o gate E13 completo; E15; e as etapas da segunda leva (E20, E18, E17, E14 e E16) que não estiverem `#concluida` até a linha de corte (a E16 com o prazo-limite de 2026-12-20, ver a etapa).
 
 ## Como usar
 
 Inicie uma sessão limpa do Claude Code na raiz do repositório com `claude --agent orquestrador` e cole o "Prompt de execução". Ele executa 1 etapa (2, se você for ficar longe) na branch `roadmap/m8-restaurante-distribuicao`, cada uma planejada pelo plugin superpowers e executada pelas souls (subagentes do Second Brain), e para para revisão. No fim do lote, o orquestrador integra a branch na `main` com merge local e deixa pronto o `git push origin main`, que fica com você. Para não parar em cada pedido de permissão, libere antes os comandos de build/teste do projeto nas permissões do Claude Code (os comandos oficiais estão na tabela do `CLAUDE.md`; o Docker é necessário para os testes de integração).
 
-**Este roadmap foi escrito antes do código existir.** Antes da primeira etapa, sincronize-o com o código real usando a skill `development-roadmap` (modo atualização): confira caminhos, nomes de módulos, comandos e convenções registrados nos handoffs de M0–M7 e nas notas de tema do brain e ajuste as etapas pendentes. Durante o recorte de inauguração, vale a sincronização restrita à etapa em execução descrita na seção do recorte.
+**Este roadmap foi escrito antes do código existir.** A sincronização com o código (regra 2 de `docs/roadmaps/README.md`) fica restrita à etapa em execução, em todo o marco (decisão do usuário em 2026-11-28, seção do recorte): na conferência de cada etapa, o planejador confere caminhos, nomes de módulos, comandos e convenções registrados nos handoffs de M0–M7 e nas notas de tema do brain, ajusta a etapa ao código e registra o ajuste no handoff, sem parar.
 
-Este marco tem quatro trilhas independentes: restaurante (E01–E06), distribuição (E07–E09), prontidão para operação real (E10, E14–E18) e implantação (E11). Num lote, as etapas rodam em sequência na mesma branch; a independência entre trilhas é só informativa.
+Este marco tem quatro trilhas independentes: restaurante (E01–E06), distribuição (E07–E09), prontidão para operação real (E10, E14–E20) e implantação (E11). Num lote, as etapas rodam em sequência na mesma branch; a independência entre trilhas é só informativa.
 
 ## Objetivo
 
@@ -124,9 +129,9 @@ Vale para toda execução deste roadmap. O planejamento e a execução de cada e
 |---|---|---|
 | Orquestrador | `orquestrador` (a sessão principal, iniciada com `claude --agent orquestrador`) | este protocolo; atualiza tags e handoffs; roda a verificação mecânica dos testes |
 | Planejador | `orquestrador` | `superpowers:writing-plans` |
-| Implementador | `desenvolvedor` (sonnet), um subagente por fatia do plano, em série | `superpowers:subagent-driven-development`, prompt implementer |
-| Testador | `testador` (sonnet), uma vez por etapa, no fim, só quando o plano lista `Riscos:` | testes, sem tocar em código de produção |
-| Revisor de plano | `revisor-arquitetura` (opus), uma rodada, só nas etapas que criam ou contrariam ADR, mudam fronteira de módulo ou trazem peça nova de runtime | revisão do plano antes da execução |
+| Implementador | `desenvolvedor` (sonnet medium; opus high com risco crítico), um subagente por fatia do plano, em série | `superpowers:subagent-driven-development`, prompt implementer |
+| Testador | `testador` (sonnet medium; opus high com risco crítico), uma vez por etapa, no fim, só quando o plano lista `Riscos:` | testes, sem tocar em código de produção |
+| Revisor de plano | `revisor-arquitetura` (opus), uma rodada, só nas etapas que criam ou contrariam ADR, quebram contrato público, fazem migração destrutiva, mudam fronteira de módulo ou trazem peça nova de runtime | revisão do plano antes da execução |
 | Revisor final | `revisor-seguranca` (opus), uma vez por etapa | revisão final da `subagent-driven-development` |
 | Captura no brain | `brain-escriba` (sonnet) | publica a captura de atualização em `00 Inbox/` |
 
@@ -140,10 +145,10 @@ Souls: este protocolo exige `orquestrador`, `desenvolvedor`, `testador`, `reviso
 
 **Por etapa**
 
-1. **Escolha:** a primeira etapa, na ordem do documento, marcada `#pendente` e com todas as dependências `#concluida`. Etapas `#bloqueada` e as que dependem delas ficam para trás. Enquanto o recorte de inauguração tiver etapa não concluída, vale a ordem do recorte (seção "Recorte de inauguração (03/12/2026)"), não a do documento.
-2. **Conferência:** leia a seção da etapa, os handoffs das dependências e o código que eles citam. Se o código divergiu do que a etapa supõe, pare e relate; durante o recorte de inauguração, o planejador ajusta a etapa ao código e registra o ajuste, sem parar.
+1. **Escolha:** a primeira etapa, na ordem do documento, marcada `#pendente` e com todas as dependências `#concluida`. Etapas `#bloqueada` e as que dependem delas ficam para trás. Enquanto o recorte de inauguração tiver etapa não concluída, vale a ordem do recorte (seção "Recorte de inauguração (03/12/2026)"), não a do documento; concluído o recorte, volta a ordem do documento.
+2. **Conferência:** leia a seção da etapa, os handoffs das dependências e o código que eles citam. Se o código divergiu do que a etapa supõe, o planejador ajusta a etapa ao código e registra o ajuste no handoff, sem parar (sincronização restrita à etapa em execução, em todo o marco; ver o recorte). Só para e relata a divergência que deixe a etapa sem caminho viável ou exija decisão de arquitetura.
 3. **Início:** troque a tag para `#em-andamento` (índice e título).
-4. **Plano:** use `superpowers:writing-plans`. A spec é a seção desta etapa mais os documentos citados em "Contexto confirmado"; as "Restrições e invariantes" entram como Global Constraints. Salve em `docs/superpowers/plans/AAAA-MM-DD-m8-restaurante-distribuicao-eNN.md` (AAAA-MM-DD = a data do dia). O plano é o contrato da etapa, em fatias, e passa pela revisão de arquitetura (`revisor-arquitetura`, uma rodada) só quando a etapa cria ou contraria ADR, muda fronteira de módulo ou traz peça nova de runtime; as regras (forma do contrato, veredito, seção no plano) vivem só no `orquestrador`. A execução já está definida (abaixo): não pergunte ao usuário o método, apenas siga.
+4. **Plano:** use `superpowers:writing-plans`. A spec é a seção desta etapa mais os documentos citados em "Contexto confirmado"; as "Restrições e invariantes" entram como Global Constraints. Salve em `docs/superpowers/plans/AAAA-MM-DD-m8-restaurante-distribuicao-eNN.md` (AAAA-MM-DD = a data do dia). O plano é o contrato da etapa, em fatias, e passa pela revisão de arquitetura (`revisor-arquitetura`, uma rodada) só quando a etapa cria ou contraria ADR, quebra contrato público, faz migração destrutiva, muda fronteira de módulo ou traz peça nova de runtime; as regras (forma do contrato, veredito, seção no plano) vivem só no `orquestrador`. A execução já está definida (abaixo): não pergunte ao usuário o método, apenas siga.
 5. **Execução:** use `superpowers:subagent-driven-development` com esse plano, executado pelas souls conforme o ciclo da etapa (fatias em série, sem revisão por fatia, testador de etapa só quando o plano lista `Riscos:`, uma rodada de correção no fim), a verificação mecânica dos testes e a revisão final da etapa definidos no `orquestrador` (as regras de encaixe vivem só nele). Não invoque `superpowers:finishing-a-development-branch` ao fim da etapa: ele roda uma vez, no fim do lote.
 6. **Fechamento:** publique a captura de atualização do brain (bloco "Second Brain"). Marque `#concluida` (índice e título) só com a revisão final limpa e cada critério de aceite verificado com evidência. Diante de impedimento real, marque `#bloqueada` e preencha "Bloqueios" com causa, evidência, impacto e ação de desbloqueio. Preencha "Evidências e handoff". Rulings do ledger que mudam contrato, escopo, segurança, dados ou algo caro de desfazer vão para "Decisões para o usuário".
 
@@ -215,6 +220,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E17 | Cadeia de dependências pronta para produção | #pendente | — | `opentelemetry-api` corrigido, decisões de checksums e de scanner no CI aplicadas |
 | E18 | Coleta e entrega de alertas | #pendente | E10 | Prometheus e Alertmanager no compose, com alerta entregue a uma pessoa |
 | E19 | Pendências da FNRH agrupadas com a integração desligada | #concluida | — | Uma pendência por tipo no fechamento, em vez de uma por submissão, enquanto a FNRH não estiver configurada |
+| E20 | Correções da verificação de 28/11 | #pendente | — | Procedimentos de implantação e de backup corrigidos, transação ociosa sem limite nas etapas do fechamento e cabeçalhos do proxy aceitos no `prod` |
 
 **Implantação e inauguração**
 
@@ -222,7 +228,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 |---|---|---|---|---|
 | E11 | Ambiente de produção na nuvem (VPS) | #concluida | E10 | Override de produção com TLS Let's Encrypt, integrações não homologadas desligadas, backup no destino real, procedimento, smoke test e checklist mínimo de inauguração |
 | E12 | Teste de desempenho e tempo real | #pendente | E06, E08 | Medição de p95 < 300 ms com ~30 usuários e eventos em até 2 s |
-| E13 | Gate de inauguração (Fases 0–2) | #pendente | E09, E11, E12, E16, E17, E19 | Definição global de pronto, homologação da FNRH e cenário ponta a ponta das Fases 0–2 |
+| E13 | Gate de inauguração (Fases 0–2) | #pendente | E09, E11, E12, E16, E17, E19, E20 | Definição global de pronto, homologação da FNRH e cenário ponta a ponta das Fases 0–2 |
 
 ---
 
@@ -862,7 +868,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - `./gradlew build` → sucesso.
 - `docker compose -p` isolado `-f docker/compose.yaml up -d --build` → readiness `UP`; `down -v` em seguida.
 
-**Revisão humana:** sim
+**Revisão humana:** não. Decisão do usuário em 2026-11-28: as cadeias de lotes rodam sem ele, e o lote não para nesta etapa. A revisão do procedimento de migração (o caminho novo em `docs/operacao/implantacao.md` e no checklist mínimo) acontece antes de implantar, pela lista "Revisões antes de implantar" do `docs/roadmaps/README.md`; o handoff aponta o que revisar.
 
 **Notas para o plano:** ARCHITECTURE §11 e §15.1; nota `ZenyHotelManager - Ambiente, banco, chaves e build` (dois papéis do banco e a dívida). A ARCHITECTURE §15.1 deixa de listar a pendência na mesma mudança.
 
@@ -944,6 +950,8 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Atualização de 2026-11-28 (extensão do recorte):** a etapa entra na segunda leva do recorte, por último (depois de E18, E17 e E14), porque é irreversível e tem "Revisão humana: sim". Ela pode ser concluída antes de 03/12, mas a primeira execução real do expurgo só acontece depois que o usuário revisar a simulação: até essa revisão, a versão implantada não apaga dado em produção. O prazo-limite de 2026-12-20 continua valendo se ela não couber antes da linha de corte. Revisável pelo usuário.
 
+**Atualização de 2026-11-28 (cadeia automática):** por decisão do usuário, a etapa passa a ter "Revisão humana: não", e o lote não para nela. A irreversibilidade continua sob controle dele: o job nasce em modo simulação ou desligado em produção até ele ligar (critério abaixo), e a simulação é revisada antes da primeira execução real, pela lista "Revisões antes de implantar" do `docs/roadmaps/README.md`.
+
 **Dependências:** nenhuma dentro deste roadmap; exige o pré-requisito do cabeçalho.
 
 **Escopo:** `guests`, que guarda o dado (`sensitive_data`), com o job, o prazo em configuração e a porta que informa a data do último check-out, implementada por `reservations`; uma segunda porta, implementada por `fnrh`, informa se há submissão pendente do hóspede.
@@ -958,6 +966,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - [ ] O expurgo retido aparece em métrica e gera alerta.
 - [ ] Reexecutar o job não muda nada; ele não roda em paralelo (ShedLock).
 - [ ] Modo simulação lista as contagens sem escrever, sob permissão própria.
+- [ ] No profile `prod` e no override de produção, o job nasce em modo simulação ou desligado e só apaga dado depois que o usuário o liga por configuração do host; `docs/operacao/implantacao.md` diz como rodar a simulação, revisá-la e ligar o job (teste do padrão ou inspeção do override, registrada no handoff).
 - [ ] Cada execução vai à trilha com contagens, sem dado pessoal.
 - [ ] Hóspede expurgado que volta tem os dados pedidos de novo: a validação local da FNRH acusa `REQUIRED`, sem erro de decifragem (teste).
 - [ ] `guests` não depende de `reservations` nem de `fnrh` (`ModularityTest`); a ARCHITECTURE §13 e a SPEC §9 refletem a decisão.
@@ -968,11 +977,11 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - `./gradlew build` → sucesso.
 - `.github/scripts/check-api-breaking.sh` → nenhuma mudança `ERR` em `/api/v1`.
 
-**Revisão humana:** sim
+**Revisão humana:** não. Decisão do usuário em 2026-11-28: as cadeias de lotes rodam sem ele. A revisão acontece antes de implantar (lista "Revisões antes de implantar" do `docs/roadmaps/README.md`): o usuário revisa a simulação antes da primeira execução real, e o job fica em simulação ou desligado em produção até ele ligar; o handoff aponta o que revisar e como ligar.
 
 **Notas para o plano:**
 
-- RN-19, RN-20 e Q-07. A revisão humana cobre o prazo: a Q-07 segue no padrão da SPEC até o usuário confirmar.
+- RN-19, RN-20 e Q-07. A revisão do usuário antes de ligar o job cobre o prazo: a Q-07 segue no padrão da SPEC até ele confirmar.
 - Nota `ZenyHotelManager - Módulo guests`: a anonimização manual já apaga esses dados e a porta `GuestActiveStayCheck` é o modelo de inversão. O `fnrh` não guarda esses dados, por critério da M5 E08.
 - Decida com registro: hóspede com reserva futura, e se a descrição de gênero (M5 E15) segue o mesmo prazo.
 - O dado expurgado continua nos backups até a retenção deles vencer: o prazo fica em `docs/operacao/backup-e-restauracao.md` (E10) e no checklist de inauguração, e a restauração reaplica o expurgo.
@@ -981,7 +990,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Riscos e mitigação:**
 
-- Expurgo é irreversível: modo simulação e revisão humana; a primeira execução real só depois da simulação revisada pelo usuário.
+- Expurgo é irreversível: modo simulação, job em simulação ou desligado em produção até o usuário ligar e revisão da simulação antes de implantar; a primeira execução real só depois da simulação revisada pelo usuário.
 
 **Rollback / migração:** irreversível por desenho; o único caminho de volta é restaurar um backup.
 
@@ -1157,6 +1166,69 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
+## E20 — Correções da verificação de 28/11 — #pendente
+
+**Objetivo:** corrigir o que a verificação independente de 2026-11-28, sobre a `main` em `ab32050`, achou no procedimento de implantação, no fechamento do dia sob o `idle_in_transaction_session_timeout` e em dois pontos menores, antes da build de 03/12.
+
+**Por que agora:** o usuário implanta na VPS a partir de 03/12 seguindo `docs/operacao/implantacao.md`. Com os passos atuais, a atualização e o rollback podem construir a imagem a partir da árvore errada, e uma etapa do fechamento que passe de 60 s com dado real falha em toda nova tentativa. Entra na segunda leva do recorte de inauguração, antes da E18, para que a E18 e a E14 partam do procedimento corrigido.
+
+**Dependências:** nenhuma dentro deste roadmap; coberta pela exceção do recorte de inauguração (não depende de pagamento integrado nem do fiscal).
+
+**Escopo:**
+
+- `docs/operacao/implantacao.md`:
+  - "Atualização" (passo 3) e "Rollback" (passo 1) ganham `git fetch` e o `git checkout` do commit a implantar antes de construir.
+  - O rollback usa `--no-build`, porque `up -d` com uma tag de imagem ausente reconstrói a partir da árvore atual e rotula o resultado com a tag antiga. O Caddyfile e os scripts montados do checkout ficam no mesmo commit da imagem.
+  - A construção da imagem sai dos "Pré-requisitos" e vai para depois do `.env`.
+  - Entram o tamanho mínimo da VPS (pelo menos 4 GB de RAM, porque a construção usa `-Xmx2g`), a instalação do Docker, a definição de `$DC` antes do primeiro uso, os comandos concretos da troca da senha do admin e a instalação de `dig` e `nmap`, ou alternativas a eles.
+  - Seção nova: como limpar ou recriar o banco depois do ensaio geral e qual data operacional a VPS deve ter na abertura real (pedido do front para o roteiro de inauguração).
+- Fechamento do dia (`endofday`): a transação externa das etapas do fechamento (`EndOfDaySteps.kt`; NoShow, RoomCharges e Reports) fica ociosa enquanto o trabalho por item roda em `REQUIRES_NEW`, e o `idle_in_transaction_session_timeout=60s` das opções da conexão (`src/main/resources/application.yaml`, linhas 59–61, M8 E11) derruba a sessão: com dado real, uma etapa que passe de 60 s falha em toda nova tentativa. Correção: `SET LOCAL idle_in_transaction_session_timeout = 0` (ou um valor alto, escolhido com registro) na transação da etapa.
+- Perfil `prod`: `server.forward-headers-strategy: native`. Hoje `FilesController.kt` (linhas 163–170) devolve a URL do anexo sensível em `http://` atrás do Caddy.
+- `docs/operacao/backup-e-restauracao.md`: a verificação diária ("Verificação do backup") e o passo 1 de "Depois de restaurar" passam a usar também o `docker/compose.prod.yaml`.
+
+**Fora de escopo:** a implantação na VPS, que fica com o usuário; o limite de transação ociosa fora das etapas do fechamento, que continua em 60 s; as mudanças da E18 e da E14 no mesmo procedimento.
+
+**Critérios de aceite:**
+
+- [ ] Um teste segura a transação externa de uma etapa do fechamento ociosa por mais que o `idle_in_transaction_session_timeout` em vigor (reduzido no teste, se preciso) enquanto o trabalho por item roda em `REQUIRES_NEW`, e a etapa conclui; sem a correção, o mesmo teste falha (registrado no handoff). Cobre NoShow, RoomCharges e Reports, ou o ponto comum que as três usam.
+- [ ] Revisão do diff dos documentos e da configuração, item a item contra o Escopo: `docs/operacao/implantacao.md`, `docs/operacao/backup-e-restauracao.md` e o `server.forward-headers-strategy: native` no perfil `prod`.
+- [ ] Gate do projeto verde: `./gradlew build` e verificação do contrato.
+
+**Validação obrigatória:**
+
+- `./gradlew build` → sucesso.
+- `.github/scripts/check-api-breaking.sh main` → nenhuma mudança `ERR` em `/api/v1`.
+- Inspeção manual: diff de `docs/operacao/implantacao.md` e de `docs/operacao/backup-e-restauracao.md` contra cada item do Escopo.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- `Riscos:` do plano: concorrência (transações do fechamento). O testador de etapa ataca a transação externa ociosa, a nova tentativa de uma etapa e o vazamento do ajuste para outras transações da mesma conexão do pool (`SET LOCAL` vale só na transação; `SET` de sessão não serve).
+- A E11 escolheu os 60 s e criou o `IdleInTransactionTimeoutTest` (handoff da E11); ele continua verde e serve de modelo para o teste novo.
+- A E18 e a E14 vêm depois no recorte e também editam `docs/operacao/implantacao.md`.
+- Origem: verificação independente de 2026-11-28 sobre a `main` em `ab32050`. A seção de limpeza do banco e da data operacional atende a um pedido do `ZenyHotelManager-DesktopFront` para o roteiro de inauguração.
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Transação do fechamento sem limite de ociosidade: o ajuste fica só na transação externa da etapa, que o ShedLock e o próprio fechamento delimitam, e o `lock_timeout` de 10 s continua valendo; se o plano preferir um valor alto a 0, registra o motivo.
+- Comando errado no procedimento: a revisão do diff confere cada comando, e o usuário roda o procedimento no ensaio geral.
+
+**Rollback / migração:** sem migração; voltar é reverter o commit (configuração, código da transação e documentação).
+
+**Evidências e handoff:**
+
+- Plano: —
+- Commits: —
+- Revisão final: —
+- Critérios verificados: —
+- Decisões para o usuário: —
+- Notas para a próxima etapa: —
+
+---
+
 ## E11 — Ambiente de produção na nuvem (VPS) — #concluida
 
 **Objetivo:** preparar o ambiente de produção na VPS decidida na D2 (SPEC Q-06, 2026-11-27) para a inauguração de 03/12: HTTPS pelo Caddy com Let's Encrypt, SSE pelo proxy, segredos fora do repositório, integrações não homologadas desligadas, destino real do backup da E10 e o procedimento de implantação, com smoke test e checklist mínimo de inauguração, conforme a ARCHITECTURE §15.2.
@@ -1311,7 +1383,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** é o critério da SPEC §9 ("Para a inauguração, o mínimo são as Fases 0, 1 e 2") e a entrada do marco M9.
 
-**Dependências:** E09, E11, E12, E16, E17, E19 (que cobrem transitivamente todas as demais). Não paralelizável.
+**Dependências:** E09, E11, E12, E16, E17, E19, E20 (que cobrem transitivamente todas as demais). Não paralelizável.
 
 **Escopo:**
 
@@ -1384,3 +1456,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-11-27 — **recorte de inauguração** (hotel real usa o sistema a partir de 2026-12-03; decisões do usuário e do coordenador, aplicadas pela skill `development-roadmap` no modo atualização). D2 (Q-06) decidida pelo usuário: servidor na nuvem (VPS) com HTTPS (Caddy com Let's Encrypt). Seção nova "Recorte de inauguração (03/12/2026)" no cabeçalho: ordem E10, E11, E19, exceção ao pré-requisito (M7 parado com E04 a E08 e a E19 do M7 pendentes e a E20 estacionada na branch `roadmap/m7-pagamentos-fiscal`), "Escolha" pela ordem do recorte, sincronização com o código só na etapa em execução, linha de corte na noite de 2026-12-01 e a lista do que fica para depois. **E11** desbloqueada (`#bloqueada` → `#pendente`), renomeada para "Ambiente de produção na nuvem (VPS)", com dependência só da E10 (E14, E15 e E18 saem, com risco aceito e monitor externo do host como compensação) e escopo reduzido para 03/12 (override de produção com TLS, segredos, integrações não homologadas desligadas, destino real do backup, `implantacao.md`, smoke test e `checklist-inauguracao-minima.md`); saíram o alerta no destino real, a configuração de integrações homologadas, a rotação de chaves e a pendência do M1 E04. **E10** sem a métrica e o alerta de backup atrasado (passam para a **E18**) e com Revisão humana `não`. **E16** fora do recorte, com a R4 valendo como prazo-limite de 2026-12-20 (decisão revisável do coordenador, prós e contras na etapa). **E19** entra no recorte como terceira. Protocolo e prompt alinhados ao novo ciclo das souls (sem revisão por fatia, revisão de arquitetura numa rodada só quando a etapa a exige, testador só com `Riscos:`, uma etapa por sessão). Nenhuma etapa renumerada; só a tag da E11 mudou.
 - 2026-11-27 — **prazo da build** (correção do usuário no mesmo dia): a implantação na VPS começa em qui 03/12, com a build entregue até as 12:00. A execução vai até qua 02/12, e a linha de corte passa para a noite de qua 02/12. A manhã de 03/12 fica só para integrar o lote em andamento e gerar a build. A implantação, o smoke test, o cadastro dos dados reais, a validação no Windows e o ensaio geral ficam com o usuário, a partir das 12:00 de 03/12. Tags inalteradas.
 - 2026-11-28 — **extensão do recorte de inauguração** (decisão do usuário; E10, E11 e E19 `#concluida` na madrugada de 28/11): segunda leva antes de 03/12, na ordem E18 (alertas entregues a uma pessoa, com produção na VPS), E17 (dependências), E14 (migrações fora da `api`) e E16 (expurgo, por último: irreversível e com revisão humana). A exceção ao pré-requisito do cabeçalho passa a valer para as quatro, que não dependem de pagamento integrado nem do fiscal. Dependências conferidas, nenhuma ajustada: a E18 depende só da E10 e da M6 E10, concluídas; E17, E14 e E16 não têm dependência no roadmap. Escopo ajustado: a E14 conflita com o procedimento de implantação da E11 e passa a atualizá-lo (override, pré-voo, `implantacao.md` e checklist mínimo); a E18 leva o destino de entrega ao override e ao procedimento. Nota da decisão revisável da E16 atualizada (prazo-limite de 2026-12-20 mantido; primeira execução real só depois da simulação revisada). Linha de corte e entrega da build inalteradas. Tags inalteradas.
+- 2026-11-28 — **preparação para a cadeia automática de lotes** (decisões do usuário; skill `development-roadmap`, modo atualização, `main` em `1e18d53`). Etapa nova **E20** (correções da verificação independente de 2026-11-28 sobre `ab32050`: procedimento de implantação, `idle_in_transaction_session_timeout` nas etapas do fechamento, `forward-headers-strategy` no `prod` e verificação do backup com o `compose.prod.yaml`), no bloco "Prontidão para operação real" e na segunda leva do recorte, antes da E18; o gate E13 passou a depender dela. **Tag de inauguração:** a build de 03/12 sai da tag anotada local `inauguracao-2026-12-03`, criada pelo orquestrador que fechar a última etapa do recorte, no merge dela na `main` e sem push; correção depois da tag pela branch `hotfix/inauguracao`; etapas de fora do recorte podem seguir depois da linha de corte, porque não entram na build. **E14 e E16** com "Revisão humana: não": o lote não para nelas, e a revisão acontece antes de implantar (lista "Revisões antes de implantar" do `docs/roadmaps/README.md`); a E16 ganhou o critério do job em simulação ou desligado em produção até o usuário ligar. Depois do recorte, a "Escolha" volta à ordem do documento, com a exceção do pré-requisito do cabeçalho mantida; a sincronização da regra 2 fica restrita à etapa em execução em todo o marco, sem parar ("Como usar", recorte e passo "Conferência"). Tabela de Papéis trocada pela do template atual (modelos e esforço do desenvolvedor e do testador, condições do revisor de plano), com o passo "Plano" alinhado; o limite de 1 etapa do prompt já estava. A exceção do pré-requisito do cabeçalho passa a citar a E20 (E14–E20), para o caso de ela ficar fora do recorte. Nenhuma etapa renumerada; tags existentes inalteradas.

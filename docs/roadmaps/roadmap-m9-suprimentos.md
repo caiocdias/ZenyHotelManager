@@ -1,16 +1,16 @@
 # Roadmap — M9 Suprimentos: estoque, compras, rouparia e fichas técnicas
 
-> Arquivo: `docs/roadmaps/roadmap-m9-suprimentos.md` · branch de execução: `roadmap/m9-suprimentos` · criado em 2026-10-13 · última revisão 2026-11-06
+> Arquivo: `docs/roadmaps/roadmap-m9-suprimentos.md` · branch de execução: `roadmap/m9-suprimentos` · criado em 2026-10-13 · última revisão 2026-11-28
 >
 > Marco 9 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · marco anterior: [M8 — Restaurante, distribuição e inauguração](roadmap-m8-restaurante-distribuicao.md) · próximo marco: [M10 — Comercial e gestão](roadmap-m10-comercial-gestao.md)
 >
-> **Pré-requisito:** o gate do marco M8 (última etapa de `docs/roadmaps/roadmap-m8-restaurante-distribuicao.md`) está `#concluida`.
+> **Pré-requisito:** o gate do marco M8 (última etapa de `docs/roadmaps/roadmap-m8-restaurante-distribuicao.md`) está `#concluida`. **Exceção controlada** (decisão do usuário em 2026-11-28, exceção à regra 1 de `docs/roadmaps/README.md`, para a cadeia automática de lotes avançar o máximo possível): as etapas deste marco podem começar quando todas as etapas do M8 que não dependem de fornecedor real estiverem `#concluida`, ou seja, todas menos a M8 E09 (adaptador real do channel manager, bloqueado pela Q-05), o gate M8 E13 e as que dependem delas (hoje, nenhuma além do gate); até lá as integrações seguem nos adaptadores falsos de M7 e M8. O gate E14 deste marco não entra na exceção: continua exigindo o gate do M8 `#concluida`, com os fornecedores reais.
 
 ## Como usar
 
-Inicie uma sessão limpa do Claude Code na raiz do repositório com `claude --agent orquestrador` e cole o "Prompt de execução". Ele executa até 3 etapas em sequência na branch `roadmap/m9-suprimentos`, cada uma planejada pelo plugin superpowers e executada pelas souls (subagentes do Second Brain), e para para revisão. No fim do lote, o orquestrador integra a branch na `main` com merge local e deixa pronto o `git push origin main`, que fica com você. Para não parar em cada pedido de permissão, libere antes os comandos de build/teste do projeto nas permissões do Claude Code (os comandos oficiais estão na tabela do `CLAUDE.md`; o Docker é necessário para os testes de integração).
+Inicie uma sessão limpa do Claude Code na raiz do repositório com `claude --agent orquestrador` e cole o "Prompt de execução". Ele executa 1 etapa (2, se você for ficar longe) na branch `roadmap/m9-suprimentos`, cada uma planejada pelo plugin superpowers e executada pelas souls (subagentes do Second Brain), e para para revisão. No fim do lote, o orquestrador integra a branch na `main` com merge local e deixa pronto o `git push origin main`, que fica com você. Para não parar em cada pedido de permissão, libere antes os comandos de build/teste do projeto nas permissões do Claude Code (os comandos oficiais estão na tabela do `CLAUDE.md`; o Docker é necessário para os testes de integração).
 
-**Este roadmap foi escrito antes do código existir.** Antes da primeira etapa, sincronize-o com o código real usando a skill `development-roadmap` (modo atualização): confira caminhos, nomes de módulos, APIs públicas e convenções registrados nos handoffs de M0 a M8 e nas notas de tema do brain, e ajuste as etapas pendentes.
+**Este roadmap foi escrito antes do código existir.** A sincronização com o código (regra 2 de `docs/roadmaps/README.md`) fica restrita à etapa em execução (decisão do usuário em 2026-11-28, cadeia automática de lotes): na conferência de cada etapa, o planejador confere caminhos, nomes de módulos, APIs públicas e convenções registrados nos handoffs de M0 a M8 e nas notas de tema do brain, ajusta a etapa ao código e registra o ajuste no handoff, sem parar. Não há sincronização do roadmap inteiro antes da primeira etapa.
 
 ## Objetivo
 
@@ -88,12 +88,11 @@ Vale para toda execução deste roadmap. O planejamento e a execução de cada e
 |---|---|---|
 | Orquestrador | `orquestrador` (a sessão principal, iniciada com `claude --agent orquestrador`) | este protocolo; atualiza tags e handoffs; roda a verificação mecânica dos testes |
 | Planejador | `orquestrador` | `superpowers:writing-plans` |
-| Implementador | `desenvolvedor`, subagente por tarefa; tarefas independentes em ondas paralelas | `superpowers:subagent-driven-development`, prompt implementer |
-| Testador | `testador`, subagente nas tarefas `Risco: alto`, nas lacunas da revisão e uma vez por etapa | testes, sem tocar em código de produção |
-| Revisor de plano | `revisor-arquitetura`, subagente novo por etapa, modelo mais capaz | revisão do plano antes da execução |
-| Revisor de tarefa | `revisor-seguranca`, subagente novo por tarefa | revisão da `subagent-driven-development` |
-| Revisor final | `revisor-seguranca`, subagente novo, modelo mais capaz | revisão final da `subagent-driven-development` |
-| Captura no brain | `brain-escriba` | publica a captura de atualização em `00 Inbox/` |
+| Implementador | `desenvolvedor` (sonnet medium; opus high com risco crítico), um subagente por fatia do plano, em série | `superpowers:subagent-driven-development`, prompt implementer |
+| Testador | `testador` (sonnet medium; opus high com risco crítico), uma vez por etapa, no fim, só quando o plano lista `Riscos:` | testes, sem tocar em código de produção |
+| Revisor de plano | `revisor-arquitetura` (opus), uma rodada, só nas etapas que criam ou contrariam ADR, quebram contrato público, fazem migração destrutiva, mudam fronteira de módulo ou trazem peça nova de runtime | revisão do plano antes da execução |
+| Revisor final | `revisor-seguranca` (opus), uma vez por etapa | revisão final da `subagent-driven-development` |
+| Captura no brain | `brain-escriba` (sonnet) | publica a captura de atualização em `00 Inbox/` |
 
 Souls: este protocolo exige `orquestrador`, `desenvolvedor`, `testador`, `revisor-seguranca` e `revisor-arquitetura`. Não há fallback: se a sessão não roda como `orquestrador` ou alguma dessas souls não está instalada, pare e diga ao usuário para configurar a máquina (skill `configurar-maquina`) ou iniciar com `claude --agent orquestrador`. O caminho inline (`superpowers:executing-plans`) não vale aqui.
 
@@ -106,10 +105,10 @@ Souls: este protocolo exige `orquestrador`, `desenvolvedor`, `testador`, `reviso
 **Por etapa**
 
 1. **Escolha:** a primeira etapa, na ordem do documento, marcada `#pendente` e com todas as dependências `#concluida`. Etapas `#bloqueada` e as que dependem delas ficam para trás.
-2. **Conferência:** leia a seção da etapa, os handoffs das dependências e o código que eles citam. Se o código divergiu do que a etapa supõe, pare e relate.
+2. **Conferência:** leia a seção da etapa, os handoffs das dependências e o código que eles citam. Se o código divergiu do que a etapa supõe, o planejador ajusta a etapa ao código e registra o ajuste no handoff, sem parar (sincronização restrita à etapa em execução, ver "Como usar"). Só para e relata a divergência que deixe a etapa sem caminho viável ou exija decisão de arquitetura.
 3. **Início:** troque a tag para `#em-andamento` (índice e título).
-4. **Plano:** use `superpowers:writing-plans`. A spec é a seção desta etapa mais os documentos citados em "Contexto confirmado"; as "Restrições e invariantes" entram como Global Constraints. Salve em `docs/superpowers/plans/AAAA-MM-DD-m9-suprimentos-eNN.md` (AAAA-MM-DD = a data do dia). Antes de executar, o plano passa pela revisão de arquitetura do `orquestrador` (`revisor-arquitetura`); as regras (rodadas, veredito, seção no plano) vivem só nele. A execução já está definida (abaixo): não pergunte ao usuário o método, apenas siga.
-5. **Execução:** use `superpowers:subagent-driven-development` com esse plano, executado pelas souls conforme o ciclo por tarefa, a verificação mecânica dos testes e a revisão final da etapa definidos no `orquestrador` (as regras de encaixe vivem só nele). Não invoque `superpowers:finishing-a-development-branch` ao fim da etapa: ele roda uma vez, no fim do lote.
+4. **Plano:** use `superpowers:writing-plans`. A spec é a seção desta etapa mais os documentos citados em "Contexto confirmado"; as "Restrições e invariantes" entram como Global Constraints. Salve em `docs/superpowers/plans/AAAA-MM-DD-m9-suprimentos-eNN.md` (AAAA-MM-DD = a data do dia). O plano é o contrato da etapa, em fatias, e passa pela revisão de arquitetura (`revisor-arquitetura`, uma rodada) só quando a etapa cria ou contraria ADR, quebra contrato público, faz migração destrutiva, muda fronteira de módulo ou traz peça nova de runtime; as regras (forma do contrato, veredito, seção no plano) vivem só no `orquestrador`. A execução já está definida (abaixo): não pergunte ao usuário o método, apenas siga.
+5. **Execução:** use `superpowers:subagent-driven-development` com esse plano, executado pelas souls conforme o ciclo da etapa (fatias em série, sem revisão por fatia, testador de etapa só quando o plano lista `Riscos:`, uma rodada de correção no fim), a verificação mecânica dos testes e a revisão final da etapa definidos no `orquestrador` (as regras de encaixe vivem só nele). Não invoque `superpowers:finishing-a-development-branch` ao fim da etapa: ele roda uma vez, no fim do lote.
 6. **Fechamento:** publique a captura de atualização do brain (bloco "Second Brain"). Marque `#concluida` (índice e título) só com a revisão final limpa e cada critério de aceite verificado com evidência. Diante de impedimento real, marque `#bloqueada` e preencha "Bloqueios" com causa, evidência, impacto e ação de desbloqueio. Preencha "Evidências e handoff". Rulings do ledger que mudam contrato, escopo, segurança, dados ou algo caro de desfazer vão para "Decisões para o usuário".
 
 **Second Brain**
@@ -134,7 +133,7 @@ Qualquer outra necessidade de intervenção é decidida pelo orquestrador pela o
 ```text
 Execute o roadmap docs/roadmaps/roadmap-m9-suprimentos.md deste repositório seguindo a seção "Protocolo de execução" dele, com o plugin superpowers.
 
-Limite desta execução: no máximo 3 etapas concluídas.
+Limite desta execução: no máximo 1 etapa concluída (suba para 2 só quando for ficar longe; cada etapa a mais na mesma sessão custa bem mais tokens).
 
 1. Confira a pré-condição do protocolo: esta sessão roda como orquestrador e as souls desenvolvedor, testador, revisor-seguranca e revisor-arquitetura estão disponíveis; se não, pare e diga como resolver. Leia CLAUDE.md (e AGENTS.md, se existir) e, no roadmap, o cabeçalho inteiro, o protocolo e o índice. Se o CLAUDE.md exigir o Second Brain, confira a linha BRAIN: carregado no contexto e leia o hub. Rode git status e git branch -a.
 2. Se alguma etapa estiver #em-andamento, retome-a a partir do ledger do superpowers e do handoff; não recomece tarefas já commitadas.
@@ -192,7 +191,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** todo o marco depende desses cadastros, e é a primeira etapa: confere que o M8 terminou e fixa o layout do módulo.
 
-**Dependências:** nenhuma dentro deste roadmap; exige o gate de M8 `#concluida`. Cria o módulo `inventory`.
+**Dependências:** nenhuma dentro deste roadmap; exige o pré-requisito do cabeçalho (gate de M8 `#concluida` ou a exceção controlada). Cria o módulo `inventory`.
 
 **Escopo:**
 
@@ -220,7 +219,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Revisão humana:** não
 
-**Notas para o plano:** primeira etapa do marco: o roadmap foi escrito antes do código, então confira antes que ele foi sincronizado (ver "Como usar"). H3: o carrinho de camareira é um `StockLocation` do tipo carrinho vinculado a um colaborador (`staff`, Plataforma) ou usuário; guarde só o id e, se `inventory` passar a depender de `staff`, registre a aresta na tabela da ARCHITECTURE §3.1. Regras em SPEC §5.17 e §8.2.13. Layout de módulo, permissões e testes seguem as notas `ZenyHotelManager - Arquitetura e estrutura de módulos`, `ZenyHotelManager - Segurança, autenticação e autorização` e `ZenyHotelManager - Testes de integração`; CNPJ pelo tipo do kernel (`ZenyHotelManager - Tipos do kernel`); a `StaffApi` está em `ZenyHotelManager - Módulos hotel e staff`. A captura de atualização propõe a nota nova `ZenyHotelManager - Módulo inventory`.
+**Notas para o plano:** primeira etapa do marco: o roadmap foi escrito antes do código, e a sincronização é feita só nesta etapa, na conferência (ver "Como usar"). H3: o carrinho de camareira é um `StockLocation` do tipo carrinho vinculado a um colaborador (`staff`, Plataforma) ou usuário; guarde só o id e, se `inventory` passar a depender de `staff`, registre a aresta na tabela da ARCHITECTURE §3.1. Regras em SPEC §5.17 e §8.2.13. Layout de módulo, permissões e testes seguem as notas `ZenyHotelManager - Arquitetura e estrutura de módulos`, `ZenyHotelManager - Segurança, autenticação e autorização` e `ZenyHotelManager - Testes de integração`; CNPJ pelo tipo do kernel (`ZenyHotelManager - Tipos do kernel`); a `StaffApi` está em `ZenyHotelManager - Módulos hotel e staff`. A captura de atualização propõe a nota nova `ZenyHotelManager - Módulo inventory`.
 
 **Bloqueios:** Nenhum bloqueio conhecido.
 
@@ -726,7 +725,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** é a última funcionalidade da Fase 3 e não depende das demais etapas deste marco.
 
-**Dependências:** nenhuma dentro deste roadmap; exige o gate de M8 `#concluida`. Independente das etapas de `inventory` e `linen`.
+**Dependências:** nenhuma dentro deste roadmap; exige o pré-requisito do cabeçalho (gate de M8 `#concluida` ou a exceção controlada). Independente das etapas de `inventory` e `linen`.
 
 **Escopo:**
 
@@ -883,7 +882,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** é o critério de entrada do marco M10.
 
-**Dependências:** E11, E13 (que dependem transitivamente de todas as demais).
+**Dependências:** E11, E13 (que dependem transitivamente de todas as demais). Exige também o gate do M8 (M8 E13) `#concluida`: a exceção controlada do cabeçalho não vale para este gate, que continua exigindo os fornecedores reais.
 
 **Escopo:**
 
@@ -938,3 +937,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-10-27 — protocolo de execução migrado para as souls do Second Brain: a sessão roda como `orquestrador-etapa` (`claude --agent orquestrador-etapa`), e as tarefas passam por `desenvolvedor` → `testador` → verificação mecânica dos testes → `revisor-seguranca`; a captura do brain é publicada pelo `brain-escriba`. Sem fallback para os prompts padrão do superpowers nem para `executing-plans`. Nenhuma etapa, tag, evidência ou handoff mudou.
 - 2026-10-29 — protocolo de execução alinhado ao template atual da skill `development-roadmap`: o orquestrador passou de `orquestrador-etapa` para `orquestrador` (`claude --agent orquestrador`), entrou o papel "Revisor de plano" (`revisor-arquitetura`, pré-condição das souls e passo 1 do prompt) e o passo "Plano" diz que o plano passa pela revisão de arquitetura do orquestrador antes de executar. Só "Como usar", "Protocolo de execução" e "Prompt de execução" mudaram; etapas, handoffs e entradas anteriores do histórico seguem como estavam.
 - 2026-11-06 — revisão de arquitetura (`docs/superpowers/specs/2026-11-06-revisao-arquitetura-roadmaps-design.md`). Protocolo e prompt alinhados ao template de 2026-11-05. Novas restrições: sistema em produção e convenções de contrato e de dependências. Depois da revisão do `revisor-arquitetura`: critérios para o estado real do dia da implantação (E07, E08, E12) e teste de atualização no gate. Nenhuma etapa nova; tags inalteradas.
+- 2026-11-28 — **preparação para a cadeia automática de lotes** (decisão do usuário; skill `development-roadmap`, modo atualização). Exceção controlada à regra 1 no pré-requisito: o marco pode começar com todas as etapas do M8 que não dependem de fornecedor real `#concluida` (todas menos M8 E09, E13 e as que dependem delas), com os adaptadores falsos; o gate E14 continua exigindo o gate do M8. E01 e E11 citam o pré-requisito do cabeçalho em vez do gate do M8. Nenhuma etapa depende de decisão em aberto (Q-xx). Tabela de Papéis trocada pela do template atual da skill `development-roadmap` (fatias em série, sem revisor de tarefa, modelos e esforço do desenvolvedor e do testador, condições do revisor de plano), com os passos "Conferência", "Plano" e "Execução" e o "Como usar" alinhados; limite de 1 etapa no prompt de execução. Sincronização da regra 2 restrita à etapa em execução, feita na conferência, sem parar. Nenhuma etapa renumerada; tags inalteradas.
