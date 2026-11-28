@@ -46,10 +46,10 @@ Resumo do que sobe: `proxy` (Caddy, **única** peça com porta publicada: 80/tcp
      git checkout <commit>
      docker build -f docker/Dockerfile -t "zeny-hotel-manager:$ZENY_VERSION" .
      docker build -t "zeny-postgres:$ZENY_VERSION" docker/postgres
-     docker save "zeny-hotel-manager:$ZENY_VERSION" "zeny-postgres:$ZENY_VERSION" | gzip > "zeny-$ZENY_VERSION.tar.gz"
+     docker save "zeny-hotel-manager:$ZENY_VERSION" "zeny-postgres:$ZENY_VERSION" | gzip > "$HOME/zeny-$ZENY_VERSION.tar.gz"
      ```
 
-     Envie o arquivo à VPS (`scp`) e rode lá `gunzip -c "zeny-$ZENY_VERSION.tar.gz" | docker load`. Guarde o arquivo: ele serve ao rollback.
+     O arquivo fica **fora do clone** (aqui, no `$HOME`), dos dois lados: dentro dele, o `git status --short` da atualização e do rollback deixaria de sair vazio. Envie-o à VPS (`scp "$HOME/zeny-$ZENY_VERSION.tar.gz" <usuário>@<vps>:`, que grava no `$HOME` de lá) e rode lá `gunzip -c "$HOME/zeny-$ZENY_VERSION.tar.gz" | docker load`. Guarde o arquivo: ele serve ao rollback.
    - **Registre o commit de cada versão** (`git rev-parse HEAD` no momento do build) junto da tag: é o que a atualização e o rollback precisam saber.
 7. **Primeiro `up` com o staging do Let's Encrypt**, para testar o DNS e a emissão sem gastar o limite do provedor. Acrescente ao `docker/.env` a linha `ZENY_ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory` e suba. O `--no-build` garante que sobem as imagens do passo 6: com uma tag ausente, o `up` falha em vez de construir outra imagem por conta própria.
 
@@ -74,21 +74,24 @@ No primeiro boot (banco sem usuários) a `api` cria o administrador inicial com 
    read -rs -p 'Senha inicial do admin: ' ZENY_OLD_PASSWORD; echo        # a ZENY_ADMIN_PASSWORD do docker/.env
    read -rs -p 'Senha nova (12 a 128 caracteres): ' ZENY_NEW_PASSWORD; echo
    export ZENY_OLD_PASSWORD ZENY_NEW_PASSWORD
-   # login (o "admin" é o ZENY_ADMIN_LOGIN do docker/.env)
-   login=$(jq -n '{login: "admin", password: env.ZENY_OLD_PASSWORD, device: {id: "implantacao-vps", name: "Implantação na VPS"}}' \
-       | curl -fsS --max-time 30 -H 'Content-Type: application/json' --data-binary @- "$BASE/api/v1/auth/login")
-   jq '.passwordChangeRequired' <<<"$login"                                   # true
-   # troca da senha com o accessToken do login
-   jq -n '{currentPassword: env.ZENY_OLD_PASSWORD, newPassword: env.ZENY_NEW_PASSWORD}' \
-       | curl -fsS --max-time 30 -o /dev/null -w '%{http_code}\n' -H 'Content-Type: application/json' \
-           -H @<(jq -r '"Authorization: Bearer " + .accessToken' <<<"$login") \
-           --data-binary @- "$BASE/api/v1/auth/password"                       # 204
-   # refresh: o access token novo já vem sem a pendência; depois, sai da sessão
-   renewed=$(jq '{refreshToken}' <<<"$login" \
-       | curl -fsS --max-time 30 -H 'Content-Type: application/json' --data-binary @- "$BASE/api/v1/auth/refresh")
-   jq '.passwordChangeRequired' <<<"$renewed"                                 # false
-   curl -fsS --max-time 30 -o /dev/null -w '%{http_code}\n' -X POST \
-       -H @<(jq -r '"Authorization: Bearer " + .accessToken' <<<"$renewed") "$BASE/api/v1/auth/logout"   # 204
+   # login (o "admin" é o ZENY_ADMIN_LOGIN do docker/.env); recusado, nada mais é enviado
+   if login=$(jq -n '{login: "admin", password: env.ZENY_OLD_PASSWORD, device: {id: "implantacao-vps", name: "Implantação na VPS"}}' \
+       | curl -fsS --max-time 30 -H 'Content-Type: application/json' --data-binary @- "$BASE/api/v1/auth/login"); then
+       jq '.passwordChangeRequired' <<<"$login"                               # true
+       # troca da senha com o accessToken do login
+       jq -n '{currentPassword: env.ZENY_OLD_PASSWORD, newPassword: env.ZENY_NEW_PASSWORD}' \
+           | curl -fsS --max-time 30 -o /dev/null -w '%{http_code}\n' -H 'Content-Type: application/json' \
+               -H @<(jq -r '"Authorization: Bearer " + .accessToken' <<<"$login") \
+               --data-binary @- "$BASE/api/v1/auth/password"                   # 204
+       # refresh: o access token novo já vem sem a pendência; depois, sai da sessão
+       renewed=$(jq '{refreshToken}' <<<"$login" \
+           | curl -fsS --max-time 30 -H 'Content-Type: application/json' --data-binary @- "$BASE/api/v1/auth/refresh")
+       jq '.passwordChangeRequired' <<<"$renewed"                             # false
+       curl -fsS --max-time 30 -o /dev/null -w '%{http_code}\n' -X POST \
+           -H @<(jq -r '"Authorization: Bearer " + .accessToken' <<<"$renewed") "$BASE/api/v1/auth/logout"   # 204
+   else
+       echo 'login recusado: confira a senha inicial antes de tentar de novo (falhas seguidas bloqueiam a conta)' >&2
+   fi
    unset ZENY_OLD_PASSWORD ZENY_NEW_PASSWORD login renewed
    ```
 
@@ -139,28 +142,31 @@ O ensaio geral roda na própria VPS, com hóspedes, reservas, contas e anexos de
    docker volume rm zeny_db-data zeny_storage-data  # APAGA o banco e os anexos do ensaio
    ```
 
-   Os demais volumes (`zeny_proxy-data`, `zeny_proxy-config`, `zeny_db-socket`) ficam.
+   Os demais volumes (`zeny_proxy-data`, `zeny_proxy-config`, `zeny_db-socket` e, se existir, `zeny_backup-target-certs`, que só o destino de teste usa) ficam.
 3. **Aponte o backup para dois buckets novos.** O repositório do pgBackRest e o espelho dos anexos guardam o ensaio, e não servem ao banco novo:
    - O banco recriado tem outro *system identifier*, e o *stanza* `zeny` que já existe no repositório recusa: o `stanza-create` e o `check` do `backup` falham (o log repete `preparo falhou ... nova tentativa em 60 s`) e o `archive-push` do `db` também, com o WAL acumulando no `pg_wal`.
    - O espelho, com o `storage` novo vazio e o bucket de espelho cheio, recusa o `--remove` (`RECUSA` no log) e mantém os anexos do ensaio como correntes.
    - O caminho do repositório no bucket é fixo (`PGBACKREST_REPO1_PATH: /pgbackrest` e `PGBACKREST_STANZA: zeny`, no `docker/compose.yaml` e no `docker/backup/compose.restore.yaml`); o que o `docker/.env` muda é o bucket. Crie no provedor **dois buckets novos** com a mesma configuração dos primeiros (versionamento, expiração das versões não correntes em 30 dias; `backup-e-restauracao.md`, "Destino na nuvem (produção)"), dê às duas credenciais as mesmas permissões sobre os buckets novos (ainda sem `s3:DeleteObjectVersion`) e troque no `docker/.env` `ZENY_BACKUP_S3_BUCKET` e `ZENY_BACKUP_FILES_BUCKET` pelos nomes novos. A `ZENY_BACKUP_CIPHER_PASS` pode continuar a mesma (já está no cofre).
    - Os buckets do ensaio: as credenciais do servidor não apagam versões (é a imutabilidade do backup), então limpá-los é ação sua, no console do provedor, com a conta dona e fora da VPS, quando não precisar mais deles.
 4. **Primeiro boot de novo.** O banco novo não tem usuários, e a `api` só sobe com o administrador inicial: preencha de novo `ZENY_ADMIN_PASSWORD` no `docker/.env` (o comando `openssl` do cabeçalho do `docker/.env.prod.example`), rode `docker/prod/preflight.sh docker/.env` (saída 0; o aviso da senha do admin é esperado agora) e `$DC up -d --no-build`. O Flyway aplica as migrações no banco vazio, a `api` cria o administrador e o hotel, e o `storage-init` cria o bucket dos anexos. Depois siga, na ordem: "Primeiro boot" (trocar a senha do admin e apagar `ZENY_ADMIN_PASSWORD` do `.env`), "Smoke test" e "Primeira cópia do backup" (itens 1 a 3, agora nos buckets novos).
-5. **Data operacional da abertura.** O hotel nasce no primeiro boot com a data operacional igual a **hoje no fuso do hotel** (`America/Sao_Paulo`), e a data só avança pelo fechamento do dia (RN-01). Por isso o banco é recriado **no dia da abertura**: recriado na véspera, o primeiro check-in cairia na data da véspera. Antes do primeiro check-in, confira com qualquer usuário (aqui, o admin com a senha nova):
+5. **Data operacional da abertura.** O hotel nasce no primeiro boot com a data operacional igual a **hoje no fuso do hotel** (`America/Sao_Paulo`), e a data só avança pelo fechamento do dia (RN-01). O fechamento automático roda a cada minuto e fecha a data quando vence o `endOfDayTime` das configurações operacionais do hotel (padrão 03:00; antes de 12:00 é a madrugada seguinte), até 24 h depois do vencimento (`zeny.endofday.trigger.catch-up-window: PT24H` no `application.yaml`). Por isso o banco é recriado **no dia da abertura**: recriado na véspera, o hotel nasce com a data da véspera, e o fechamento automático das 03:00 teria de fechar um dia vazio antes da abertura. Antes do primeiro check-in, confira com qualquer usuário (aqui, o admin com a senha nova):
 
    ```bash
    BASE=https://hotel.exemplo.com.br
    read -rs -p 'Senha do admin: ' ZENY_ADMIN_SECRET; echo; export ZENY_ADMIN_SECRET
-   login=$(jq -n '{login: "admin", password: env.ZENY_ADMIN_SECRET, device: {id: "implantacao-vps", name: "Implantação na VPS"}}' \
-       | curl -fsS --max-time 30 -H 'Content-Type: application/json' --data-binary @- "$BASE/api/v1/auth/login")
-   curl -fsS --max-time 30 -H @<(jq -r '"Authorization: Bearer " + .accessToken' <<<"$login") \
-       "$BASE/api/v1/hotel/business-date"                                     # {"businessDate":"<hoje>","timezone":"America/Sao_Paulo"}
-   curl -fsS --max-time 30 -o /dev/null -w '%{http_code}\n' -X POST \
-       -H @<(jq -r '"Authorization: Bearer " + .accessToken' <<<"$login") "$BASE/api/v1/auth/logout"   # 204
+   if login=$(jq -n '{login: "admin", password: env.ZENY_ADMIN_SECRET, device: {id: "implantacao-vps", name: "Implantação na VPS"}}' \
+       | curl -fsS --max-time 30 -H 'Content-Type: application/json' --data-binary @- "$BASE/api/v1/auth/login"); then
+       curl -fsS --max-time 30 -H @<(jq -r '"Authorization: Bearer " + .accessToken' <<<"$login") \
+           "$BASE/api/v1/hotel/business-date" | jq .                          # {"businessDate": "<hoje>", "timezone": "America/Sao_Paulo"}
+       curl -fsS --max-time 30 -o /dev/null -w '%{http_code}\n' -X POST \
+           -H @<(jq -r '"Authorization: Bearer " + .accessToken' <<<"$login") "$BASE/api/v1/auth/logout"   # 204
+   else
+       echo 'login recusado: confira a senha antes de tentar de novo' >&2
+   fi
    unset ZENY_ADMIN_SECRET login
    ```
 
-   O `businessDate` tem de ser o dia da abertura. Se vier a véspera, não lance nada: o fechamento do dia é o que leva a data ao dia seguinte.
+   O `businessDate` tem de ser o dia da abertura. **Se vier a véspera, não lance nada antes de fechá-la.** Depois do `endOfDayTime`, o fechamento automático a fecha em até 1 min (com a `api` no ar): confira de novo. Para fechar já, rode o fechamento manual da véspera pelo front ou por `POST /api/v1/end-of-day/runs`, com o corpo `{"businessDate": "<véspera>"}` e um `Idempotency-Key` (o admin tem `endofday.runs.execute`). A resposta traz `status` `COMPLETED`; `RUNNING` quer dizer que o fechamento continua, e você acompanha por `GET /api/v1/end-of-day/runs/{id}`; `FAILED` mostra nas `steps` a etapa que falhou. Depois, confira o `businessDate` de novo. Aviso: o fechamento de um hotel recém-criado e vazio não foi exercitado antes da inauguração. Se ele falhar, o caminho conhecido é recriar o banco no próprio dia: os passos 1 a 4, de novo com dois buckets novos, porque o banco recriado tem outro *system identifier*.
 6. **Cadastros de novo.** O banco novo só tem o administrador e o hotel com os padrões: o cadastro do hotel, as UHs, as tarifas, os usuários e as impressoras feitos no ensaio precisam ser refeitos pelo front antes de abrir.
 
 ## Atualização
@@ -174,12 +180,12 @@ Cada versão nova é uma tag nova em `ZENY_VERSION`, construída do commit da `m
    ```bash
    git fetch origin
    git checkout <commit>            # o da main com o gate verde
-   git status --short               # vazio: nenhuma mudança local no checkout (o docker/.env é ignorado pelo Git)
+   git status --short               # vazio: nenhuma mudança local (o docker/.env é ignorado; os .tar.gz ficam fora do clone)
    git rev-parse HEAD               # registre o commit com a tag nova
    ```
 
    **Mude `ZENY_VERSION` no `docker/.env`** para a tag nova, rode `docker/prod/preflight.sh docker/.env` e construa as imagens com a tag nova (Instalação, passo 6: `$DC build` na VPS, ou `docker load` do arquivo construído na sua máquina no mesmo commit).
-4. **Suba a versão nova:** `$DC up -d --no-build` (com `--no-build`, uma tag que não foi construída faz o `up` falhar em vez de construir outra imagem; recria só o que mudou; o `db` e o `backup`, que usam a imagem `zeny-postgres`, também recriam: o `db` reinicia com uma pequena parada). Acompanhe: `$DC logs -f --tail 50 api` até a readiness, e `docker/prod/smoke-test.sh` (seção acima).
+4. **Suba a versão nova:** `$DC up -d --no-build` (com `--no-build`, uma tag que não foi construída faz o `up` falhar em vez de construir outra imagem; recria só o que mudou; o `db` e o `backup`, que usam a imagem `zeny-postgres`, também recriam: o `db` reinicia com uma pequena parada). **Logo depois**, recrie os serviços que só montam arquivos do checkout: `$DC up -d --no-build --force-recreate proxy storage-mirror storage-init`. O Compose não recria um serviço cuja configuração não mudou (ele não olha o conteúdo dos arquivos montados), e o bind mount de um arquivo único fica preso ao inode antigo depois do `git checkout`, que grava o arquivo novo em outro inode. Sem a recriação, o `proxy` seguiria com o `Caddyfile.prod` e o `routes.caddy` antigos, o `storage-mirror` com o `mirror-entrypoint.sh` antigo e o `storage-init` (de uso único e idempotente: roda de novo) com o `init-storage.sh` antigo. A `api`, o `db` e o `backup` já foram recriados pela troca da tag; o `proxy` fica alguns segundos fora. Acompanhe: `$DC logs -f --tail 50 api` até a readiness, e `docker/prod/smoke-test.sh` (seção acima).
 5. **Verificação pós-implantação** (próxima seção). Se falhar: rollback.
 
 Evite atualizar com o hotel em operação (recepção e PDV ficam sem o servidor por alguns minutos; os apps com modo offline seguem).
@@ -214,7 +220,7 @@ Voltar de versão **não muda dados** e só funciona porque as migrações são 
    docker image ls 'zeny-*'         # as imagens com a tag anterior ainda estão no host?
    ```
 
-2. `$DC up -d --no-build` (recria `api`, `db` e `backup` com a tag anterior), depois a verificação. **Nunca sem o `--no-build`:** com a tag ausente do host, o `up -d` sozinho constrói uma imagem nova a partir da árvore atual e a rotula com a tag antiga, e o "rollback" subiria outro código com o nome da versão anterior. Com o `--no-build`, a tag ausente faz o `up` falhar (o Compose tenta baixar a imagem de um registro e não a acha). Nesse caso, reconstrua a partir do commit registrado, já no checkout do passo 1 (`$DC build`), ou `docker load` o arquivo guardado daquela versão (Instalação, passo 6), confira com `docker image ls 'zeny-*'` e repita o `$DC up -d --no-build`.
+2. `$DC up -d --no-build` (recria `api`, `db` e `backup` com a tag anterior) e, logo depois, `$DC up -d --no-build --force-recreate proxy storage-mirror storage-init`, para o `Caddyfile.prod`, o `routes.caddy` e os scripts do commit anterior valerem (o motivo está no passo 4 da atualização); depois, a verificação. **Nunca sem o `--no-build`:** com a tag ausente do host, o `up -d` sozinho constrói uma imagem nova a partir da árvore atual e a rotula com a tag antiga, e o "rollback" subiria outro código com o nome da versão anterior. Com o `--no-build`, a tag ausente faz o `up` falhar (o Compose tenta baixar a imagem de um registro e não a acha). Nesse caso, reconstrua a partir do commit registrado, já no checkout do passo 1 (`$DC build`), ou `docker load` o arquivo guardado daquela versão (Instalação, passo 6), confira com `docker image ls 'zeny-*'` e repita o `$DC up -d --no-build`.
 3. Se a versão nova **gravou dados que a anterior não entende** ou o banco foi danificado, o caminho é o backup: restauração em ponto no tempo logo antes da atualização (`backup-e-restauracao.md`, "Restauração em ponto no tempo"), com o `T` anotado no passo 1 da atualização. Isso perde o que foi gravado depois de `T`.
 4. Registre o motivo do rollback e o commit.
 

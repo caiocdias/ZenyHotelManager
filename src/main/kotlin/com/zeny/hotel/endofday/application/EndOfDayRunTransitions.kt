@@ -65,7 +65,8 @@ class EndOfDayRunTransitions(
      * ([EndOfDayIssues.notifyGrouped]), depois do [work], na mesma transação.
      *
      * A primeira instrução da transação troca o `idle_in_transaction_session_timeout` dela por
-     * [STEP_IDLE_IN_TRANSACTION_TIMEOUT] (`SET LOCAL`, desfeito no commit ou no rollback).
+     * [STEP_IDLE_IN_TRANSACTION_TIMEOUT] (o `SET LOCAL`, feito por `set_config(…, true)`, desfeito no commit ou no
+     * rollback).
      */
     @Audited(EndOfDayAudit.COMPLETE_STEP)
     @Transactional
