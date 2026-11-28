@@ -220,7 +220,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E17 | Cadeia de dependências pronta para produção | #pendente | — | `opentelemetry-api` corrigido, decisões de checksums e de scanner no CI aplicadas |
 | E18 | Coleta e entrega de alertas | #pendente | E10 | Prometheus e Alertmanager no compose, com alerta entregue a uma pessoa |
 | E19 | Pendências da FNRH agrupadas com a integração desligada | #concluida | — | Uma pendência por tipo no fechamento, em vez de uma por submissão, enquanto a FNRH não estiver configurada |
-| E20 | Correções da verificação de 28/11 | #pendente | — | Procedimentos de implantação e de backup corrigidos, transação ociosa sem limite nas etapas do fechamento e cabeçalhos do proxy aceitos no `prod` |
+| E20 | Correções da verificação de 28/11 | #em-andamento | — | Procedimentos de implantação e de backup corrigidos, transação ociosa sem limite nas etapas do fechamento e cabeçalhos do proxy aceitos no `prod` |
 
 **Implantação e inauguração**
 
@@ -1166,7 +1166,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E20 — Correções da verificação de 28/11 — #pendente
+## E20 — Correções da verificação de 28/11 — #em-andamento
 
 **Objetivo:** corrigir o que a verificação independente de 2026-11-28, sobre a `main` em `ab32050`, achou no procedimento de implantação, no fechamento do dia sob o `idle_in_transaction_session_timeout` e em dois pontos menores, antes da build de 03/12.
 
