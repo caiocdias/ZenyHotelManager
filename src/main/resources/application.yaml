@@ -513,6 +513,13 @@ spring:
   main:
     banner-mode: off
 
+# Atrás do proxy (Caddy, ARCHITECTURE §15): o Caddy está na rede do compose, com IP privado, e o
+# RemoteIpValve do Tomcat (native) só confia nos X-Forwarded-* vindos de IP privado. A api não
+# publica porta, e o Caddy sobrescreve os X-Forwarded-* do cliente. Com isso a URL de download que
+# o FilesController monta (serverUrl) sai em https://<domínio>, não em http://.
+server:
+  forward-headers-strategy: native
+
 # Sem Swagger UI nem /v3/api-docs em produção (ARCHITECTURE §7): o contrato publicado é o
 # api/openapi.yaml do repositório.
 springdoc:

@@ -70,6 +70,11 @@ class ProdProfileConfigurationTest {
         property("logging.structured.format.console") shouldBe "ecs"
     }
 
+    @Test
+    fun `cabecalhos do proxy aceitos`() {
+        property("server.forward-headers-strategy") shouldBe "native"
+    }
+
     private companion object {
         const val TERMINALS = "zeny.payments.smart-pos.terminals"
     }
