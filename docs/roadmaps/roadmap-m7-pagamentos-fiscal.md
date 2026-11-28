@@ -1,16 +1,18 @@
 # Roadmap — M7 Pagamentos integrados e fiscal
 
-> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-11-26
+> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-11-28
 >
 > Marco 7 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · anterior: [M6 — Operação diária e fechamento](roadmap-m6-operacao-fechamento.md) · próximo: [M8 — Restaurante, distribuição e inauguração](roadmap-m8-restaurante-distribuicao.md)
 >
 > **Pré-requisito:** o gate do marco M6 (última etapa de `docs/roadmaps/roadmap-m6-operacao-fechamento.md`) está `#concluida`. **Atendido:** o gate E12 do M6 está `#concluida`, com a revisão humana aprovada pelo usuário em 2026-11-20 (H24 d do M6), e foi integrado na `main` em `93b3124` e `8450920`. A homologação da FNRH (M5 E09) segue `#bloqueada` pela Q-12, cobrada pelo gate de inauguração (M8 E13).
+>
+> **Migrações fora de ordem (2026-11-28):** a `main` já tem a `V2026_11_27_1800__create_fnrh_report_integration_status.sql` (M8 E19), que vai à produção em 2026-12-03. As migrações da E20 nesta branch, `payments/V2026_11_27_1600__create_card_tokens.sql` e `payments/V2026_11_27_1700__require_no_end_actor_on_active_card_tokens.sql`, ficam abaixo dela, e o Flyway recusa a validação num banco que já aplicou a `_1800` (migração resolvida e não aplicada abaixo da última aplicada). Antes do merge na `main`, elas são renumeradas para um timestamp acima de `V2026_11_27_1800` e de qualquer migração mais nova da `main` na data, sem mudar o conteúdo. No fechamento do lote, o merge da `main` na branch confere isso: nenhuma migração que a branch acrescenta (`git diff --name-only main...HEAD -- src/main/resources/db/migration`) pode ter versão menor ou igual à maior versão já presente na `main`. Vale para toda migração nova deste marco.
 
 ## Como usar
 
 Inicie uma sessão limpa do Claude Code na raiz do repositório com `claude --agent orquestrador` e cole o "Prompt de execução". Ele executa até 3 etapas em sequência na branch `roadmap/m7-pagamentos-fiscal`, cada uma planejada pelo plugin superpowers e executada pelas souls (subagentes do Second Brain), e para para revisão. No fim do lote, o orquestrador integra a branch na `main` com merge local e deixa pronto o `git push origin main`, que fica com você. Para não parar em cada pedido de permissão, libere antes os comandos de build/teste do projeto nas permissões do Claude Code (os comandos oficiais estão na tabela do `CLAUDE.md`; o Docker é necessário para os testes de integração).
 
-**Sincronizado com o código em 2026-11-21** (`main` em `8450920`, depois do gate do M6), pela skill `development-roadmap` no modo atualização (regra 2 de `docs/roadmaps/README.md`). O que o M6 deixou e foi conferido no código está em "Base técnica herdada do M6", em "Contexto confirmado". Se a `main` mudar antes do primeiro lote, confira de novo os itens citados.
+**Sincronizado com o código em 2026-11-21** (`main` em `8450920`, depois do gate do M6), pela skill `development-roadmap` no modo atualização (regra 2 de `docs/roadmaps/README.md`). O que o M6 deixou e foi conferido no código está em "Base técnica herdada do M6", em "Contexto confirmado". Se a `main` mudar antes do primeiro lote, confira de novo os itens citados. Desde 2026-11-28 (decisão do usuário, cadeia automática de lotes; regra 2 de `docs/roadmaps/README.md`), a sincronização fica restrita à etapa em execução: na conferência, o planejador ajusta a etapa ao código e registra o ajuste no handoff, sem parar.
 
 ## Objetivo
 
@@ -64,6 +66,7 @@ Integrar os meios de pagamento e a emissão fiscal ao servidor: cobrança Pix co
 - **Saúde:** status por endpoint e métricas; a readiness não depende de provedor externo, sem `HealthIndicator` novo (ARCHITECTURE §16).
 - **Contrato:** enum de resposta que cresce sai como `x-extensible-enum`; `pattern` válido em ECMA-262; sem `DELETE`. Biblioteca nova entra pelo catálogo, com os lockfiles regravados e sem High ou Critical novo no scanner.
 - **Arredondamento:** só a função única de `Money` (M0 E03); nenhum módulo arredonda por conta própria.
+- **Produção desde 2026-12-03:** com o recorte de inauguração do M8, há dado real em produção a partir de 03/12. Toda migração deste marco é só aditiva ou em duas fases (a versão anterior da `api` continua subindo com ela aplicada), com backup e o procedimento de implantação da M8 E11 (`docs/operacao/implantacao.md`) antes de cada versão, e com versão acima da maior migração da `main` (ver o cabeçalho).
 
 ## Hipóteses e decisões em aberto
 
@@ -129,7 +132,7 @@ Souls: este protocolo exige `orquestrador`, `desenvolvedor`, `testador`, `reviso
 **Por etapa**
 
 1. **Escolha:** a primeira etapa, na ordem do documento, marcada `#pendente` e com todas as dependências `#concluida`. Etapas `#bloqueada` e as que dependem delas ficam para trás.
-2. **Conferência:** leia a seção da etapa, os handoffs das dependências e o código que eles citam. Se o código divergiu do que a etapa supõe, pare e relate.
+2. **Conferência:** leia a seção da etapa, os handoffs das dependências e o código que eles citam. Se o código divergiu do que a etapa supõe, o planejador ajusta a etapa ao código e registra o ajuste no handoff, sem parar (sincronização restrita à etapa em execução, ver "Como usar"). Só para e relata a divergência que deixe a etapa sem caminho viável ou exija decisão de arquitetura.
 3. **Início:** troque a tag para `#em-andamento` (índice e título).
 4. **Plano:** use `superpowers:writing-plans`. A spec é a seção desta etapa mais os documentos citados em "Contexto confirmado"; as "Restrições e invariantes" entram como Global Constraints. Salve em `docs/superpowers/plans/AAAA-MM-DD-m7-pagamentos-fiscal-eNN.md` (AAAA-MM-DD = a data do dia). Antes de executar, o plano passa pela revisão de arquitetura do `orquestrador` (`revisor-arquitetura`); as regras (rodadas, veredito, seção no plano) vivem só nele. A execução já está definida (abaixo): não pergunte ao usuário o método, apenas siga.
 5. **Execução:** use `superpowers:subagent-driven-development` com esse plano, executado pelas souls conforme o ciclo por tarefa, a verificação mecânica dos testes e a revisão final da etapa definidos no `orquestrador` (as regras de encaixe vivem só nele). Não invoque `superpowers:finishing-a-development-branch` ao fim da etapa: ele roda uma vez, no fim do lote.
@@ -1113,6 +1116,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 **Notas para o plano:**
 
 - Leia a revisão de arquitetura do plano da E03 (I9, Menores 5 e 10: §8.3, rotação, `ownerType`, token de uso único que não serve para garantia).
+- **Renumerar as migrações antes do merge (2026-11-28):** a `main` já tem a `V2026_11_27_1800__create_fnrh_report_integration_status.sql` (M8 E19), que vai à produção em 03/12. As migrações desta etapa, `payments/V2026_11_27_1600__create_card_tokens.sql` e `payments/V2026_11_27_1700__require_no_end_actor_on_active_card_tokens.sql`, ficam fora de ordem, e o Flyway recusa a validação. Na retomada, renumere as duas acima de `V2026_11_27_1800` (e de qualquer migração mais nova da `main`), mantendo a ordem entre elas e o conteúdo, e atualize as referências ao nome no código, nos testes e na documentação. No fechamento do lote, o merge da `main` na branch confere isso antes do gate (cabeçalho).
 
 **Bloqueios:** Nenhum bloqueio conhecido.
 
@@ -1718,3 +1722,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-11-26 (orquestrador, quarto lote): H15 decidida por delegação do usuário: a guarda de PAN saiu da E03 para a etapa nova E21, antes dela; a E03 volta a `#pendente` até a E21 fechar. O M7 passa a ter 21 etapas. Nenhuma tag de etapa não executada mudou.
 - 2026-11-27 (orquestrador, quarto lote): E21 `#concluida` (guarda de PAN nos DTOs e no log).
 - 2026-11-27 (orquestrador, quarto lote): E03 `#concluida` (cartão TEF); fim do lote com E16, E17, E21 e E03 concluídas (limite de 4).
+- 2026-11-28 — **preparação para a cadeia automática de lotes** (decisão do usuário; skill `development-roadmap`, modo atualização, nesta branch, com a E20 `#em-andamento`). Armadilha de migração no cabeçalho e nas notas da E20: a `main` já tem a `V2026_11_27_1800__create_fnrh_report_integration_status.sql` (M8 E19), que vai à produção em 03/12, e as migrações da E20 (`V2026_11_27_1600__create_card_tokens.sql` e `V2026_11_27_1700__require_no_end_actor_on_active_card_tokens.sql`) precisam ser renumeradas acima dela antes do merge, com a conferência no fechamento do lote. Restrição de produção desde 2026-12-03 (migração só aditiva ou em duas fases). Sincronização da regra 2 restrita à etapa em execução ("Como usar" e passo "Conferência"). Nenhuma etapa renumerada; tags, evidências e handoffs inalterados.
