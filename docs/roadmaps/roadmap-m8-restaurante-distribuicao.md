@@ -213,7 +213,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
-| E11 | Ambiente de produção na nuvem (VPS) | #pendente | E10 | Override de produção com TLS Let's Encrypt, integrações não homologadas desligadas, backup no destino real, procedimento, smoke test e checklist mínimo de inauguração |
+| E11 | Ambiente de produção na nuvem (VPS) | #em-andamento | E10 | Override de produção com TLS Let's Encrypt, integrações não homologadas desligadas, backup no destino real, procedimento, smoke test e checklist mínimo de inauguração |
 | E12 | Teste de desempenho e tempo real | #pendente | E06, E08 | Medição de p95 < 300 ms com ~30 usuários e eventos em até 2 s |
 | E13 | Gate de inauguração (Fases 0–2) | #pendente | E09, E11, E12, E16, E17, E19 | Definição global de pronto, homologação da FNRH e cenário ponta a ponta das Fases 0–2 |
 
@@ -1132,7 +1132,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E11 — Ambiente de produção na nuvem (VPS) — #pendente
+## E11 — Ambiente de produção na nuvem (VPS) — #em-andamento
 
 **Objetivo:** preparar o ambiente de produção na VPS decidida na D2 (SPEC Q-06, 2026-11-27) para a inauguração de 03/12: HTTPS pelo Caddy com Let's Encrypt, SSE pelo proxy, segredos fora do repositório, integrações não homologadas desligadas, destino real do backup da E10 e o procedimento de implantação, com smoke test e checklist mínimo de inauguração, conforme a ARCHITECTURE §15.2.
 
