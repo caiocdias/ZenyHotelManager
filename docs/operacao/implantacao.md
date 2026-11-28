@@ -254,7 +254,7 @@ O `prometheus` raspa a `api` (`/actuator/prometheus`) e o `backup` (`backup:9188
    - A senha vai **entre aspas simples**: o Compose interpreta `$` no `.env`, e as aspas simples a deixam como está (`$`, `"`, `\`, `:` e espaço chegam inteiros ao Alertmanager). O Alertmanager **apara os espaços das pontas** da senha (o entrypoint avisa no log); uma senha que começa ou termina com espaço não funciona.
    - `ZENY_ALERT_EMAIL_TO` aceita uma lista separada por vírgula, **sem espaço depois da vírgula**.
    - `ZENY_ALERT_SMTP_REQUIRE_TLS` fica `true` (o override de produção o fixa, e o pré-voo recusa outro valor).
-   - A senha SMTP é um segredo: vai ao cofre com os demais (Instalação, passo 3), nunca a chat, issue ou e-mail. Ela existe só no `.env` e num arquivo de modo 600 num tmpfs do contêiner, nunca na configuração gerada nem nos logs.
+   - A senha SMTP é um segredo: vai ao cofre com os demais (Instalação, passo 3), nunca a chat, issue ou e-mail. Ela existe no `.env`, num arquivo de modo 600 num tmpfs do contêiner e no ambiente do contêiner do Alertmanager criado pelo Compose (por isso aparece em `docker inspect` e em `docker compose config` sem `-q`); nunca na configuração gerada nem nos logs. Não cole a saída desses dois comandos em chat, issue ou e-mail (use `docker compose config -q` para só validar).
 2. **Rode o pré-voo e suba:** `docker/prod/preflight.sh docker/.env` e `$DC up -d --no-build alertmanager prometheus` (na primeira instalação, o `up -d` completo já os sobe).
 3. **Envie o alerta de teste** e **confira a caixa de entrada** de cada destinatário. Esse e-mail é a **única prova** de que a autenticação SMTP funciona (nenhum teste automático fala com o servidor real):
 
@@ -306,9 +306,12 @@ O Alertmanager roda **dentro** da VPS: se a VPS inteira cai, ou se o próprio ca
   DC="docker compose -f docker/compose.yaml -f docker/compose.prod.yaml"
   $DC exec -T prometheus wget -qO- http://localhost:9090/-/ready >/dev/null \
     && $DC exec -T alertmanager wget -qO- http://localhost:9093/-/ready >/dev/null \
-    && [ "$($DC exec -T alertmanager wget -qO- http://localhost:9093/metrics | awk '/^alertmanager_notifications_failed_total/ {s+=$2} END {print s+0}')" = "$(cat /var/tmp/zeny-notif-failed 2>/dev/null || echo 0)" ] \
+    && [ "$($DC exec -T alertmanager wget -qO- http://localhost:9093/metrics | awk '/^alertmanager_notifications_failed_total/ {s+=$2} END {print s+0}')" -le "$(cat /var/tmp/zeny-notif-failed 2>/dev/null || echo 0)" ] \
     && curl -fsS --max-time 10 <url-do-heartbeat-do-alerta> >/dev/null
-  # guarda o contador atual para a próxima rodada (o "sem aumento" compara com o da rodada anterior)
+  # guarda o contador atual para a próxima rodada (o "sem aumento" compara com o da rodada anterior; o `-le` faz o
+  # reinício do Alertmanager, que zera o contador, contar como "sem aumento" em vez de disparar um falso alarme; falhas
+  # logo depois de um reinício só aparecem quando o contador passa do valor guardado, então o alerta de teste mensal
+  # continua sendo a prova de que a entrega funciona)
   $DC exec -T alertmanager wget -qO- http://localhost:9093/metrics | awk '/^alertmanager_notifications_failed_total/ {s+=$2} END {print s+0}' >/var/tmp/zeny-notif-failed
   ```
 
