@@ -194,8 +194,8 @@ check "gate-env: porta 0080 vira 80 em base 10" "ZENY_HTTP_PORT=80" "$(grep -m1 
 check "gate-env: modo do arquivo 600 e nenhum temporário sobra no diretório" "600 gate.env" \
     "$(stat -c %a "$wd/gate.env") $(ls -A "$wd" | paste -sd' ')"
 check "gate-env: sorteia os segredos do backup (48 hex, distintos) e liga o destino simulado" "sim sim 1" \
-    "$(grep -qE '^ZENY_BACKUP_CIPHER_PASS=[0-9a-f]{48}$' "$wd/gate.env" && grep -qE '^ZENY_BACKUP_S3_SECRET_KEY=[0-9a-f]{48}$' "$wd/gate.env" && grep -qE '^ZENY_BACKUP_TARGET_ROOT_PASSWORD=[0-9a-f]{48}$' "$wd/gate.env" && echo sim || echo nao) \
-$([ "$(grep -E '^ZENY_BACKUP_(CIPHER_PASS|S3_SECRET_KEY|TARGET_ROOT_PASSWORD)=' "$wd/gate.env" | cut -d= -f2 | sort -u | wc -l)" -eq 3 ] && echo sim || echo nao) \
+    "$(grep -qE '^ZENY_BACKUP_CIPHER_PASS=[0-9a-f]{48}$' "$wd/gate.env" && grep -qE '^ZENY_BACKUP_S3_SECRET_KEY=[0-9a-f]{48}$' "$wd/gate.env" && grep -qE '^ZENY_BACKUP_TARGET_ROOT_PASSWORD=[0-9a-f]{48}$' "$wd/gate.env" && grep -qE '^ZENY_STORAGE_MIRROR_SECRET_KEY=[0-9a-f]{48}$' "$wd/gate.env" && echo sim || echo nao) \
+$([ "$(grep -E '^ZENY_BACKUP_(CIPHER_PASS|S3_SECRET_KEY|TARGET_ROOT_PASSWORD)=|^ZENY_STORAGE_MIRROR_SECRET_KEY=' "$wd/gate.env" | cut -d= -f2 | sort -u | wc -l)" -eq 4 ] && echo sim || echo nao) \
 $(grep -c '^COMPOSE_PROFILES=backup-target-local$' "$wd/gate.env")"
 before=$(cksum <"$wd/gate.env")
 timeout 60 bash "$genv" "$wd" 8080 >/dev/null 2>&1

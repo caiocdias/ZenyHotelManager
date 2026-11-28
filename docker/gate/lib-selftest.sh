@@ -122,13 +122,13 @@ check "ensure_tokens no shell principal faz login" presente "$([ -e "$work/login
 # --- Pontos de variação da varredura e os segredos do backup no env ------------------------------------------------------
 check "varredura: serviços e mock dos gates por padrão (os roteiros m5 e m6 não mudam)" "api db proxy storage storage-init 1" \
     "${SWEEP_SERVICES[*]} $SWEEP_MOCK"
-printf 'ZENY_BACKUP_CIPHER_PASS=cifra-backup-xyz\nZENY_BACKUP_S3_SECRET_KEY=chave-destino-xyz\nZENY_BACKUP_TARGET_ROOT_PASSWORD=root-destino-xyz\n' >"$work/gate.env"
+printf 'ZENY_BACKUP_CIPHER_PASS=cifra-backup-xyz\nZENY_BACKUP_S3_SECRET_KEY=chave-destino-xyz\nZENY_BACKUP_TARGET_ROOT_PASSWORD=root-destino-xyz\nZENY_STORAGE_MIRROR_SECRET_KEY=leitura-espelho-xyz\n' >"$work/gate.env"
 SECRETS=()
 SECRET_KINDS=()
 SECRET_VALUES=()
 register_env_secrets
-printf 'um log com cifra-backup-xyz e chave-destino-xyz e root-destino-xyz\n' >"$work/log-backup"
-check "env: os três segredos do backup entram na varredura" "chave do destino do backup,senha de cifragem do backup,senha do destino do backup" \
+printf 'um log com cifra-backup-xyz e chave-destino-xyz e root-destino-xyz e leitura-espelho-xyz\n' >"$work/log-backup"
+check "env: os quatro segredos do backup e do espelho entram na varredura" "chave de leitura do espelho dos anexos,chave do destino do backup,senha de cifragem do backup,senha do destino do backup" \
     "$(leaked_kinds "$work/log-backup")"
 
 summary
