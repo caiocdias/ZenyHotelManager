@@ -1,0 +1,176 @@
+# Backup e restauração
+
+Procedimento de operação do backup do Zeny Hotel Manager (RNF-07, ARCHITECTURE §15.3): o que é copiado e para onde, como conferir, como restaurar o banco até um instante e os anexos, e o que cuidar antes e depois. A ferramenta é o **pgBackRest** (hipótese H7, decidida na E10 do M8). O teste que prova este procedimento é o `docker/backup/run-backup-test.sh`.
+
+Resumo dos números: **RPO ≤ 1 h** (na configuração padrão, ~5 min), **RTO ≤ 4 h** (medido pelo teste; a base de teste é pequena, então ele mede o fluxo, não o tamanho de uma base de produção: meça de novo com o banco real, ver "Periodicidade").
+
+## O que o Backup copia e para onde
+
+| O quê | Quem copia | Para onde | Como |
+|---|---|---|---|
+| Banco PostgreSQL (todos os schemas) | `db` (WAL) e `backup` (base completa) | repositório do pgBackRest no destino externo, bucket `ZENY_BACKUP_S3_BUCKET` (padrão `zeny-backup`) | `archive_command` do `db` envia cada segmento de WAL; o `backup` faz uma base completa na subida (se não houver nenhuma) e depois uma por dia, às `ZENY_BACKUP_FULL_HOUR` (UTC, padrão 3) |
+| Anexos (bucket do `storage`, `ZENY_STORAGE_BUCKET`) | `storage-mirror` | bucket de espelho do destino, `ZENY_BACKUP_FILES_BUCKET` (padrão `zeny-files-mirror`) | `mc mirror --watch --overwrite --remove`; o bucket de espelho é versionado |
+
+O destino é um storage compatível com S3, por HTTPS com o certificado verificado. Em desenvolvimento é o `backup-target` (um segundo MinIO com CA própria, profile `backup-target-local`); em produção é o S3 da nuvem (E11): tire `COMPOSE_PROFILES=backup-target-local` do `docker/.env`, aponte `ZENY_BACKUP_S3_ENDPOINT`, `_PORT`, `_BUCKET`, `_REGION` e as credenciais, e deixe `ZENY_BACKUP_S3_CA_FILE` vazia (valem as CAs do sistema; o pgBackRest usa `/etc/ssl/certs/ca-certificates.crt`). O repositório é **cifrado** (`aes-256-cbc`, senha `ZENY_BACKUP_CIPHER_PASS`): o destino só guarda bytes ilegíveis do banco. Os anexos sensíveis já estão cifrados no bucket (`ZENY_ENCRYPTION_KEYS`), então o espelho também só leva bytes ilegíveis deles; os anexos comuns seguem em claro no espelho (proteja o acesso ao destino).
+
+Variáveis (todas comentadas no `docker/.env.example`):
+
+- `ZENY_BACKUP_CIPHER_PASS`, `ZENY_BACKUP_S3_ACCESS_KEY`, `ZENY_BACKUP_S3_SECRET_KEY`, `ZENY_STORAGE_MIRROR_ACCESS_KEY`, `ZENY_STORAGE_MIRROR_SECRET_KEY`: sem padrão; vazias, o compose não sobe e nomeia a variável. Um `docker/.env` de antes da E10 do M8 precisa delas, de `COMPOSE_PROFILES` (só em desenvolvimento) e, no desenvolvimento, de `ZENY_BACKUP_TARGET_ROOT_USER`/`_PASSWORD`; gere os segredos com os comandos do cabeçalho do `.env.example`.
+- `ZENY_BACKUP_RETENTION_FULL` (padrão 7): bases completas mantidas; o pgBackRest descarta as mais antigas e o WAL que só elas usavam. Com uma base por dia, é uma semana de pontos no tempo.
+- `ZENY_BACKUP_FILES_NONCURRENT_DAYS` (padrão 30): quanto tempo a versão apagada de um anexo continua recuperável no espelho.
+- `ZENY_BACKUP_ARCHIVE_TIMEOUT` (padrão 300 s, de 1 a 3600): ver o RPO abaixo.
+
+**RPO.** O `db` arquiva um segmento de WAL (16 MiB) quando enche e, com atividade, também a cada `archive_timeout` segundos (`ZENY_BACKUP_ARCHIVE_TIMEOUT`, padrão 300). Por isso, na pior hora, o que ainda não está no repositório são os últimos `archive_timeout` segundos mais o tempo de envio: ~5 min no padrão. O `db` e o `backup` recusam subir com um valor fora de 1..3600, e a seção 2 do `run-backup-test.sh` mede um segmento novo chegando ao repositório sozinho em até `archive_timeout + 60` s. Um banco parado não gera WAL e não precisa dele. Cuidado: o destino fora do ar aumenta o atraso (ver "Riscos de operação").
+
+**RTO.** É o tempo de (a) baixar e aplicar a base completa e o WAL até o alvo, (b) copiar os anexos do espelho e (c) subir a `api`. O teste imprime `TEMPO DA RESTAURAÇÃO` em segundos e falha se passar de 14400 (4 h). Com a base de teste (30 MB) leva menos de 1 min; num banco real, o tempo cresce com o tamanho da base, do WAL e dos anexos e com a banda até o destino.
+
+## Verificação do backup (diária, manual, até a E18)
+
+A métrica e o alerta de backup atrasado ficam na E18. Até lá, confira **todo dia**, na verificação diária da implantação:
+
+```bash
+cd <raiz do repositório>
+docker compose -f docker/compose.yaml ps backup storage-mirror          # os dois em execução (backup: healthy)
+docker compose -f docker/compose.yaml exec backup pgbackrest --stanza=zeny check
+docker compose -f docker/compose.yaml exec backup pgbackrest --stanza=zeny info
+```
+
+- `check` sai 0 (o `db` arquiva e o `backup` alcança o repositório). Saída diferente de 0: o arquivamento está quebrado; veja `docker compose logs db backup` (o pgBackRest nunca escreve segredos no log).
+- **Idade da última base completa**: no `info`, `full backup` com `timestamp stop` de menos de 25 h (a base é diária). Mais velha: veja `docker compose logs backup` (o serviço registra a falha e tenta de novo em 15 min).
+- **Idade do último WAL**: `info` mostra `wal archive min/max`; o `max` tem de acompanhar o segmento atual. Em SQL: `SELECT last_archived_wal, last_archived_time, last_failed_wal, last_failed_time FROM pg_stat_archiver;` (`last_archived_time` de poucos minutos; `last_failed_time` vazio ou anterior ao arquivado).
+- **Disco do `db`** (o WAL que não saiu fica no `pg_wal`): `docker compose exec db du -sh /var/lib/postgresql/18/docker/pg_wal` e `df -h` do volume. Crescendo sem parar = o destino está fora do ar ou recusando.
+- **Espelho dos anexos**: `docker compose logs --tail 20 storage-mirror` (sem `RECUSA` nem erro repetido) e a contagem do espelho contra o banco:
+  ```bash
+  docker compose -f docker/compose.yaml exec storage-mirror \
+      sh -c 'mc ls --recursive "dst/$ZENY_BACKUP_FILES_BUCKET" | wc -l'
+  docker compose -f docker/compose.yaml exec db sh -c \
+      'psql -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT count(*) FROM files.stored_file WHERE deleted_at IS NULL"'
+  ```
+  Os dois números ficam próximos (diferença de objetos recém-gravados, que chegam em segundos).
+- **Conteúdo do destino**: no console ou no `mc` do destino, o bucket `zeny-backup` tem `pgbackrest/backup/zeny/` e `pgbackrest/archive/zeny/` com objetos recentes.
+- Monitor externo do host (a cargo do responsável): alerta se o `check` falhar ou se o `pg_wal` passar de um limite do disco.
+
+## Restauração em ponto no tempo (servidor novo)
+
+Use quando o banco ou o servidor se perderam, ou para voltar a um instante anterior a um erro. O fluxo é o mesmo da seção 7 do `run-backup-test.sh`; o override `docker/backup/compose.restore.yaml` traz os serviços de uso único `restore-db` e `restore-files` e faz o `db` restaurado subir **sem arquivar** (`archive_mode=off`), para a nova linha do tempo nunca ser gravada por engano no repositório de origem.
+
+**0. Antes de começar**
+
+1. Escolha o instante `T` em UTC (`AAAA-MM-DD HH:MM:SS+00`), logo antes do problema; deve estar depois da primeira base completa mantida e antes do último WAL arquivado (`pgbackrest info`).
+2. Traga as chaves de fora do servidor (ver "Chaves fora do servidor"): sem `ZENY_BACKUP_CIPHER_PASS` o repositório não abre, e sem `ZENY_ENCRYPTION_KEYS` e `ZENY_JWT_KEYS` o banco restaurado não serve.
+3. No servidor novo, o repositório do código na mesma versão do que gerou o backup e um `docker/.env` com **os mesmos** `ZENY_ENCRYPTION_*`, `ZENY_JWT_*`, `ZENY_BACKUP_*` (cifragem e credencial do destino) e `ZENY_DB_*` (as senhas dos papéis do banco ficam dentro do banco restaurado; a `api` precisa das mesmas), e `ZENY_DB_MIGRATION_USERNAME`/`ZENY_DB_NAME` iguais.
+4. **Pare o espelho dos anexos** onde ele ainda rode: `docker compose stop storage-mirror`. Com o `--remove`, um storage vazio ou meio restaurado apagaria da listagem corrente do espelho o que ainda não voltou (o espelho recusa só o caso "origem vazia e destino cheio"; as versões apagadas ficam recuperáveis por `ZENY_BACKUP_FILES_NONCURRENT_DAYS`, ver "Riscos de operação"). Não suba o `storage-mirror` do ambiente restaurado até conferir tudo.
+5. O `backup` também fica parado: ele monta o `db-data`, e o banco restaurado não pode arquivar até a decisão do passo "Depois de restaurar".
+
+**1. Restaurar o banco** (volume `db-data` novo e vazio; nunca o antigo):
+
+```bash
+export ZENY_RESTORE_TARGET='2026-11-28 14:30:00+00'     # o T
+F="-f docker/compose.yaml -f docker/backup/compose.restore.yaml"
+docker compose $F build db                                # a imagem com o pgBackRest
+docker compose $F run --rm --no-deps -e ZENY_RESTORE_TARGET="$ZENY_RESTORE_TARGET" restore-db
+```
+
+O `restore-db` roda `pgbackrest restore --type=time --target=<T> --target-action=promote`: escolhe a base completa anterior a `T` e prepara o cluster para aplicar o WAL até `T` e promover. Num volume vazio o pgBackRest cria o diretório do cluster sozinho. Sem `ZENY_RESTORE_TARGET`, restaura até o fim do WAL arquivado.
+
+**2. Subir o banco e o storage restaurados**
+
+```bash
+docker compose $F up -d --wait db storage
+docker compose $F run --rm --no-deps storage-init       # o bucket e o usuário de serviço da api
+docker compose $F logs db | grep -E 'recovery stopping|archive recovery complete|ready to accept'
+```
+
+O `db` restaurado precisa das variáveis `PGBACKREST_*` (o override as traz): é ele que lê o WAL do repositório (`restore_command`, `archive-get`) durante a recuperação. O log mostra `recovery stopping before commit ...` (parou no alvo) e `archive recovery complete`. Um `FATAL` dizendo que o WAL pedido não existe quer dizer que o segmento com `T` ainda não foi arquivado ou que `T` é posterior ao último WAL: escolha um `T` anterior.
+
+**3. Restaurar os anexos**: ver a próxima seção (o `restore-files` roda aqui, antes da `api`).
+
+**4. Subir a aplicação e conferir**
+
+```bash
+docker compose $F up -d api proxy
+curl -fs http://localhost/actuator/health/readiness        # {"status":"UP"}
+```
+
+Confira: login do administrador com a senha que valia em `T` (a senha do `ZENY_ADMIN_PASSWORD` só vale no primeiro boot, o override a deixa vazia), um hóspede com documento (`POST /api/v1/guests/{id}/documents/{documentId}/reveal` lê o valor cifrado), um anexo comum e um sensível baixados pela URL assinada (`GET /api/v1/files/{id}/download-url`), e as contagens de hóspedes, anexos e usuários contra o que se sabe de `T`. O teste confere exatamente isso.
+
+**Teste em ambiente separado, na mesma máquina do desenvolvimento.** O `run-backup-test.sh` faz o mesmo fluxo com o destino simulado: o projeto restaurado (`<projeto>-restore`) entra na rede do projeto de origem só com o `db` e os serviços de uso único, por `docker/backup/compose.restore-local.yaml`, e lê a CA do volume de certificados de lá. O `storage` restaurado fica fora dessa rede. Esse arquivo é só do teste: em produção o destino é o S3 da nuvem, alcançável de qualquer rede.
+
+## Restauração só dos anexos
+
+Para recuperar o bucket de anexos sem tocar no banco (storage perdido, volume corrompido), com o banco e a `api` de pé:
+
+1. `docker compose stop storage-mirror` (obrigatório, ver o passo 4 do "Antes de começar").
+2. Suba o `storage` novo, rode o `storage-init` (cria o bucket vazio e o usuário da `api`) e copie o espelho:
+   ```bash
+   F="-f docker/compose.yaml -f docker/backup/compose.restore.yaml"
+   docker compose $F up -d storage && docker compose $F run --rm --no-deps storage-init
+   docker compose $F run --rm --no-deps restore-files
+   ```
+   O `restore-files` copia **a versão corrente** de cada objeto do espelho para o bucket (`mc mirror --overwrite`, sem `--remove`): o que o espelho não tem como corrente (apagado na origem) não volta.
+3. Confira a contagem do espelho contra `files.stored_file` (comando da verificação diária) e baixe um anexo comum e um sensível.
+4. Só então `docker compose up -d storage-mirror`.
+
+**Recuperar uma versão apagada ou sobrescrita no espelho** (por exemplo, o espelho foi religado cedo demais e removeu objetos): com o `mc` do destino (o alias do `storage-mirror` já traz a credencial):
+
+```bash
+MC='docker compose -f docker/compose.yaml exec storage-mirror mc'
+$MC ls --versions "dst/zeny-files-mirror/<chave>"                          # as versões e a marca de exclusão
+$MC cp --version-id <id> "dst/zeny-files-mirror/<chave>" "dst/zeny-files-mirror/<chave>"   # traz a versão de volta como corrente
+$MC cp --rewind 7d --recursive dst/zeny-files-mirror/ <destino local ou bucket>            # tudo como estava há 7 dias
+```
+
+(As versões não correntes expiram em `ZENY_BACKUP_FILES_NONCURRENT_DAYS`; depois disso, só o que o espelho ainda tem como corrente.)
+
+## Depois de restaurar
+
+1. **Nova base completa e arquivamento.** O ambiente restaurado sobe com `archive_mode=off` e o `backup` parado. Quando decidir que ele é o servidor de verdade: derrube o override e suba o compose normal (`docker compose -f docker/compose.yaml up -d db backup`), de modo que o `db` volte com `archive_mode=on`, confira `pgbackrest check` e **faça uma base completa na hora** (`docker compose exec backup pgbackrest --stanza=zeny backup --type=full`): a recuperação criou uma nova linha do tempo (`T` promove o banco numa timeline nova), e só a base completa nova garante um ponto de partida limpo dela. Este passo não faz parte do script de teste; confira o `check` e o `info` depois dele.
+2. **Reaplicar o expurgo da E16** (próxima seção): o banco voltou a `T`, e tudo o que foi apagado depois dele reapareceu.
+3. **Conferir que o espelho não reintroduziu anexos expurgados**: o `restore-files` só copia versões correntes, mas um anexo expurgado na origem depois do último ciclo do espelho (ou com o espelho parado) ainda pode estar nele. Compare os dois lados (objetos do espelho sem linha em `files.stored_file` são sobras; a limpeza de órfãos da `api` e o expurgo cuidam do banco, e as sobras do bucket se removem com `mc rm`).
+4. Religue o `storage-mirror` e o `backup`, e confira a verificação diária.
+5. Registre `T`, o tempo e o motivo da restauração.
+
+## Expurgo (LGPD): o dado apagado continua no backup e no espelho por um prazo
+
+O expurgo da E16 (apagar dados e anexos que venceram o prazo, ou por pedido do titular) age sobre o banco e o bucket de origem. As cópias seguem os seus prazos:
+
+- **No backup do banco**: até `ZENY_BACKUP_RETENTION_FULL` bases completas (7, uma semana). Um dado expurgado hoje continua legível numa restauração de ponto no tempo anterior ao expurgo por até esse prazo (as bases mais velhas e o WAL delas são descartados pelo pgBackRest). O repositório é cifrado; quem o abre precisa de `ZENY_BACKUP_CIPHER_PASS`.
+- **No espelho dos anexos**: a versão apagada na origem fica não corrente por `ZENY_BACKUP_FILES_NONCURRENT_DAYS` (30 dias) e depois expira. Um anexo sensível está cifrado, e sem `ZENY_ENCRYPTION_KEYS` a versão não abre.
+
+Se o titular exigir apagamento imediato, a regra é: expurgue na origem, registre o pedido e espere os prazos acima ou, com decisão do responsável, reduza o prazo (`ZENY_BACKUP_RETENTION_FULL`, `ZENY_BACKUP_FILES_NONCURRENT_DAYS` e `mc rm --versions` no espelho). Registre o prazo no tratamento de dados do hotel.
+
+**Depois de uma restauração, reaplique o expurgo.** O banco voltou a `T`: o que foi expurgado entre `T` e a falha reapareceu, e as sobras do espelho também. Faça, na ordem:
+
+1. Liste os pedidos de apagamento e os expurgos posteriores a `T` (o registro dos pedidos do titular, e a trilha de auditoria do servidor antigo, se ainda estiver acessível).
+2. Reaplique-os pelos mesmos fluxos da E16 (a API do módulo `guests`/`files`, com a trilha de auditoria gravando a nova execução) e deixe os jobs de expurgo da `api` (anexos órfãos, dados sensíveis vencidos) rodarem: eles reavaliam sozinhos o que passou do prazo.
+3. Expurgue no espelho também: a versão não corrente do anexo apagado fica lá por 30 dias (`mc rm --versions --force "dst/<bucket>/<chave>"`).
+4. Confira por amostra que um anexo expurgado não responde mais pela API nem existe no bucket restaurado.
+
+## Periodicidade do teste de restauração
+
+- **Mensal**, e **a cada mudança de versão do PostgreSQL ou do pgBackRest** (a imagem `docker/postgres/Dockerfile`, o `ARG PGBACKREST_VERSION`): rode `docker/backup/run-backup-test.sh <workdir fora do repositório> <porta> [projeto]` (~10 min; precisa da porta e da seguinte livres, de Docker e de `curl`, `jq` e `openssl`). Ele sobe um ambiente descartável, faz a base completa, mede o RPO, espelha os anexos, grava dados e um marcador depois de um instante `T`, apaga os volumes originais, restaura num segundo projeto e confere readiness, contagens, o valor cifrado, os dois anexos e o tempo (< 4 h), com `down -v` no fim.
+- **Com os dados reais, ao menos uma vez antes da inauguração e depois a cada trimestre**, em servidor separado, seguindo os passos acima (o tempo do script usa uma base pequena): registre o tempo e a data.
+- Depois de qualquer mudança em `docker/backup/`, `docker/postgres/` ou nas variáveis `ZENY_BACKUP_*`.
+
+## Riscos de operação
+
+- **Perder `ZENY_BACKUP_CIPHER_PASS` inutiliza o repositório inteiro**: o backup existente não abre e a senha **não se troca** num repositório existente (o pgBackRest só aceita outra num *stanza* novo, com uma nova base completa e sem o histórico antigo). Guarde-a fora do servidor.
+- **Destino fora do ar por muito tempo enche o `pg_wal` e para o banco.** O `db` não para na hora (o `archive_command` repete), mas o WAL não enviado se acumula no `pg_wal`, e quando o disco enche o PostgreSQL derruba o banco. Confira o disco na verificação diária. O `archive-push-queue-max` do pgBackRest (variável `PGBACKREST_ARCHIVE_PUSH_QUEUE_MAX`, **não definida** por padrão aqui) limita a fila e descarta o WAL que passar dela, para o banco não parar; o custo é um buraco no WAL arquivado: o PITR não passa daquele ponto, e só uma nova base completa o conserta. Defina-o se parar o banco for pior que perder pontos no tempo.
+- **Antes de qualquer restauração, pare o `storage-mirror`** (passo 4 de "Antes de começar"); a recuperação de versões do espelho está em "Restauração só dos anexos".
+- **Restaurar por cima de um banco vivo** nunca é o pedido: o `restore-db` recusa um volume que já tem cluster, e o `db-data` antigo só se apaga com decisão consciente.
+- **O espelho não é um backup de versões antigas além de 30 dias**, e o backup do banco não passa de 7 bases (ver "Expurgo").
+- **Banco e anexos de instantes diferentes.** O banco volta a `T`; os anexos vêm do espelho, que está no presente. Um anexo gravado depois de `T` fica no storage sem linha no banco (sobra inofensiva, limpada pela `api`); um anexo apagado depois de `T` e já removido do espelho deixa uma linha sem objeto: confira com a contagem e a amostra do passo "Depois de restaurar".
+
+## Chaves fora do servidor
+
+A restauração só serve com as mesmas chaves de quando o dado foi gravado. Elas **não** podem existir só no servidor (um servidor perdido leva tudo junto) nem no mesmo storage do backup (quem abre o destino abriria também as chaves). Guarde, num **cofre de senhas do responsável** e numa **cópia offline** (papel ou mídia cifrada em local separado), e confira a cópia a cada teste de restauração:
+
+| O quê | Para quê |
+|---|---|
+| `ZENY_ENCRYPTION_KEYS` (e `ZENY_ENCRYPTION_ACTIVE_KEY_ID`) | decifrar os campos cifrados do banco (documentos, dados sensíveis, credenciais de provedores) e os anexos sensíveis. Todas as chaves do anel, inclusive as antigas: um dado antigo pode usar uma chave que já não é a ativa |
+| `ZENY_JWT_KEYS` (e `ZENY_JWT_ACTIVE_KEY_ID`) | assinar e validar os tokens; sem elas, todas as sessões e dispositivos pedem login de novo (o banco restaurado continua válido) |
+| `ZENY_BACKUP_CIPHER_PASS` | abrir o repositório do pgBackRest: sem ela, não há banco a restaurar |
+| a credencial do destino (`ZENY_BACKUP_S3_ACCESS_KEY` e `ZENY_BACKUP_S3_SECRET_KEY`, ou a da nuvem, e o endpoint) | alcançar o repositório e o espelho |
+| `ZENY_DB_USERNAME`/`ZENY_DB_PASSWORD` e `ZENY_DB_MIGRATION_USERNAME`/`ZENY_DB_MIGRATION_PASSWORD` | as senhas dos papéis ficam dentro do banco; a `api` do ambiente novo precisa das mesmas |
+
+Ao rotacionar qualquer uma, atualize o cofre e a cópia offline **antes** de remover a antiga do servidor. O `docker/.env` nunca vai para o repositório.

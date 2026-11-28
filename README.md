@@ -188,7 +188,7 @@ O [`docker/compose.yaml`](docker/compose.yaml) sobe o servidor como em produçã
    docker compose -f docker/compose.yaml down -v           # apaga também os volumes
    ```
 
-Para testar o backup de ponta a ponta num ambiente descartável (base completa no destino simulado, WAL arquivado dentro do RPO, recusas de configuração, espelho dos anexos), rode `docker/backup/run-backup-test.sh <workdir fora do repositório> <porta> [projeto]` (~10 min, com `down -v` no fim).
+Para testar o backup de ponta a ponta num ambiente descartável (base completa no destino simulado, WAL arquivado dentro do RPO, recusas de configuração, espelho dos anexos e a **restauração em ponto no tempo** num segundo projeto, sem os volumes originais, com hóspede, valor cifrado e anexos conferidos e o tempo medido contra o RTO de 4 h), rode `docker/backup/run-backup-test.sh <workdir fora do repositório> <porta> [projeto]` (~10 min; a `<porta>` e a seguinte precisam estar livres; o projeto restaurado é `<projeto>-restore`; `down -v` dos dois no fim). O procedimento de operação (verificação diária, restauração, periodicidade, chaves fora do servidor e expurgo) está em [`docs/operacao/backup-e-restauracao.md`](docs/operacao/backup-e-restauracao.md).
 
 Para verificar um marco de ponta a ponta num ambiente descartável (compose isolado, com um WireMock fazendo o papel da FNRH), siga o roteiro de [`docker/gate/README.md`](docker/gate/README.md): `docker/gate/run-gate.sh <workdir fora do repositório> <porta> <projeto>` roda o gate do M5 (o padrão) e, com `m6` no 4º argumento, o do M6 (o cenário da Fase 1: fechamentos de três dias, governança offline, check-out, arquivo do fechamento, pendências, relatórios, OS com OOO, achado e dano), sempre com `down -v` no fim.
 
