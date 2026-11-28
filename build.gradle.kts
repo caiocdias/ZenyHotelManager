@@ -77,6 +77,12 @@ allOpen {
 // gerado pelo `--write-locks` e versionado para a regeneração não sujar a árvore; hoje não tem
 // dependências), com `./gradlew dependencies --write-locks`. A CI regrava os lockfiles e falha se
 // algum mudar ou aparecer sem rastreio, o que pega a versão menor no catálogo.
+//
+// Os checksums sha256 de cada artefato ficam em gradle/verification-metadata.xml (sem PGP; só
+// -sources.jar e -javadoc.jar são confiados sem checagem, por causa da IDE). Toda mudança de
+// dependência ou plugin roda, no mesmo commit, `./gradlew dependencies --write-locks` e
+// `./gradlew --write-verification-metadata sha256 help`, e o diff do verification-metadata.xml
+// é revisado: entrada nova é artefato novo.
 dependencyLocking {
     lockAllConfigurations()
     lockMode = LockMode.STRICT
