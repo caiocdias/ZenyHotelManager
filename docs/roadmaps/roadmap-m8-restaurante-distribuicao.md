@@ -1,16 +1,29 @@
 # Roadmap — M8 Restaurante, distribuição e inauguração
 
-> Arquivo: `docs/roadmaps/roadmap-m8-restaurante-distribuicao.md` · branch de execução: `roadmap/m8-restaurante-distribuicao` · criado em 2026-10-13 · última revisão 2026-11-21
+> Arquivo: `docs/roadmaps/roadmap-m8-restaurante-distribuicao.md` · branch de execução: `roadmap/m8-restaurante-distribuicao` · criado em 2026-10-13 · última revisão 2026-11-27
 >
 > Marco 8 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · anterior: [M7 — Pagamentos integrados e fiscal](roadmap-m7-pagamentos-fiscal.md) · próximo: [M9 — Suprimentos](roadmap-m9-suprimentos.md)
 >
-> **Pré-requisito:** o gate do marco M7 (E12 de `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md`) está `#concluida`. Exceção controlada: se o gate de M7 ainda estiver pendente **apenas** porque os adaptadores reais de fornecedores (M7 E09, E10, E11) esperam a SPEC Q-05, as etapas E01–E08, E10, E12 e E14–E19 deste marco podem começar com M7 E01–E08 `#concluida`, usando os adaptadores falsos. O gate E13 deste marco exige o gate de M7 concluído e a homologação da FNRH (M5 E09).
+> **Pré-requisito:** o gate do marco M7 (E12 de `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md`) está `#concluida`. Exceção controlada: se o gate de M7 ainda estiver pendente **apenas** porque os adaptadores reais de fornecedores (M7 E09, E10, E11) esperam a SPEC Q-05, as etapas E01–E08, E10, E12 e E14–E19 deste marco podem começar com M7 E01–E08 `#concluida`, usando os adaptadores falsos. O gate E13 deste marco exige o gate de M7 concluído e a homologação da FNRH (M5 E09). Para a inauguração de 03/12/2026 vale a exceção da seção "Recorte de inauguração (03/12/2026)", logo abaixo.
+
+## Recorte de inauguração (03/12/2026)
+
+Decisão de prazo do usuário em 2026-11-27: um hotel real começa a usar o sistema em **2026-12-03 (quinta)**. Este marco chega a essa data só com o necessário para a hospedagem operar em produção; as demais etapas continuam no roadmap, com as tags inalteradas, para depois da inauguração.
+
+- **Ordem do recorte:** E10 (backup e restauração), E11 (ambiente de produção na VPS) e E19 (pendências da FNRH agrupadas), esta como terceira, se couber.
+- **Calendário:** de sáb 28/11 a ter 01/12, execução das etapas do recorte, uma por sessão, em paralelo com o front desktop; qua 02/12, implantação na VPS, cadastro dos dados reais pelas telas, validação no Windows com o roteiro de inauguração do front e ensaio geral; qui 03/12, início da operação. O ritmo medido é de cerca de 3 h por etapa, e os lotes param por cota: o recorte é conservador de propósito.
+- **Linha de corte:** o que não estiver `#concluida` até a noite de ter 01/12 sai do recorte e fica para depois da inauguração. O que dele for configuração vira carga pela etapa de carga inicial do front (M7 E17 do `ZenyHotelManager-DesktopFront`).
+- **Exceção ao pré-requisito do cabeçalho:** o M7 parou com E04 a E08 (e a E19 do M7) pendentes e a E20 estacionada `#em-andamento` na branch `roadmap/m7-pagamentos-fiscal`, sem merge, por decisão de prazo. As etapas do recorte podem começar mesmo assim, porque não dependem de pagamento integrado nem do fiscal: em 03/12 o pagamento é só manual e a NFS-e é emitida no portal da prefeitura (E11). A exceção vale só para E10, E11 e E19; as demais etapas seguem o pré-requisito do cabeçalho.
+- **Escolha:** enquanto o recorte tiver etapa não concluída, o passo "Escolha" do protocolo pega a primeira etapa elegível na ordem do recorte, não na do documento.
+- **Sincronização com o código (regra 2 do `docs/roadmaps/README.md`):** fica restrita à etapa em execução e é feita na conferência dela: o planejador ajusta a etapa ao código e registra o ajuste no handoff, sem parar. O resto do roadmap é sincronizado depois da inauguração.
+- **Produção antes do gate:** a partir de 03/12 há dado real. Toda etapa, deste e dos próximos marcos, passa a seguir a restrição de produção do README (migração só aditiva ou em duas fases, backup e procedimento de implantação antes de cada versão).
+- **Fica para depois da inauguração:** restaurante E01 a E06; distribuição E07 a E09 (as reservas entram à mão na recepção, decisão do usuário: captação manual até o fornecedor de channel manager da Q-05); E12; o gate E13 completo; E14; E15; E16 (prazo-limite 2026-12-20, ver a etapa); E17; E18.
 
 ## Como usar
 
-Inicie uma sessão limpa do Claude Code na raiz do repositório com `claude --agent orquestrador` e cole o "Prompt de execução". Ele executa até 3 etapas em sequência na branch `roadmap/m8-restaurante-distribuicao`, cada uma planejada pelo plugin superpowers e executada pelas souls (subagentes do Second Brain), e para para revisão. No fim do lote, o orquestrador integra a branch na `main` com merge local e deixa pronto o `git push origin main`, que fica com você. Para não parar em cada pedido de permissão, libere antes os comandos de build/teste do projeto nas permissões do Claude Code (os comandos oficiais estão na tabela do `CLAUDE.md`; o Docker é necessário para os testes de integração).
+Inicie uma sessão limpa do Claude Code na raiz do repositório com `claude --agent orquestrador` e cole o "Prompt de execução". Ele executa 1 etapa (2, se você for ficar longe) na branch `roadmap/m8-restaurante-distribuicao`, cada uma planejada pelo plugin superpowers e executada pelas souls (subagentes do Second Brain), e para para revisão. No fim do lote, o orquestrador integra a branch na `main` com merge local e deixa pronto o `git push origin main`, que fica com você. Para não parar em cada pedido de permissão, libere antes os comandos de build/teste do projeto nas permissões do Claude Code (os comandos oficiais estão na tabela do `CLAUDE.md`; o Docker é necessário para os testes de integração).
 
-**Este roadmap foi escrito antes do código existir.** Antes da primeira etapa, sincronize-o com o código real usando a skill `development-roadmap` (modo atualização): confira caminhos, nomes de módulos, comandos e convenções registrados nos handoffs de M0–M7 e nas notas de tema do brain e ajuste as etapas pendentes.
+**Este roadmap foi escrito antes do código existir.** Antes da primeira etapa, sincronize-o com o código real usando a skill `development-roadmap` (modo atualização): confira caminhos, nomes de módulos, comandos e convenções registrados nos handoffs de M0–M7 e nas notas de tema do brain e ajuste as etapas pendentes. Durante o recorte de inauguração, vale a sincronização restrita à etapa em execução descrita na seção do recorte.
 
 Este marco tem quatro trilhas independentes: restaurante (E01–E06), distribuição (E07–E09), prontidão para operação real (E10, E14–E18) e implantação (E11). Num lote, as etapas rodam em sequência na mesma branch; a independência entre trilhas é só informativa.
 
@@ -33,7 +46,7 @@ Deixar o hotel **pronto para inaugurar** (fim da Fase 2 da SPEC §9): restaurant
 
 ## Escopo
 
-**Incluído:** pontos de venda, mesas, setores de produção e cardápio; comandas; produção com impressão e tela via SSE; fechamento com pagamento, divisão, taxa de serviço, desconto e NFC-e; consumo interno e cortesia; lançamento no quarto; café da manhã; relatórios do PDV e da taxa de serviço; distribuição com porta neutra, ARI incremental, ressincronização, recebimento de reservas e painel de saúde; adaptador real do channel manager (bloqueado até Q-05); backup e restauração; migrações fora da `api`; re-cifragem de todos os valores cifrados; expurgo dos dados sensíveis da FNRH; cadeia de dependências pronta para produção; pendências da FNRH agrupadas no fechamento enquanto a integração estiver desligada; configuração de implantação nuvem ou local (bloqueada até Q-06); teste de desempenho; gate de inauguração.
+**Incluído:** pontos de venda, mesas, setores de produção e cardápio; comandas; produção com impressão e tela via SSE; fechamento com pagamento, divisão, taxa de serviço, desconto e NFC-e; consumo interno e cortesia; lançamento no quarto; café da manhã; relatórios do PDV e da taxa de serviço; distribuição com porta neutra, ARI incremental, ressincronização, recebimento de reservas e painel de saúde; adaptador real do channel manager (bloqueado até Q-05); backup e restauração; migrações fora da `api`; re-cifragem de todos os valores cifrados; expurgo dos dados sensíveis da FNRH; cadeia de dependências pronta para produção; pendências da FNRH agrupadas no fechamento enquanto a integração estiver desligada; configuração de implantação na nuvem (VPS, D2); teste de desempenho; gate de inauguração.
 
 **Fora de escopo:**
 
@@ -68,7 +81,7 @@ Deixar o hotel **pronto para inaugurar** (fim da Fase 2 da SPEC §9): restaurant
 | H7 | Backup com pgBackRest ou WAL-G e cópia externa em storage compatível com S3; em desenvolvimento, um segundo MinIO simula o destino externo. | A ferramenta é trocável; o destino real depende de credenciais do usuário. | E10 |
 | H8 | Teste de desempenho com k6 ou Gatling, rodando contra o compose local com dados sintéticos. | Ferramenta trocável; números de produção são confirmados no ambiente final (E11). | E12 |
 | D1 | Q-05: qual channel manager (HotelRunner, Omnibees ou outro) e se ele oferece pull. | Sem o fornecedor não há credenciais nem documentação para o adaptador real. | E09 (bloqueada) |
-| D2 | Q-06: servidor na nuvem (VPS) ou no hotel. | Define TLS (Let's Encrypt × LAN com túnel), modo das integrações (webhook × polling), destino do backup e procedimento de implantação. | E11 (bloqueada) |
+| D2 | Q-06: servidor na nuvem (VPS) ou no hotel. **Decidida em 2026-11-27 pelo usuário: servidor na nuvem (VPS) com HTTPS (Caddy com Let's Encrypt).** | Define TLS (Let's Encrypt), modo das integrações (webhook possível), destino do backup (storage S3 da nuvem, com credencial do usuário) e procedimento de implantação na VPS; o caminho do servidor no hotel (ARCHITECTURE §15.2) fica sem uso. | E10, E11 (desbloqueada em 2026-11-27) |
 
 **Notas herdadas do M2** (sincronização do roadmap do M2 com o código do M1, 2026-10-15; conferir de novo na sincronização deste marco):
 
@@ -103,12 +116,11 @@ Vale para toda execução deste roadmap. O planejamento e a execução de cada e
 |---|---|---|
 | Orquestrador | `orquestrador` (a sessão principal, iniciada com `claude --agent orquestrador`) | este protocolo; atualiza tags e handoffs; roda a verificação mecânica dos testes |
 | Planejador | `orquestrador` | `superpowers:writing-plans` |
-| Implementador | `desenvolvedor`, subagente por tarefa; tarefas independentes em ondas paralelas | `superpowers:subagent-driven-development`, prompt implementer |
-| Testador | `testador`, subagente nas tarefas `Risco: alto`, nas lacunas da revisão e uma vez por etapa | testes, sem tocar em código de produção |
-| Revisor de plano | `revisor-arquitetura`, subagente novo por etapa, modelo mais capaz | revisão do plano antes da execução |
-| Revisor de tarefa | `revisor-seguranca`, subagente novo por tarefa | revisão da `subagent-driven-development` |
-| Revisor final | `revisor-seguranca`, subagente novo, modelo mais capaz | revisão final da `subagent-driven-development` |
-| Captura no brain | `brain-escriba` | publica a captura de atualização em `00 Inbox/` |
+| Implementador | `desenvolvedor` (sonnet), um subagente por fatia do plano, em série | `superpowers:subagent-driven-development`, prompt implementer |
+| Testador | `testador` (sonnet), uma vez por etapa, no fim, só quando o plano lista `Riscos:` | testes, sem tocar em código de produção |
+| Revisor de plano | `revisor-arquitetura` (opus), uma rodada, só nas etapas que criam ou contrariam ADR, mudam fronteira de módulo ou trazem peça nova de runtime | revisão do plano antes da execução |
+| Revisor final | `revisor-seguranca` (opus), uma vez por etapa | revisão final da `subagent-driven-development` |
+| Captura no brain | `brain-escriba` (sonnet) | publica a captura de atualização em `00 Inbox/` |
 
 Souls: este protocolo exige `orquestrador`, `desenvolvedor`, `testador`, `revisor-seguranca` e `revisor-arquitetura`. Não há fallback: se a sessão não roda como `orquestrador` ou alguma dessas souls não está instalada, pare e diga ao usuário para configurar a máquina (skill `configurar-maquina`) ou iniciar com `claude --agent orquestrador`. O caminho inline (`superpowers:executing-plans`) não vale aqui.
 
@@ -120,11 +132,11 @@ Souls: este protocolo exige `orquestrador`, `desenvolvedor`, `testador`, `reviso
 
 **Por etapa**
 
-1. **Escolha:** a primeira etapa, na ordem do documento, marcada `#pendente` e com todas as dependências `#concluida`. Etapas `#bloqueada` e as que dependem delas ficam para trás.
-2. **Conferência:** leia a seção da etapa, os handoffs das dependências e o código que eles citam. Se o código divergiu do que a etapa supõe, pare e relate.
+1. **Escolha:** a primeira etapa, na ordem do documento, marcada `#pendente` e com todas as dependências `#concluida`. Etapas `#bloqueada` e as que dependem delas ficam para trás. Enquanto o recorte de inauguração tiver etapa não concluída, vale a ordem do recorte (seção "Recorte de inauguração (03/12/2026)"), não a do documento.
+2. **Conferência:** leia a seção da etapa, os handoffs das dependências e o código que eles citam. Se o código divergiu do que a etapa supõe, pare e relate; durante o recorte de inauguração, o planejador ajusta a etapa ao código e registra o ajuste, sem parar.
 3. **Início:** troque a tag para `#em-andamento` (índice e título).
-4. **Plano:** use `superpowers:writing-plans`. A spec é a seção desta etapa mais os documentos citados em "Contexto confirmado"; as "Restrições e invariantes" entram como Global Constraints. Salve em `docs/superpowers/plans/AAAA-MM-DD-m8-restaurante-distribuicao-eNN.md` (AAAA-MM-DD = a data do dia). Antes de executar, o plano passa pela revisão de arquitetura do `orquestrador` (`revisor-arquitetura`); as regras (rodadas, veredito, seção no plano) vivem só nele. A execução já está definida (abaixo): não pergunte ao usuário o método, apenas siga.
-5. **Execução:** use `superpowers:subagent-driven-development` com esse plano, executado pelas souls conforme o ciclo por tarefa, a verificação mecânica dos testes e a revisão final da etapa definidos no `orquestrador` (as regras de encaixe vivem só nele). Não invoque `superpowers:finishing-a-development-branch` ao fim da etapa: ele roda uma vez, no fim do lote.
+4. **Plano:** use `superpowers:writing-plans`. A spec é a seção desta etapa mais os documentos citados em "Contexto confirmado"; as "Restrições e invariantes" entram como Global Constraints. Salve em `docs/superpowers/plans/AAAA-MM-DD-m8-restaurante-distribuicao-eNN.md` (AAAA-MM-DD = a data do dia). O plano é o contrato da etapa, em fatias, e passa pela revisão de arquitetura (`revisor-arquitetura`, uma rodada) só quando a etapa cria ou contraria ADR, muda fronteira de módulo ou traz peça nova de runtime; as regras (forma do contrato, veredito, seção no plano) vivem só no `orquestrador`. A execução já está definida (abaixo): não pergunte ao usuário o método, apenas siga.
+5. **Execução:** use `superpowers:subagent-driven-development` com esse plano, executado pelas souls conforme o ciclo da etapa (fatias em série, sem revisão por fatia, testador de etapa só quando o plano lista `Riscos:`, uma rodada de correção no fim), a verificação mecânica dos testes e a revisão final da etapa definidos no `orquestrador` (as regras de encaixe vivem só nele). Não invoque `superpowers:finishing-a-development-branch` ao fim da etapa: ele roda uma vez, no fim do lote.
 6. **Fechamento:** publique a captura de atualização do brain (bloco "Second Brain"). Marque `#concluida` (índice e título) só com a revisão final limpa e cada critério de aceite verificado com evidência. Diante de impedimento real, marque `#bloqueada` e preencha "Bloqueios" com causa, evidência, impacto e ação de desbloqueio. Preencha "Evidências e handoff". Rulings do ledger que mudam contrato, escopo, segurança, dados ou algo caro de desfazer vão para "Decisões para o usuário".
 
 **Second Brain**
@@ -149,7 +161,7 @@ Qualquer outra necessidade de intervenção é decidida pelo orquestrador pela o
 ```text
 Execute o roadmap docs/roadmaps/roadmap-m8-restaurante-distribuicao.md deste repositório seguindo a seção "Protocolo de execução" dele, com o plugin superpowers.
 
-Limite desta execução: no máximo 3 etapas concluídas.
+Limite desta execução: no máximo 1 etapa concluída (suba para 2 só quando for ficar longe; cada etapa a mais na mesma sessão custa bem mais tokens).
 
 1. Confira a pré-condição do protocolo: esta sessão roda como orquestrador e as souls desenvolvedor, testador, revisor-seguranca e revisor-arquitetura estão disponíveis; se não, pare e diga como resolver. Leia CLAUDE.md (e AGENTS.md, se existir) e, no roadmap, o cabeçalho inteiro, o protocolo e o índice. Se o CLAUDE.md exigir o Second Brain, confira a linha BRAIN: carregado no contexto e leia o hub. Rode git status e git branch -a.
 2. Se alguma etapa estiver #em-andamento, retome-a a partir do ledger do superpowers e do handoff; não recomece tarefas já commitadas.
@@ -200,7 +212,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
-| E11 | Ambiente de produção: nuvem ou hotel | #bloqueada | E10, E14, E15, E18 | Configuração e procedimento de implantação no modelo decidido, com TLS e modo das integrações |
+| E11 | Ambiente de produção na nuvem (VPS) | #pendente | E10 | Override de produção com TLS Let's Encrypt, integrações não homologadas desligadas, backup no destino real, procedimento, smoke test e checklist mínimo de inauguração |
 | E12 | Teste de desempenho e tempo real | #pendente | E06, E08 | Medição de p95 < 300 ms com ~30 usuários e eventos em até 2 s |
 | E13 | Gate de inauguração (Fases 0–2) | #pendente | E09, E11, E12, E16, E17, E19 | Definição global de pronto, homologação da FNRH e cenário ponta a ponta das Fases 0–2 |
 
@@ -741,7 +753,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** o hotel não pode abrir sem backup testado, seja na nuvem ou no hotel; o procedimento é o mesmo nos dois casos.
 
-**Dependências:** nenhuma dentro deste roadmap; exige o pré-requisito do cabeçalho. Independente de E01–E09; conflito possível em `docker/compose.yaml`.
+**Dependências:** nenhuma dentro deste roadmap; exige o pré-requisito do cabeçalho ou a exceção do recorte de inauguração. Independente de E01–E09; conflito possível em `docker/compose.yaml`.
 
 **Escopo:**
 
@@ -750,9 +762,8 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - Espelhamento do bucket do `storage` para o destino externo.
 - Documento `docs/operacao/backup-e-restauracao.md` (a criar) com o procedimento de restauração (ponto no tempo), verificação e periodicidade do teste.
 - Script de teste de restauração que sobe um ambiente separado a partir do backup e confere integridade (contagem de registros, migrações aplicadas, readiness `UP`).
-- Métrica e alerta de backup atrasado (ARCHITECTURE §16).
 
-**Fora de escopo:** destino externo de produção e credenciais reais (dependem de D2 e do usuário; configurados em E11).
+**Fora de escopo:** destino externo de produção e credenciais reais (storage S3 da nuvem, pela D2, com credencial do usuário; configurados em E11); métrica e alerta de backup atrasado (ARCHITECTURE §16), que saíram desta etapa no recorte de inauguração e vão para a E18, depois da inauguração.
 
 **Critérios de aceite:**
 
@@ -763,7 +774,6 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - [ ] `docs/operacao/backup-e-restauracao.md` descreve backup, restauração, verificação e periodicidade do teste.
 - [ ] No ambiente restaurado, um valor cifrado é lido, e um anexo comum e um sensível são baixados a partir do espelho do bucket (teste do script).
 - [ ] O documento diz onde ficam as chaves `ZENY_ENCRYPTION_KEYS` e JWT fora do servidor, sem as quais a restauração não serve, e que o expurgo da E16 é reaplicado depois de restaurar.
-- [ ] Métrica de idade do último backup exposta e regra de alerta configurada; a entrega é da E18.
 - [ ] Nenhum segredo no repositório; build e testes oficiais passam.
 
 **Validação obrigatória:**
@@ -772,11 +782,12 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - Comandos oficiais de build e teste → sucesso.
 - `docker compose -f docker/compose.yaml down` ao final.
 
-**Revisão humana:** sim
+**Revisão humana:** não (recorte de inauguração, 2026-11-27: o teste de restauração é a evidência, e a etapa não para o lote)
 
 **Notas para o plano:**
 
-- Confirme o pré-requisito (gate do M7 ou a exceção do cabeçalho) e leia o handoff do M0 E06 sobre o compose. Hipótese H7: registre no handoff a ferramenta escolhida (pgBackRest ou WAL-G).
+- Recorte de inauguração: primeira etapa do recorte. Com a D2 (2026-11-27, VPS na nuvem), o destino de produção é um storage S3 da nuvem, com credencial do usuário, configurada na E11; aqui o destino segue simulado pelo segundo MinIO. A métrica e o alerta de backup atrasado foram para a E18.
+- Confirme o pré-requisito (gate do M7, a exceção do cabeçalho ou a do recorte de inauguração) e leia o handoff do M0 E06 sobre o compose. Hipótese H7: registre no handoff a ferramenta escolhida (pgBackRest ou WAL-G).
 - O compose, o MinIO (imagem `pgsty/minio`, preparado por `docker/storage/init-storage.sh`), as variáveis sem padrão (`${VAR:?…}`) do `docker/.env`, os dois papéis do banco e as regras de alerta em `docker/prometheus/alerts.yaml` estão nas notas `ZenyHotelManager - Docker, observabilidade e CI` e `ZenyHotelManager - Ambiente, banco, chaves e build`.
 - Armadilha: os anexos sensíveis estão cifrados no bucket e várias colunas do banco estão cifradas com o anel `ZENY_ENCRYPTION_KEYS`; uma restauração só é útil com as mesmas chaves (e as JWT), então o procedimento precisa dizer onde elas ficam guardadas fora do servidor.
 - Pontos de atenção da revisão: restauração que só funciona com o volume original, segredo do storage no repositório, RPO acima de 1h por configuração de arquivamento, bucket de arquivos fora do backup.
@@ -785,7 +796,8 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Riscos e mitigação:**
 
-- Servidor no hotel sem link estável para cópia externa: alerta de backup atrasado e retenção local até a cópia concluir.
+- Servidor no hotel sem link estável para cópia externa: alerta de backup atrasado e retenção local até a cópia concluir (sem uso desde a D2, servidor na VPS).
+- Sem alerta de backup atrasado até a E18: o procedimento de implantação da E11 manda conferir a idade da última cópia no bucket na verificação diária, e o monitor externo do host fica a cargo do usuário.
 
 **Evidências e handoff:**
 
@@ -904,6 +916,8 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** a inauguração é neste marco e o dado passa a ser coletado nela; a automação completa de retenção só vem no M10. Decisão do usuário em 2026-11-06 (`docs/superpowers/specs/2026-11-06-revisao-arquitetura-roadmaps-design.md`, R4).
 
+**Recorte de inauguração (decisão revisável do coordenador, 2026-11-27):** a etapa sai do recorte de 03/12. A decisão R4 de 2026-11-06 dizia "antes do primeiro hóspede real"; com a inauguração em 03/12, ela passa a valer como **prazo-limite de 2026-12-20** para concluir a etapa. Prós: o prazo do expurgo (Q-07: 30 dias depois do check-out) só vence no começo de janeiro para os primeiros hóspedes; a etapa é irreversível e exige a revisão do usuário, o que pararia o lote na semana da inauguração; o recorte fica com as etapas sem as quais o hotel não opera. Contras: o hotel coleta raça/cor e deficiência sem a rotina de expurgo pronta, contra a letra da R4; se a etapa passar de 2026-12-20, o primeiro expurgo pode vencer antes de o job existir (a contingência é a anonimização manual, que já apaga esses dados). Revisável pelo usuário.
+
 **Dependências:** nenhuma dentro deste roadmap; exige o pré-requisito do cabeçalho.
 
 **Escopo:** `guests`, que guarda o dado (`sensitive_data`), com o job, o prazo em configuração e a porta que informa a data do último check-out, implementada por `reservations`; uma segunda porta, implementada por `fnrh`, informa se há submissão pendente do hóspede.
@@ -1010,12 +1024,13 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Dependências:** E10. Exige a M6 E10, coberta pelo gate do M6.
 
-**Escopo:** serviços `prometheus` e `alertmanager` em `docker/compose.yaml`, raspando a `api` e o `backup` pela rede interna, sem porta pública; destino por variável de ambiente, fora do repositório.
+**Escopo:** serviços `prometheus` e `alertmanager` em `docker/compose.yaml`, raspando a `api` e o `backup` pela rede interna, sem porta pública; destino por variável de ambiente, fora do repositório. Inclui a métrica de idade do último backup e a regra de alerta de backup atrasado (ARCHITECTURE §16), que saíram da E10 no recorte de inauguração (2026-11-27).
 
-**Fora de escopo:** o destino real de produção (E11); painéis; monitor externo do host, que é item do checklist de inauguração.
+**Fora de escopo:** o destino real de produção (configurado na VPS por uma atualização do procedimento da E11, depois da inauguração; a E11 de 03/12 não entrega alertas); painéis; monitor externo do host, que é item do checklist de inauguração.
 
 **Critérios de aceite:**
 
+- [ ] A métrica de idade do último backup está exposta e a regra de backup atrasado está em `docker/prometheus/alerts.yaml`.
 - [ ] Num compose isolado, parar o `backup` faz o alerta chegar a um receptor de teste dentro do prazo da regra.
 - [ ] Impedir um fechamento faz o alerta do fechamento chegar ao mesmo receptor (relógio ou regra de teste, registrado no handoff).
 - [ ] `/actuator/prometheus` continua respondendo 404 pelo proxy, e nem o Prometheus nem o Alertmanager têm porta pública.
@@ -1053,7 +1068,9 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** decisão do usuário H24 c do M6 (2026-11-20). Desde a M6 E13, a etapa `end-of-day-pending` (950) levanta uma `EndOfDayIssue` por item de `ReportingApi.endOfDayPendingItems()`, e as submissões paradas por `NOT_CONFIGURED` ficam `PENDING` para sempre: cada fechamento repete todas, sem limite, e o ruído esconde as outras pendências até a homologação da FNRH (M5 E09).
 
-**Dependências:** nenhuma dentro deste roadmap; exige o pré-requisito do cabeçalho (a M7 E08 acrescenta as notas rejeitadas ao mesmo caminho).
+**Recorte de inauguração:** terceira etapa do recorte de 03/12, se couber até a linha de corte (noite de ter 01/12). Com a FNRH desligada em produção desde o primeiro dia (E11), o ruído começa no primeiro fechamento real.
+
+**Dependências:** nenhuma dentro deste roadmap; exige o pré-requisito do cabeçalho ou a exceção do recorte de inauguração (a M7 E08 acrescenta as notas rejeitadas ao mesmo caminho).
 
 **Escopo:** a leitura das pendências da FNRH no `reporting` (`endOfDayPendingItems()`), a partir do que o `fnrh` publica em view; o `endofday` só se o agrupamento não couber no item que a etapa 950 já transforma em pendência. O relatório `GET /api/v1/reports/end-of-day-pending` continua mostrando cada submissão: o agrupamento vale para as pendências do fechamento.
 
@@ -1099,63 +1116,66 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E11 — Ambiente de produção: nuvem ou hotel — #bloqueada
+## E11 — Ambiente de produção na nuvem (VPS) — #pendente
 
-**Objetivo:** preparar o ambiente de produção no modelo decidido (SPEC Q-06): TLS, modo das integrações (webhook ou pull/polling), destino real do backup, segredos e procedimento de implantação e atualização documentado, conforme a tabela da ARCHITECTURE §15.2.
+**Objetivo:** preparar o ambiente de produção na VPS decidida na D2 (SPEC Q-06, 2026-11-27) para a inauguração de 03/12: HTTPS pelo Caddy com Let's Encrypt, SSE pelo proxy, segredos fora do repositório, integrações não homologadas desligadas, destino real do backup da E10 e o procedimento de implantação, com smoke test e checklist mínimo de inauguração, conforme a ARCHITECTURE §15.2.
 
-**Por que agora:** é o último passo de infraestrutura antes da inauguração; depende do backup (E10).
+**Por que agora:** é o último passo de infraestrutura antes da inauguração de 03/12 (segunda etapa do recorte); depende do backup (E10).
 
-**Dependências:** E10, E14, E15, E18. Independente de E12; da E09 e dos adaptadores do M7 ela só configura os que já estiverem homologados, e o gate E13 confere os demais. Conflito possível em `docker/compose.yaml`.
+**Dependências:** E10. E14, E15 e E18 eram dependências e ficam para depois da inauguração (recorte de inauguração, 2026-11-27), com o risco aceito em "Riscos e mitigação". Independente de E12; nenhum adaptador do M7 nem a E09 está homologado, então nenhuma integração real é configurada aqui. Conflito possível em `docker/compose.yaml`.
 
 **Escopo:**
 
-- Arquivo de override de produção do compose (a criar em `docker/`) com o profile `prod`.
-- Nuvem: Caddy com Let's Encrypt, webhooks habilitados. Hotel: rede local, túnel opcional para acesso externo, integrações em pull/polling, nobreak e cópia externa obrigatória (ARCHITECTURE §15.2).
-- Segredos via Docker secrets ou variáveis do host (chave de cifragem, chave JWT, credenciais do banco, dos provedores e do backup).
-- Pendência do M1 E04: decidir se o login com usuário inexistente vai para a trilha de auditoria ou para uma métrica (hoje não deixa registro, porque não escreve nada).
-- Destino real do backup e do espelhamento (E10) com credenciais do usuário.
-- `docs/operacao/implantacao.md` (a criar): instalação, atualização com o container de migração da E14 antes da `api`, rotação de chaves (procedimento da E15), verificação pós-implantação, rollback de versão.
-- Smoke test no ambiente final: readiness `UP` via TLS, login, um evento SSE.
+- Override de produção do compose para a VPS (a criar em `docker/`) com o profile `prod`: Caddy com TLS de Let's Encrypt para o domínio do hotel e o SSE pelo proxy (`flush_interval` sem buffer e tempo limite das conexões longas, com o heartbeat do M2).
+- Segredos fora do repositório, por Docker secrets ou variáveis do host: chave de cifragem, chaves JWT, credenciais do banco e do backup, `ZENY_FCM_*`.
+- **Integrações não homologadas desligadas em produção:** nenhum provedor falso ativo, pagamento só manual e FNRH desligada (as submissões ficam paradas como sem integração configurada; a E19 agrupa as pendências). O planejador confirma no código as chaves de configuração de cada integração.
+- Destino real do backup e do espelhamento da E10: storage S3 da nuvem, com credencial do usuário, só por variáveis do host.
+- `docs/operacao/implantacao.md` (a criar): instalação na VPS, atualização (com as migrações ainda aplicadas pela `api` até a E14), verificação pós-implantação (inclui a idade da última cópia no bucket) e rollback de versão; documenta também o monitor externo simples do host, a cargo do usuário, que compensa a falta de alertas até a E18.
+- Script de smoke test (a criar): readiness `UP` via TLS, login e um evento SSE, que o usuário roda contra a VPS, ou que a sessão roda com autorização explícita do usuário.
+- `docs/operacao/checklist-inauguracao-minima.md` (a criar), com:
+  - o que o usuário faz: provisionar a VPS, domínio e DNS, bucket de backup e credencial, JDK 25 nos PCs do hotel, Cadastur e credencial da FNRH (Q-12), NFS-e emitida no portal da prefeitura até o módulo fiscal existir e a taxa de serviço padrão (nasce em 0%: `PUT /api/v1/hotel/tax-settings`, nota herdada do M3 E11);
+  - o que o sistema não faz em 03/12: restaurante e PDV, channel manager (reservas entram à mão), pagamento integrado (Pix e cartão), NFS-e e NFC-e, FNRH integrada, entrega de alertas, re-cifragem e migrações fora da `api`, e o prazo-limite da E16 (2026-12-20).
+- A ARCHITECTURE §15.2 e §18 e a SPEC §10 (Q-06) passam a registrar a D2.
 
-**Fora de escopo:** provisionamento do servidor ou contratação da VPS (ação do usuário).
+**Fora de escopo:** provisionar a VPS, contratar domínio, DNS e bucket (ação do usuário); a implantação na VPS, que o usuário executa em 02/12 pelo procedimento (ou a sessão, com autorização explícita); migrações fora da `api` (E14), re-cifragem e rotação de chaves (E15) e entrega de alertas (E18), todas depois da inauguração; configuração de integrações homologadas (não há nenhuma); a pendência do M1 E04 sobre o login com usuário inexistente (trilha ou métrica), que fica para depois da inauguração; o modo servidor no hotel.
 
 **Critérios de aceite:**
 
-- [ ] Smoke test no ambiente final: `/actuator/health/readiness` `UP` via TLS, login de um usuário de teste e recebimento de um evento SSE.
-- [ ] Cada integração já homologada (FNRH, PSP, adquirente, middleware fiscal, channel manager, push) está configurada no modo compatível com o modelo decidido, e o handoff lista as que faltam; no hotel, nenhuma depende de porta de entrada aberta (RNF-02).
+- [ ] O override de produção sobe com o profile `prod` e o Caddy com TLS automático; contra um compose local com TLS de teste (CA interna do Caddy ou staging do Let's Encrypt, registrado no handoff), o script de smoke test passa: `/actuator/health/readiness` `UP` via TLS, login de um usuário de teste e um evento SSE recebido pelo proxy.
+- [ ] No profile `prod`, nenhum provedor falso fica ativo, o pagamento aceita só o registro manual e a FNRH fica desligada (teste ou conferência da configuração, registrada no handoff).
 - [ ] Swagger UI e endpoints sensíveis do actuator não respondem em produção.
 - [ ] O log de acesso do proxy e o da aplicação não trazem a query string (teste com uma busca de hóspede), e o `idle_in_transaction_session_timeout` está definido.
-- [ ] Um alerta de teste chega ao destino real.
-- [ ] Backup e espelhamento gravam no destino real; uma restauração a partir dele foi executada em ambiente separado.
-- [ ] `docs/operacao/implantacao.md` cobre instalação, atualização, rotação de chaves, verificação e rollback.
-- [ ] Nenhum segredo no repositório; build e testes oficiais passam.
+- [ ] O backup e o espelhamento da E10 apontam para o destino configurado só por variáveis do host; `docs/operacao/implantacao.md` diz como conferir a primeira cópia no bucket real.
+- [ ] `docs/operacao/implantacao.md` cobre instalação, atualização, verificação, rollback e o monitor externo do host.
+- [ ] `docs/operacao/checklist-inauguracao-minima.md` lista as ações do usuário e o que o sistema não faz em 03/12.
+- [ ] Nenhum segredo no repositório nem no override; build e testes oficiais passam.
 
 **Validação obrigatória:**
 
-- Smoke test no ambiente final → sucesso.
-- Teste de restauração com o destino real → sucesso, tempo registrado.
+- Script de smoke test contra o compose local com TLS de teste → sucesso.
 - Comandos oficiais de build e teste → sucesso.
+- Smoke test contra a VPS → executado pelo usuário em 02/12 (ou pela sessão, com autorização explícita), resultado registrado no handoff.
 
-**Revisão humana:** sim
+**Revisão humana:** sim (a implantação depende do usuário)
 
 **Notas para o plano:**
 
-- Só planeje com a D2 registrada e o ambiente-alvo disponível; a implantação vai só ao ambiente-alvo autorizado pelo usuário (efeito fora da branch: parada do superpowers). Leia o handoff de E10 e, para o modo de cada integração (webhook × polling), os handoffs de M5, M7 e deste marco.
-- Aplique as notas herdadas do cabeçalho: SSE pelo proxy com TLS (`flush_interval` sem buffer e tempo limite das conexões longas), log de acesso **sem query string** no proxy e na aplicação, segredos `ZENY_FCM_*` com os demais e a taxa de serviço padrão em 0% (para o checklist da E13).
-- Entra nesta etapa o `idle_in_transaction_session_timeout` e o restante da configuração do PostgreSQL de produção (nota `ZenyHotelManager - Sincronização offline`, "Cursor sem perda"). A re-cifragem é da E15, e a dívida das migrações, da E14.
+- D2 registrada (VPS, 2026-11-27). A implantação vai só ao ambiente autorizado pelo usuário (efeito fora da branch: parada do superpowers); sem autorização, a etapa entrega o override, o procedimento, o script e o checklist, e o usuário executa. Leia o handoff de E10.
+- Aplique as notas herdadas do cabeçalho: SSE pelo proxy com TLS (`flush_interval` sem buffer e tempo limite das conexões longas), log de acesso **sem query string** no proxy e na aplicação, segredos `ZENY_FCM_*` com os demais e a taxa de serviço padrão em 0% (para o checklist mínimo).
+- Entra nesta etapa o `idle_in_transaction_session_timeout` e o restante da configuração do PostgreSQL de produção (nota `ZenyHotelManager - Sincronização offline`, "Cursor sem perda"). A re-cifragem é da E15, e a dívida das migrações, da E14, ambas depois da inauguração.
 - Swagger UI e `/v3/api-docs` já ficam desligados no `prod`, e o actuator só expõe liveness, readiness e prometheus (o proxy responde 404 ao prometheus); o critério confere isso no ambiente final (notas `ZenyHotelManager - Segurança, autenticação e autorização` e `ZenyHotelManager - Docker, observabilidade e CI`).
-- Pontos de atenção da revisão: segredo no repositório ou no override, porta aberta desnecessária no servidor do hotel, integração ainda em webhook sem rota de entrada, Swagger ou actuator sensível expostos.
+- O checklist mínimo é a base do `docs/operacao/checklist-inauguracao.md` completo do gate E13.
+- Pontos de atenção da revisão: segredo no repositório ou no override, porta aberta na VPS além de 80 e 443 (e do SSH do usuário), provedor falso ou integração não homologada ativa no `prod`, Swagger ou actuator sensível expostos.
 
-**Bloqueios:**
-
-- **Causa:** não está decidido se o servidor roda na nuvem ou no hotel (SPEC Q-06).
-- **Evidência:** SPEC §1.1 ("local de hospedagem indefinido") e §10 Q-06; ARCHITECTURE §15.2 ("A decisão está em aberto") e §18.
-- **Impacto:** impede definir TLS, modo das integrações, destino do backup e o procedimento de implantação, e por consequência o gate de inauguração E13.
-- **Ação de desbloqueio:** o usuário decide entre VPS/nuvem e servidor no hotel e disponibiliza o ambiente-alvo e o destino externo de backup; registrar a decisão em D2 e trocar a tag desta etapa para `#pendente` (índice e título).
+**Bloqueios:** Nenhum bloqueio conhecido. Desbloqueada em 2026-11-27: o bloqueio pela Q-06 caiu com a D2 (servidor na VPS, decisão do usuário).
 
 **Riscos e mitigação:**
 
+- **Risco aceito para a inauguração (recorte de 2026-11-27):** E14, E15 e E18 ficam para depois. A `api` ainda tem as credenciais de migração (`ZENY_DB_MIGRATION_*`), não há re-cifragem (uma chave comprometida não sai do anel sem perder dado) e nenhum alerta é entregue a uma pessoa. Compensação: um monitor externo simples do host, a cargo do usuário, documentado em `docs/operacao/implantacao.md`; as três etapas entram logo depois da inauguração.
 - Queda de internet no hotel com servidor na nuvem: contingência 4G para recepção e PDV (ARCHITECTURE §15.2), registrada na documentação de operação.
+- Certificado não emitido no dia (DNS atrasado, limite do Let's Encrypt): o procedimento manda conferir o DNS antes e usar o staging do Let's Encrypt no primeiro teste.
+
+**Rollback / migração:** o override e o procedimento não mudam dados; voltar de versão segue o rollback de `docs/operacao/implantacao.md` (imagem anterior com migrações só aditivas), e o backup da E10 é o caminho para os dados.
 
 **Evidências e handoff:**
 
@@ -1264,6 +1284,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Notas para o plano:**
 
+- Parta do `docs/operacao/checklist-inauguracao-minima.md` da E11 (recorte de inauguração de 03/12) para o checklist completo.
 - Leia o "Evidências e handoff" de todas as etapas E01 a E12 e, nos gates de M0 a M7, as pendências que ainda dependem de ação do usuário; o checklist de inauguração é revisado com o usuário (entrevista), não só escrito.
 - Convenção dos gates anteriores (handoffs dos gates de M1 a M4 nos roadmaps; resumo na nota `ZenyHotelManager - Estado por marco`): validação numa cópia limpa (`git archive`, `GRADLE_USER_HOME` novo, `--no-daemon --no-build-cache`), cenário num `docker compose` isolado (`-p` próprio, `--env-file` gerado do `docker/.env.example` fora do repositório, profile `prod`, pelo proxy, `down -v` no fim), oasdiff contra o gate anterior e o cenário do marco também como teste de integração na raiz do pacote de testes (como `MilestoneM3EndToEndTest` e `MilestoneM4EndToEndTest`).
 - A captura de atualização do brain desta etapa leva o estado do marco (M8 concluído, inauguração) para a nota `ZenyHotelManager - Estado por marco`.
@@ -1299,3 +1320,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-11-06 — revisão de arquitetura (`docs/superpowers/specs/2026-11-06-revisao-arquitetura-roadmaps-design.md`). Protocolo e prompt alinhados ao template de 2026-11-05. Novo bloco de prontidão: E14 (migrações fora da `api`, retirada da E11, bloqueada pela Q-06, da qual não depende), E15 (re-cifragem, antes só uma nota da E11), E16 (expurgo dos sensíveis da FNRH, decisão do usuário, trazido do M10) e E17 (cadeia de dependências, com o prazo do `opentelemetry-api`). O gate E13 passou a exigir essas etapas, a homologação da FNRH e a revisão das decisões pendentes. E10 passou a ter revisão humana. Texto do "mecanismo genérico de falha", que não existe, corrigido; serviço `backup` marcado como a criar. O marco ficou com 18 etapas, acima da referência da skill: divisão em dois arquivos oferecida ao usuário, não aplicada. Nenhuma etapa renumerada; tags existentes inalteradas.
 - 2026-11-06 — achados do `revisor-arquitetura` sobre a revisão, corrigidos. Decisões do usuário: conta `WALK_IN` por comanda (E04, D18) e Prometheus com Alertmanager (nova E18, D19). A E11 passou a depender de E15 e E18 e só configura as integrações já homologadas; o gate confere as demais. Novos critérios: restauração utilizável (E10), rollback de versão (E14), teto para a retenção do expurgo (E16), ARI nas pendências do fechamento (E08), A&B no snapshot (E06) e, no gate, no-show homologado, integrações, carga no ambiente final e scanner.
 - 2026-11-21 — pendências do M6 encaminhadas pelo `arquiteto` na sincronização do M7 (skill `development-roadmap`, modo atualização; `main` em `8450920`). Etapa nova **E19** (pendências da FNRH agrupadas no fechamento enquanto a integração estiver desligada), no bloco "Prontidão para operação real", cumprindo a decisão do usuário H24 c do M6; o usuário deixou ao `arquiteto` escolher entre o gate E13 e uma etapa de manutenção, e ficou a etapa própria porque o gate não aceita funcionalidade nova e a E16 (expurgo) tem outro objetivo e é irreversível. O gate E13 passou a depender da E19, a exceção do cabeçalho passou a incluí-la e a definição global de pronto ganhou o item. A **E17** passou a cobrir também o `commons-lang3` 3.16.0 do buildscript e o `logback-core` 1.3.16 do `ktlint` (decisão do usuário H8 b do M7, conferidos com `osv-scanner` na mesma data). O marco passa a ter 19 etapas, acima da referência da skill; a divisão em dois arquivos segue oferecida e não aplicada. O resto do roadmap não foi sincronizado com o código: isso fica para antes do primeiro lote do M8 (regra 2). Nenhuma etapa renumerada; tags existentes inalteradas.
+- 2026-11-27 — **recorte de inauguração** (hotel real usa o sistema a partir de 2026-12-03; decisões do usuário e do coordenador, aplicadas pela skill `development-roadmap` no modo atualização). D2 (Q-06) decidida pelo usuário: servidor na nuvem (VPS) com HTTPS (Caddy com Let's Encrypt). Seção nova "Recorte de inauguração (03/12/2026)" no cabeçalho: ordem E10, E11, E19, exceção ao pré-requisito (M7 parado com E04 a E08 e a E19 do M7 pendentes e a E20 estacionada na branch `roadmap/m7-pagamentos-fiscal`), "Escolha" pela ordem do recorte, sincronização com o código só na etapa em execução, linha de corte na noite de 2026-12-01 e a lista do que fica para depois. **E11** desbloqueada (`#bloqueada` → `#pendente`), renomeada para "Ambiente de produção na nuvem (VPS)", com dependência só da E10 (E14, E15 e E18 saem, com risco aceito e monitor externo do host como compensação) e escopo reduzido para 03/12 (override de produção com TLS, segredos, integrações não homologadas desligadas, destino real do backup, `implantacao.md`, smoke test e `checklist-inauguracao-minima.md`); saíram o alerta no destino real, a configuração de integrações homologadas, a rotação de chaves e a pendência do M1 E04. **E10** sem a métrica e o alerta de backup atrasado (passam para a **E18**) e com Revisão humana `não`. **E16** fora do recorte, com a R4 valendo como prazo-limite de 2026-12-20 (decisão revisável do coordenador, prós e contras na etapa). **E19** entra no recorte como terceira. Protocolo e prompt alinhados ao novo ciclo das souls (sem revisão por fatia, revisão de arquitetura numa rodada só quando a etapa a exige, testador só com `Riscos:`, uma etapa por sessão). Nenhuma etapa renumerada; só a tag da E11 mudou.
