@@ -10,7 +10,8 @@
 # Passos: (1) env sorteado pelo docker/gate/gate-env.sh num diretório temporário fora do repositório (modo 600), mais o
 # domínio zeny-tls.localhost, o emissor internal e a tag das imagens do teste (a :dev do usuário nunca é regravada);
 # (2) confere a composição de produção SEM o override de teste (só o proxy publica porta, exatamente 80/tcp e 443/tcp, a
-# lista de chaves da api, a rotação do log em todos os serviços) e a de teste (nenhuma porta fora de 127.0.0.1), só por
+# lista de chaves da api, a rotação do log em todos os serviços, o destino dos alertas obrigatório e o TLS do SMTP fixo
+# em true) e a de teste (nenhuma porta fora de 127.0.0.1), só por
 # nomes e booleanos (nunca imprime valores); (3) up -d --build, copia a raiz da CA interna do volume do Caddy e espera o
 # readiness por TLS; (4) o roteiro (troca da senha do admin, smoke-test.sh, busca de hóspede, anexo pela URL
 # pré-assinada, FNRH sem configuração, api parada e a busca de novo, logs do proxy sem query string e dos serviços sem o
@@ -91,6 +92,16 @@ ZENY_VERSION=$VERSION
 ZENY_TLS_TEST_HTTP_PORT=$HTTP_PORT
 ZENY_TLS_TEST_HTTPS_PORT=$HTTPS_PORT
 EOT
+# O destino dos alertas (E18) é obrigatório no override de produção: valores falsos, que nunca se imprimem. A entrega não
+# precisa funcionar aqui (o SMTP não existe); só a composição e o smoke contam.
+ALERT_VARS=(ZENY_ALERT_EMAIL_TO ZENY_ALERT_EMAIL_FROM ZENY_ALERT_SMTP_HOST ZENY_ALERT_SMTP_USERNAME ZENY_ALERT_SMTP_PASSWORD)
+cat >>"$EXTRA_ENV" <<'EOT'
+ZENY_ALERT_EMAIL_TO=tls-test@example.com
+ZENY_ALERT_EMAIL_FROM=zeny-tls-test@example.com
+ZENY_ALERT_SMTP_HOST=smtp.invalid:587
+ZENY_ALERT_SMTP_USERNAME=zeny-tls-test@example.com
+ZENY_ALERT_SMTP_PASSWORD='senha-falsa-do-teste-tls'
+EOT
 # O profile do destino do backup simulado vem do gate.env (COMPOSE_PROFILES); o segundo --env-file vale sobre o primeiro.
 DC_PROD=(docker compose -p "$PROJECT" --env-file "$ENV_FILE" --env-file "$EXTRA_ENV" -f "$ROOT/docker/compose.yaml"
     -f "$ROOT/docker/compose.prod.yaml")
@@ -162,7 +173,23 @@ pre_check "produção: imagens versionadas pela ZENY_VERSION (api, db, backup, b
 pre_check "produção: o proxy monta o Caddyfile.prod e o trecho de rotas, só leitura" \
     "$(jq_ok "$prod_json" '[.services.proxy.volumes[] | select(.target == "/etc/caddy/Caddyfile" or .target == "/etc/caddy/routes.caddy")
         | select(.read_only == true) | .source | split("/") | last] | sort == ["Caddyfile.prod", "routes.caddy"]')"
+pre_check "produção: prometheus e alertmanager existem, ambos sem porta publicada" \
+    "$(jq_ok "$prod_json" '(.services | has("prometheus") and has("alertmanager"))
+        and ([.services.prometheus, .services.alertmanager] | all((.ports // []) | length == 0))')"
+pre_check "produção: ZENY_ALERT_SMTP_REQUIRE_TLS do alertmanager é \"true\" (fixo no override)" \
+    "$(jq_ok "$prod_json" '.services.alertmanager.environment.ZENY_ALERT_SMTP_REQUIRE_TLS == "true"')"
 unset prod_json
+
+# Sem cada variável do destino dos alertas, a composição de produção recusa e a mensagem nomeia a variável (só o nome sai).
+for v in "${ALERT_VARS[@]}"; do
+    grep -v "^$v=" "$EXTRA_ENV" >"$WORKDIR/sem-alerta.env"
+    msg=$(docker compose -p "$PROJECT" --env-file "$ENV_FILE" --env-file "$WORKDIR/sem-alerta.env" \
+        -f "$ROOT/docker/compose.yaml" -f "$ROOT/docker/compose.prod.yaml" --profile '*' config -q 2>&1)
+    rc=$?
+    if [ "$rc" -ne 0 ] && [[ $msg == *"$v"* ]]; then pre_check "produção: sem $v a composição recusa e nomeia a variável" ok
+    else pre_check "produção: sem $v a composição recusa e nomeia a variável" falha; fi
+done
+rm -f "$WORKDIR/sem-alerta.env"
 
 echo "== config (composição do teste)"
 "${DC[@]}" config -q || { echo "FALHA  config -q da composição do teste"; exit 1; }

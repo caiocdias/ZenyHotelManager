@@ -8,7 +8,10 @@
 #   vez de somá-la: sem ele a VPS publicaria também 127.0.0.1:80;
 # - a api roda sempre no profile prod e assina as URLs dos anexos com o domínio público;
 # - as imagens levam a tag ZENY_VERSION (obrigatória), e o rollback é trocar a tag;
-# - todos os serviços têm rotação do log do Docker (10 MB × 5 arquivos).
+# - todos os serviços têm rotação do log do Docker (10 MB × 5 arquivos);
+# - o alertmanager não sobe sem o destino dos alertas (ZENY_ALERT_EMAIL_TO, _EMAIL_FROM, _SMTP_HOST, _SMTP_USERNAME e
+#   _SMTP_PASSWORD, obrigatórias) e exige TLS no SMTP ("true" fixo, como o profile da api; docker/prod/preflight.sh recusa
+#   outro valor no docker/.env). O prometheus e o alertmanager seguem sem porta publicada.
 # Não liga o profile backup-target-local (o destino do backup é o S3 da nuvem) nem acrescenta variável de integração
 # (provedores de pagamento, FNRH): a api só recebe as chaves da base. docker/prod/run-tls-test.sh confere isso tudo.
 
@@ -71,3 +74,16 @@ services:
 
   backup-target-init:
     logging: *logging
+
+  prometheus:
+    logging: *logging
+
+  alertmanager:
+    logging: *logging
+    environment:
+      ZENY_ALERT_EMAIL_TO: ${ZENY_ALERT_EMAIL_TO:?defina ZENY_ALERT_EMAIL_TO no docker/.env (quem recebe os alertas)}
+      ZENY_ALERT_EMAIL_FROM: ${ZENY_ALERT_EMAIL_FROM:?defina ZENY_ALERT_EMAIL_FROM no docker/.env (o remetente dos alertas)}
+      ZENY_ALERT_SMTP_HOST: ${ZENY_ALERT_SMTP_HOST:?defina ZENY_ALERT_SMTP_HOST no docker/.env (host:porta do SMTP)}
+      ZENY_ALERT_SMTP_USERNAME: ${ZENY_ALERT_SMTP_USERNAME:?defina ZENY_ALERT_SMTP_USERNAME no docker/.env (o usuário do SMTP)}
+      ZENY_ALERT_SMTP_PASSWORD: ${ZENY_ALERT_SMTP_PASSWORD:?defina ZENY_ALERT_SMTP_PASSWORD no docker/.env (a senha do SMTP, entre aspas simples)}
+      ZENY_ALERT_SMTP_REQUIRE_TLS: "true"
