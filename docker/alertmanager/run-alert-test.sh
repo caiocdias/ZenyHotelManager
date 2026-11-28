@@ -324,17 +324,36 @@ check "e-mails: assunto com [Zeny]" sim \
     "$(mail_api /api/v1/messages | jq -r 'if ([.messages[].Subject | startswith("[Zeny] ")] | all) then "sim" else "não" end')"
 
 echo "== logs sem a senha SMTP nem o login do admin"
+LEAKS=0
 for svc in alertmanager prometheus mailpit; do
     "${DC[@]}" logs --no-color "$svc" >"$WORKDIR/log-$svc.txt" 2>&1
-    check "log de $svc sem a senha SMTP, o login e a senha do admin" 0 "$(grep -c -F -f "$NEEDLES" "$WORKDIR/log-$svc.txt")"
+    leaks=$(grep -c -F -f "$NEEDLES" "$WORKDIR/log-$svc.txt")
+    LEAKS=$((LEAKS + leaks))
+    check "log de $svc sem a senha SMTP, o login e a senha do admin" 0 "$leaks"
 done
-# Uma tentativa que falha e é repetida com sucesso não reprova (os e-mails chegaram); o log já passou pela varredura de
-# segredos acima, então pode mostrar a causa.
+# Uma tentativa que falha e é repetida com sucesso não reprova (os e-mails chegaram). A causa só é impressa (e o log só é
+# copiado) se a varredura de segredos acima saiu limpa.
 echo "       (tentativas de notificação com falha no log do alertmanager: $(grep -c 'Notify attempt failed' "$WORKDIR/log-alertmanager.txt"))"
-grep 'Notify attempt failed' "$WORKDIR/log-alertmanager.txt" | cut -c1-400 | sed 's/^/       /'
-cp "$WORKDIR/log-alertmanager.txt" "${ALERT_TEST_KEEP_LOG:-/dev/null}" 2>/dev/null || true
-check "alertmanager: AUTH sem TLS contra o Mailpit funcionou (e-mails entregues com a senha autenticada)" sim \
+if [ "$LEAKS" -eq 0 ]; then
+    grep 'Notify attempt failed' "$WORKDIR/log-alertmanager.txt" | cut -c1-400 | sed 's/^/       /'
+    cp "$WORKDIR/log-alertmanager.txt" "${ALERT_TEST_KEEP_LOG:-/dev/null}" 2>/dev/null || true
+fi
+check "mailpit autenticado entregou os e-mails do alertmanager (caso positivo: a senha certa passa)" sim \
     "$([ "$(mail_count ZenyBackupDown)" -ge 1 ] && echo sim || echo não)"
+
+echo "== AUTH de verdade: um segundo alertmanager com a senha errada não entrega"
+NEG=$PROJECT-am-negative
+"${DC[@]}" run -d --no-deps --name "$NEG" -e ZENY_ALERT_SMTP_PASSWORD=senha-errada-do-teste alertmanager >/dev/null 2>&1
+neg_ready() { docker exec "$NEG" wget -q -O /dev/null http://127.0.0.1:9093/-/ready 2>/dev/null; }
+check "alertmanager de senha errada sobe (até 60 s)" sim "$(until_ok 60 2 neg_ready && echo sim || echo não)"
+docker exec "$NEG" amtool alert add ZenyAuthNegative severity=warning --annotation='summary="AUTH com senha errada"' \
+    --alertmanager.url=http://localhost:9093 >/dev/null 2>&1
+# A recusa do Mailpit (e não o "unencrypted connection" do mecanismo PLAIN, que também falha uma tentativa de vez em quando).
+neg_failed() { docker logs "$NEG" 2>&1 | grep 'Notify attempt failed' | grep -qv 'unencrypted connection'; }
+check "senha errada: o Mailpit recusa a credencial (Notify attempt failed por outro motivo que TLS, até 180 s)" sim "$(until_ok 180 5 neg_failed && echo sim || echo não)"
+echo "       ($(docker logs "$NEG" 2>&1 | grep 'Notify attempt failed' | grep -v 'unencrypted connection' | head -1 | grep -o 'err=.*' | cut -c1-160))"
+check "senha errada: nenhum e-mail ZenyAuthNegative entregue" 0 "$(mail_count ZenyAuthNegative)"
+docker rm -f "$NEG" >/dev/null 2>&1
 
 echo "== portas, proxy e WAL"
 PS_JSON=$("${DC[@]}" ps -a --format json | jq -s '.')
