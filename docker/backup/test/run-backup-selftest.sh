@@ -122,7 +122,7 @@ check "init-backup-target falha se a política não anexou" 1 "$rc"
 # ---------- mirror-entrypoint.sh: guarda do --remove ----------
 mir_env=(ZENY_STORAGE_MIRROR_ENDPOINT=http://storage:9000 ZENY_STORAGE_BUCKET=zeny-files ZENY_STORAGE_MIRROR_ACCESS_KEY=mir
     ZENY_STORAGE_MIRROR_SECRET_KEY=$MIRSEC ZENY_BACKUP_S3_ENDPOINT=t ZENY_BACKUP_S3_PORT=9000 ZENY_BACKUP_FILES_BUCKET=zeny-mirror
-    ZENY_BACKUP_S3_ACCESS_KEY=bk ZENY_BACKUP_S3_SECRET_KEY=$BKSEC MC_CONFIG_DIR=$base/mc3)
+    ZENY_BACKUP_FILES_S3_ACCESS_KEY=bk ZENY_BACKUP_FILES_S3_SECRET_KEY=$BKSEC MC_CONFIG_DIR=$base/mc3)
 run_mir() { reset; out=$(env "${mir_env[@]}" "$@" sh "$bk/mirror-entrypoint.sh" 2>&1); rc=$?; mirror_line=$(grep '^mc mirror' "$MC_ARGV" || true); }
 run_mir FAKE_SRC_LS="a.txt" FAKE_DST_LS="a.txt"
 check "espelho com origem e destino cheios usa --remove" sim "$(has "$mirror_line" --remove)"
@@ -144,6 +144,14 @@ check "espelho: segredos fora do argv" nao "$(has "$(cat "$MC_ARGV")" SEGREDO)"
 check "espelho: segredos fora da saída" nao "$(has "$out" SEGREDO)"
 check "espelho: destino por https" sim "$(has "$(cat "$MC_ARGV")" 'https://t:9000')"
 check "espelho: nenhum --insecure" nao "$(has "$(cat "$MC_ARGV")" insecure)"
+check "espelho: estilo padrão do URI é path (--path on)" sim "$(has "$(grep 'alias set dst' "$MC_ARGV")" '--path on')"
+run_mir ZENY_BACKUP_S3_URI_STYLE=host FAKE_SRC_LS="a.txt" FAKE_DST_LS="a.txt"
+check "espelho com estilo host usa --path off" sim "$(has "$(grep 'alias set dst' "$MC_ARGV")" '--path off')"
+run_mir ZENY_BACKUP_S3_URI_STYLE=virtual
+check "espelho recusa estilo de URI inválido" 1 "$rc"
+check "espelho: recusa do estilo nomeia a variável" sim "$(has "$out" ZENY_BACKUP_S3_URI_STYLE)"
+run_mir ZENY_BACKUP_FILES_S3_ACCESS_KEY=
+check "espelho recusa credencial do destino vazia" sim "$([ "$rc" -ne 0 ] && echo sim || echo nao)"
 run_mir ZENY_BACKUP_S3_CA_FILE=/nao/existe
 check "espelho recusa CA ilegível" 1 "$rc"
 run_mir ZENY_STORAGE_MIRROR_SECRET_KEY=

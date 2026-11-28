@@ -31,7 +31,8 @@ x-pgbackrest-env: &pgbackrest-env
   PGBACKREST_REPO1_STORAGE_PORT: ${ZENY_BACKUP_S3_PORT:-9000}
   PGBACKREST_REPO1_S3_BUCKET: ${ZENY_BACKUP_S3_BUCKET:-zeny-backup}
   PGBACKREST_REPO1_S3_REGION: ${ZENY_BACKUP_S3_REGION:-us-east-1}
-  PGBACKREST_REPO1_S3_URI_STYLE: path
+  # path (MinIO, padrão) ou host (S3 virtual-hosted da nuvem).
+  PGBACKREST_REPO1_S3_URI_STYLE: ${ZENY_BACKUP_S3_URI_STYLE:-path}
   PGBACKREST_REPO1_S3_KEY: ${ZENY_BACKUP_S3_ACCESS_KEY:?defina ZENY_BACKUP_S3_ACCESS_KEY no docker/.env}
   PGBACKREST_REPO1_S3_KEY_SECRET: ${ZENY_BACKUP_S3_SECRET_KEY:?defina ZENY_BACKUP_S3_SECRET_KEY no docker/.env}
   # O pgBackRest recusa a variável vazia: sem ZENY_BACKUP_S3_CA_FILE, valem as CAs do sistema (o pacote do Debian).
@@ -257,8 +258,10 @@ services:
       ZENY_BACKUP_S3_ENDPOINT: ${ZENY_BACKUP_S3_ENDPOINT:-backup-target}
       ZENY_BACKUP_S3_PORT: ${ZENY_BACKUP_S3_PORT:-9000}
       ZENY_BACKUP_FILES_BUCKET: ${ZENY_BACKUP_FILES_BUCKET:-zeny-files-mirror}
-      ZENY_BACKUP_S3_ACCESS_KEY: ${ZENY_BACKUP_S3_ACCESS_KEY:?defina ZENY_BACKUP_S3_ACCESS_KEY no docker/.env}
-      ZENY_BACKUP_S3_SECRET_KEY: ${ZENY_BACKUP_S3_SECRET_KEY:?defina ZENY_BACKUP_S3_SECRET_KEY no docker/.env}
+      ZENY_BACKUP_S3_URI_STYLE: ${ZENY_BACKUP_S3_URI_STYLE:-path}
+      # Credencial do espelho no destino: ZENY_BACKUP_FILES_S3_* ou, vazias, a do repositório do pgBackRest.
+      ZENY_BACKUP_FILES_S3_ACCESS_KEY: ${ZENY_BACKUP_FILES_S3_ACCESS_KEY:-${ZENY_BACKUP_S3_ACCESS_KEY:?defina ZENY_BACKUP_S3_ACCESS_KEY no docker/.env}}
+      ZENY_BACKUP_FILES_S3_SECRET_KEY: ${ZENY_BACKUP_FILES_S3_SECRET_KEY:-${ZENY_BACKUP_S3_SECRET_KEY:?defina ZENY_BACKUP_S3_SECRET_KEY no docker/.env}}
       ZENY_BACKUP_S3_CA_FILE: ${ZENY_BACKUP_S3_CA_FILE:-}
     volumes:
       - backup-target-certs:/zeny/certs:ro

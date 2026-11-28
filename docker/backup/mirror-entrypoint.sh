@@ -6,7 +6,7 @@
 # (ZENY_BACKUP_FILES_NONCURRENT_DAYS, configurada no preparo do destino).
 #
 # A origem é lida por um usuário só de leitura (ZENY_STORAGE_MIRROR_*) e o destino é escrito pelo usuário do destino
-# (ZENY_BACKUP_S3_*), por HTTPS com o certificado verificado: contra ZENY_BACKUP_S3_CA_FILE (em desenvolvimento, a CA do
+# (ZENY_BACKUP_FILES_S3_*), por HTTPS com o certificado verificado: contra ZENY_BACKUP_S3_CA_FILE (em desenvolvimento, a CA do
 # backup-target) ou, vazia, contra as CAs do sistema. Nunca --insecure. As credenciais entram no mc pela entrada padrão
 # (nada na linha de comando, que apareceria em `ps`) e nunca vão ao log.
 #
@@ -15,7 +15,8 @@
 # registra a recusa): um storage recriado vazio depois de um desastre não pode apagar a versão corrente do espelho.
 #
 # Variáveis: ZENY_STORAGE_MIRROR_ENDPOINT, ZENY_STORAGE_BUCKET, ZENY_STORAGE_MIRROR_ACCESS_KEY/_SECRET_KEY,
-# ZENY_BACKUP_S3_ENDPOINT/_PORT, ZENY_BACKUP_FILES_BUCKET, ZENY_BACKUP_S3_ACCESS_KEY/_SECRET_KEY, ZENY_BACKUP_S3_CA_FILE.
+# ZENY_BACKUP_S3_ENDPOINT/_PORT, ZENY_BACKUP_FILES_BUCKET, ZENY_BACKUP_FILES_S3_ACCESS_KEY/_SECRET_KEY, ZENY_BACKUP_S3_CA_FILE,
+# ZENY_BACKUP_S3_URI_STYLE (path, o padrão, ou host).
 set -eu
 
 : "${ZENY_STORAGE_MIRROR_ENDPOINT:?defina ZENY_STORAGE_MIRROR_ENDPOINT}"
@@ -25,8 +26,17 @@ set -eu
 : "${ZENY_BACKUP_S3_ENDPOINT:?defina ZENY_BACKUP_S3_ENDPOINT}"
 : "${ZENY_BACKUP_S3_PORT:?defina ZENY_BACKUP_S3_PORT}"
 : "${ZENY_BACKUP_FILES_BUCKET:?defina ZENY_BACKUP_FILES_BUCKET}"
-: "${ZENY_BACKUP_S3_ACCESS_KEY:?defina ZENY_BACKUP_S3_ACCESS_KEY no docker/.env}"
-: "${ZENY_BACKUP_S3_SECRET_KEY:?defina ZENY_BACKUP_S3_SECRET_KEY no docker/.env}"
+: "${ZENY_BACKUP_FILES_S3_ACCESS_KEY:?defina ZENY_BACKUP_FILES_S3_ACCESS_KEY (ou ZENY_BACKUP_S3_ACCESS_KEY) no docker/.env}"
+: "${ZENY_BACKUP_FILES_S3_SECRET_KEY:?defina ZENY_BACKUP_FILES_S3_SECRET_KEY (ou ZENY_BACKUP_S3_SECRET_KEY) no docker/.env}"
+
+case "${ZENY_BACKUP_S3_URI_STYLE:-path}" in
+    path) path_flag="on" ;;
+    host) path_flag="off" ;;
+    *)
+        echo "ZENY_BACKUP_S3_URI_STYLE inválido (use path ou host): ${ZENY_BACKUP_S3_URI_STYLE}" >&2
+        exit 1
+        ;;
+esac
 
 export MC_CONFIG_DIR="${MC_CONFIG_DIR:-/tmp/zeny-mc}"
 listing="$(mktemp)"
@@ -65,8 +75,8 @@ while true; do
         sleep 60
         continue
     fi
-    if ! printf '%s\n%s\n' "$ZENY_BACKUP_S3_ACCESS_KEY" "$ZENY_BACKUP_S3_SECRET_KEY" |
-        mc alias set dst "https://$ZENY_BACKUP_S3_ENDPOINT:$ZENY_BACKUP_S3_PORT" >/dev/null 2>&1; then
+    if ! printf '%s\n%s\n' "$ZENY_BACKUP_FILES_S3_ACCESS_KEY" "$ZENY_BACKUP_FILES_S3_SECRET_KEY" |
+        mc alias set dst "https://$ZENY_BACKUP_S3_ENDPOINT:$ZENY_BACKUP_S3_PORT" --path "$path_flag" >/dev/null 2>&1; then
         log "não consegui configurar o acesso ao destino ($ZENY_BACKUP_S3_ENDPOINT:$ZENY_BACKUP_S3_PORT); tento de novo em 60 s"
         sleep 60
         continue
