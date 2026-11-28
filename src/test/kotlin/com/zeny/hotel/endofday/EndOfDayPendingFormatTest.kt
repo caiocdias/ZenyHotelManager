@@ -8,6 +8,9 @@ import com.zeny.hotel.reporting.EndOfDayPendingSeed
 import com.zeny.hotel.reservations.ReservationsTestSupport
 import com.zeny.hotel.shared.PermissionScope.ALL
 import com.zeny.hotel.testsupport.EndOfDayIntegrationTest
+import com.zeny.hotel.testsupport.FnrhTestConfiguration
+import com.zeny.hotel.testsupport.enableFnrh
+import com.zeny.hotel.testsupport.resetFnrhSettings
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
@@ -28,7 +31,7 @@ import java.util.UUID
  * fechamento (os filtros `<> 'end-of-day-pending'` dos outros testes descartariam uma linha com `step_name` nulo).
  */
 @EndOfDayIntegrationTest
-@Import(EndOfDayRealStepsTestConfiguration::class)
+@Import(EndOfDayRealStepsTestConfiguration::class, FnrhTestConfiguration::class)
 @Suppress("LongParameterList") // os apoios do contexto
 class EndOfDayPendingFormatTest(
     @Autowired hotel: HotelApi,
@@ -47,6 +50,8 @@ class EndOfDayPendingFormatTest(
                 TestGrant(EndOfDayPermissions.permissions.single { it.code == EndOfDayPermissions.RUNS_READ }, ALL),
             )
         val seeded = seeds.seed()
+        // Integração ligada: uma pendência FNRH por submissão (desligada, o item é um só; ver o teste do agrupamento).
+        iam.enableFnrh()
         try {
             val run = EndOfDayTestRuns.closeCurrentDate(context)
 
@@ -82,6 +87,7 @@ class EndOfDayPendingFormatTest(
                     .filterNotNull()
             mine shouldHaveSize 3
         } finally {
+            jdbc.resetFnrhSettings()
             EndOfDayTestRuns.settle(context)
         }
     }

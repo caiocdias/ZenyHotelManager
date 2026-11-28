@@ -61,7 +61,10 @@ enum class EndOfDayPendingKind {
     /** Turno de caixa aberto; a referência é o id do turno. */
     CASHIER_SHIFT_OPEN,
 
-    /** Submissão à FNRH ainda não enviada com sucesso; a referência é o id da reserva. */
+    /**
+     * Submissão à FNRH ainda não enviada com sucesso; a referência é o id da reserva. Com a integração desligada, é um
+     * único item agrupado, de referência [EndOfDayPendingItem.FNRH_NOT_CONFIGURED_REFERENCE] (M8 E19).
+     */
     FNRH_SUBMISSION_PENDING,
 
     /** Recebimento integrado (Pix) confirmado e ainda "a alocar" (M7 E15); a referência é o id do pedido. */
@@ -82,7 +85,15 @@ data class EndOfDayPendingItem(
     val kind: EndOfDayPendingKind,
     val reference: UUID,
     val detail: String,
-)
+) {
+    companion object {
+        /**
+         * A referência estável do item agrupado das submissões FNRH quando a integração não está configurada (M8 E19):
+         * a mesma em todo fechamento, para a pendência não mudar de identidade entre os dias.
+         */
+        val FNRH_NOT_CONFIGURED_REFERENCE: UUID = UUID.fromString("00000000-0000-0000-0000-00000000e019")
+    }
+}
 
 /**
  * A API pública do `reporting` (M6 E23). As operações não conferem permissão: quem chama (o fechamento do dia) já se
@@ -122,6 +133,11 @@ interface ReportingApi {
      * caixa abertos, submissões à FNRH `PENDING`, `FAILED` e `INVALID`, recebimentos e reembolsos integrados
      * "a alocar"), um item por ocorrência, para o fechamento do dia registrá-las como pendência (M6 E13, D3). Lê o
      * mesmo que `GET /api/v1/reports/end-of-day-pending`, sem conferir permissão; roda na transação de quem chama.
+     * Diferença para o relatório: com a integração da FNRH desligada (sem configuração completa), as submissões
+     * `PENDING`, `FAILED` e `INVALID` viram um **único** item (referência
+     * [EndOfDayPendingItem.FNRH_NOT_CONFIGURED_REFERENCE], detalhe só com a contagem total e por status), porque nada
+     * será enviado e uma pendência por submissão só encheria o fechamento; com a integração ligada, segue um item por
+     * submissão. O relatório HTTP continua listando cada submissão (M8 E19).
      */
     fun endOfDayPendingItems(): List<EndOfDayPendingItem>
 }
