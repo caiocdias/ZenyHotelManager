@@ -51,8 +51,8 @@ class EndOfDayPendingIssuesTest(
             )
         val seeded = seeds.seed()
         // Integração ligada: uma pendência FNRH por submissão (desligada, o item é um só; ver o teste do agrupamento).
-        iam.enableFnrh()
         try {
+            iam.enableFnrh()
             val run = EndOfDayTestRuns.closeCurrentDate(context)
 
             jdbc

@@ -2,10 +2,12 @@ package com.zeny.hotel.reporting
 
 import com.zeny.hotel.reporting.application.ReportingQueries
 import com.zeny.hotel.testsupport.IntegrationTest
+import com.zeny.hotel.testsupport.resetFnrhSettings
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.support.TransactionTemplate
 
 /**
  * O sinal `fnrh.report_integration_status` lido por `ReportingQueries.fnrhIntegrationConfigured()` (M8 E19): `false`
@@ -16,10 +18,11 @@ import org.springframework.jdbc.core.simple.JdbcClient
 class FnrhIntegrationStatusViewTest(
     @Autowired private val queries: ReportingQueries,
     @Autowired private val jdbc: JdbcClient,
+    @Autowired private val transactions: TransactionTemplate,
 ) {
     @Test
     fun `the signal follows the settings from the seed to enabled and back`() {
-        resetSeed()
+        jdbc.resetFnrhSettings()
         queries.fnrhIntegrationConfigured() shouldBe false
 
         try {
@@ -29,17 +32,20 @@ class FnrhIntegrationStatusViewTest(
                 ).update()
             queries.fnrhIntegrationConfigured() shouldBe true
         } finally {
-            resetSeed()
+            jdbc.resetFnrhSettings()
         }
 
         queries.fnrhIntegrationConfigured() shouldBe false
     }
 
-    private fun resetSeed() {
-        jdbc
-            .sql(
-                "UPDATE fnrh.settings SET environment = 'HOMOLOGATION', username = NULL, password = NULL, " +
-                    "default_cpf = NULL, enabled = FALSE",
-            ).update()
+    @Test
+    fun `no settings row reads as not configured`() {
+        // A linha única some só dentro de uma transação revertida: o banco compartilhado mantém a semente.
+        transactions.execute { status ->
+            jdbc.sql("DELETE FROM fnrh.settings").update()
+            queries.fnrhIntegrationConfigured() shouldBe false
+            status.setRollbackOnly()
+        }
+        jdbc.sql("SELECT count(*) FROM fnrh.settings").query(Int::class.java).single() shouldBe 1
     }
 }

@@ -76,6 +76,8 @@ class EndOfDayFnrhGroupedPendingTest(
                 mine.none { it.first in reservations.map(UUID::toString) } shouldBe true
                 val notices = fnrhNotices(reader.id.value).drop(noticesBefore)
                 notices shouldHaveSize 1
+                notices.single() shouldBe "FNRH_SUBMISSION_PENDING: FNRH sem integração configurada"
+                notices.single() shouldNotContain "$grouped"
                 (notices + mine.map { it.second }).joinToString("|").let { text ->
                     reservations.forEach { text shouldNotContain "$it" }
                     codes.forEach { text shouldNotContain it }

@@ -39,6 +39,12 @@ class FnrhReportViewsTest(
     }
 
     @Test
+    fun `the integration status view publishes only the configured column, readable but not writable`() {
+        columnsOf("report_integration_status") shouldContainExactly listOf("configured")
+        PRIVILEGES.filter { privilegeOn(it, "report_integration_status") } shouldBe listOf("SELECT")
+    }
+
+    @Test
     fun `the view reads one row per submission, with opaque ids and no code nor text`() {
         val reservationId = UuidV7.generate()
         val id = insertSubmission(reservationId)
@@ -84,18 +90,23 @@ class FnrhReportViewsTest(
         return id
     }
 
-    private fun columnsOf(): List<String> =
+    private fun columnsOf(view: String = "report_submissions"): List<String> =
         jdbc
             .sql(
                 "SELECT column_name FROM information_schema.columns " +
-                    "WHERE table_schema = 'fnrh' AND table_name = 'report_submissions' ORDER BY ordinal_position",
-            ).query(String::class.java)
+                    "WHERE table_schema = 'fnrh' AND table_name = :view ORDER BY ordinal_position",
+            ).param("view", view)
+            .query(String::class.java)
             .list()
             .filterNotNull()
 
-    private fun privilegeOn(privilege: String): Boolean =
+    private fun privilegeOn(
+        privilege: String,
+        view: String = "report_submissions",
+    ): Boolean =
         jdbc
-            .sql("SELECT has_table_privilege(current_user, 'fnrh.report_submissions', :privilege)")
+            .sql("SELECT has_table_privilege(current_user, 'fnrh.' || :view, :privilege)")
+            .param("view", view)
             .param("privilege", privilege)
             .query(Boolean::class.java)
             .single()

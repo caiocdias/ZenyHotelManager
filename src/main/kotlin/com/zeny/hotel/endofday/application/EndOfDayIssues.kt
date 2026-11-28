@@ -7,6 +7,7 @@ import com.zeny.hotel.endofday.infrastructure.EndOfDayIssueRepository
 import com.zeny.hotel.notifications.NotificationRecipients
 import com.zeny.hotel.notifications.NotificationsApi
 import com.zeny.hotel.notifications.NotificationsTypes
+import com.zeny.hotel.reporting.EndOfDayPendingItem
 import org.springframework.stereotype.Component
 import java.time.Clock
 import java.time.LocalDate
@@ -55,7 +56,9 @@ class EndOfDayIssues(
 
     /**
      * Avisa uma vez por tipo as [raised] (tipo e referência, na ordem em que foram levantadas): com uma só pendência o
-     * texto leva a referência; com mais, a contagem (`"<tipo>: <n> pendência(s)"`), sem referências.
+     * texto leva a referência; com mais, a contagem (`"<tipo>: <n> pendência(s)"`), sem referências. A referência
+     * sentinela do item agrupado da FNRH sem integração (M8 E19) vira o texto fixo [FNRH_NOT_CONFIGURED_TEXT], não o
+     * UUID.
      */
     fun notifyGrouped(
         businessDate: LocalDate,
@@ -64,12 +67,19 @@ class EndOfDayIssues(
         raised.groupBy({ it.first }, { it.second }).forEach { (kind, references) ->
             val text =
                 when (references.size) {
-                    1 -> references.single() ?: NO_REFERENCE
+                    1 -> textOf(references.single())
                     else -> "${references.size} pendência(s)"
                 }
             notice(businessDate, kind, text)
         }
     }
+
+    private fun textOf(reference: String?): String =
+        when (reference) {
+            null -> NO_REFERENCE
+            "${EndOfDayPendingItem.FNRH_NOT_CONFIGURED_REFERENCE}" -> FNRH_NOT_CONFIGURED_TEXT
+            else -> reference
+        }
 
     private fun notice(
         businessDate: LocalDate,
@@ -87,5 +97,6 @@ class EndOfDayIssues(
     private companion object {
         val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy")
         const val NO_REFERENCE = "—"
+        const val FNRH_NOT_CONFIGURED_TEXT = "FNRH sem integração configurada"
     }
 }
