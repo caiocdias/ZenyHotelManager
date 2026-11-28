@@ -1,5 +1,7 @@
 package com.zeny.hotel.shared
 
+import io.kotest.matchers.comparables.shouldBeGreaterThanOrEqualTo
+import io.kotest.matchers.comparables.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.micrometer.tracing.Tracer
 import io.micrometer.tracing.propagation.Propagator
@@ -16,6 +18,7 @@ import org.springframework.boot.opentelemetry.autoconfigure.OpenTelemetrySdkAuto
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
+import org.springframework.test.web.servlet.setup.StandaloneMockMvcBuilder
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.filter.OncePerRequestFilter
@@ -23,8 +26,11 @@ import java.time.Duration
 
 /**
  * Propagação W3C pela ponte OpenTelemetry do Micrometer (M8 E17): o `traceparent` da requisição vira o traceId do
- * span corrente e um `tracestate` hostil não derruba nem trava a requisição (GHSA-ccrj-gw8r-854m, opentelemetry-api
- * >= 1.67.0). Contexto mínimo de tracing (sem banco), com a mesma propriedade de propagação do `application.yaml`.
+ * span corrente e um `tracestate` hostil (8 KiB de membros malformados, ou de espaços e tabs sem vírgula depois, o
+ * vetor descrito no GHSA-ccrj-gw8r-854m) não derruba nem trava a requisição. Contexto mínimo de tracing (sem banco),
+ * com a mesma propriedade de propagação do `application.yaml`. Não provado vermelho na 1.62.0: o Gradle recusa o
+ * grafo antigo pela verificação de checksums, então este teste NÃO é a guarda do GHSA; a guarda de regressão é a
+ * guarda de versão do `TracingPropagationAttackTest`.
  */
 class TracingPropagationTest {
     private val traceId = "4bf92f3577b34da6a3ce929d0e0e4736"
@@ -75,7 +81,7 @@ class TracingPropagationTest {
             val mvc =
                 MockMvcBuilders
                     .standaloneSetup(ProbeController())
-                    .addFilters<org.springframework.test.web.servlet.setup.StandaloneMockMvcBuilder>(
+                    .addFilters<StandaloneMockMvcBuilder>(
                         TraceContextFilter(
                             context.getBean(Propagator::class.java),
                             context.getBean(Tracer::class.java),
@@ -91,15 +97,23 @@ class TracingPropagationTest {
 
     @Test
     fun `tracestate hostil de 8 KiB nao derruba a requisicao nem demora e mantem o traceId`() {
-        val hostile = hostileTraceState()
-        (hostile.length >= 8 * 1024) shouldBe true
+        survivesHostileTraceState(hostileTraceState())
+    }
+
+    @Test
+    fun `tracestate com sequencia longa de espacos e tabs sem virgula depois mantem o traceId`() {
+        survivesHostileTraceState("k=v" + " \t".repeat(4 * 1024 - 2) + "x")
+    }
+
+    private fun survivesHostileTraceState(hostile: String) {
+        hostile.length shouldBeGreaterThanOrEqualTo 8 * 1024
         runner.run { context ->
             val propagator = context.getBean(Propagator::class.java)
             val tracer = context.getBean(Tracer::class.java)
             val mvc =
                 MockMvcBuilders
                     .standaloneSetup(ProbeController())
-                    .addFilters<org.springframework.test.web.servlet.setup.StandaloneMockMvcBuilder>(
+                    .addFilters<StandaloneMockMvcBuilder>(
                         TraceContextFilter(propagator, tracer),
                     ).build()
 
@@ -113,7 +127,7 @@ class TracingPropagationTest {
                             .response
                     },
                 )
-            (response.status < 500) shouldBe true
+            response.status shouldBeLessThan 500
             response.getHeader("X-Current-Trace-Id") shouldBe traceId
 
             val extracted =

@@ -11,5 +11,8 @@
 # reason = "Risco aceito por <quem>: <por que não é explorável aqui>."
 # ignoreUntil = 2026-12-31
 #
+# O osv-scanner carrega este arquivo sozinho quando está ao lado dos lockfiles: toda rodada local
+# (com ou sem --config) aplica as exceções acima.
+#
 # Comando local, com o mesmo resultado do CI:
 #   osv-scanner scan source --config osv-scanner.toml -L gradle.lockfile -L buildscript-gradle.lockfile

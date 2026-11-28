@@ -51,8 +51,11 @@ jobs:
       # (M5 E13, ressalva do critério 3). Não pega restrição de versão que sobrou depois de o BOM
       # a ultrapassar: só o comentário da restrição avisa.
       # Os checksums ficam em gradle/verification-metadata.xml: toda mudança de dependência ou plugin
-      # roda também `./gradlew --write-verification-metadata sha256 help` no mesmo commit, e o diff
-      # dele é revisado (entrada nova = artefato novo). O Gradle verifica no build abaixo.
+      # roda também, no mesmo commit, a geração em home limpa (com cache quente faltam .module/pom):
+      # `GRADLE_USER_HOME="$(mktemp -d)" ./gradlew --write-verification-metadata sha256 help`.
+      # Revise o diff: entrada nova = artefato novo; sha256 diferente para a mesma versão de um
+      # componente é sinal de alerta, não atualização; o modo de escrita não remove entradas velhas.
+      # O Gradle verifica no build abaixo.
       - name: Lockfiles em dia com o catálogo
         run: |
           ./gradlew dependencies --write-locks

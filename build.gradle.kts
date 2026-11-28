@@ -80,9 +80,12 @@ allOpen {
 //
 // Os checksums sha256 de cada artefato ficam em gradle/verification-metadata.xml (sem PGP; só
 // -sources.jar e -javadoc.jar são confiados sem checagem, por causa da IDE). Toda mudança de
-// dependência ou plugin roda, no mesmo commit, `./gradlew dependencies --write-locks` e
-// `./gradlew --write-verification-metadata sha256 help`, e o diff do verification-metadata.xml
-// é revisado: entrada nova é artefato novo.
+// dependência ou plugin roda, no mesmo commit, `./gradlew dependencies --write-locks` e a geração
+// em home limpa do Gradle (com cache quente faltam .module/pom e só o docker build quebra):
+// `GRADLE_USER_HOME="$(mktemp -d)" ./gradlew --write-verification-metadata sha256 help`.
+// Revise o diff do verification-metadata.xml: entrada nova é artefato novo, e sha256 diferente para
+// a mesma versão de um componente é sinal de alerta, não atualização. O modo de escrita não remove
+// entradas velhas.
 dependencyLocking {
     lockAllConfigurations()
     lockMode = LockMode.STRICT
