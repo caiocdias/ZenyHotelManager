@@ -1122,15 +1122,15 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
-
----
-
+- **Estado em 2026-11-27:** `#em-andamento`. O quinto lote parou aqui a pedido do usuário (cota de uso), com o trabalho commitado na branch `roadmap/m7-pagamentos-fiscal` e **fora da `main`** (o merge do lote levou só até o fechamento da E22).
+- Plano: `docs/superpowers/plans/2026-11-27-m7-pagamentos-fiscal-e20.md`, 3 fatias. Revisão de arquitetura **aprovada com notas** na rodada 2 (`revisor-arquitetura`, opus). A rodada 0 apontou a âncora da retenção LGPD como decisão do usuário; o orquestrador decidiu pela opção recomendada (retenção pela finalidade: fim da reserva + 30 dias, com a validade do cartão como teto, D3), com a concordância do revisor na rodada 1, e ela vai à revisão do usuário (abaixo).
+- Commits (MERGE_BASE `afdb956`; plano em `7d62563..afdb956`):
+  - Task 1 (token no `payments`, cifrado, guarda de PAN, expurgo pelo teto, aresta `payments → hotel`): `855ae1e`, `2798fd1`, `9ecbfda`, `60b8519` — revisão da fatia **aprovada**;
+  - Task 2 (retenção pela finalidade, ouvinte do `reservations`, aresta `reservations → payments`): `916974a` (Menores herdados da Task 1), `de06f52`, `8d30ff7`, `dc386c5` — revisão da fatia **aprovada**;
+  - Task 3 (endpoint `/reservations/{id}/card-tokens`, contrato e documentação): `501a689` (Menor herdado da Task 2), `3203c06`, `9492904`, `cb96054` — **commitada, ainda sem verificação mecânica, sem revisão da fatia e sem relatório do desenvolvedor** (parado pelo orquestrador).
+- **Para retomar** (próximo orquestrador): o ledger do superpowers está em `.superpowers/sdd/2026-11-27-m7-pagamentos-fiscal-e20/progress.md` (git-ignored, no worktree), com as rulings, os Menores e as lacunas de teste. Passos: (1) `check_test_integrity.py --base dc386c5` e a verificação da Task 3; (2) revisão da Task 3 sobre `dc386c5..HEAD`; (3) gate `./gradlew build`; (4) testador de etapa e revisão final sobre `afdb956..HEAD`; (5) fechamento, handoff e captura do brain. Se o ledger tiver se perdido, os briefs saem do plano (`scripts/task-brief`) e o estado está nesta lista.
+- Decisões para o usuário (tomadas e revisáveis): **retenção LGPD do token** pela finalidade (D3: o fim da reserva + `P30D`, para a multa de no-show e o chargeback do M8, com a validade do cartão + `P30D` como teto; alternativas descartadas: remoção imediata no fim da reserva; só a validade); `DELETE` recusado por trigger em vez de `REVOKE` (o padrão das tabelas do `payments`); qualquer sequência de 13 ou mais dígitos no token é recusada como PAN (falha fechada; a E10 confere o formato real do token).
+- Notas: a listagem decifra o titular (um token com chave fora do anel quebra a leitura do dono: M8 E15); o registro trava a reserva antes do token (ordem reserva → tokens).
 ## E19 — Pré-autorização, captura e cancelamento de cartão — #pendente
 
 **Objetivo:** pré-autorizar, capturar total ou parcialmente (liberando a sobra) e cancelar transações de cartão nos dois modos (TEF e Smart POS), com o cancelamento como ação sensível (H13).
