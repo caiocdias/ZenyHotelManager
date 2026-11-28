@@ -104,6 +104,9 @@ check "b: sobe" ready "$(start_bg b)"
 check "b: arquivo byte a byte (sha256), espaços das pontas incluídos" "$(printf '%s' "$PASS_B" | sha)" \
     "$(ex b sha256sum /run/zeny-alert/smtp-password | cut -d' ' -f1)"
 check "b: tamanho do arquivo = tamanho da senha" "${#PASS_B}" "$(ex b stat -c %s /run/zeny-alert/smtp-password)"
+check "b: aviso (sem o valor) de que o Alertmanager apara os espaços das pontas" 1 \
+    "$(docker logs "${PREFIX}-b" 2>&1 | grep -c 'AVISO.*ZENY_ALERT_SMTP_PASSWORD.*espaço' | sed 's/^[1-9].*/1/')"
+check "b: log sem a senha" 0 "$(docker logs "${PREFIX}-b" 2>&1 | grep -cF -e '$b "c"')"
 check "b: senha fora do YAML gerado" 0 "$(ex b grep -cF -e '$b "c"' /run/zeny-alert/alertmanager.yml)"
 check "b: senha fora do ambiente do processo" 0 "$(ex b cat /proc/1/environ | tr '\0' '\n' | grep -cF -e '$b "c"')"
 docker rm -f "${PREFIX}-b" >/dev/null

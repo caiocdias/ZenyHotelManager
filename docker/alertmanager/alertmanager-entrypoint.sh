@@ -103,6 +103,10 @@ else
             tmpfs | ramfs) ;;
             *) fail "$DIR precisa ser um tmpfs: a senha SMTP não pode ir para um volume" ;;
         esac
+        # O Alertmanager apara os espaços das pontas do conteúdo do arquivo (conferido na v0.35.1): avisa, sem o valor.
+        case $PASSWORD in
+            [[:space:]]* | *[[:space:]]) echo "AVISO: ZENY_ALERT_SMTP_PASSWORD começa ou termina com espaço: o Alertmanager descarta esses espaços ao ler o arquivo; use uma senha sem eles." >&2 ;;
+        esac
         # printf %s: byte a byte, sem \n final.
         printf '%s' "$PASSWORD" >"$PASSWORD_FILE"
         chmod 600 "$PASSWORD_FILE"
