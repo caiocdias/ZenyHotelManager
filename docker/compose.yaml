@@ -200,6 +200,7 @@ services:
       ZENY_STORAGE_BUCKET: ${ZENY_STORAGE_BUCKET:-zeny-files}
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/routes.caddy:/etc/caddy/routes.caddy:ro
       - proxy-data:/data
       - proxy-config:/config
     depends_on:

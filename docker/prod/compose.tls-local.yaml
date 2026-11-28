@@ -1,0 +1,12 @@
+# Override só do teste local de TLS (docker/prod/run-tls-test.sh): vai DEPOIS de docker/compose.yaml e
+# docker/compose.prod.yaml. Troca as portas do proxy por duas portas livres em 127.0.0.1 (a VPS publica 80 e 443; o teste
+# nunca toca nas portas do host) e liga o destino do backup simulado (profile backup-target-local). As imagens já levam
+# a tag do teste (ZENY_VERSION, do compose.prod.yaml), então a :dev do usuário nunca é regravada. Nunca vai à VPS.
+
+name: zeny-tls-test
+
+services:
+  proxy:
+    ports: !override
+      - "127.0.0.1:${ZENY_TLS_TEST_HTTP_PORT:?defina ZENY_TLS_TEST_HTTP_PORT (o run-tls-test.sh a sorteia)}:80/tcp"
+      - "127.0.0.1:${ZENY_TLS_TEST_HTTPS_PORT:?defina ZENY_TLS_TEST_HTTPS_PORT (o run-tls-test.sh a sorteia)}:443/tcp"

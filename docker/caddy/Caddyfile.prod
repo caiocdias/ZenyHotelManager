@@ -1,0 +1,67 @@
+# Proxy de produção (ARCHITECTURE §15.1, D2): HTTPS automático para o domínio do hotel, HTTP/1.1 e HTTP/2 (sem HTTP/3:
+# nenhuma porta UDP), o redirecionamento HTTP para HTTPS automático (a porta 80 serve ao desafio HTTP-01 do ACME) e as
+# mesmas rotas do ambiente local (routes.caddy). Só o docker/compose.prod.yaml monta este arquivo.
+#
+# O emissor sai só por variável, e o teste local (docker/prod/run-tls-test.sh) usa este mesmo arquivo:
+# - ZENY_TLS_ISSUER=acme (padrão da produção): Let's Encrypt, no diretório de ZENY_ACME_CA (padrão, o de produção; o
+#   de staging é https://acme-staging-v02.api.letsencrypt.org/directory);
+# - ZENY_TLS_ISSUER=internal (só o teste local): a CA interna do Caddy.
+{
+	admin off
+	email {$ZENY_ACME_EMAIL}
+	acme_ca {$ZENY_ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
+	servers {
+		protocols h1 h2
+	}
+
+	# Os logs de erro que levam o request (o do servidor HTTP num 502, http.log.error, e o do reverse_proxy, http.handlers.*,
+	# que registra a requisição com o URI e os cabeçalhos) passam pelo mesmo filtro do log de acesso: o log padrão (tudo o que
+	# não é de outro log) e o de http.log.error, nomeado, o mesmo filtro.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp \?.* ""
+				request>headers delete
+			}
+		}
+	}
+
+	log errors {
+		include http.log.error
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp \?.* ""
+				request>headers delete
+			}
+		}
+	}
+}
+
+{$ZENY_DOMAIN} {
+	tls {
+		issuer {$ZENY_TLS_ISSUER:acme}
+	}
+
+	header Strict-Transport-Security "max-age=31536000"
+
+	# Log de acesso em JSON no stdout, sem a query string (a busca de hóspedes leva nome e e-mail; a URL pré-assinada,
+	# a assinatura) e sem cabeçalhos da requisição nem da resposta (o Caddy já redige Authorization e Cookie; o filtro
+	# tira todos). Vale para todas as rotas, a de anexos e a do SSE também.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp \?.* ""
+				request>headers delete
+				resp_headers delete
+			}
+		}
+	}
+
+	import routes.caddy
+}
