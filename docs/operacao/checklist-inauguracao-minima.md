@@ -8,7 +8,7 @@ Marque cada item; os de provisionamento ficam prontos **antes** de qui 03/12, e 
 
 **Infraestrutura (até 02/12)**
 
-- [ ] **Provisionar a VPS** (Linux com Docker e Compose v2 ≥ 2.24, acesso SSH só do usuário) e abrir no firewall do provedor só 80, 443 e o SSH (`implantacao.md`, "Pré-requisitos").
+- [ ] **Provisionar a VPS** (Linux com Docker e Compose v2 ≥ 2.24.4, acesso SSH só do usuário) e abrir no firewall do provedor só 80, 443 e o SSH (`implantacao.md`, "Pré-requisitos").
 - [ ] **Domínio e DNS:** registrar o domínio do hotel e apontá-lo para o IP da VPS **antes** do primeiro `up` (o Let's Encrypt só emite com o DNS certo); conferir com `dig +short`.
 - [ ] **Buckets de backup** no S3 da nuvem: um para o repositório do pgBackRest e um para o espelho dos anexos, **ambos com versionamento** e expiração das versões não correntes em 30 dias; **duas credenciais** (pgBackRest e espelho), sem `s3:DeleteObjectVersion`, `s3:PutBucketVersioning`, `s3:PutLifecycleConfiguration` nem `s3:PutBucketPolicy` (`backup-e-restauracao.md`, "Destino na nuvem (produção)"). Anotar o endpoint, a região e o estilo de URI (`path` ou `host`) do provedor.
 - [ ] **Cofre de senhas fora da VPS** e cópia offline para as chaves e senhas (`ZENY_ENCRYPTION_KEYS`, `ZENY_JWT_KEYS`, `ZENY_BACKUP_CIPHER_PASS`, as credenciais do bucket): sem elas o backup não restaura.

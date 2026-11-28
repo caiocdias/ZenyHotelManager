@@ -202,7 +202,8 @@ O ambiente de produção é a VPS do hotel (D20 da ARCHITECTURE §2): o `docker/
 install -m 600 docker/.env.prod.example docker/.env     # preencha e gere os segredos
 docker/prod/preflight.sh docker/.env                    # saída 0 antes de subir
 docker compose -f docker/compose.yaml -f docker/compose.prod.yaml up -d --build
-ZENY_SMOKE_LOGIN=<login> ZENY_SMOKE_PASSWORD=<senha> docker/prod/smoke-test.sh https://<domínio>
+read -rs ZENY_SMOKE_PASSWORD && export ZENY_SMOKE_PASSWORD   # a senha não vai à linha de comando nem ao histórico
+ZENY_SMOKE_LOGIN=<login> docker/prod/smoke-test.sh https://<domínio>
 ```
 
 O procedimento completo (pré-requisitos, instalação com o staging do Let's Encrypt, primeiro boot, primeira cópia do backup no bucket real, atualização, rollback, monitor externo e contingência de internet) está em [`docs/operacao/implantacao.md`](docs/operacao/implantacao.md); a lista do que o usuário prepara e do que o sistema não faz na inauguração, em [`docs/operacao/checklist-inauguracao-minima.md`](docs/operacao/checklist-inauguracao-minima.md). A composição de produção é testada localmente, com a CA interna do Caddy e sem tocar nas portas do host, por [`docker/prod/run-tls-test.sh`](docker/prod/run-tls-test.sh) (precisa de Docker; deixa as imagens `zeny-hotel-manager:tls-test` e `zeny-postgres:tls-test` como cache: `docker image rm` nelas quando não precisar). O autoteste do `preflight.sh`, sem Docker, é `bash docker/prod/test/preflight-selftest.sh`.

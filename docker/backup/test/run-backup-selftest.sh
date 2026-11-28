@@ -178,6 +178,15 @@ check "restore-files: só a credencial do espelho basta" "0:sim" "$rc:$(has "$(c
 reset; out=$(env "${rf_env[@]}" ZENY_BACKUP_S3_ACCESS_KEY=bk ZENY_BACKUP_S3_SECRET_KEY=$BKSEC ZENY_BACKUP_FILES_S3_ACCESS_KEY=fk \
     ZENY_BACKUP_FILES_S3_SECRET_KEY=fsec-SEGREDO-5 sh "$bk/restore-files.sh" 2>&1); rc=$?
 check "restore-files: a do espelho tem precedência" "0:sim:nao" "$rc:$(has "$(cat "$MC_STDIN")" fsec-SEGREDO-5):$(has "$(cat "$MC_STDIN")" "$BKSEC")"
+for st in "host:off" "path:on" ":on"; do
+    stl=(); [ -z "${st%%:*}" ] || stl=(ZENY_BACKUP_S3_URI_STYLE="${st%%:*}")
+    reset; out=$(env "${rf_env[@]}" ZENY_BACKUP_S3_ACCESS_KEY=bk ZENY_BACKUP_S3_SECRET_KEY=$BKSEC "${stl[@]}" sh "$bk/restore-files.sh" 2>&1); rc=$?
+    check "restore-files: estilo '${st%%:*}' vira --path ${st##*:} no alias do destino" "0:sim" "$rc:$(has "$(cat "$MC_ARGV")" "alias set src https://t:9000 --path ${st##*:}")"
+done
+reset; out=$(env "${rf_env[@]}" ZENY_BACKUP_S3_ACCESS_KEY=bk ZENY_BACKUP_S3_SECRET_KEY=$BKSEC ZENY_BACKUP_S3_URI_STYLE=virtual sh "$bk/restore-files.sh" 2>&1); rc=$?
+check "restore-files: estilo inválido recusa nomeando a variável" "1:sim" "$rc:$(has "$out" ZENY_BACKUP_S3_URI_STYLE)"
+check "compose.restore.yaml passa ZENY_BACKUP_S3_URI_STYLE ao restore-files" sim \
+    "$(has "$(sed -n '/^  restore-files:/,$p' "$bk/compose.restore.yaml")" ZENY_BACKUP_S3_URI_STYLE)"
 reset; out=$(env "${rf_env[@]}" sh "$bk/restore-files.sh" 2>&1); rc=$?
 check "restore-files: sem nenhuma credencial recusa nomeando a variável" "recusa:sim" "$([ "$rc" -ne 0 ] && echo recusa):$(has "$out" ZENY_BACKUP_FILES_S3_ACCESS_KEY)"
 

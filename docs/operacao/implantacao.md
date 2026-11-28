@@ -8,7 +8,7 @@ Resumo do que sobe: `proxy` (Caddy, **única** peça com porta publicada: 80/tcp
 
 ## Pré-requisitos
 
-- **VPS** com Linux, Docker Engine e Docker Compose v2 **2.24 ou mais** (o override usa `!override`; confira com `docker compose version`), `git`, `curl`, `jq` e `openssl`. Espaço em disco para o banco, os anexos, o `pg_wal` (cresce se o destino do backup cair) e as imagens.
+- **VPS** com Linux, Docker Engine e Docker Compose v2 **2.24.4 ou mais** (o override usa `!override`; confira com `docker compose version`), `git`, `curl`, `jq` e `openssl`. Espaço em disco para o banco, os anexos, o `pg_wal` (cresce se o destino do backup cair) e as imagens.
 - **Domínio com o DNS apontado para a VPS antes de subir** (registro A, e AAAA se a VPS tiver IPv6): sem isso o Let's Encrypt não emite o certificado e o limite de tentativas falhas do provedor pode travar a emissão por um tempo. Confira: `dig +short hotel.exemplo.com.br` devolve o IP da VPS.
 - **Firewall do provedor e do host: só 80, 443 e o SSH do usuário** (de preferência o SSH restrito ao IP do usuário). Aviso: o Docker publica portas escrevendo regras próprias no `iptables`, que **contornam o `ufw`**; um `ufw deny` numa porta publicada pelo Docker não a fecha. A barreira real é a composição publicar só 80 e 443 (o `docker/compose.prod.yaml` troca a lista de portas do `proxy` com `!override`, e `api`, `db`, `storage` e o backup não publicam nenhuma). Use o firewall do provedor (grupo de segurança) como segunda camada.
 - **Bucket S3 do backup** (repositório do pgBackRest e espelho dos anexos), com versionamento, expiração de 30 dias das versões não correntes e duas credenciais sem `s3:DeleteObjectVersion` (seção "Destino na nuvem (produção)" de `backup-e-restauracao.md`).
@@ -104,7 +104,11 @@ Depois de qualquer subida (primeira ou atualização):
 - `docker/prod/smoke-test.sh` com `ok` em todos os itens.
 - A versão certa no ar: `curl -fsS https://hotel.exemplo.com.br/api/v1/meta/version`.
 - Backup: `pgbackrest check` com saída 0, idade da última base completa e do último WAL (seção "Primeira cópia do backup", item 4) e o espelho sem erro repetido.
-- Logs sem a query string: `$DC logs --no-log-prefix proxy | grep -c '?'` conta linhas com `?` (o log de acesso do proxy e da aplicação não traz a query; a conferência é por amostra, depois de uma busca de hóspede por nome).
+- Logs sem a query string: depois de uma busca de hóspede por nome, o log de acesso do proxy (JSON) não pode ter `?` no `request.uri`; o resultado esperado é `0`:
+
+  ```bash
+  $DC logs --no-log-prefix proxy | jq -Rn '[inputs | fromjson? | select((.request.uri? // "") | contains("?"))] | length'
+  ```
 - Disco: `df -h` da VPS e `$DC exec db du -sh /var/lib/postgresql/18/docker/pg_wal` (crescendo sem parar = destino do backup fora do ar).
 
 ## Rollback

@@ -48,6 +48,16 @@ isset() { [ "${VAL[$1]+x}" = x ]; }
 val() { printf '%s' "${VAL[$1]-}"; }
 filled() { isset "$1" && [ -n "${VAL[$1]}" ]; }
 
+# Destino do backup que não é o S3 da nuvem: serviço do compose, loopback, host do Docker ou rede privada (o backup ficaria no
+# mesmo host ou na mesma rede, sem proteger de nada).
+local_endpoint() {
+    case $1 in
+        backup-target | storage | localhost | 0.0.0.0 | host.docker.internal | 127.* | ::1 | \[::1\] | 10.* | 192.168.*) return 0 ;;
+        172.1[6-9].* | 172.2[0-9].* | 172.3[01].*) return 0 ;;
+    esac
+    return 1
+}
+
 # ---------- obrigatórias (identificadores, domínio, versão, destino) ----------
 for v in ZENY_DOMAIN ZENY_ACME_EMAIL ZENY_VERSION ZENY_DB_MIGRATION_USERNAME ZENY_DB_USERNAME ZENY_ENCRYPTION_ACTIVE_KEY_ID \
     ZENY_JWT_ACTIVE_KEY_ID ZENY_STORAGE_ROOT_USER ZENY_STORAGE_ACCESS_KEY ZENY_STORAGE_MIRROR_ACCESS_KEY ZENY_BACKUP_S3_REGION \
@@ -88,7 +98,9 @@ if isset COMPOSE_PROFILES; then
 fi
 case $(val ZENY_BACKUP_S3_ENDPOINT) in
     "") err "ZENY_BACKUP_S3_ENDPOINT: ausente ou vazia (o destino do backup é o S3 da nuvem)" ;;
-    backup-target | localhost | 127.* | ::1 | \[::1\]) err "ZENY_BACKUP_S3_ENDPOINT: destino local ou de teste, precisa ser o S3 da nuvem" ;;
+    *) if local_endpoint "$(val ZENY_BACKUP_S3_ENDPOINT)"; then
+        err "ZENY_BACKUP_S3_ENDPOINT: destino local, de teste ou de rede privada, precisa ser o S3 da nuvem"
+    fi ;;
 esac
 isset ZENY_BACKUP_S3_CA_FILE && err "ZENY_BACKUP_S3_CA_FILE: definida (CA do destino de teste; em produção valem as CAs do sistema)"
 
@@ -104,14 +116,11 @@ filled ZENY_ADMIN_PASSWORD && warn "ZENY_ADMIN_PASSWORD: preenchida; só serve n
 case $(val ZENY_ACME_CA) in
     *staging*) warn "ZENY_ACME_CA: aponta o staging do Let's Encrypt (certificado não confiável; só para o primeiro teste)" ;;
 esac
-case $(val ZENY_BACKUP_S3_ENDPOINT) in
-    "" | backup-target | localhost | 127.* | ::1 | \[::1\]) ;;
-    *)
-        if [ -z "$(val ZENY_BACKUP_S3_PORT)" ] || [ "$(val ZENY_BACKUP_S3_PORT)" = 9000 ]; then
-            warn "ZENY_BACKUP_S3_PORT: ausente ou 9000 com destino remoto (o S3 da nuvem fala HTTPS na 443)"
-        fi
-        ;;
-esac
+if [ -n "$(val ZENY_BACKUP_S3_ENDPOINT)" ] && ! local_endpoint "$(val ZENY_BACKUP_S3_ENDPOINT)"; then
+    if [ -z "$(val ZENY_BACKUP_S3_PORT)" ] || [ "$(val ZENY_BACKUP_S3_PORT)" = 9000 ]; then
+        warn "ZENY_BACKUP_S3_PORT: ausente ou 9000 com destino remoto (o S3 da nuvem fala HTTPS na 443)"
+    fi
+fi
 
 if [ "$errors" -gt 0 ]; then
     printf 'preflight: %s erro(s); corrija o arquivo e rode de novo\n' "$errors"

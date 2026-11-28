@@ -111,6 +111,26 @@ curl -fs http://localhost/actuator/health/readiness        # {"status":"UP"}
 
 Confira: login do administrador com a senha que valia em `T` (a senha do `ZENY_ADMIN_PASSWORD` só vale no primeiro boot, o override a deixa vazia), um hóspede com documento (`POST /api/v1/guests/{id}/documents/{documentId}/reveal` lê o valor cifrado), um anexo comum e um sensível baixados pela URL assinada (`GET /api/v1/files/{id}/download-url`), e as contagens de hóspedes, anexos e usuários contra o que se sabe de `T`. O teste confere exatamente isso.
 
+**Restauração na VPS (composição de produção).** Os comandos acima usam a composição de desenvolvimento. Numa VPS de produção, use a **composição do trio** (base + produção + restauração), com o `docker/.env` de produção do servidor novo (modelo em `docker/.env.prod.example`, `docker/prod/preflight.sh` com saída 0) e as diferenças abaixo:
+
+```bash
+export ZENY_RESTORE_TARGET='2026-11-28 14:30:00+00'     # o T
+export ZENY_POSTGRES_IMAGE="zeny-postgres:$ZENY_VERSION"  # o restore-db usa pull_policy: never e não tem a tag padrão em produção
+F="-f docker/compose.yaml -f docker/compose.prod.yaml -f docker/backup/compose.restore.yaml"
+docker compose $F config -q                                # sai 0 e nada na tela (sem -q imprimiria segredos)
+docker compose $F build db                                 # as imagens com a tag ZENY_VERSION (ou docker load)
+docker compose $F run --rm --no-deps -e ZENY_RESTORE_TARGET="$ZENY_RESTORE_TARGET" restore-db
+docker compose $F up -d --wait db storage
+docker compose $F run --rm --no-deps storage-init
+docker compose $F run --rm --no-deps restore-files
+docker compose $F up -d api proxy
+curl -fsS https://<domínio>/actuator/health/readiness     # {"status":"UP"}: o proxy de produção só responde por HTTPS (a porta 80 redireciona)
+```
+
+- O `ZENY_BACKUP_S3_*` do `.env` aponta o bucket **real**; `ZENY_ADMIN_PASSWORD` fica vazia (o override da restauração a esvazia).
+- O DNS do domínio já tem de apontar para a VPS nova para o Caddy obter o certificado (use o staging do Let's Encrypt na primeira subida, como em `implantacao.md`).
+- **Ordem para religar o backup:** o `backup` e o `storage-mirror` **não** sobem neste passo (nem o `up -d api proxy` os arrasta). Só depois de conferir o sistema, siga "Depois de restaurar": suba o `db` sem o override da restauração (`archive_mode=on`), confira `pgbackrest check`, faça a base completa na nova linha do tempo e então `up -d backup storage-mirror`, com o `storage-mirror` por último.
+
 **Teste em ambiente separado, na mesma máquina do desenvolvimento.** O `run-backup-test.sh` faz o mesmo fluxo com o destino simulado: o projeto restaurado (`<projeto>-restore`) entra na rede do projeto de origem só com o `db` e os serviços de uso único, por `docker/backup/compose.restore-local.yaml`, e lê a CA do volume de certificados de lá. O `storage` restaurado fica fora dessa rede. Esse arquivo é só do teste: em produção o destino é o S3 da nuvem, alcançável de qualquer rede.
 
 ## Restauração só dos anexos

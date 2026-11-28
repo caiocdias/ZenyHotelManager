@@ -15,7 +15,7 @@
 # readiness por TLS; (4) o roteiro (troca da senha do admin, smoke-test.sh, busca de hóspede, anexo pela URL
 # pré-assinada, FNRH sem configuração, api parada e a busca de novo, logs do proxy sem query string e dos serviços sem o
 # marcador, a assinatura e segredos); (5) sempre (trap EXIT) down -v --remove-orphans, apaga o env e conta as sobras.
-# Sai com 0 só sem nenhuma falha. Requer docker com o Compose v2.24+ (!override), curl, jq, openssl e o coreutils.
+# Sai com 0 só sem nenhuma falha. Requer docker com o Compose v2.24.4+ (!override), curl, jq, openssl e o coreutils.
 set -uo pipefail
 umask 077
 

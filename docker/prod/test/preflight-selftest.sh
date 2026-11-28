@@ -128,8 +128,11 @@ f=$(case_env prof2); setvar "$f" COMPOSE_PROFILES "outro,backup-target-local"; r
 f=$(case_env prof3); setvar "$f" COMPOSE_PROFILES "outro"; run "$f"; check "COMPOSE_PROFILES sem o perfil de teste passa" 0 "$rc"
 
 # ---------- destino do backup ----------
-for ep in backup-target localhost; do
+for ep in backup-target localhost storage 0.0.0.0 host.docker.internal 10.0.0.5 172.16.0.1 172.31.255.254 192.168.1.10 127.0.0.1; do
     f=$(case_env "ep-$ep"); setvar "$f" ZENY_BACKUP_S3_ENDPOINT "$ep"; refuses "ZENY_BACKUP_S3_ENDPOINT=$ep recusado" "$f" ZENY_BACKUP_S3_ENDPOINT
+done
+for ep in 172.15.0.1 172.32.0.1 11.0.0.1 192.169.1.1 s3.example.com; do
+    f=$(case_env "epok-$ep"); setvar "$f" ZENY_BACKUP_S3_ENDPOINT "$ep"; run "$f"; check "ZENY_BACKUP_S3_ENDPOINT=$ep (não é privado) passa" 0 "$rc"
 done
 f=$(case_env ca); setvar "$f" ZENY_BACKUP_S3_CA_FILE /zeny/certs/ca.crt; refuses "ZENY_BACKUP_S3_CA_FILE definida recusada" "$f" ZENY_BACKUP_S3_CA_FILE
 f=$(case_env ca2); setvar "$f" ZENY_BACKUP_S3_CA_FILE ""; refuses "ZENY_BACKUP_S3_CA_FILE definida e vazia recusada" "$f" ZENY_BACKUP_S3_CA_FILE
