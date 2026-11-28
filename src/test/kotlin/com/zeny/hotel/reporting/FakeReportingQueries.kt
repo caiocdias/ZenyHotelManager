@@ -58,6 +58,11 @@ open class FakeReportingQueries : ReportingQueries {
 
     override fun pendingFnrhSubmissions(): List<PendingFnrhSubmissionRow> = emptyList()
 
+    /** O sinal que o teste liga ou desliga (sem linha na view, `false`). */
+    var fnrhIntegrationConfigured: Boolean = false
+
+    override fun fnrhIntegrationConfigured(): Boolean = fnrhIntegrationConfigured
+
     override fun unallocatedReceiptRequests(): List<UnallocatedReceiptRequestRow> = emptyList()
 
     override fun unallocatedRefundRequests(): List<UnallocatedRefundRequestRow> = emptyList()

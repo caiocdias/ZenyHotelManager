@@ -204,6 +204,12 @@ interface ReportingQueries {
     fun pendingFnrhSubmissions(): List<PendingFnrhSubmissionRow>
 
     /**
+     * Se a integração com a FNRH está configurada (`fnrh.report_integration_status`): `true` só se a view tem uma linha
+     * com `configured = true`; sem linha, `false`, como "sem integração configurada".
+     */
+    fun fnrhIntegrationConfigured(): Boolean
+
+    /**
      * Os pedidos de recebimento `UNALLOCATED` (de `report_receipt_requests`, com o número da conta de `report_folios`),
      * do confirmado há mais tempo ao mais recente. `AWAITING_PAYMENT` e `RECORDED` nunca entram.
      */

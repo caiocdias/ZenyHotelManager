@@ -4,6 +4,7 @@ import com.zeny.hotel.shared.UuidV7
 import com.zeny.hotel.testsupport.IntegrationTest
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import org.flywaydb.core.Flyway
@@ -34,7 +35,7 @@ class FnrhReportViewsTest(
                 "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
                     "WHERE n.nspname = 'fnrh' AND c.relkind = 'v'",
             ).query(String::class.java)
-            .list() shouldContainExactly listOf("report_submissions")
+            .list() shouldContainExactlyInAnyOrder listOf("report_submissions", "report_integration_status")
     }
 
     @Test
