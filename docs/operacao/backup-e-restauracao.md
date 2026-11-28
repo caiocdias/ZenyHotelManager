@@ -79,7 +79,7 @@ Use quando o banco ou o servidor se perderam, ou para voltar a um instante anter
 
 1. Escolha o instante `T` em UTC (`AAAA-MM-DD HH:MM:SS+00`), logo antes do problema; deve estar depois da primeira base completa mantida e antes do último WAL arquivado (`pgbackrest info`).
 2. Traga as chaves de fora do servidor (ver "Chaves fora do servidor"): sem `ZENY_BACKUP_CIPHER_PASS` o repositório não abre, e sem `ZENY_ENCRYPTION_KEYS` e `ZENY_JWT_KEYS` o banco restaurado não serve.
-3. No servidor novo, o repositório do código na mesma versão do que gerou o backup e um `docker/.env` com **os mesmos** `ZENY_ENCRYPTION_*`, `ZENY_JWT_*`, `ZENY_BACKUP_*` (cifragem e credencial do destino) e `ZENY_DB_*` (as senhas dos papéis do banco ficam dentro do banco restaurado; a `api` precisa das mesmas), e `ZENY_DB_MIGRATION_USERNAME`/`ZENY_DB_NAME` iguais.
+3. No servidor novo, o repositório do código na mesma versão do que gerou o backup e um `docker/.env` com **os mesmos** `ZENY_ENCRYPTION_*`, `ZENY_JWT_*`, `ZENY_BACKUP_*` (cifragem e credencial do destino) e `ZENY_DB_*` (as senhas dos papéis do banco ficam dentro do banco restaurado; a `api` precisa das mesmas), e `ZENY_DB_ADMIN_USERNAME`, `ZENY_DB_MIGRATION_USERNAME` e `ZENY_DB_NAME` iguais. A restauração roda com o **superusuário** (`ZENY_DB_ADMIN_*`, o `POSTGRES_USER` do `db` restaurado; o override da restauração o passa ao pgBackRest como `PGBACKREST_PG1_USER`); o dono dos schemas e a aplicação só voltam a ser usados depois, pelo `migrate` e pela `api`.
 4. **Pare o espelho dos anexos** onde ele ainda rode: `$DC stop storage-mirror` (o `$DC` de "Verificação do backup": na VPS, a base mais o `docker/compose.prod.yaml`). Com o `--remove`, um storage vazio ou meio restaurado apagaria da listagem corrente do espelho o que ainda não voltou (o espelho recusa só o caso "origem vazia e destino cheio"; as versões apagadas ficam recuperáveis por `ZENY_BACKUP_FILES_NONCURRENT_DAYS`, ver "Riscos de operação"). Não suba o `storage-mirror` do ambiente restaurado até conferir tudo.
 5. O `backup` também fica parado: ele monta o `db-data`, e o banco restaurado não pode arquivar até a decisão do passo "Depois de restaurar".
 
@@ -226,6 +226,8 @@ A restauração só serve com as mesmas chaves de quando o dado foi gravado. Ela
 | `ZENY_JWT_KEYS` (e `ZENY_JWT_ACTIVE_KEY_ID`) | assinar e validar os tokens; sem elas, todas as sessões e dispositivos pedem login de novo (o banco restaurado continua válido) |
 | `ZENY_BACKUP_CIPHER_PASS` | abrir o repositório do pgBackRest: sem ela, não há banco a restaurar |
 | as credenciais do destino (`ZENY_BACKUP_S3_ACCESS_KEY`/`_SECRET_KEY` e, se separadas, `ZENY_BACKUP_FILES_S3_ACCESS_KEY`/`_SECRET_KEY`, ou as da nuvem, e o endpoint) | alcançar o repositório e o espelho |
-| `ZENY_DB_USERNAME`/`ZENY_DB_PASSWORD` e `ZENY_DB_MIGRATION_USERNAME`/`ZENY_DB_MIGRATION_PASSWORD` | as senhas dos papéis ficam dentro do banco; a `api` do ambiente novo precisa das mesmas |
+| `ZENY_DB_ADMIN_USERNAME`/`ZENY_DB_ADMIN_PASSWORD` (superusuário: só `db`, `backup` e restauração) | o pgBackRest e o `psql` administrativo da restauração; o papel e a senha ficam dentro do banco restaurado |
+| `ZENY_DB_MIGRATION_USERNAME`/`ZENY_DB_MIGRATION_PASSWORD` (dono dos schemas: só o `migrate`) | as senhas dos papéis ficam dentro do banco; o `migrate` do ambiente novo precisa das mesmas |
+| `ZENY_DB_USERNAME`/`ZENY_DB_PASSWORD` (papel da aplicação: só a `api`) | idem; a `api` do ambiente novo precisa das mesmas |
 
 Ao rotacionar qualquer uma, atualize o cofre e a cópia offline **antes** de remover a antiga do servidor. O `docker/.env` nunca vai para o repositório.

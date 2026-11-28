@@ -36,7 +36,9 @@ Resumo do que sobe: `proxy` (Caddy, **única** peça com porta publicada: 80/tcp
    # depois gere os segredos com os comandos do cabeçalho do modelo
    ```
 
-   **Copie as chaves e senhas para o cofre agora** (`ZENY_ENCRYPTION_KEYS`, `ZENY_JWT_KEYS`, `ZENY_BACKUP_CIPHER_PASS` e as credenciais do bucket). O `.env` nunca vai ao Git; não o cole em chat, issue ou e-mail.
+   O banco tem três papéis, com nomes e senhas diferentes: o superusuário `ZENY_DB_ADMIN_*` (só `db`, `backup` e restauração), o dono dos schemas `ZENY_DB_MIGRATION_*` (só o serviço `migrate`) e o papel da aplicação `ZENY_DB_*` (só a `api`); o pré-voo recusa nomes repetidos. O `migrate` usa a mesma imagem da `api` (`zeny-hotel-manager:${ZENY_VERSION}`), construída ou carregada na VPS como ela (sem `pull`). Um volume de banco criado antes dessa separação não migra: na VPS de ensaio, sem dado real, recrie o banco (README, "Banco de dados").
+
+   **Copie as chaves e senhas para o cofre agora** (`ZENY_ENCRYPTION_KEYS`, `ZENY_JWT_KEYS`, `ZENY_BACKUP_CIPHER_PASS`, as senhas dos três papéis do banco e as credenciais do bucket). O `.env` nunca vai ao Git; não o cole em chat, issue ou e-mail.
 4. **Rode a conferência prévia:** `docker/prod/preflight.sh docker/.env`. Ela lê o arquivo sem executá-lo, não imprime valores e recusa (saída 1, uma linha por problema) modo diferente de 600, variável obrigatória faltando (inclusive o destino dos alertas, `ZENY_ALERT_*`), `ZENY_ALERT_SMTP_REQUIRE_TLS` diferente de `true`, segredo de desenvolvimento ou com menos de 16 caracteres, `ZENY_TLS_ISSUER` diferente de `acme`, `COMPOSE_PROFILES` com `backup-target-local`, destino do backup de teste, `ZENY_BACKUP_S3_CA_FILE` definida e qualquer `ZENY_PAYMENTS_*`/`ZENY_FNRH_*`. **Só siga com saída 0.** Os avisos (`AVISO`) merecem leitura (senha do admin preenchida, staging, porta 9000, credencial do espelho igual à do repositório).
 5. **Valide a composição sem imprimir valores:** `$DC config -q` (sai 0 e nada na tela; o `config` sem `-q` imprime segredos, não o use).
 6. **Construa as imagens.** A composição usa `zeny-hotel-manager:<ZENY_VERSION>` (a `api`, `docker/Dockerfile`) e `zeny-postgres:<ZENY_VERSION>` (o `db`, o `backup`, `docker/postgres/Dockerfile`), construídas do commit em que o clone está. Duas formas:
@@ -66,7 +68,7 @@ Resumo do que sobe: `proxy` (Caddy, **única** peça com porta publicada: 80/tcp
 
 ## Primeiro boot
 
-No primeiro boot (banco sem usuários) a `api` cria o administrador inicial com `ZENY_ADMIN_LOGIN` e `ZENY_ADMIN_PASSWORD` (12 a 128 caracteres), com o Flyway aplicando as migrações antes. Se o `up` falhou nesse ponto, a causa está em `$DC logs api`.
+No primeiro boot (banco sem usuários) a `api` cria o administrador inicial com `ZENY_ADMIN_LOGIN` e `ZENY_ADMIN_PASSWORD` (12 a 128 caracteres), com o `migrate` aplicando as migrações antes (a `api` só sobe depois que ele sai com código 0). Se o `up` falhou nesse ponto, a causa está em `$DC logs api`.
 
 1. **Troque a senha do administrador imediatamente.** O primeiro login volta com `passwordChangeRequired: true`; a senha só vale para trocar. O front desktop faz isso no primeiro login; pela linha de comando, na VPS ou na sua máquina (`bash`, `curl` 7.55 ou mais e `jq`):
 
@@ -175,7 +177,7 @@ O ensaio geral roda na própria VPS, com hóspedes, reservas, contas e anexos de
 Cada versão nova é uma tag nova em `ZENY_VERSION`, construída do commit da `main` com o gate verde. **Antes de atualizar, o backup:**
 
 1. **Backup antes.** Faça uma base completa agora e confira: `$DC exec backup pgbackrest --stanza=zeny --type=full backup` (ou espere a base diária, se a última tem menos de 24 h e o `check` passa) e `info`. Anote o commit e a tag em uso (o ponto de rollback) e o horário.
-2. **Migrações só aditivas.** Até a E14 a `api` aplica as migrações Flyway ao subir, com as credenciais do dono dos schemas (`ZENY_DB_MIGRATION_*`). Por isso toda versão que vá a produção tem migração **só aditiva** (colunas e tabelas novas, nunca remover ou renomear o que a versão anterior usa): a imagem anterior tem de continuar funcionando sobre o banco migrado (é o que torna o rollback possível). Migração destrutiva exige duas versões e decisão explícita.
+2. **Migrações só aditivas.** O `up -d` do passo seguinte roda o serviço `migrate` (a imagem nova, com o dono dos schemas, `ZENY_DB_MIGRATION_*`) **antes** da `api`: se ele falhar, a `api` nova nem sobe (veja `$DC logs migrate`) e a anterior continua no ar. A `api` não recebe essas credenciais e só confere, em modo `validate`, que não há migração pendente. Por isso toda versão que vá a produção tem migração **só aditiva** (colunas e tabelas novas, nunca remover ou renomear o que a versão anterior usa): a imagem anterior tem de continuar funcionando sobre o banco migrado (é o que torna o rollback possível). Migração destrutiva exige duas versões e decisão explícita.
 3. **Traga o commit novo e construa as imagens dele.** A imagem, o `Caddyfile.prod`, o `routes.caddy` e os scripts que a composição monta do checkout (`docker/backup/backup-entrypoint.sh`, `docker/backup/mirror-entrypoint.sh`, `docker/storage/init-storage.sh`, `docker/postgres/initdb/`, `docker/prometheus/prometheus.yml`, `docker/prometheus/alerts.yaml` e `docker/alertmanager/alertmanager-entrypoint.sh`) têm de ser do **mesmo commit**: por isso o checkout vem antes do build e do `up`.
 
    ```bash
@@ -195,7 +197,7 @@ Evite atualizar com o hotel em operação (recepção e PDV ficam sem o servidor
 
 Depois de qualquer subida (primeira ou atualização):
 
-- `$DC ps`: `api`, `db`, `storage`, `proxy`, `backup`, `storage-mirror`, `prometheus` e `alertmanager` em execução (`running`) e `healthy` onde há healthcheck; `storage-init` terminou com saída 0.
+- `$DC ps -a`: o `migrate` terminou com `Exited (0)` (`$DC logs migrate` mostra `Migrações aplicadas: N`); `docker inspect` da `api` sem nenhuma variável `ZENY_DB_MIGRATION_*` (`docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' <contêiner da api> | grep -c ZENY_DB_MIGRATION` dá `0`); `api`, `db`, `storage`, `proxy`, `backup`, `storage-mirror`, `prometheus` e `alertmanager` em execução (`running`) e `healthy` onde há healthcheck; `storage-init` terminou com saída 0.
 - Alertas: os alvos `api` e `backup` do Prometheus estão `up`:
 
   ```bash
@@ -217,7 +219,7 @@ Depois de qualquer subida (primeira ou atualização):
 
 ## Rollback
 
-Voltar de versão **não muda dados** e só funciona porque as migrações são aditivas:
+Voltar de versão **não muda dados** e só funciona porque as migrações são aditivas: a `api` da versão anterior, em modo `validate`, confere o histórico e tolera uma migração mais nova já aplicada, e o `migrate` da versão anterior não desfaz nada (não há migração de volta):
 
 1. **Volte o checkout para o commit registrado da versão anterior** (o do passo 1 da atualização), para o `Caddyfile.prod`, o `routes.caddy` e os scripts montados voltarem junto com a imagem, e volte `ZENY_VERSION` no `docker/.env` para a tag anterior:
 
@@ -330,9 +332,8 @@ As chaves e senhas (`ZENY_ENCRYPTION_KEYS`, `ZENY_JWT_KEYS`, `ZENY_BACKUP_CIPHER
 
 ## Risco aceito do recorte de inauguração
 
-Por decisão de prazo (2026-11-27), a inauguração de 03/12 vai sem as etapas E14 e E15 do M8, que entram logo depois:
+Por decisão de prazo (2026-11-27), a inauguração de 03/12 vai sem a etapa E15 do M8, que entra logo depois:
 
-- **E14:** a `api` ainda recebe as credenciais de migração (`ZENY_DB_MIGRATION_*`), do dono dos schemas; quem comprometer a `api` tem esse acesso ao banco. Compensação: a `api` não publica porta, o firewall só abre 80 e 443 e a imagem roda como usuário não-root.
 - **E15:** não há re-cifragem na rotação de chaves; uma chave de cifragem comprometida não sai do anel sem perder dado. Compensação: a chave está só no `.env` do host e no cofre do usuário.
 
-Esses riscos ficam abertos até as duas etapas serem concluídas.
+Esse risco fica aberto até a etapa ser concluída.

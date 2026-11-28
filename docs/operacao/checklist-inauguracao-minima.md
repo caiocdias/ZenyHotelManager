@@ -19,6 +19,7 @@ Marque cada item; os de provisionamento ficam prontos **antes** de qui 03/12, e 
 **Implantação (03/12, a partir das 12:00)**
 
 - [ ] `docker/.env` do modelo de produção, `docker/prod/preflight.sh docker/.env` com saída 0, primeiro `up` com o staging do Let's Encrypt e depois com o de produção (`implantacao.md`, "Instalação").
+- [ ] Migrações fora da `api`: `$DC ps -a` mostra o `migrate` como `Exited (0)` e a `api` `healthy`; `docker inspect` da `api` (`.Config.Env`) não tem nenhuma variável `ZENY_DB_MIGRATION_*` nem `ZENY_DB_ADMIN_*` e mostra `ZENY_FLYWAY_MODE=validate` ("Verificação").
 - [ ] Primeiro boot: **trocar a senha do administrador**, apagar `ZENY_ADMIN_PASSWORD` do `.env` e guardar a senha nova no cofre ("Primeiro boot").
 - [ ] `docker/prod/smoke-test.sh` contra a VPS, com todos os itens `ok` ("Smoke test").
 - [ ] **Alerta de teste recebido no destino real:** o comando de alerta de teste de `implantacao.md` ("Alertas", passo 3) e o e-mail na caixa de entrada de cada destinatário (é a única prova da autenticação SMTP); os alvos `api` e `backup` do Prometheus `up`.
@@ -42,6 +43,5 @@ Nada disto é falha: o recorte de 2026-11-27 deixou para depois da inauguração
 - **NFS-e e NFC-e:** não são emitidas pelo sistema (NFS-e pelo portal da prefeitura).
 - **FNRH integrada:** **não configurada em 03/12**; as submissões ficam paradas como "sem integração configurada" (as pendências são agrupadas pela E19, depois). O hóspede se registra à mão no sistema da FNRH até lá.
 - **Re-cifragem e rotação de chaves (E15):** uma chave de cifragem comprometida não sai do anel sem perder dado.
-- **Migrações fora da `api` (E14):** a `api` aplica as migrações e guarda as credenciais do dono dos schemas; toda versão tem migração só aditiva.
 - **Expurgo automático de dados (E16), com prazo-limite de 2026-12-20:** o job de expurgo da LGPD ainda não existe; depois de restaurar um backup, a reaplicação é manual. Se a E16 não estiver concluída até **2026-12-20**, o assunto volta ao usuário para decisão.
 - **Teste de desempenho com dados reais (E12)** e o **gate E13 completo** (inclusive o checklist de inauguração completo): depois.
