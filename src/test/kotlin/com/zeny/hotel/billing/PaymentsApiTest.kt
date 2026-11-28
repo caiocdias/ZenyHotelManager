@@ -719,6 +719,7 @@ class PaymentsApiTest(
                             "cardresponse",
                             "cardresultrequest",
                             "cardresultresponse",
+                            "cardterminalresponse", // E22, D5: só o apelido do terminal Smart POS, sem número de cartão
                         )
                 }
                 keys.filter { key -> key == "pan" || SECRET_CARD_KEYS.any { key.contains(it) } } shouldBe emptyList()

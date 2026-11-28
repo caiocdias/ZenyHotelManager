@@ -101,7 +101,8 @@ data class PixWebhookItem(
 )
 
 /**
- * O `txid` do webhook só como texto JSON (ou `null`): número, booleano, objeto ou lista é corpo ilegível (`400`),
+ * O `txid` (e o `data.id` do webhook do terminal) só como texto JSON (ou `null`): número, booleano, objeto ou lista
+ * é corpo ilegível (`400`),
  * sem a coerção padrão do Jackson, que faria de um número de 26 a 35 dígitos um `txid` de cobrança válido. Vale só
  * para este campo; a configuração global do Jackson não muda (nota para a E12).
  */
@@ -118,11 +119,11 @@ internal class StrictJsonString : ValueDeserializer<String>() {
 }
 
 /**
- * O limite do corpo do webhook Pix: até [MAX_BODY_BYTES] (16 KiB) bytes; acima, `413 PAYLOAD_TOO_LARGE`, antes de o
- * JSON ser lido. Lê no máximo um byte além do limite, com ou sem `Content-Length` (inclusive em `chunked`), e
- * entrega ao conversor uma cópia do que leu. Vale só para o [PixWebhookController].
+ * O limite do corpo dos webhooks dos provedores: até [MAX_BODY_BYTES] (16 KiB) bytes; acima, `413 PAYLOAD_TOO_LARGE`,
+ * antes de o JSON ser lido. Lê no máximo um byte além do limite, com ou sem `Content-Length` (inclusive em `chunked`),
+ * e entrega ao conversor uma cópia do que leu. Vale só para o [PixWebhookController] e o [TerminalWebhookController].
  */
-@ControllerAdvice(assignableTypes = [PixWebhookController::class])
+@ControllerAdvice(assignableTypes = [PixWebhookController::class, TerminalWebhookController::class])
 class PixWebhookBodyLimit : RequestBodyAdviceAdapter() {
     override fun supports(
         methodParameter: MethodParameter,

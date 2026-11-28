@@ -4,6 +4,7 @@ import com.zeny.hotel.payments.CardIntentRequest
 import com.zeny.hotel.payments.CardIntentView
 import com.zeny.hotel.payments.CardReport
 import com.zeny.hotel.payments.CardReportOutcome
+import com.zeny.hotel.payments.CardTerminalView
 import com.zeny.hotel.payments.CardTransactionView
 import com.zeny.hotel.payments.NewPaymentIntent
 import com.zeny.hotel.payments.PaymentFailed
@@ -18,6 +19,7 @@ import com.zeny.hotel.payments.PixChargeRequest
 import com.zeny.hotel.payments.PixChargeView
 import com.zeny.hotel.payments.RefundSupport
 import com.zeny.hotel.payments.RefundView
+import com.zeny.hotel.payments.TerminalOperationView
 import com.zeny.hotel.payments.domain.PaymentIntent
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import com.zeny.hotel.shared.AuditContext
@@ -127,6 +129,7 @@ class PaymentIntentService(
     private val connections: PaymentProviderConnectionSource,
     private val refundOrders: PaymentRefundOrders,
     private val cardPayments: CardPayments,
+    private val terminalOperations: TerminalOperations,
 ) : PaymentsApi {
     @Audited(PaymentsAudit.START_INTENT)
     @Transactional
@@ -254,6 +257,14 @@ class PaymentIntentService(
     override fun refundSupport(intentId: PaymentIntentId): RefundSupport = refundOrders.support(intentId)
 
     override fun startCardIntent(request: CardIntentRequest): CardIntentView = cardPayments.start(request)
+
+    override fun sendTerminalOperation(intentId: PaymentIntentId): TerminalOperationView =
+        terminalOperations.send(intentId)
+
+    override fun terminalOperation(intentId: PaymentIntentId): TerminalOperationView? =
+        terminalOperations.terminalOperation(intentId)
+
+    override fun cardTerminals(): List<CardTerminalView> = terminalOperations.cardTerminals()
 
     override fun reportCardResult(
         intentId: PaymentIntentId,

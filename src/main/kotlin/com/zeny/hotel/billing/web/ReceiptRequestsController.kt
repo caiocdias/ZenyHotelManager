@@ -26,11 +26,11 @@ import java.net.URI
 import java.util.UUID
 
 /**
- * Pedidos de recebimento na conta (E15 do M7): pedir a cobrança Pix pela recepção, ler o pedido com a cobrança e alocar
- * o pagamento "a alocar". Pedir e alocar exigem `billing.payments.receive` e o turno de caixa aberto do próprio
- * usuário; ler, `billing.folios.read`. Os `POST` exigem `Idempotency-Key`. O pedido grava e inicia a cobrança numa
- * transação ([ReceiptRequestService]) e só depois, fora de transação, envia a cobrança ao provedor
- * ([ReceiptRequestCharges]).
+ * Pedidos de recebimento na conta (E15, E03 e E22 do M7): pedir a cobrança Pix ou o cartão (TEF ou Smart POS) pela
+ * recepção, ler o pedido com a cobrança e alocar o pagamento "a alocar". Pedir e alocar exigem
+ * `billing.payments.receive` e o turno de caixa aberto do próprio usuário; ler, `billing.folios.read`. Os `POST` exigem
+ * `Idempotency-Key`. O pedido grava e inicia a cobrança numa transação ([ReceiptRequestService]) e só depois, fora de
+ * transação, envia a cobrança ao provedor ([ReceiptRequestCharges]).
  */
 @ApiV1Controller
 @RequestMapping("/folios/{folioId}/receipt-requests")
@@ -47,16 +47,22 @@ class ReceiptRequestsController(
         description =
             "No `PIX`, cria a cobrança no provedor (`txid`, copia e cola, validade); em `CREDIT_CARD` ou " +
                 "`DEBIT_CARD`, com `card: {mode: TEF}`, cria a intenção no terminal do hotel (sem cobrança a enviar: " +
-                "o terminal passa a venda e o cliente a reporta em `card-result`). O pedido de recebimento nasce no " +
-                "turno de " +
+                "o terminal passa a venda e o cliente a reporta em `card-result`); com `card: {mode: SMART_POS, " +
+                "terminal}`, cria a intenção no provedor de cartão e envia a order ao terminal escolhido (um dos " +
+                "apelidos de `GET /card-terminals`): a venda é confirmada pela consulta ao provedor (pelo webhook do " +
+                "terminal ou pelo job), nunca pelo cliente. O pedido de recebimento nasce no turno de " +
                 "caixa aberto do próprio usuário (sem turno: 422 `CASHIER_SHIFT_REQUIRED`). **Nenhum pagamento " +
                 "nasce agora**: o pagamento só existe confirmado, registrado depois pelo servidor. Se o provedor " +
-                "estiver fora do ar, a resposta é 201 sem `copyAndPaste` e com `requestStatus` `PENDING`: o envio é " +
-                "repetido depois e a leitura (`GET`) mostra o copia e cola. `deposit` marca o sinal. Exige " +
+                "estiver fora do ar, a resposta é 201 com o envio pendente (`pix.requestStatus` ou, no Smart POS, " +
+                "`card.requestStatus` `PENDING`, e sem `copyAndPaste`): o envio é repetido depois e a leitura " +
+                "(`GET`) mostra o copia e cola ou o envio. `deposit` marca o sinal. Exige " +
                 "`billing.payments.receive`. Conta inexistente: 404 `FOLIO_NOT_FOUND`; encerrada: 409 " +
                 "`FOLIO_CLOSED`; outra forma, ou `card` fora do cartão ou ausente nele: 422 " +
                 "`RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`; sem provedor Pix ligado: 422 `PAYMENT_PIX_NOT_CONFIGURED`; " +
-                "cartão TEF desligado: 422 `PAYMENT_TEF_NOT_ENABLED`; validade do cartão fora de 1 a 60 minutos: 400 " +
+                "cartão TEF desligado: 422 `PAYMENT_TEF_NOT_ENABLED`; sem provedor de cartão com conexão no Smart " +
+                "POS: 422 `PAYMENT_CARD_PROVIDER_NOT_CONFIGURED`; `card.terminal` ausente no `SMART_POS` ou presente " +
+                "no `TEF`: 400 `VALIDATION_FAILED` no campo; apelido não configurado: 400 `CARD_TERMINAL_UNKNOWN` " +
+                "em `card.terminal`; validade do cartão fora de 1 a 60 minutos: 400 " +
                 "`PAYMENT_INTENT_INVALID`; valor fora de 0,01 a 1.000.000,00: 400 `PAYMENT_INVALID`.",
     )
     @ApiResponse(
@@ -75,6 +81,7 @@ class ReceiptRequestsController(
                 request.deposit,
                 request.expiresInMinutes,
                 request.card?.mode,
+                request.card?.terminal,
             )
         // Fora de transação (a do `request` já retornou): o envio nunca vira 500 nem solta a Idempotency-Key.
         val view = charges.send(requested.id, requested)
@@ -107,8 +114,11 @@ class ReceiptRequestsController(
         operationId = "getReceiptRequest",
         summary = "Consultar um pedido de recebimento",
         description =
-            "O pedido com a cobrança Pix. O `copyAndPaste` só vem com a cobrança `PENDING` e não segurada por " +
-                "divergência (`held`). Exige `billing.folios.read`. Inexistente nesta conta: 404 " +
+            "O pedido com a cobrança Pix ou o cartão. O `copyAndPaste` só vem com a cobrança `PENDING` e não " +
+                "segurada por divergência (`held`). No cartão, `card.chargeStatus` diz a situação da cobrança (a " +
+                "recusa ou o vencimento no terminal deixam o pedido `AWAITING_PAYMENT`), e no Smart POS " +
+                "`card.requestStatus` e `card.held` dizem o envio da order e se a intenção está segura à espera da " +
+                "conciliação. Exige `billing.folios.read`. Inexistente nesta conta: 404 " +
                 "`RECEIPT_REQUEST_NOT_FOUND`.",
     )
     fun get(
@@ -160,7 +170,9 @@ class ReceiptRequestsController(
                 "confirme; " +
                 "peça a um operador com `billing.payments.receive` que repita o mesmo reporte, ou escale (a venda " +
                 "pode já estar gravada). `404`: o pedido não é desta conta: desfaça a venda. " +
-                "`409 RECEIPT_REQUEST_NOT_CARD` (o pedido não é de cartão): não confirme e escale. Repetir o mesmo " +
+                "`409 RECEIPT_REQUEST_NOT_CARD` (o pedido não é de cartão) e `409 RECEIPT_REQUEST_NOT_TEF` (o pedido " +
+                "é do Smart POS, confirmado pela consulta ao provedor: nada foi reportado): não confirme e escale. " +
+                "Repetir o mesmo " +
                 "reporte, mesmo com o pedido já registrado, devolve o mesmo `outcome`. Qualquer outro " +
                 "código, ou um `outcome` desconhecido: não confirme; repita o mesmo reporte ou escale. Exige " +
                 "`billing.payments.receive` (qualquer operador com a permissão reporta; a trilha registra quem). Não " +

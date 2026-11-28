@@ -126,6 +126,25 @@ class PaymentRequests(
         return enqueue(PaymentProviderRequest.charge(intent.id, intent.provider, reference, now()))
     }
 
+    /**
+     * Enfileira o início da operação no terminal da intenção [intentId] (E18 do M7), com a referência dela: um pedido
+     * por intenção, e o repetido devolve o mesmo. Pelas mesmas regras da cobrança Pix (intenção pendente, com validade
+     * e com referência do servidor); a operação de terminal da intenção é gravada antes, pela mesma transação.
+     */
+    @Audited(PaymentsAudit.ENQUEUE_REQUEST)
+    @Transactional
+    fun enqueueTerminalOperation(intentId: PaymentIntentId): ProviderRequestSummary {
+        val intent = requireNotNull(intents.intent(intentId)) { "Intenção de pagamento $intentId inexistente" }
+        require(intent.provider != PaymentProviderCode.MANUAL) { "O MANUAL não tem operação no terminal" }
+        require(intent.status == PaymentIntentStatus.PENDING) { "Operação no terminal só de intenção pendente" }
+        requireNotNull(intent.expiresAt) { "Operação no terminal só de intenção com validade" }
+        val reference = intent.providerReference
+        require(reference != null && SERVER_REFERENCE.matches(reference)) {
+            "Operação no terminal só com a referência gerada pelo servidor"
+        }
+        return enqueue(PaymentProviderRequest.terminalOperation(intent.id, intent.provider, reference, now()))
+    }
+
     /** Enfileira a devolução [refundId] (pedida), contra a intenção dela, com a referência da devolução. */
     @Audited(PaymentsAudit.ENQUEUE_REQUEST)
     @Transactional

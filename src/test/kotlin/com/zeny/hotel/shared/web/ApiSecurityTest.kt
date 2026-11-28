@@ -181,7 +181,7 @@ class ApiSecurityTest(
             mapOf(
                 "print-agent" to
                     setOf("PrintAgentSelfController", "PrintAgentJobsController", "PrintAgentStreamController"),
-                "payments-webhook" to setOf("PixWebhookController"),
+                "payments-webhook" to setOf("PixWebhookController", "TerminalWebhookController"),
             )
         val parser = PathPatternParser()
 

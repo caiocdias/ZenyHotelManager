@@ -30,6 +30,8 @@ import java.util.concurrent.TimeUnit
  * - [refunds]: a verificação das devoluções (E16): o prazo da devolução nunca enviada e o job.
  * - [tef]: o cartão no terminal TEF (E03): se o pedido novo está ligado, a validade padrão da intenção e o job que
  *   vence a intenção que passou da validade.
+ * - [smartPos]: o cartão no terminal Smart POS pelo provedor (E18): os terminais por apelido, a validade padrão da
+ *   intenção, as margens da expiração e o job de verificação.
  */
 @ConfigurationProperties("zeny.payments")
 data class PaymentsProperties(
@@ -41,7 +43,63 @@ data class PaymentsProperties(
     val pix: Pix = Pix(),
     val refunds: Refunds = Refunds(),
     val tef: Tef = Tef(),
+    val smartPos: SmartPos = SmartPos(),
 ) {
+    /**
+     * O cartão no terminal Smart POS (`zeny.payments.smart-pos`, D1, D2, D6 e D8 da E18 do M7).
+     *
+     * - [terminals]: o apelido de cada terminal (o que o cliente escolhe e a `card_transaction` grava;
+     *   `^[A-Z0-9_-]{1,32}$` com no máximo 12 dígitos no total, como o `terminal_id` do M3) para o id dele no
+     *   adquirente (`^[A-Za-z0-9_-]{1,64}$`; pode passar de 32 caracteres e de 12 dígitos). Vazio por
+     *   padrão: nenhum terminal. Um apelido com `_` usa colchetes na chave (`terminals.[POS_1]`), porque o Spring
+     *   tira o `_` de uma chave de mapa. Por variável de ambiente (`ZENY_PAYMENTS_SMARTPOS_TERMINALS_POS1`) o Spring
+     *   minuscula a chave, e o apelido minúsculo derruba o boot (falha fechada, fora do formato): configure os
+     *   terminais pelo arquivo ou por `SPRING_APPLICATION_JSON`.
+     * - [intentValidity]: a validade padrão da intenção, de 1 a 60 minutos.
+     * - [expiryGrace]: a margem depois da validade antes de vencer a intenção que a consulta diz sem pagamento.
+     * - [lateNoticeWindow]: até quanto depois do vencimento o job segue consultando a intenção vencida cuja última
+     *   order vista não era final (o aprovado tardio).
+     * - [pollingEnabled]: com `true`, o job verifica todas as intenções pendentes pela cadência; com `false`, só as
+     *   avisadas, as vencidas e as do aprovado tardio.
+     * - [checks]: o agendamento e o lote do job `payments-terminal-checks`.
+     */
+    data class SmartPos(
+        val terminals: Map<String, String> = emptyMap(),
+        val intentValidity: Duration = DEFAULT_SMART_POS_VALIDITY,
+        val expiryGrace: Duration = Duration.ofMinutes(2),
+        val lateNoticeWindow: Duration = Duration.ofDays(1),
+        val pollingEnabled: Boolean = true,
+        val checks: Checks = Checks(interval = POLL_INTERVAL, initialDelay = POLL_INTERVAL),
+    ) {
+        init {
+            terminals.forEach { (alias, remoteId) ->
+                require(isTerminalAlias(alias)) { "zeny.payments.smart-pos.terminals: apelido fora do formato" }
+                require(REMOTE_TERMINAL_ID.matches(remoteId)) {
+                    "zeny.payments.smart-pos.terminals: id do terminal no adquirente fora do formato"
+                }
+            }
+            require(intentValidity in MIN_TEF_VALIDITY..MAX_TEF_VALIDITY) {
+                "zeny.payments.smart-pos.intent-validity vai de 1 a 60 minutos"
+            }
+            require(!expiryGrace.isNegative) { "zeny.payments.smart-pos.expiry-grace não pode ser negativo" }
+            require(!lateNoticeWindow.isNegative) {
+                "zeny.payments.smart-pos.late-notice-window não pode ser negativo"
+            }
+        }
+
+        companion object {
+            private val ALIAS = Regex("^[A-Z0-9_-]{1,32}$")
+            private val REMOTE_TERMINAL_ID = Regex("^[A-Za-z0-9_-]{1,64}$")
+            private const val MAX_ALIAS_DIGITS = 12
+            private val DEFAULT_SMART_POS_VALIDITY: Duration = Duration.ofMinutes(5)
+            private val POLL_INTERVAL: Duration = Duration.ofSeconds(30)
+
+            /** Se [value] é um apelido de terminal: `^[A-Z0-9_-]{1,32}$` com no máximo 12 dígitos no total. */
+            fun isTerminalAlias(value: String): Boolean =
+                ALIAS.matches(value) && value.count { it in '0'..'9' } <= MAX_ALIAS_DIGITS
+        }
+    }
+
     /**
      * O cartão no terminal TEF (`zeny.payments.tef`, D3 da E03 do M7): [enabled] liga o pedido de cartão novo (a
      * intenção já criada segue aceitando o reporte até vencer, RF-PAG-06) e [intentValidity] é a validade padrão da
@@ -126,7 +184,7 @@ data class PaymentsProperties(
     ) {
         // Recusa no boot o lote que desligaria a verificação em silêncio.
         init {
-            require(batchSize > 0) { "zeny.payments.pix.checks.batch-size precisa ser positivo" }
+            require(batchSize > 0) { "zeny.payments.*.checks.batch-size precisa ser positivo" }
         }
     }
 
@@ -205,10 +263,12 @@ class PaymentsConfiguration {
         with(properties.requests) { PaymentRetryPolicy(maxAttempts, initialBackoff, maxBackoff) }
 
     /**
-     * Onde rodam as verificações que o webhook Pix dispara (D5 da E02 do M7): [PIX_CHECK_THREADS] threads e fila de
-     * [PIX_CHECK_QUEUE]; o excedente é recusado (`RejectedExecutionException`), e o [PixWebhooks] o deixa marcado
-     * para o job. Bean com `defaultCandidate = false` (convenção da ARCHITECTURE §13, como o `endOfDayExecutor`): um
-     * `Executor` comum no contexto tiraria o `applicationTaskExecutor` dos ouvintes assíncronos do Modulith. Quem o usa
+     * Onde rodam as verificações que os webhooks do Pix (D5 da E02 do M7) e do terminal (D1 da E22) disparam:
+     * [PIX_CHECK_THREADS] threads e fila de [PIX_CHECK_QUEUE], as mesmas para os dois (uma rajada de um empurra o
+     * outro para o job); o excedente é recusado (`RejectedExecutionException`), e o [PixWebhooks] ou o
+     * [com.zeny.hotel.payments.application.TerminalWebhooks] o deixa marcado para o job. Bean com
+     * `defaultCandidate = false` (convenção da ARCHITECTURE §13, como o `endOfDayExecutor`): um `Executor` comum no
+     * contexto tiraria o `applicationTaskExecutor` dos ouvintes assíncronos do Modulith. Quem o usa
      * pede pelo nome. As threads não herdam o contexto de segurança de quem enfileira: o que a verificação grava é do
      * ator sistema.
      */

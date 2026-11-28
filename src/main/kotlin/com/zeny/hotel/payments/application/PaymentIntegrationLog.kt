@@ -7,8 +7,8 @@ import java.time.Instant
 /**
  * Uma chamada HTTP a um provedor de pagamento, como entra no registro de integração (D10 da E01 do M7): sem texto
  * livre. [outcome] é `SUCCESS` ou o nome de um [ProviderFailure]; [correlationRef] é o id do pedido ou da intenção, e
- * [remoteRef] o identificador da operação no provedor (`txid`, `endToEndId`, id de devolução do servidor ou `rtrId`):
- * fora desses formatos, vai `null`.
+ * [remoteRef] o identificador da operação no provedor (`txid`, `endToEndId`, id de devolução do servidor, `rtrId` ou id
+ * da order do terminal): fora desses formatos, vai `null`.
  */
 data class PaymentIntegrationCall(
     val provider: PaymentProviderCode,

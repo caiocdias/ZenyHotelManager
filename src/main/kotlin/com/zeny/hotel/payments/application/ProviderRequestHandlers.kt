@@ -208,7 +208,7 @@ class RefundRequestHandler(
  * A consulta do [request] como prova: `NOT_FOUND` do adaptador é [Reconciliation.NotFound]; `NOT_CONFIGURED` sobe (nada
  * saiu); outra falha do provedor é [Reconciliation.Ambiguous], e ela vai só ao log (id, operação, provedor e falha).
  */
-private inline fun reconciling(
+internal fun reconciling(
     request: PaymentProviderRequest,
     query: () -> Reconciliation,
 ): Reconciliation =

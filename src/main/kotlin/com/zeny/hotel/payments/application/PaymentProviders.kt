@@ -4,6 +4,7 @@ import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.domain.PaymentIdentifiers
 import com.zeny.hotel.payments.domain.PaymentIntent
 import com.zeny.hotel.payments.infrastructure.PaymentsProperties
+import com.zeny.hotel.shared.CardNumbers
 import com.zeny.hotel.shared.Money
 import org.springframework.stereotype.Component
 import java.time.Duration
@@ -98,18 +99,35 @@ interface RefundProvider : ProviderCapability {
     ): ProviderRefundStatus
 }
 
-/** Operação de cartão num terminal Smart POS do adquirente (o provedor falso a implementa na E03). */
+/**
+ * Operação de cartão num terminal Smart POS do adquirente (D3 da E18 do M7; o provedor falso a implementa). O pedido
+ * ao terminal é uma order: criada com a referência idempotente do servidor, consultada pelo id que o adquirente deu a
+ * ela (`orderId`) ou, para conciliar um resultado incerto, buscada pela nossa referência.
+ */
 interface TerminalProvider : ProviderCapability {
     /**
-     * Envia ao terminal o pedido com o id gerado pelo servidor. Segue o contrato das escritas de [ProviderCapability].
+     * Envia ao terminal o pedido com a referência gerada pelo servidor (`external_reference` e chave idempotente
+     * iguais a ela): repetir com a mesma referência nunca cria uma segunda order. Segue o contrato das escritas de
+     * [ProviderCapability]. A resposta que não é a do pedido (outra referência, outro terminal ou outro valor) é
+     * `UNKNOWN_OUTCOME`.
      */
-    fun startOperation(operation: NewTerminalOperation): TerminalOperationStatus
+    fun startOperation(op: NewTerminalOperation): TerminalOperationStatus
 
-    /** Consulta o pedido. */
+    /** Consulta a order pelo id do adquirente. */
     fun operation(
-        operationId: String,
+        orderId: String,
         correlationRef: String,
     ): TerminalOperationStatus
+
+    /**
+     * Busca as orders de uma referência nossa: a conciliação do resultado incerto (a escrita pode ter sido gravada).
+     * Zero, uma ou mais de uma; uma resposta que não se entende inteira é `UNKNOWN_OUTCOME`. Cada order vem como a
+     * consulta a devolve, sem conferir que é a esperada: quem concilia confere.
+     */
+    fun operationsByReference(
+        externalReference: String,
+        correlationRef: String,
+    ): List<TerminalOperationStatus>
 }
 
 /** As transações do provedor num período, para a conciliação (o provedor falso a implementa na E05). */
@@ -128,6 +146,9 @@ object ProviderIds {
     private val SERVER_REFERENCE = Regex("^[a-z]{${PaymentIdentifiers.SERVER_REFERENCE_LENGTH}}$")
     private val RETURN_ID = Regex("^D[0-9]{8}[0-9]{12}[A-Za-z0-9]{11}$")
     private val COPY_AND_PASTE = Regex("^[\\x20-\\x7E]{1,512}$")
+    private val ORDER_ID = Regex("^ORD[0-9A-Z]{1,32}$")
+    private val PAYMENT_ID = Regex("^[A-Z0-9]{1,40}$")
+    private val REMOTE_TERMINAL_ID = Regex("^[A-Za-z0-9_-]{1,64}$")
 
     /** O `txid` de uma cobrança imediata da API Pix do BCB: 26 a 35 letras ou dígitos. */
     fun isTxid(value: String): Boolean = TXID.matches(value)
@@ -140,6 +161,15 @@ object ProviderIds {
 
     /** O "copia e cola" de uma cobrança Pix: 1 a 512 caracteres ASCII imprimíveis (de espaço a `~`). */
     fun isCopyAndPaste(value: String): Boolean = COPY_AND_PASTE.matches(value)
+
+    /** O id de uma order do adquirente: `ORD` + 1 a 32 letras maiúsculas ou dígitos. */
+    fun isOrderId(value: String): Boolean = ORDER_ID.matches(value)
+
+    /** O id de um pagamento dentro da order: 1 a 40 letras maiúsculas ou dígitos. */
+    fun isPaymentId(value: String): Boolean = PAYMENT_ID.matches(value)
+
+    /** O id do terminal no adquirente: 1 a 64 letras, dígitos, `-` ou `_`. */
+    fun isRemoteTerminalId(value: String): Boolean = REMOTE_TERMINAL_ID.matches(value)
 }
 
 /** Uma cobrança Pix nova: o `txid` gerado pelo servidor, o valor (positivo) e a validade contada da criação. */
@@ -247,33 +277,109 @@ data class ProviderRefundStatus(
     }
 }
 
-/** Um pedido novo ao terminal: o id gerado pelo servidor, o terminal e o valor (positivo). A E03 o completa. */
+/**
+ * Um pedido novo ao terminal: a referência gerada pelo servidor ([operationId], `[a-z]{32}`; é o `external_reference`
+ * e a chave idempotente), o id do terminal no adquirente ([terminalRef], o gravado na criação da intenção) e o valor
+ * (positivo).
+ */
 data class NewTerminalOperation(
     val operationId: String,
-    val terminalId: String,
+    val terminalRef: String,
     val amount: Money,
     val correlationRef: String,
 ) {
     init {
         require(ProviderIds.isServerReference(operationId)) { "Id do pedido fora do padrão do servidor" }
+        require(ProviderIds.isRemoteTerminalId(terminalRef)) { "Id do terminal fora do padrão" }
         require(amount.isPositive()) { "Valor do pedido não positivo" }
     }
 }
 
-/** A situação de um pedido ao terminal. */
+/** A situação de um pedido ao terminal (a da order, fechada; o que não se mapeia é `UNKNOWN_OUTCOME`). */
 enum class TerminalOperationState {
+    /** `created` ou `at_terminal`: não decidido (uma recusa de pagamento dentro da order não decide nada). */
     PENDING,
+
+    /** `processed`, com o pagamento `processed`. */
     APPROVED,
+
+    /** `failed`. */
     DECLINED,
+
+    /** `canceled` ou `expired`. */
     CANCELED,
 }
 
-/** Um pedido ao terminal como o provedor o devolve. */
+/**
+ * Uma order como o provedor a devolve (D3 da E18): o id dela, a nossa referência (`externalReference`, como o provedor
+ * a devolveu, para quem concilia conferir), o terminal, a situação, se é final (só [TerminalOperationState.PENDING]
+ * não é), o valor da operação e, só quando aprovada, o pagamento único. Aprovada sem pagamento, ou pagamento sem
+ * aprovada, não existe (`IllegalArgumentException`): o adaptador a trata como resposta ambígua. Nenhum campo de
+ * número de cartão: o id da order e o do pagamento que parecem um PAN são recusados.
+ */
 data class TerminalOperationStatus(
-    val operationId: String,
+    val orderId: String,
+    val externalReference: String,
+    val terminalRef: String,
     val state: TerminalOperationState,
+    val final: Boolean,
     val amount: Money,
-)
+    val payment: TerminalPayment?,
+) {
+    init {
+        require(ProviderIds.isOrderId(orderId) && !CardNumbers.looksLikeCardNumber(orderId)) {
+            "Id da order fora do padrão"
+        }
+        require(externalReference.isNotEmpty() && externalReference.length <= MAX_REFERENCE) {
+            "Referência externa fora do padrão"
+        }
+        require(ProviderIds.isRemoteTerminalId(terminalRef)) { "Id do terminal fora do padrão" }
+        require(amount.isPositive()) { "Valor da operação não positivo" }
+        require(final == (state != TerminalOperationState.PENDING)) { "Final incoerente com a situação" }
+        require((state == TerminalOperationState.APPROVED) == (payment != null)) {
+            "Pagamento incoerente com a situação"
+        }
+    }
+
+    private companion object {
+        const val MAX_REFERENCE = 64
+    }
+}
+
+/**
+ * O pagamento aprovado de uma order (RNF-10: só o que o M3 aceita da resposta do adquirente): o id (nunca com cara de
+ * número de cartão), o valor do pagamento (o `amount`, nunca o `paid_amount`), a bandeira, os 4 últimos dígitos e a
+ * autorização (cada um nulo se fora do formato do M3: nunca derruba a confirmação) e o instante da aprovação.
+ */
+data class TerminalPayment(
+    val paymentId: String,
+    val amount: Money,
+    val brand: String?,
+    val last4: String?,
+    val authorizationCode: String?,
+    val approvedAt: Instant,
+) {
+    init {
+        require(ProviderIds.isPaymentId(paymentId) && !CardNumbers.looksLikeCardNumber(paymentId)) {
+            "Id do pagamento fora do padrão"
+        }
+        require(amount.isPositive()) { "Valor do pagamento não positivo" }
+        require(brand == null || BRAND.matches(brand)) { "Bandeira fora do padrão" }
+        require(last4 == null || LAST4.matches(last4)) { "Últimos dígitos fora do padrão" }
+        require(authorizationCode == null || isAuthorization(authorizationCode)) { "Autorização fora do padrão" }
+    }
+
+    companion object {
+        private val BRAND = Regex("^[A-Z][A-Z ]{0,19}$")
+        private val LAST4 = Regex("^[0-9]{4}$")
+        private val AUTHORIZATION = Regex("^[A-Z0-9]{1,20}$")
+        private const val MAX_AUTHORIZATION_DIGITS = 12
+
+        /** A autorização do M3: até 20 letras maiúsculas e dígitos, com no máximo 12 dígitos. */
+        fun isAuthorization(value: String): Boolean =
+            AUTHORIZATION.matches(value) && value.count { it in '0'..'9' } <= MAX_AUTHORIZATION_DIGITS
+    }
+}
 
 /** Uma transação do provedor para a conciliação (E05): a referência dele, o valor e o instante. */
 data class ProviderTransaction(
@@ -320,6 +426,13 @@ class PaymentProviders(
 
     /** O provedor escolhido para as operações novas de cartão no terminal; `null` se nenhum. */
     fun card(): TerminalProvider? = card
+
+    /**
+     * O terminal pelo provedor de [code] (o da intenção), escolhido ou não; `null` se ele não opera terminal. É por
+     * onde o envio, a consulta e a conciliação de uma operação já criada vão, para trocar `card-provider` não
+     * abandonar a pendente (RF-PAG-06).
+     */
+    fun terminals(code: PaymentProviderCode): TerminalProvider? = terminalsByCode[code]
 
     /**
      * A cobrança Pix pelo provedor de [code] (o da intenção), escolhido ou não; `null` se ele não cobra. É por onde o

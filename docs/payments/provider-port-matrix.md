@@ -6,7 +6,7 @@ Fontes consultadas em 2026-11-23:
 
 - API Pix do BCB: o repositório oficial [bacen/pix-api](https://github.com/bacen/pix-api), arquivo [`openapi.yaml`](https://github.com/bacen/pix-api/blob/master/openapi.yaml) na versão `2.11.0-rc1` do `master`, e a página publicada em [bacen.github.io/pix-api](https://bacen.github.io/pix-api/). Os padrões citados abaixo foram lidos desse arquivo.
 - Estrutura do `EndToEndId` e do `rtrId`: o [Manual de Padrões para Iniciação do Pix](https://www.bcb.gov.br/estabilidadefinanceira/pix) do BCB. Este documento não foi baixado nesta etapa. A estrutura foi conferida contra os exemplos da `openapi.yaml`; veja "Formatos".
-- Adquirente Smart POS: a API Orders do Mercado Pago Point (pagamento presencial em terminal, em nuvem), escolhida como exemplo de API pública. A escolha do adquirente real é a Q-13, e a E03 confere contra ele. Páginas lidas em 2026-11-23:
+- Adquirente Smart POS: a API Orders do Mercado Pago Point (pagamento presencial em terminal, em nuvem), escolhida como exemplo de API pública. A escolha do adquirente real é a Q-13, e a E10 confere contra ele. Páginas lidas em 2026-11-23:
   - [Criar order](https://www.mercadopago.com.br/developers/pt/reference/in-person-payments/point/orders/create-order/post);
   - [Obter order por ID](https://www.mercadopago.com.br/developers/pt/reference/in-person-payments/point/orders/get-order/get);
   - [Cancelar order](https://www.mercadopago.com.br/developers/pt/reference/in-person-payments/point/orders/cancel-order/post);
@@ -23,8 +23,9 @@ Fontes consultadas em 2026-11-23:
 | `PixChargeProvider.charge` | `GET /cob/{txid}` (`cob.read`), `CobCompleta` com `status` e `pix[]` | — | `GET /cob/{txid}` | o `txid` |
 | `RefundProvider.refund` | `PUT /pix/{e2eid}/devolucao/{id}` (`pix.write`), corpo `{"valor":"0.00"}`, resposta `201` com `id`, `rtrId`, `valor`, `status` | `POST /v1/orders/{order_id}/refund` com `X-Idempotency-Key`, corpo vazio (reembolso total), só com a order `processed`, até 90 dias; resposta `201` | `PUT /pix/{e2eid}/devolucao/{id}` com `{"valor":"0.00"}` | o `rtrId` (na falha, o id da devolução) |
 | `RefundProvider.refundStatus` | `GET /pix/{e2eid}/devolucao/{id}` (`pix.read`) | `GET /v1/orders/{order_id}`, em `transactions.refunds[]` (`id`, `transaction_id`, `amount`, `status`) | `GET /pix/{e2eid}/devolucao/{id}` | o `rtrId` (na falha, o id da devolução) |
-| `TerminalProvider.startOperation` | — | `POST https://api.mercadopago.com/v1/orders` com `Authorization: Bearer`, `X-Idempotency-Key` (obrigatório; repetido em outro pedido em 24 h dá `409`), `type: point`, `external_reference` (até 64, letras, dígitos, `-` e `_`), uma transação com `payments[].amount` em texto (`"50.00"`) e `config.point.terminal_id`; resposta `201` com o `id` da order (`ORD…`) e `status` `created` | E03 | E03 |
-| `TerminalProvider.operation` | — | `GET /v1/orders/{order_id}` (order dos últimos 3 meses): `status`/`status_detail` da order e de `transactions.payments[]` (`id`, `amount`, `paid_amount`, `refunded_amount`) | E03 | E03 |
+| `TerminalProvider.startOperation` | — | `POST https://api.mercadopago.com/v1/orders` com `Authorization: Bearer`, `X-Idempotency-Key` (obrigatório; repetido em outro pedido em 24 h dá `409`), `type: point`, `external_reference` (até 64, letras, dígitos, `-` e `_`), uma transação com `payments[].amount` em texto (`"50.00"`) e `config.point.terminal_id`; resposta `201` com o `id` da order (`ORD…`) e `status` `created` | `POST /v1/orders` com `X-Idempotency-Key` e `external_reference` iguais à referência do pedido (`[a-z]{32}`), `type: point`, `config.point.terminal_id` e `transactions.payments[0].amount` em texto; a resposta de outra referência, outro terminal ou outro valor é `UNKNOWN_OUTCOME` | o `operationId` (o id da order só entra se tiver de 26 a 35 caracteres) |
+| `TerminalProvider.operation` | — | `GET /v1/orders/{order_id}` (order dos últimos 3 meses): `status`/`status_detail` da order e de `transactions.payments[]` (`id`, `amount`, `paid_amount`, `refunded_amount`) | `GET /v1/orders/{order_id}` | o id da order, se couber nos formatos |
+| `TerminalProvider.operationsByReference` | busca de orders pela referência: a conciliação do resultado incerto (a escrita pode ter sido gravada); o adquirente real tem de confirmar a consistência da busca (E10) | `GET /v1/orders?external_reference=` (no falso, `{"data":[…]}`); zero, uma ou mais | a referência buscada |
 | (cancelar, sem operação na porta ainda) | `PATCH /cob/{txid}` para `REMOVIDA_PELO_USUARIO_RECEBEDOR` | `POST /v1/orders/{order_id}/cancel` com `X-Idempotency-Key`, só com `created` (`200`) ou `at_terminal` (`202`, com `x-allow-cancelable-status: at_terminal`; vale depois da notificação); fora disso, `409` | — | — |
 | `TransactionSource.transactions` | `GET /pix?inicio=…&fim=…` (`pix.read`), os Pix recebidos no período | `GET /v1/payments/search` com `range` (`date_created`, `date_approved`…), `begin_date`/`end_date`, `sort`/`criteria` e `paging` (intervalo abaixo de 365 dias; só os últimos 12 meses) | E05 | E05 |
 
@@ -46,24 +47,39 @@ Leitura da resposta (a mesma no falso e, na E09 e na E10, nos adaptadores reais)
   - o `endToEndId` ou o `rtrId` está fora do padrão.
 - O corpo de uma resposta de erro nunca é interpretado nem registrado: o `detail` e o `title` do RFC 7807 podem ecoar o cabeçalho `Authorization` ou o nome do pagador. A exceção e a linha de log levam só a falha estável, o status HTTP e a operação.
 
-### Onde a porta casa com o Smart POS e o que a E03 e a E05 ajustam
+### O terminal no `FAKE_PSP` (E18)
 
-Casa:
+`PaymentProviders.terminals(code)` acha o adaptador de terminal pelo código do provedor da intenção, escolhido ou não (`card()` segue `zeny.payments.card-provider` e vale só para operações novas, como `pix()`).
 
-- `startOperation`/`operation` têm o par criar/consultar da API Orders.
-- O id gerado pelo servidor (`[a-z]{32}`) cabe no `external_reference` (até 64 caracteres) e serve de `X-Idempotency-Key`, que é a mesma referência idempotente da D4.
-- O valor vai em texto com duas casas, como no Pix.
-- `transactions(from, to)` casa com a pesquisa de pagamentos por período.
+Mapeamento fechado, **pela situação da order**:
 
-A E03 e a E05 terão de ajustar (notas, sem mudança na porta nesta etapa):
+| Situação da order | `TerminalOperationState` | Final |
+|---|---|---|
+| `created`, `at_terminal` | `PENDING` (uma recusa de pagamento dentro dela não decide nada) | não |
+| `processed`, com exatamente um pagamento `processed` (tentativas `rejected` ou `failed` anteriores na mesma order não contam; qualquer outra situação de pagamento, como `in_process`, `refunded` ou `action_required`, torna a resposta `UNKNOWN_OUTCOME`) | `APPROVED`, com o `TerminalPayment` | sim |
+| `failed` | `DECLINED` | sim |
+| `canceled`, `expired` | `CANCELED` | sim |
+| qualquer outra (inclusive `refunded` e `action_required`) | `UNKNOWN_OUTCOME` | — |
 
-- O id remoto da order (`ORD` + dígitos) não está entre os quatro formatos do `CHECK` do `remote_ref` (ele só casaria com o ramo do `txid` se tivesse de 26 a 35 caracteres): a E03 acrescenta o formato da order, ou grava `NULL`.
-- `TerminalOperationState` (`PENDING`, `APPROVED`, `DECLINED`, `CANCELED`) é um esboço. A order tem `created`, `at_terminal`, `processed`, `canceled` e `refunded`, entre outras, e a página não lista todas. A E03 fecha o mapeamento contra a API real e trata situação desconhecida como `UNKNOWN_OUTCOME`.
-- `NewTerminalOperation` precisa do `terminal_id` do adquirente (`config.point.terminal_id`); o formato dele é da E03.
-- A devolução de cartão é pelo id da order, não por `endToEndId`. A API documenta só o reembolso total (corpo vazio), e o reembolso parcial pode ser recusado (`unsupported_partially_refunds`). O `RefundProvider` de hoje é do Pix (`NewProviderRefund` com `endToEndId`): a E03/E04 decide entre uma variante para cartão e uma capacidade própria.
-- Cancelar a order (`created` ou `at_terminal`) não tem operação na porta: entra na E03/E04, junto com a captura e a renovação da pré-autorização.
-- A resposta traz `card.first_digits` e `card.last_digits`. Pela RNF-10, o adaptador nunca grava nem registra esses campos (só a referência curta).
-- A confirmação de cartão pede a variante de `Paid` com o id do pagamento e o terminal (nota da E03 no plano). O TEF da E03 não usa essa variante: não há provedor a consultar, e a confirmação vem do reporte do cliente (`PaymentsApi.reportCardResult`), fora do `ProviderObservations` do Pix (evita o falso `DIFFERENT_END_TO_END_ID`); a variante de `Paid` fica para o Smart POS da E18. A pesquisa de pagamentos devolve campos de conciliação (`transaction_amount`, `transaction_amount_refunded`, `date_approved`, `external_reference`) que a E05 mapeia em `ProviderTransaction`.
+Também é `UNKNOWN_OUTCOME`: campo fora do formato, `processed` sem pagamento `processed`, pagamento `processed` numa order não `processed`, id de order ou de pagamento com cara de número de cartão. Na busca por referência, uma order que não se entende faz a resposta inteira falhar. A bandeira (`payment_method.id`, em maiúsculas e com `_` virando espaço), os 4 últimos (`card.last_digits`) e a autorização (`authorization_code`, em maiúsculas) saem normalizados para os formatos do M3; fora deles, nulos, e nunca derrubam a confirmação. O `card.first_digits` e qualquer outro campo nunca são lidos. O valor do pagamento é o `amount`, nunca o `paid_amount`.
+
+O servidor grava o apelido do terminal (`zeny.payments.smart-pos.terminals`: apelido para id no adquirente, validado no boot); o id remoto é o `config.point.terminal_id`.
+
+Casa e o que a E10 e a E05 conferem:
+
+- `startOperation`/`operation` têm o par criar/consultar da API Orders. O id gerado pelo servidor (`[a-z]{32}`) cabe no `external_reference` (até 64 caracteres) e serve de `X-Idempotency-Key`, que é a mesma referência idempotente da D4. A semântica real do `X-Idempotency-Key` (repetir com a mesma chave devolve a mesma order?) e a consistência da busca por `external_reference` ficam para a E10, contra o adquirente real.
+- O Smart POS tem caminho próprio de confirmação, como o TEF: não passa pelo `ProviderObservations.fromCharge` do Pix (evita o falso `DIFFERENT_END_TO_END_ID`); a confirmação é da consulta da operação (`TerminalOperationChecks`, E18), que grava a venda em `payments.card_transaction` (`SMART_POS`, `PROVIDER`, com o `id` do pagamento em `provider_payment_id`) só quando a order casa com a intenção (referência, terminal e valor da order e do pagamento); a que não casa segura a intenção (ARCHITECTURE §12.2, "Cartão Smart POS (M7 E18)").
+- O valor vai em texto com duas casas, como no Pix. `transactions(from, to)` casa com a pesquisa de pagamentos por período (E05), que mapeia `transaction_amount`, `transaction_amount_refunded`, `date_approved` e `external_reference` em `ProviderTransaction`.
+
+Notas para as etapas seguintes:
+
+- O id remoto da order (`ORD` + letras maiúsculas e dígitos) é um formato próprio do `CHECK` do `remote_ref` desde a `V2026_11_27_1300` (E18), nas duas tabelas; como os outros, nunca é gravado com cara de número de cartão.
+- A devolução de cartão é pelo id da order, não por `endToEndId`. A API documenta só o reembolso total (corpo vazio), e o reembolso parcial pode ser recusado (`unsupported_partially_refunds`): a E19 decide entre uma variante para cartão e uma capacidade própria.
+- Cancelar a order (`created` ou `at_terminal`) não tem operação na porta: entra na E19, junto com a captura e a renovação da pré-autorização.
+- Vários pagamentos numa order (E05 e E10): o falso só entende o único `processed` com tentativas `rejected` ou `failed`; dois `processed`, ou um pagamento em outra situação, é `UNKNOWN_OUTCOME`, e a intenção (pendente, vencida ou confirmada) fica segura como `UNKNOWN_STATE` ao fim da janela. A E10 confere o formato real de vários pagamentos numa order (segundo cartão, pagamento parcial) e a E05 concilia as seguras.
+- `date_approved` (E10): o falso só lê o instante com `Z`; um offset (`-03:00`) cai em `UNKNOWN_OUTCOME`. A E10 confere o formato do adquirente real.
+- Limite de dígitos (E10): o `CHECK` aceita o id do pagamento (`^[A-Z0-9]{1,40}$`) e o da order (`^ORD[0-9A-Z]{1,32}$`) sem limite de dígitos, e o servidor só recusa o que tem cara de número de cartão; a E10 decide se o formato real pede um limite (como os 12 dígitos do NSU), sem mudar o `CHECK` agora.
+- Volume de consultas (E10): a verificação consulta cada order pela cadência (30 s a 30 min) e segue consultando a intenção confirmada a cada 30 min por 1 dia (cerca de 48 consultas por venda, inclusive com `polling-enabled=false`), além do aprovado tardio da vencida; a cota e o limite de taxa do `GET /v1/orders/{id}` no adquirente real ficam para a E10 conferir.
 
 ## Formatos
 
@@ -72,6 +88,9 @@ A E03 e a E05 terão de ajustar (notas, sem mudança na porta nesta etapa):
 | `txid` de cobrança imediata | gerado pelo servidor: `[a-z]{32}`; aceito do provedor: `[a-zA-Z0-9]{26,35}` | `TxId`: `[a-zA-Z0-9]{26,35}` | Confirmado. |
 | id da devolução | gerado pelo servidor: `[a-z]{32}` | `DevolucaoId`: `[a-zA-Z0-9]{1,35}` | Confirmado: o do servidor cabe no do BCB. |
 | `endToEndId` | `^E[0-9]{8}[0-9]{12}[A-Za-z0-9]{11}$` (`E`, ISPB, data e hora `AAAAMMDDHHmm`, 11 caracteres) | `EndToEndId`: `[a-zA-Z0-9]{32}` | Estrutura mais estrita que a da `openapi.yaml`. Todos os exemplos de 32 caracteres do arquivo casam com ela; dois exemplos têm 34 caracteres e violam o próprio `maxLength` do BCB. A estrutura vem do manual de iniciação, não baixado nesta etapa. A E09 confirma na homologação do PSP escolhido. |
+| id da order | `^ORD[0-9A-Z]{1,32}$` (`ProviderIds.isOrderId`), nunca com cara de número de cartão | `id` da order do adquirente (`ORD…`) | Formato do adquirente de referência; a E10 confere com o real. |
+| id do pagamento | `^[A-Z0-9]{1,40}$`, nunca com cara de número de cartão | `transactions.payments[].id` | Idem. |
+| id do terminal no adquirente | `^[A-Za-z0-9_-]{1,64}$` | `config.point.terminal_id` | Pode passar de 32 caracteres e de 12 dígitos; o apelido (`^[A-Z0-9_-]{1,32}$`, até 12 dígitos) é o que vai para a venda. |
 | `rtrId` | `^D[0-9]{8}[0-9]{12}[A-Za-z0-9]{11}$` | `rtrId`: `[a-zA-Z0-9]{32}` | Mesma observação do `endToEndId`. Todos os exemplos do arquivo casam com a estrutura. |
 
 O padrão adotado para o `endToEndId` e o `rtrId` não é o tipo da `openapi.yaml`. O arquivo do BCB (`bacen/pix-api`) tipa `EndToEndId` e `rtrId` como `[a-zA-Z0-9]{32}`. O servidor segue a estrutura do Manual de Padrões para Iniciação do Pix (`E` ou `D`, ISPB, `yyyyMMddHHmm` e 11 caracteres), mais estrita, por causa da RNF-10: um identificador que entra numa coluna própria e numa confirmação tem formato fechado. A estrutura é confirmada com o PSP real na E09; até lá, um identificador fora dela falha fechado.
@@ -94,5 +113,6 @@ O TEF não é um provedor integrado: não está em nenhuma coluna da matriz acim
 - Captura, cancelamento e renovação de pré-autorização de cartão: E03 e E04.
 - Cobrança sobre token de cartão (RF-PAG-04): depois da E03.
 - OAuth2 com credenciais do cliente e mTLS com certificado, que a API Pix real exige: E09.
-- Terminal (`TerminalProvider`) e transações do período (`TransactionSource`) no `FAKE_PSP`: E03 e E05.
+- Transações do período (`TransactionSource`) no `FAKE_PSP`: E05.
 - Webhook da API Pix (`PUT /webhook/{chave}`, callback com mTLS): E02. Pela H3 do M7, o corpo do webhook é só um aviso, e o pagamento só é registrado depois da consulta pela porta.
+- Webhook do terminal (`POST /api/v1/payments/webhooks/{code}/terminal`, notificação de order com `data.id`): E22. Mesmo segredo do webhook Pix e mesma regra da H3: o corpo é só um aviso, e a operação só é confirmada pela consulta da order (`TerminalProvider.operation`). O esquema de autenticação do adquirente real (assinatura do corpo, segredo no cabeçalho ou lista de IPs) e o formato exato da notificação ficam a conferir na E10 (Q-13); o `FAKE_PSP` não assina nada. O `data.id` do aviso passa pela guarda de PAN (`@NoCardNumber`): um id de order com uma sequência de dígitos com cara de número de cartão recebe `400 CARD_NUMBER_NOT_ACCEPTED`, e o provedor real pode ler o `400` como falha e desativar o webhook; a E10 confere o formato real dos ids.

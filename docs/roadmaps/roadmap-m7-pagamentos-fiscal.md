@@ -84,6 +84,8 @@ Integrar os meios de pagamento e a emissão fiscal ao servidor: cobrança Pix co
 | H13 | **Decidida pelo orquestrador em 2026-11-26, por delegação do usuário** (quarto lote; intervenção humana só para arquitetura), opção recomendada: a E03 foi **dividida em três**. A E03 fica com o cartão reportado pelo cliente (TEF: intenção de cartão, reporte idempotente por NSU + terminal, marcação "não verificado"), a guarda de PAN (Luhn) nos DTOs de pagamento e no log, e a tokenização para garantia (RF-PAG-04); a etapa nova **E18** fica com o Smart POS (operação no terminal pela porta, `FAKE_PSP` de terminal, envio pelos pedidos da E14, resultado por webhook e por polling); a etapa nova **E19** fica com a pré-autorização, a captura total ou parcial com liberação da sobra e o cancelamento com aprovação, nos dois modos. A E04 passa a depender da E18 e da E19; a E05, da E18; a E10, da E18 e da E19. Motivo: a conferência no código mostrou seis mecanismos sem base no `payments` (só o esboço `TerminalProvider`), cerca de seis fatias, acima do teto de 3 (mesma razão da H9 à H12). Alternativa descartada: dividir por modo (TEF × Smart POS), que repetiria pré-autorização e cancelamento nas duas etapas. | Só muda a organização; revisável pelo usuário. | E03, E18, E19, E04, E05, E10 |
 | H14 | **Decidida pelo usuário em 2026-11-26** (entrevista do orquestrador no quarto lote, opções recomendadas, depois da revisão de arquitetura do plano da E03): (a) **contrato TEF de duas fases com divergência** — no OpenAPI: `2xx` = confirmar no TEF; `409`/`422` definitivos = desfazer; `5xx` ou timeout = repetir o mesmo reporte (idempotente por NSU + terminal) antes de decidir; a intenção TEF tem validade configurável e expira; um aprovado que chega com a intenção já final vira divergência registrada, nunca se perde sem rastro (padrão de confirmação/desfazimento do SiTef e do PayGo). Alternativas descartadas: aceitar sempre o aprovado; recusar e deixar à E05. (b) **provedor `TEF` próprio, não integrado** (como o `MANUAL`: sem credencial, ligado por configuração), com a rede/adquirente que o TEF devolveu gravada na transação de cartão (anulável), para a E05 conciliar o "não verificado" pela fonte de transações do adquirente. Alternativa descartada: o código do adquirente com `mode = TEF`, que exige saber o adquirente antes da Q-05. (c) **reembolso manual de recebimento integrado** (pendência da E17): aceito só quando o `payments` prova que não devolve por ele (`PAYMENT_REFUND_NOT_SUPPORTED`, como o cartão TEF até a E19, ou `PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`) e sem pedido integrado em andamento; senão `422` apontando para `/refund-requests`. Alternativas descartadas: bloquear sempre (deixaria o TEF sem reembolso até a E19); manter como está. A regra (c) entra na E03. (d) Por organização (orquestrador, I10 da mesma revisão): a tokenização saiu da E03 para a etapa nova **E20**. | (a) e (b) mudam o contrato com os clientes TEF; (c) muda o comportamento do `POST …/refund` publicado. | E03, E05, E17, E19, E20 |
 | H15 | **Decidida pelo orquestrador em 2026-11-26, por delegação do usuário** (quarto lote), opção recomendada: a **guarda de PAN** saiu da E03 para a etapa nova **E21**, antes dela, e a E03 passa a depender da E21. Motivo: recontada contra o código na revisão de arquitetura do plano da E03 (rodada 1), a E03 somava cerca de cinco fatias (núcleo da guarda; cobertura de cerca de dez arquivos de DTO e teste de arquitetura; núcleo do TEF; expiração e divergência do TEF; conta e reembolso manual), acima do teto de 3 (mesma razão da H9 à H13). Alternativa descartada: uma fatia de mais de 12 arquivos como exceção. | Só muda a organização; revisável pelo usuário. | E03, E21 |
+| H16 | **Decidida pelo usuário em 2026-11-27** (entrevista de abertura do quinto lote, opção recomendada): na E20, o token de cartão fica no `payments` com dono `RESERVATION` + id, e a reserva o associa por um endpoint do `reservations.web` (`POST /reservations/{id}/card-tokens`), que confere a reserva e a permissão e chama a `PaymentsApi`. Aresta nova **`reservations → payments`** (camada inferior, acíclica, permitida pela regra por camadas), acrescentada à tabela da ARCHITECTURE §3.1, ao `ReservationsModule` e ao `ModularityTest` na E20; a ligação com a garantia (`GuaranteeMethod`) fica no `reservations` (E04 ou M8). Alternativas descartadas: dono opaco num endpoint do `payments.web` (o `payments` não confere a reserva nem a permissão dela, e a ligação com a garantia exigiria a aresta depois); passar pela `BillingApi` com o token dono da conta (o `billing` viraria repasse de algo que não é lançamento financeiro). | Se errada, a aresta sai e o endpoint muda de módulo, sem mudar o formato do token. | E20 |
+| H17 | **Decidida pelo orquestrador em 2026-11-27, por delegação do usuário** (quinto lote; intervenção humana só para arquitetura), opção recomendada: a E18 foi **dividida**. A E18 fica com o lado `payments` (porta `TerminalProvider` e `FAKE_PSP`, terminais por apelido, intenção Smart POS e pedido `START_TERMINAL_OPERATION`, verificação pela consulta com polling, expiração com prova, aprovado tardio pelo polling e a venda na `card_transaction`); a etapa nova **E22** fica com o webhook do terminal e o Smart POS na conta (pedido de recebimento, envio, leitura, contrato dos clientes). A E19, a E04, a E05 e a E10 passam a depender também da E22. Motivo: recontada contra o código na revisão de arquitetura do plano da E18 (rodada 0, I7), a etapa somava quatro fatias, acima do teto de 3 (mesma razão da H9 à H15). Alternativa descartada: uma fatia de 14 ou 15 arquivos como exceção. | Só muda a organização; revisável pelo usuário. | E18, E22, E19, E04, E05, E10 |
 | D1 | Q-05: qual PSP Pix. | Sem o fornecedor não há credenciais nem documentação para o adaptador real. | E09 (bloqueada) |
 | D2 | Q-05 e Q-13: adquirente e modo de cartão (TEF com biblioteca no cliente ou Smart POS com API em nuvem). | Define qual fluxo de cartão vai para produção e o adaptador real. | E10 (bloqueada) |
 | D3 | Q-05, Q-02 e Q-03: middleware fiscal, regime tributário, município (emissor nacional ou próprio, ISS, taxa de turismo). | Sem eles não há homologação de NFS-e/NFC-e nem validação do arredondamento (RN-02). | E11 (bloqueada) |
@@ -189,11 +191,12 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E17 | Reembolso integrado na conta | #concluida | E16 | Reembolso do `billing` pelo provedor da intenção, com aprovação, registrado na confirmação no turno da H4 ou "a alocar" |
 | E21 | Guarda de PAN nos DTOs e no log | #concluida | — | Recusa de sequência que pareça número de cartão nos DTOs de pagamento e máscara no log, nos dois formatos (H15) |
 | E03 | Cartão TEF | #concluida | E01, E14, E21 | Cartão reportado pelo cliente (TEF) em duas fases com "não verificado" e reembolso manual só sem devolução pelo provedor (H13, H14, H15) |
-| E18 | Cartão Smart POS pelo provedor | #pendente | E03 | Operação no terminal pela porta, resultado por webhook e polling (H13) |
+| E18 | Cartão Smart POS pelo provedor | #concluida | E03 | Operação no terminal pela porta, resultado pela consulta com polling (H13, H17) |
+| E22 | Smart POS: webhook do terminal e recebimento na conta | #concluida | E18 | Aviso do terminal por webhook e Smart POS na conta, pagamento uma única vez (H17) |
 | E20 | Token de cartão para garantia | #pendente | E03 | Token do provedor para garantia de reserva, sem PAN (RF-PAG-04, H14 d) |
-| E19 | Pré-autorização, captura e cancelamento de cartão | #pendente | E03, E18 | Pré-autorização, captura parcial com liberação da sobra e cancelamento com aprovação nos dois modos (H13) |
-| E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16, E17, E18, E19 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
-| E05 | Conciliação de pagamentos | #pendente | E02, E03, E18 | Transações do provedor × pagamentos, com divergências destacadas |
+| E19 | Pré-autorização, captura e cancelamento de cartão | #pendente | E03, E18, E22 | Pré-autorização, captura parcial com liberação da sobra e cancelamento com aprovação nos dois modos (H13) |
+| E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16, E17, E18, E19, E22 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
+| E05 | Conciliação de pagamentos | #pendente | E02, E03, E18, E22 | Transações do provedor × pagamentos, com divergências destacadas |
 
 **Fiscal**
 
@@ -208,7 +211,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
 | E09 | Adaptador real do PSP Pix | #bloqueada | E02 | Adaptador do PSP escolhido homologado |
-| E10 | Adaptador real do adquirente | #bloqueada | E03, E18, E19 | Adaptador TEF ou Smart POS do adquirente escolhido homologado |
+| E10 | Adaptador real do adquirente | #bloqueada | E03, E18, E19, E22 | Adaptador TEF ou Smart POS do adquirente escolhido homologado |
 | E11 | Adaptador real do middleware fiscal | #bloqueada | E08 | NFS-e e NFC-e homologadas no middleware escolhido |
 
 **Encerramento**
@@ -940,26 +943,27 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E18 — Cartão Smart POS pelo provedor — #pendente
+## E18 — Cartão Smart POS pelo provedor — #concluida
 
-**Objetivo:** vender por cartão no modo Smart POS da ARCHITECTURE §12: o servidor envia o pedido ao terminal pela API em nuvem do adquirente, atrás da porta `TerminalProvider`, e recebe o resultado por webhook e por polling (H13).
+**Objetivo:** vender por cartão no modo Smart POS da ARCHITECTURE §12, no `payments`: o servidor envia o pedido ao terminal pela API em nuvem do adquirente, atrás da porta `TerminalProvider`, pelos pedidos da E14, e confirma, recusa, vence ou registra a divergência só pela consulta ao provedor, por polling com cadência (H13). O webhook do terminal e o recebimento na conta ficaram na E22 (H17).
 
-**Por que agora:** nasceu da divisão da E03 (H13). A E19 (pré-autorização e captura no terminal) e a E05 (conciliação das transações do adquirente) partem dela.
+**Por que agora:** nasceu da divisão da E03 (H13). A E22 (webhook e conta), a E19 (pré-autorização e captura no terminal) e a E05 (conciliação das transações do adquirente) partem dela.
 
 **Dependências:** E03.
 
 **Escopo:**
 
-- `TerminalProvider` no `FAKE_PSP` (WireMock), no molde da API Orders da matriz `docs/payments/provider-port-matrix.md` (criar e consultar a operação, `external_reference` com a referência idempotente do servidor, terminal do adquirente), com o mapeamento das situações fechado e situação desconhecida como `UNKNOWN_OUTCOME`.
-- Handler de `START_TERMINAL_OPERATION` nos pedidos da E14 e o `CHECK` de `remote_ref` alargado para o id da operação do adquirente.
-- Resultado por webhook (credencial de serviço da H3, o corpo só como aviso e a confirmação pela consulta) e por polling com cadência; confirmação idempotente pelo NSU/id da operação, com o pagamento na conta pelo pedido de recebimento neutro da E15.
+- `TerminalProvider` no `FAKE_PSP` (WireMock), no molde da API Orders da matriz `docs/payments/provider-port-matrix.md` (criar, consultar e buscar a operação, `external_reference` com a referência idempotente do servidor, terminal do adquirente), com o mapeamento das situações fechado e situação desconhecida como `UNKNOWN_OUTCOME`; terminais configurados por apelido.
+- Intenção Smart POS na `PaymentsApi` e handler de `START_TERMINAL_OPERATION` nos pedidos da E14 (um por intenção), com o `CHECK` de `remote_ref` alargado para o id da operação do adquirente.
+- Verificação pela consulta, com cadência e job de polling; confirmação idempotente pelo id do pagamento no provedor, gravada na `card_transaction` da E03; expiração com prova e aprovado tardio achado pelo polling.
 
-**Fora de escopo:** pré-autorização, captura e cancelamento (E19); adaptador real (E10).
+**Fora de escopo:** webhook do terminal e recebimento na conta (E22, H17); pré-autorização, captura e cancelamento (E19); adaptador real (E10).
 
 **Critérios de aceite:**
 
-- [ ] Smart POS: pedido enviado ao terminal pelo adaptador falso, com resultado recebido por webhook e, em outro teste, por polling; o pagamento aparece na conta uma única vez.
+- [ ] Smart POS: pedido enviado ao terminal pelo adaptador falso, com o resultado confirmado pelo polling uma única vez (uma transação `RECORDED`, um `PaymentSucceeded`) (teste).
 - [ ] Resposta do provedor que não casa (outra referência, outro valor, situação desconhecida) não confirma nada (teste).
+- [ ] Aprovado depois de a intenção vencer, só pelo polling, vira divergência registrada uma vez (teste).
 - [ ] Build, testes e verificação do contrato oficiais passam.
 
 **Validação obrigatória:**
@@ -981,15 +985,101 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- **Estado em 2026-11-27:** `#concluida` no quinto lote do M7.
+- Plano: `docs/superpowers/plans/2026-11-27-m7-pagamentos-fiscal-e18.md`, 3 fatias. Revisão de arquitetura **aprovada com notas** na rodada 2 (`revisor-arquitetura`, opus). A rodada 0 bloqueou com 7 Importantes (a `providerReference` com o id da order esbarrava no `CHECK` de 12 dígitos; o pedido de terminal sem referência derivada nem unicidade por intenção; o aprovado tardio dependia só do webhook, contra a RNF-02; a busca da conciliação sem regra de prova; envio e consulta pela seleção em vez do provedor da intenção; o id remoto relido da configuração; a etapa com 4 fatias, dividida pela H17 com a E22) e a rodada 1 com 2 (a situação desconhecida segurava logo na primeira vez; dois nomes de código inexistentes).
+- Commits (`3bb83e4..bae9a6f` e o commit de fechamento; plano antes, em `70a9407..3bb83e4`):
+  - Task 1 (porta `TerminalProvider`, `FAKE_PSP` de terminal, terminais por apelido): `68fc0f8`;
+  - Task 2 (intenção Smart POS, `terminal_operation`, pedido `START_TERMINAL_OPERATION` e envio com conciliação por busca): `82ec013` e `91f3e35` (Menores herdados da Task 1), `0a6014a`, `9e36f64`, `f6c6180`;
+  - Task 3 (verificação pela consulta, polling, expiração, aprovado tardio, intenção segura, venda na `card_transaction`, §12.2 e §13): `3c1be4c` (Menores herdados da Task 2), `d5689cb`, `91f5002`, `88f0ab4` (rodada 1), `6af2aeb` (rodada 2);
+  - fim da etapa: `513314d`, `a94b443` (testador), `177aeda` (correção da revisão final), `c7cd6d7`, `bae9a6f` (testador, redespacho).
+- Revisão das fatias (`revisor-seguranca`): Task 1 (sonnet) aprovada na primeira; Task 2 (opus) aprovada na primeira; Task 3 (opus) limpa depois de 2 rodadas (outro `paymentId` aprovado depois de `SUCCEEDED` sem caminho automático; depois, a intenção segura com o pedido ainda `PENDING` numa corrida passageira).
+- Revisão final (`3bb83e4..6af2aeb`, opus): **bloqueada** pelo gate vermelho (o `FakePspGatewayEdgeTest` da E01, sensível ao DNS lento desta máquina) e por 2 Importantes (pedido `DISMISSED` com a marca deixava a venda aprovada invisível para sempre; resposta desconhecida em intenção concluída nunca ficava visível). Corrigidos numa rodada: o testador tornou o teste determinístico sem mudar a asserção; o pedido esgotado (`FAILED` ou `DISMISSED` com a marca) com a order achada segura a intenção (`ORDER_NOT_RECORDED`); a resposta desconhecida segura também a intenção vencida ou confirmada ao fim da janela. Testador de etapa: 13 testes, nenhum defeito de produção; redespachado uma vez para os itens de `Riscos:` (PAN, migração sobre linhas existentes, corrida verificação × expiração, valor monetário). Re-revisão escopada (`6af2aeb..bae9a6f`): **pronta para merge com ressalvas**, sem Crítico nem Importante; o resíduo Menor da zona do `UNKNOWN_STATE` ficou como custo aceito na §12.2, com a correção na E22.
+- Critérios verificados:
+  - pedido enviado ao terminal pelo adaptador falso e confirmado pelo polling uma única vez (uma `RECORDED`, um `PaymentSucceeded`): `TerminalChecksJobTest`, `TerminalOperationSendTest`, `TerminalOperationReconciliationTest`, `TerminalChecksStageGapsTest` (duas verificações concorrentes);
+  - resposta que não casa (outra referência, outro terminal, outro valor, situação desconhecida) não confirma nada: `TerminalOperationMismatchTest`, `TerminalRiskAttacksTest` (±1 centavo, valor fora do formato), `FakePspTerminalWireTest`;
+  - aprovado depois de a intenção vencer, só pelo polling, vira divergência uma vez (com o polling ligado e desligado): `TerminalOperationExpiryTest`, `TerminalRiskAttacksTest` (corrida verificação × expiração);
+  - PCI: `first_digits` e um PAN de teste não chegam a tabela, trilha, `integration_call`, log nem exceção: `FakePspTerminalWireTest`, `TerminalRiskAttacksTest`; migrações sobre linhas existentes sem reescrita: `SmartPosCardTransactionMigrationTest`, `SmartPosMigrationOverExistingRowsTest`, `TerminalOperationMigrationTest`, `CardTransactionMigrationTest`;
+  - gate `./gradlew build` no `bae9a6f`: BUILD SUCCESSFUL in 29m 20s, 5637 testes, 0 falhas (no `6af2aeb`: 5621 testes, 1 falha de ambiente no `FakePspGatewayEdgeTest`, corrigida pelo testador); `check-api-breaking.sh` sem mudança; `check_test_integrity.py --base 3bb83e4` sem apontamento; `osv-scanner` 2.7.1 (`-L` nos dois lockfiles): 431 + 74 pacotes, 0 Critical, 0 High, 2 Medium e 3 Low, anteriores ao M7 (H8 b), lockfiles sem mudança.
+- Decisões para o usuário (tomadas pela opção recomendada e revisáveis):
+  - **H17:** a E18 foi dividida e a E22 criada (webhook do terminal e Smart POS na conta). Custo se errada: só organização.
+  - **Terminais por apelido na configuração** (`zeny.payments.smart-pos.terminals`), com o id remoto gravado na criação da intenção (alternativa descartada: o cliente mandar o id do adquirente). Um apelido vindo por variável de ambiente chega minúsculo e derruba o boot (falha fechada): configure por arquivo ou `SPRING_APPLICATION_JSON`.
+  - **Intenção segura** com três motivos (`MISMATCH`, `UNKNOWN_STATE`, `ORDER_NOT_RECORDED`), que sai da verificação automática e não vence, à espera da conciliação (E05).
+  - **Custos aceitos** (ARCHITECTURE §12.2, "Cartão Smart POS (M7 E18)"): a intenção segura fica `PENDING` até a E05; a situação desconhecida é consultada por até a validade mais 1 dia antes de segurar; a order pendente de uma intenção vencida segue viva no terminal até a E19 cancelá-la (um aprovado nela vira divergência); o pedido esgotado com a order achada segura a intenção e um aprovado posterior só aparece na E05; o job com trava de `PT10M`; a intenção confirmada é consultada a cada 30 min por 1 dia (~48 consultas por venda, inclusive com o polling desligado; a cota do adquirente fica para a E10); a zona de hold do `UNKNOWN_STATE` na intenção concluída pode ser pulada por uma cadência (~1 a 2% dos casos), com a correção na E22; `paid_amount` maior que `amount` confirma pelo `amount`.
+  - **Falha de ambiente no gate:** o `FakePspGatewayEdgeTest` (E01) foi corrigido pelo testador (prazos de 30 s, mesma asserção) em vez de a etapa ficar `#bloqueada` por uma falha repetida de ambiente.
+- Notas para a próxima etapa:
+  - **E22:** a correção de uma linha da zona do `UNKNOWN_STATE` (começar em `fim − 2 × 30 min` ou limitar a próxima consulta ao início da zona) e o custo aceito correspondente; segurar também o pedido esgotado cuja busca acha duas orders ou uma que não casa (hoje `StillPending` sem fim); o sentido de `held` numa intenção concluída no contrato dos clientes; `CardVerification.PROVIDER_CONFIRMED`; `markRequested` já marca `PENDING`, `EXPIRED` e `SUCCEEDED` dentro da janela; o conjunto em voo e o executor de verificações compartilhados com o Pix; descoberta dos apelidos e situação do envio no contrato; o `billing.CardMode` ainda sem `SMART_POS`. Lacunas de teste que ficaram: o apelido repontado ou removido (o teste atual passa por construção), a atomicidade da criação, o isolamento do `checkDue` (falta um ponto de injeção).
+  - **E19:** cancelar a order no vencimento da intenção; `kind` cresce (o índice do Smart POS já inclui o `kind`); o estorno de cartão faz o `refundSupport` do Smart POS virar `SUPPORTED`.
+  - **E05:** casar o Smart POS pelo `provider_payment_id`, pela order e pelo `terminal_ref`; resolver as intenções seguras pelos três motivos.
+  - Captura do brain: `00 Inbox/2026-11-27 - ZenyHotelManager - atualização m7-pagamentos-fiscal E18 - 3f456463.md`.
+  - **E10:** a busca por `external_reference`, o `X-Idempotency-Key` repetido, o mapeamento das situações, vários pagamentos numa order, `amount` × `paid_amount`, `date_approved` com offset, o limite de dígitos dos ids e a cota do adquirente (notas na matriz da porta).
+## E22 — Smart POS: webhook do terminal e recebimento na conta — #concluida
 
----
+**Objetivo:** receber o aviso do adquirente sobre a operação de terminal por webhook (credencial de serviço da H3, o corpo só como aviso e a confirmação pela consulta da E18) e levar o Smart POS à conta pelo pedido de recebimento neutro da E15, com o pagamento registrado uma única vez (H17).
 
+**Por que agora:** nasceu da divisão da E18 (H17). A E19, a E04 e a E05 precisam do Smart POS na conta.
+
+**Dependências:** E18.
+
+**Escopo:**
+
+- `payments`: `POST /api/v1/payments/webhooks/{code}/terminal` no realm `payments-webhook`, com o segredo do provedor, o limite de corpo e a marca de verificação da E18 (`markRequested`), despachado ao executor de verificações.
+- `billing`: pedido de recebimento por cartão com `card: { mode: SMART_POS, terminal }`, envio da operação depois da transação, `card-result` recusado num pedido Smart POS, leitura com o modo, o terminal e a verificação pelo provedor.
+- Contrato para os clientes (descoberta dos apelidos de terminal, situação do envio na resposta) e a ARCHITECTURE §12.2.
+
+**Fora de escopo:** pré-autorização, captura e cancelamento (E19); adaptador real (E10).
+
+**Critérios de aceite:**
+
+- [ ] Smart POS: pedido de recebimento enviado ao terminal pelo adaptador falso, com resultado recebido por webhook e, em outro teste, por polling; o pagamento aparece na conta uma única vez, no turno da H4.
+- [ ] Webhook e polling simultâneos na mesma operação geram um único pagamento e um único `PaymentSucceeded` (teste concorrente).
+- [ ] Webhook sem autenticação válida → `401`; de outro provedor → `403`; sem efeito; sem exceção nova no `ApiSecurityTest` (teste).
+- [ ] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- Leia o plano e o handoff da E18 (`docs/superpowers/plans/2026-11-27-m7-pagamentos-fiscal-e18.md`, "Notas para as próximas etapas") e o padrão do webhook Pix da E02 (`PixWebhooks`, `PixWebhookController`, `PixWebhookBodyLimit`).
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Webhook forjado: o corpo nunca confirma; só a consulta ao provedor confirma (H3).
+
+**Evidências e handoff:**
+
+- **Estado em 2026-11-27:** `#concluida` no quinto lote do M7.
+- Plano: `docs/superpowers/plans/2026-11-27-m7-pagamentos-fiscal-e22.md`, 2 fatias. Revisão de arquitetura **aprovada com notas** na rodada 1 (`revisor-arquitetura`, opus). A rodada 0 bloqueou com 4 Importantes de contrato, corrigidos pelas opções recomendadas: a leitura do cartão sem a situação da intenção (agora `chargeStatus`, também no TEF); `held` com dois sentidos (agora só no pedido, com o sentido escrito por combinação com `chargeStatus`); `/card-terminals` no controller errado e sem formato (agora controller próprio, lista de objetos, vazia sem provedor); `422 CARD_TERMINAL_UNKNOWN` contra a §7 (agora `400`, sem exceção nova à regra).
+- Commits (`0b356a0..662c4f1` e o commit de fechamento; plano antes, em `0896e6d..0b356a0`):
+  - Task 1 (webhook do terminal, resíduos da E18 na verificação, `cardTerminals()`, `400 CARD_TERMINAL_UNKNOWN`): `bf89ace`, `bd084ae`, `cb0202b`, `4ec07af` (a linha do `ApiSecurityTest`, pelo plano);
+  - Task 2 (Smart POS na conta, `GET /card-terminals`, §12.2): `bc63877` (Menores herdados da Task 1), `51fc2b8`, `ae55ab1`, `6f9f1c2` (testador: `cardterminalresponse` na lista fechada do `PaymentsApiTest`);
+  - fim da etapa: `24b5fed`, `467086a` (testador), `662c4f1` (remissões da §12.2, revisão final).
+- Revisão das fatias (`revisor-seguranca`, opus): Task 1 aprovada na primeira; Task 2 aprovada na primeira (com o ajuste do teste do testador, julgado justificado).
+- Revisão final (`0b356a0..6f9f1c2`, opus): **aprovada com ressalvas**, 0 Crítico, 0 Importante; o Menor que contradizia a §12.2 do TEF foi corrigido antes do merge. Testador de etapa: 7 testes, nenhum defeito de produção. Re-revisão escopada (`6f9f1c2..662c4f1`): aprovada com ressalvas, Menores só de teste.
+- Critérios verificados:
+  - pedido de recebimento Smart POS enviado ao terminal pelo adaptador falso, confirmado pelo webhook e, em outro teste, pelo polling; o pagamento na conta uma única vez, no turno da H4: `SmartPosReceiptWebhookTest`, `SmartPosReceiptPollingTest`, `SmartPosReceiptGapsTest`;
+  - webhook e polling simultâneos → um pagamento, um `PaymentSucceeded`: `SmartPosConfirmationConcurrencyTest`, `TerminalWebhookConcurrencyTest`;
+  - webhook sem autenticação válida → `401`, de outro provedor → `403`, sem efeito; o `ApiSecurityTest` só ganhou o controller novo no conjunto do mesmo realm: `TerminalWebhookAttackTest`, `TerminalWebhookTest`, `TerminalWebhooksDispatchTest`, `TerminalWebhooksOrderingTest`, `ApiSecurityTest`;
+  - pedido, leitura e `card-result`: `SmartPosReceiptRequestTest`, `CardTerminalsApiTest`;
+  - gate `./gradlew build` no `662c4f1`: BUILD SUCCESSFUL in 29m 14s, 5679 testes, 0 falhas (no `6f9f1c2`: 26m 18s, 5672); `check-api-breaking.sh` sem `ERR`; `check_test_integrity.py --base 0b356a0` sem apontamento; `osv-scanner` 2.7.1 (`-L` nos dois lockfiles): 431 + 74 pacotes, 0 Critical, 0 High, 2 Medium e 3 Low, anteriores ao M7 (H8 b), lockfiles sem mudança.
+- Decisões para o usuário (tomadas pela opção recomendada e revisáveis):
+  - **Contrato do cartão na conta:** `chargeStatus` em todo `card` (também no TEF); `requestStatus` e `held` só no pedido de recebimento do Smart POS, com o sentido de `held` por combinação: `PENDING` + `held` → não cobre de novo e espere a conciliação; `EXPIRED`/`FAILED` + `held` → o dinheiro pode ter saído, um novo pedido só depois de conferir; `SUCCEEDED` + `held` → o pagamento vale e a conciliação confere o que o adquirente mostrou depois. `verification = PROVIDER_CONFIRMED` no Smart POS.
+  - **`GET /api/v1/card-terminals` no `billing`** (`billing.payments.receive`), lista de objetos com o apelido, vazia sem provedor (alternativa descartada: no `payments.web` com uma permissão nova).
+  - **`400 CARD_TERMINAL_UNKNOWN`** (regra da §7; alternativa descartada: manter `422` como exceção nova).
+  - **`card-result` só do TEF:** num pedido Smart POS, `409 RECEIPT_REQUEST_NOT_TEF`.
+  - **Custos aceitos** (§12.2): o aviso de uma order cuja resposta de criação se perdeu é ignorado com `204` (a conciliação da E14 a acha); o executor de verificações é dividido com o Pix; três chamadas ao `payments` por linha nas listas de pedidos (E05); `chargeStatus = SUCCEEDED` fixo no pagamento registrado (rever na E19 se o estorno criar estado depois de `SUCCEEDED`).
+- Notas para a próxima etapa:
+  - **E19 (obrigatória):** a descrição de `chargeStatus`/`held` no contrato precisa dizer que, no Smart POS, até a E19 cancelar a order vencida, `EXPIRED` sem `held` não autoriza cobrar de novo sem conferir o terminal (revisão final da E22, M3); cancelar a order no vencimento; o estorno faz o `refundSupport` virar `SUPPORTED`; rever o `chargeStatus = SUCCEEDED` fixo do pagamento.
+  - **E05:** as intenções seguras (`MISMATCH`, `UNKNOWN_STATE`, `ORDER_NOT_RECORDED`); condicionar o `UPDATE` do `hold` ao pedido esgotado (`TerminalOperationPersistence.hold`), para fechar a janela entre a releitura e a trava; o N+1 das listas; `PROVIDER_CONFIRMED` × `UNVERIFIED` × conferido.
+  - **E10:** o esquema de autenticação e o formato reais do webhook do adquirente (o Mercado Pago assina por cabeçalho); o `data.id` com cara de PAN dá `400` (o provedor pode desativar o webhook).
+  - `cardOf` dá `500` se a intenção de um pedido sumir (ela nunca é apagada; mesmo padrão do `RefundRequestService`).
+  - Lacunas de teste que ficaram: o aviso repetido de intenção confirmada pelo webhook contando consultas; o pedido pendente cuja busca acha uma order que não casa; o `retry` por SQL com atraso de 1,2 s no `TerminalOperationExpiryTest`; o `withClue` do `PaymentsApiTest`; e as herdadas da E18 (apelido repontado, atomicidade da criação, isolamento do `checkDue`).
 ## E20 — Token de cartão para garantia — #pendente
 
 **Objetivo:** guardar o token gerado pelo componente do provedor para garantia de reserva (RF-PAG-04), sem PAN nem CVV, e associá-lo a um titular/reserva (H14 d).
@@ -1046,7 +1136,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** nasceu da divisão da E03 (H13). A caução no check-in e a captura no check-out (E04) partem dela.
 
-**Dependências:** E03, E18.
+**Dependências:** E03, E18, E22 (H17).
 
 **Escopo:**
 
@@ -1095,7 +1185,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** depende dos fluxos de Pix (E02) e cartão (E03) e é o que liga pagamentos integrados à recepção.
 
-**Dependências:** E02, E03, E15 (H10), E16 (H11), E17 (H12), E18 e E19 (H13). Independente de E05 (podem rodar em branches separadas); conflito de edição em `api/openapi.yaml`.
+**Dependências:** E02, E03, E15 (H10), E16 (H11), E17 (H12), E18 e E19 (H13), E22 (H17). Independente de E05 (podem rodar em branches separadas); conflito de edição em `api/openapi.yaml`.
 
 **Escopo:**
 
@@ -1155,7 +1245,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** é o controle que cobre o risco do TEF reportado pelo cliente (ARCHITECTURE §12) e de confirmações tardias de Pix (E02).
 
-**Dependências:** E02, E03, E18 (H13). Independente de E04 (podem rodar em branches separadas); conflito de edição em `api/openapi.yaml`.
+**Dependências:** E02, E03, E18 (H13), E22 (H17). Independente de E04 (podem rodar em branches separadas); conflito de edição em `api/openapi.yaml`.
 
 **Escopo:**
 
@@ -1449,7 +1539,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** é a primeira integração real com adquirente; caução e PDV dependem dela em produção.
 
-**Dependências:** E03, E18 e E19 (H13). Independente de E09 e E11 (podem rodar em branches separadas); conflito de edição na configuração de integrações.
+**Dependências:** E03, E18 e E19 (H13), E22 (H17). Independente de E09 e E11 (podem rodar em branches separadas); conflito de edição na configuração de integrações.
 
 **Escopo:** Smart POS: adaptador (a criar em `payments/infrastructure/`) com testes de contrato e homologação. TEF: ajustes no contrato de reporte do cliente conforme a biblioteca escolhida (SiTef, PayGo ou outra) e documentação para o repositório do cliente; importação do extrato do adquirente para a conciliação (E05). Tokenização pelo componente do provedor. Validade real da pré-autorização para a renovação (E04).
 

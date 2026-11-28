@@ -1191,6 +1191,32 @@ paths:
       summary: Listar as cauções a vencer
       tags:
       - billing
+  /api/v1/card-terminals:
+    get:
+      description: "Os terminais Smart POS configurados, em ordem, cada um com o apelido\
+        \ (`terminal`) que vai em `card.terminal` no pedido de recebimento; nunca\
+        \ o id do terminal no adquirente. Vazia sem provedor de cartão com conexã\
+        o (desligado ou sem credencial). Os terminais do TEF não são cadastrados no\
+        \ servidor. Exige `billing.payments.receive`."
+      operationId: listCardTerminals
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CardTerminalResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Listar os terminais Smart POS
+      tags:
+      - billing
   /api/v1/cash-points:
     get:
       description: Em ordem de nome. Exige `billing.shifts.read` (qualquer escopo)
@@ -5149,18 +5175,26 @@ paths:
       description: "No `PIX`, cria a cobrança no provedor (`txid`, copia e cola, validade);\
         \ em `CREDIT_CARD` ou `DEBIT_CARD`, com `card: {mode: TEF}`, cria a intenç\
         ão no terminal do hotel (sem cobrança a enviar: o terminal passa a venda e\
-        \ o cliente a reporta em `card-result`). O pedido de recebimento nasce no\
-        \ turno de caixa aberto do próprio usuário (sem turno: 422 `CASHIER_SHIFT_REQUIRED`).\
-        \ **Nenhum pagamento nasce agora**: o pagamento só existe confirmado, registrado\
-        \ depois pelo servidor. Se o provedor estiver fora do ar, a resposta é 201\
-        \ sem `copyAndPaste` e com `requestStatus` `PENDING`: o envio é repetido depois\
-        \ e a leitura (`GET`) mostra o copia e cola. `deposit` marca o sinal. Exige\
-        \ `billing.payments.receive`. Conta inexistente: 404 `FOLIO_NOT_FOUND`; encerrada:\
-        \ 409 `FOLIO_CLOSED`; outra forma, ou `card` fora do cartão ou ausente nele:\
-        \ 422 `RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`; sem provedor Pix ligado: 422\
-        \ `PAYMENT_PIX_NOT_CONFIGURED`; cartão TEF desligado: 422 `PAYMENT_TEF_NOT_ENABLED`;\
-        \ validade do cartão fora de 1 a 60 minutos: 400 `PAYMENT_INTENT_INVALID`;\
-        \ valor fora de 0,01 a 1.000.000,00: 400 `PAYMENT_INVALID`."
+        \ o cliente a reporta em `card-result`); com `card: {mode: SMART_POS, terminal}`,\
+        \ cria a intenção no provedor de cartão e envia a order ao terminal escolhido\
+        \ (um dos apelidos de `GET /card-terminals`): a venda é confirmada pela consulta\
+        \ ao provedor (pelo webhook do terminal ou pelo job), nunca pelo cliente.\
+        \ O pedido de recebimento nasce no turno de caixa aberto do próprio usuário\
+        \ (sem turno: 422 `CASHIER_SHIFT_REQUIRED`). **Nenhum pagamento nasce agora**:\
+        \ o pagamento só existe confirmado, registrado depois pelo servidor. Se o\
+        \ provedor estiver fora do ar, a resposta é 201 com o envio pendente (`pix.requestStatus`\
+        \ ou, no Smart POS, `card.requestStatus` `PENDING`, e sem `copyAndPaste`):\
+        \ o envio é repetido depois e a leitura (`GET`) mostra o copia e cola ou o\
+        \ envio. `deposit` marca o sinal. Exige `billing.payments.receive`. Conta\
+        \ inexistente: 404 `FOLIO_NOT_FOUND`; encerrada: 409 `FOLIO_CLOSED`; outra\
+        \ forma, ou `card` fora do cartão ou ausente nele: 422 `RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`;\
+        \ sem provedor Pix ligado: 422 `PAYMENT_PIX_NOT_CONFIGURED`; cartão TEF desligado:\
+        \ 422 `PAYMENT_TEF_NOT_ENABLED`; sem provedor de cartão com conexão no Smart\
+        \ POS: 422 `PAYMENT_CARD_PROVIDER_NOT_CONFIGURED`; `card.terminal` ausente\
+        \ no `SMART_POS` ou presente no `TEF`: 400 `VALIDATION_FAILED` no campo; apelido\
+        \ não configurado: 400 `CARD_TERMINAL_UNKNOWN` em `card.terminal`; validade\
+        \ do cartão fora de 1 a 60 minutos: 400 `PAYMENT_INTENT_INVALID`; valor fora\
+        \ de 0,01 a 1.000.000,00: 400 `PAYMENT_INVALID`."
       operationId: requestReceipt
       parameters:
       - in: path
@@ -5212,9 +5246,13 @@ paths:
       - billing
   /api/v1/folios/{folioId}/receipt-requests/{receiptRequestId}:
     get:
-      description: "O pedido com a cobrança Pix. O `copyAndPaste` só vem com a cobranç\
-        a `PENDING` e não segurada por divergência (`held`). Exige `billing.folios.read`.\
-        \ Inexistente nesta conta: 404 `RECEIPT_REQUEST_NOT_FOUND`."
+      description: "O pedido com a cobrança Pix ou o cartão. O `copyAndPaste` só vem\
+        \ com a cobrança `PENDING` e não segurada por divergência (`held`). No cartã\
+        o, `card.chargeStatus` diz a situação da cobrança (a recusa ou o vencimento\
+        \ no terminal deixam o pedido `AWAITING_PAYMENT`), e no Smart POS `card.requestStatus`\
+        \ e `card.held` dizem o envio da order e se a intenção está segura à espera\
+        \ da conciliação. Exige `billing.folios.read`. Inexistente nesta conta: 404\
+        \ `RECEIPT_REQUEST_NOT_FOUND`."
       operationId: getReceiptRequest
       parameters:
       - in: path
@@ -5321,13 +5359,14 @@ paths:
         ão segura). `403`: não confirme; peça a um operador com `billing.payments.receive`\
         \ que repita o mesmo reporte, ou escale (a venda pode já estar gravada). `404`:\
         \ o pedido não é desta conta: desfaça a venda. `409 RECEIPT_REQUEST_NOT_CARD`\
-        \ (o pedido não é de cartão): não confirme e escale. Repetir o mesmo reporte,\
-        \ mesmo com o pedido já registrado, devolve o mesmo `outcome`. Qualquer outro\
-        \ código, ou um `outcome` desconhecido: não confirme; repita o mesmo reporte\
-        \ ou escale. Exige `billing.payments.receive` (qualquer operador com a permissã\
-        o reporta; a trilha registra quem). Não depende de a conta estar aberta nem\
-        \ de haver turno: o pagamento aprovado fica \"a alocar\" se preciso. **Nunca**\
-        \ envie o número do cartão nem o CVV."
+        \ (o pedido não é de cartão) e `409 RECEIPT_REQUEST_NOT_TEF` (o pedido é do\
+        \ Smart POS, confirmado pela consulta ao provedor: nada foi reportado): nã\
+        o confirme e escale. Repetir o mesmo reporte, mesmo com o pedido já registrado,\
+        \ devolve o mesmo `outcome`. Qualquer outro código, ou um `outcome` desconhecido:\
+        \ não confirme; repita o mesmo reporte ou escale. Exige `billing.payments.receive`\
+        \ (qualquer operador com a permissão reporta; a trilha registra quem). Nã\
+        o depende de a conta estar aberta nem de haver turno: o pagamento aprovado\
+        \ fica \"a alocar\" se preciso. **Nunca** envie o número do cartão nem o CVV."
       operationId: reportCardResult
       parameters:
       - in: path
@@ -9353,6 +9392,48 @@ paths:
       security:
       - paymentsWebhookToken: []
       summary: Receber o aviso de Pix do provedor
+      tags:
+      - payments
+  /api/v1/payments/webhooks/{code}/terminal:
+    post:
+      description: "Chamado pelo provedor de pagamento, com o segredo do webhook dele\
+        \ (`paymentsWebhookToken`, o mesmo do Pix, gerado em `/payment-providers/{code}/settings/webhook-secret`).\
+        \ Só o `data.id` do corpo é lido (o resto é ignorado): a operação de terminal\
+        \ pendente do provedor com essa order é verificada pela consulta da order\
+        \ ao provedor, depois da resposta; nada é confirmado pelo corpo. Corpo sem\
+        \ `data`, com `data` nulo ou sem `data.id`, ou com id fora do formato de order\
+        \ (`ORD` mais letras maiúsculas ou dígitos), é ignorado. A resposta é `204`\
+        \ com o corpo válido, exista ou não a operação. Segredo ausente, errado ou\
+        \ trocado: 401 `UNAUTHENTICATED`. Segredo de outro provedor: 403 `ACCESS_DENIED`.\
+        \ Corpo ilegível ou `data.id` que não é texto de 1 a 40 letras ou dígitos:\
+        \ 400. Corpo acima de 16 KiB: 413 `PAYLOAD_TOO_LARGE`."
+      operationId: receiveTerminalWebhook
+      parameters:
+      - description: Código do provedor que avisa.
+        in: path
+        name: code
+        required: true
+        schema:
+          type: string
+          pattern: "^[A-Z][A-Z0-9_]{0,29}$"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TerminalWebhookRequest"
+        required: true
+      responses:
+        "204":
+          description: Aviso recebido.
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      security:
+      - paymentsWebhookToken: []
+      summary: Receber o aviso de order do terminal do provedor
       tags:
       - payments
   /api/v1/permissions:
@@ -18734,10 +18815,24 @@ components:
       properties:
         mode:
           type: string
-          description: "O modo: `TEF` (o terminal do hotel)."
+          description: "O modo: `TEF` (o terminal do hotel; o cliente reporta a venda\
+            \ em `card-result`) ou `SMART_POS` (um terminal do adquirente, que recebe\
+            \ a order pelo provedor; a venda é confirmada pela consulta ao provedor)."
           enum:
           - TEF
+          - SMART_POS
           nullable: true
+        terminal:
+          type: string
+          description: "Só no `SMART_POS`, e obrigatório nele (no `TEF`, ou ausente\
+            \ no `SMART_POS`: 400 `VALIDATION_FAILED` no campo): o apelido do terminal,\
+            \ um dos de `GET /card-terminals` (`[A-Z0-9_-]`, até 32). Apelido que\
+            \ não está configurado: 400 `CARD_TERMINAL_UNKNOWN` no campo. **Nunca**\
+            \ o número do cartão."
+          example: POS-1
+          maxLength: 32
+          nullable: true
+          pattern: "^[A-Z0-9_-]{1,32}$"
       required:
       - mode
     CardResponse:
@@ -18748,29 +18843,69 @@ components:
       properties:
         acquirer:
           type: string
-          description: "O adquirente informado pelo terminal, se houve."
+          description: "O adquirente: no TEF, o informado pelo terminal, se houve;\
+            \ no Smart POS, o código do provedor, depois da venda."
+          nullable: true
+        chargeStatus:
+          type: string
+          description: "A situação da cobrança no `payments`: `PENDING`, `SUCCEEDED`,\
+            \ `FAILED` (recusada ou cancelada no terminal) ou `EXPIRED`. A recusa\
+            \ e o vencimento não mudam o pedido (`AWAITING_PAYMENT`): lê-se aqui,\
+            \ para esperar ou abrir outro pedido. A lista pode crescer (`x-extensible-enum`):\
+            \ trate um valor desconhecido sem falhar."
+          x-extensible-enum:
+          - PENDING
+          - SUCCEEDED
+          - FAILED
+          - EXPIRED
+        held:
+          type: boolean
+          description: "Só no Smart POS e só na leitura do pedido de recebimento (nulo\
+            \ no TEF e no pagamento): a intenção está segura à espera da conciliaç\
+            ão (a order ficou divergente ou desconhecida). Com `chargeStatus`: `PENDING`\
+            \ e `held`, não cobre de novo, espere a conciliação; `EXPIRED` ou `FAILED`\
+            \ e `held`, o dinheiro pode ter saído: um novo pedido só depois de conferir;\
+            \ `SUCCEEDED` e `held`, o pagamento vale, e a conciliação confere o que\
+            \ o adquirente mostrou depois."
           nullable: true
         mode:
           type: string
-          description: Como o cartão foi passado (trate um valor desconhecido sem
-            falhar).
+          description: "Como o cartão foi passado: `TEF` ou `SMART_POS`. A lista pode\
+            \ crescer (`x-extensible-enum`): trate um valor desconhecido sem falhar."
           x-extensible-enum:
           - TEF
+          - SMART_POS
+        requestStatus:
+          type: string
+          description: "Só no Smart POS e só na leitura do pedido de recebimento (nulo\
+            \ no TEF e no pagamento): a situação do envio da order ao terminal, `PENDING`\
+            \ (o job repete o envio), `SENT`, `FAILED` ou `DISMISSED`. A lista pode\
+            \ crescer (`x-extensible-enum`): trate um valor desconhecido sem falhar."
+          nullable: true
+          x-extensible-enum:
+          - PENDING
+          - SENT
+          - FAILED
+          - DISMISSED
         terminalId:
           type: string
-          description: O terminal que reportou a venda (nulo antes de haver venda
-            gravada).
+          description: "O terminal da venda. No TEF, o que reportou a venda (nulo\
+            \ antes de haver venda gravada); no Smart POS, o apelido do terminal,\
+            \ já antes da venda."
           nullable: true
         verification:
           type: string
-          description: "`UNVERIFIED`: a venda foi reportada pelo cliente e ainda nã\
-            o foi conciliada com a fonte do adquirente. Nulo antes de haver venda\
-            \ gravada. A lista pode crescer (`x-extensible-enum`): trate um valor\
-            \ desconhecido sem falhar."
+          description: "`UNVERIFIED`: a venda foi reportada pelo cliente (TEF) e ainda\
+            \ não foi conciliada com a fonte do adquirente. `PROVIDER_CONFIRMED`:\
+            \ a venda do Smart POS foi confirmada pela consulta ao provedor do adquirente.\
+            \ Nulo antes de haver venda gravada. A lista pode crescer (`x-extensible-enum`):\
+            \ trate um valor desconhecido sem falhar."
           nullable: true
           x-extensible-enum:
           - UNVERIFIED
+          - PROVIDER_CONFIRMED
       required:
+      - chargeStatus
       - mode
     CardResultRequest:
       type: object
@@ -18845,6 +18980,17 @@ components:
           - DECLINED
       required:
       - outcome
+    CardTerminalResponse:
+      type: object
+      description: Um terminal Smart POS que o cliente pode escolher no pedido de
+        recebimento.
+      properties:
+        terminal:
+          type: string
+          description: O apelido do terminal (nunca o id dele no adquirente).
+          example: POS-1
+      required:
+      - terminal
     CashCountRequest:
       type: object
       description: O valor declarado de uma forma de pagamento na contagem do fechamento.
@@ -29459,9 +29605,10 @@ components:
       - answers
     RequestReceiptRequest:
       type: object
-      description: "O pedido de recebimento Pix na conta (E15 do M7). Entrada estrita:\
-        \ campo desconhecido, texto onde se espera número ou booleano, e número onde\
-        \ se espera texto são `400 VALIDATION_FAILED` com o campo."
+      description: "O pedido de recebimento Pix ou por cartão na conta (E15, E03 e\
+        \ E22 do M7). Entrada estrita: campo desconhecido, texto onde se espera nú\
+        mero ou booleano, e número onde se espera texto são `400 VALIDATION_FAILED`\
+        \ com o campo."
       properties:
         amount:
           type: string
@@ -29482,8 +29629,8 @@ components:
           type: integer
           format: int32
           description: "Validade da cobrança em minutos, inteiro de 1 a 10080 (padrã\
-            o 30). No cartão, de 1 a 60 (padrão a do terminal TEF); fora disso, 400\
-            \ `PAYMENT_INTENT_INVALID`."
+            o 30). No cartão, de 1 a 60 (padrão a do modo, TEF ou Smart POS); fora\
+            \ disso, 400 `PAYMENT_INTENT_INVALID`."
           example: 30
           maximum: 10080
           minimum: 1
@@ -29491,8 +29638,8 @@ components:
         method:
           type: string
           description: "A forma do recebimento: `PIX` (sem `card`) ou `CREDIT_CARD`/`DEBIT_CARD`\
-            \ (com `card`, no terminal TEF). Outra forma, ou a combinação errada com\
-            \ `card`, é 422 `RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`."
+            \ (com `card`, no terminal TEF ou num terminal Smart POS). Outra forma,\
+            \ ou a combinação errada com `card`, é 422 `RECEIPT_REQUEST_METHOD_NOT_SUPPORTED`."
           enum:
           - CASH
           - DEBIT_CARD
@@ -33414,6 +33561,27 @@ components:
       - okCount
       - templateId
       - templateName
+    TerminalWebhookData:
+      type: object
+      description: A order do aviso. Os demais campos do provedor são ignorados.
+      nullable: true
+      properties:
+        id:
+          type: string
+          description: "O id da order avisada (opcional; 1 a 40 letras ou dígitos).\
+            \ Só o de uma order do formato do adquirente (`ORD` mais letras maiúsculas\
+            \ ou dígitos) é verificado; fora dele, o aviso é ignorado."
+          nullable: true
+          pattern: "^[A-Za-z0-9]{1,40}$"
+    TerminalWebhookRequest:
+      type: object
+      description: "O aviso de order recebido, no formato da notificação do provedor.\
+        \ Só o `data.id` é lido."
+      properties:
+        data:
+          allOf:
+          - $ref: "#/components/schemas/TerminalWebhookData"
+          nullable: true
     TokenResponse:
       type: object
       properties:
