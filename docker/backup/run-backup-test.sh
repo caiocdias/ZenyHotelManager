@@ -75,6 +75,8 @@ if mkdir -- "$LOCK" 2>/dev/null; then
     trap 'exit 143' TERM
     printf '%s\n' "$$" >"$LOCK/pid"
     printf '%s\n' "$PROJECT" >"$LOCK/project"
+    # A prova, para o roteiro (que apaga volumes), de que roda sob este script.
+    export ZENY_BACKUP_TEST_LOCK=$LOCK
 else
     if [ -d "$LOCK" ]; then
         echo "recusado: outra execução do teste de backup usa o workdir $WORKDIR (trava $LOCK: pid $(cat -- "$LOCK/pid" 2>/dev/null || echo ?), projeto $(cat -- "$LOCK/project" 2>/dev/null || echo ?))" >&2

@@ -30,7 +30,7 @@ A métrica e o alerta de backup atrasado ficam na E18. Até lá, confira **todo 
 
 ```bash
 cd <raiz do repositório>
-docker compose -f docker/compose.yaml ps backup storage-mirror          # os dois em execução (backup: healthy)
+docker compose -f docker/compose.yaml ps backup storage-mirror          # os dois em execução (o healthy do backup só diz que a primeira base existe; a idade da base está no info, abaixo)
 docker compose -f docker/compose.yaml exec backup pgbackrest --stanza=zeny check
 docker compose -f docker/compose.yaml exec backup pgbackrest --stanza=zeny info
 ```
@@ -125,14 +125,14 @@ $MC cp --rewind 7d --recursive dst/zeny-files-mirror/ <destino local ou bucket> 
 ## Depois de restaurar
 
 1. **Nova base completa e arquivamento.** O ambiente restaurado sobe com `archive_mode=off` e o `backup` parado. Quando decidir que ele é o servidor de verdade: derrube o override e suba o compose normal (`docker compose -f docker/compose.yaml up -d db backup`), de modo que o `db` volte com `archive_mode=on`, confira `pgbackrest check` e **faça uma base completa na hora** (`docker compose exec backup pgbackrest --stanza=zeny backup --type=full`): a recuperação criou uma nova linha do tempo (`T` promove o banco numa timeline nova), e só a base completa nova garante um ponto de partida limpo dela. Este passo não faz parte do script de teste; confira o `check` e o `info` depois dele.
-2. **Reaplicar o expurgo da E16** (próxima seção): o banco voltou a `T`, e tudo o que foi apagado depois dele reapareceu.
+2. **Reaplicar o expurgo manualmente** (próxima seção): o banco voltou a `T`, e tudo o que foi apagado depois dele reapareceu.
 3. **Conferir que o espelho não reintroduziu anexos expurgados**: o `restore-files` só copia versões correntes, mas um anexo expurgado na origem depois do último ciclo do espelho (ou com o espelho parado) ainda pode estar nele. Compare os dois lados (objetos do espelho sem linha em `files.stored_file` são sobras; a limpeza de órfãos da `api` e o expurgo cuidam do banco, e as sobras do bucket se removem com `mc rm`).
-4. Religue o `storage-mirror` e o `backup`, e confira a verificação diária.
+4. Religue o `storage-mirror` e o `backup` (`docker compose up -d storage-mirror backup`) e confira a verificação diária. O espelho recusa o `--remove` com a origem vazia e o destino cheio e, depois dessa **recusa**, segue **sem `--remove`** até o `mc` sair: o expurgo na origem não é refletido no espelho nesse intervalo. Se o espelho estiver nesse estado (o log mostra `RECUSA`), reinicie-o depois de restaurar os anexos (`docker compose restart storage-mirror`): ao recomeçar ele reavalia a origem e volta ao `--remove`.
 5. Registre `T`, o tempo e o motivo da restauração.
 
 ## Expurgo (LGPD): o dado apagado continua no backup e no espelho por um prazo
 
-O expurgo da E16 (apagar dados e anexos que venceram o prazo, ou por pedido do titular) age sobre o banco e o bucket de origem. As cópias seguem os seus prazos:
+O expurgo automático dos dados sensíveis da FNRH (raça/cor e deficiência, RN-19, prazo da Q-07) é a **E16 do M8** e ainda está **pendente**: até ela entrar, o único expurgo automático existente é o dos anexos órfãos do `files` (`FileOrphanPurge`), e o resto é manual, pelos fluxos que existem hoje (abaixo). Ele age sobre o banco e o bucket de origem. As cópias seguem os seus prazos:
 
 - **No backup do banco**: até `ZENY_BACKUP_RETENTION_FULL` bases completas (7, uma semana). Um dado expurgado hoje continua legível numa restauração de ponto no tempo anterior ao expurgo por até esse prazo (as bases mais velhas e o WAL delas são descartados pelo pgBackRest). O repositório é cifrado; quem o abre precisa de `ZENY_BACKUP_CIPHER_PASS`.
 - **No espelho dos anexos**: a versão apagada na origem fica não corrente por `ZENY_BACKUP_FILES_NONCURRENT_DAYS` (30 dias) e depois expira. Um anexo sensível está cifrado, e sem `ZENY_ENCRYPTION_KEYS` a versão não abre.
@@ -141,8 +141,8 @@ Se o titular exigir apagamento imediato, a regra é: expurgue na origem, registr
 
 **Depois de uma restauração, reaplique o expurgo.** O banco voltou a `T`: o que foi expurgado entre `T` e a falha reapareceu, e as sobras do espelho também. Faça, na ordem:
 
-1. Liste os pedidos de apagamento e os expurgos posteriores a `T` (o registro dos pedidos do titular, e a trilha de auditoria do servidor antigo, se ainda estiver acessível).
-2. Reaplique-os pelos mesmos fluxos da E16 (a API do módulo `guests`/`files`, com a trilha de auditoria gravando a nova execução) e deixe os jobs de expurgo da `api` (anexos órfãos, dados sensíveis vencidos) rodarem: eles reavaliam sozinhos o que passou do prazo.
+1. Liste os pedidos de apagamento e os expurgos manuais posteriores a `T` (o registro dos pedidos do titular, e a trilha de auditoria do servidor antigo, se ainda estiver acessível).
+2. Reaplique-os **à mão**, pelos fluxos que existem hoje: `PUT /api/v1/guests/{id}/sensitive-data` com `raceColor` e `disability` nulos apaga os dados sensíveis do hóspede; `POST /api/v1/guests/{id}/documents/{documentId}/remove` retira um documento; `POST /api/v1/guests/{id}/attachments/{fileId}/remove` desvincula um anexo do perfil (o job de anexos órfãos o apaga depois do prazo). Cada um grava a trilha de auditoria. Os dados sensíveis que passaram do prazo da Q-07 também são apagados por esses fluxos até a E16 existir. **Quando a E16 entrar, ela atualiza este trecho** (o job reavalia sozinho o que venceu).
 3. Expurgue no espelho também: a versão não corrente do anexo apagado fica lá por 30 dias (`mc rm --versions --force "dst/<bucket>/<chave>"`).
 4. Confira por amostra que um anexo expurgado não responde mais pela API nem existe no bucket restaurado.
 
@@ -156,6 +156,7 @@ Se o titular exigir apagamento imediato, a regra é: expurgue na origem, registr
 
 - **Perder `ZENY_BACKUP_CIPHER_PASS` inutiliza o repositório inteiro**: o backup existente não abre e a senha **não se troca** num repositório existente (o pgBackRest só aceita outra num *stanza* novo, com uma nova base completa e sem o histórico antigo). Guarde-a fora do servidor.
 - **Destino fora do ar por muito tempo enche o `pg_wal` e para o banco.** O `db` não para na hora (o `archive_command` repete), mas o WAL não enviado se acumula no `pg_wal`, e quando o disco enche o PostgreSQL derruba o banco. Confira o disco na verificação diária. O `archive-push-queue-max` do pgBackRest (variável `PGBACKREST_ARCHIVE_PUSH_QUEUE_MAX`, **não definida** por padrão aqui) limita a fila e descarta o WAL que passar dela, para o banco não parar; o custo é um buraco no WAL arquivado: o PITR não passa daquele ponto, e só uma nova base completa o conserta. Defina-o se parar o banco for pior que perder pontos no tempo.
+- **Destino com uma credencial só (nota para a E11).** O `db`, o `backup` e o `storage-mirror` usam a mesma credencial do destino (`ZENY_BACKUP_S3_*`), que pode apagar objetos, e o bucket `zeny-backup` não tem versionamento nem bloqueio: quem tomar o host apaga o repositório. No bucket de produção (E11), ative Object Lock ou versionamento com retenção, e use credenciais separadas para o pgBackRest e para o espelho. O estilo de URI do S3 está fixo em `path` (`PGBACKREST_REPO1_S3_URI_STYLE`): o S3 da nuvem pode exigir `host`, então a E11 pode precisar transformá-lo em variável.
 - **Antes de qualquer restauração, pare o `storage-mirror`** (passo 4 de "Antes de começar"); a recuperação de versões do espelho está em "Restauração só dos anexos".
 - **Restaurar por cima de um banco vivo** nunca é o pedido: o `restore-db` recusa um volume que já tem cluster, e o `db-data` antigo só se apaga com decisão consciente.
 - **O espelho não é um backup de versões antigas além de 30 dias**, e o backup do banco não passa de 7 bases (ver "Expurgo").

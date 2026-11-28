@@ -11,8 +11,10 @@
 #   <env-file>  o gate.env gerado pelo gate-env.sh
 #
 # Pré-requisito: o ambiente recém-subido (up -d --build depois de um down -v), com o readiness UP e o serviço backup
-# saudável (a base completa já feita). Não sobe nem derruba nada: o up e o down -v ficam com o
-# docker/backup/run-backup-test.sh. Os argumentos, as recusas, o check/redact e a varredura de vazamento vêm da
+# saudável (a base completa já feita). Não sobe o ambiente nem faz o down -v dele (ficam com o docker/backup/run-backup-test.sh),
+# mas a seção 7 derruba serviços e apaga volumes do projeto: por isso a guarda (roteiro-guard.sh) recusa, antes de qualquer
+# seção, o projeto zeny ou zeny-front, a execução fora do run-backup-test.sh (a trava dele, ZENY_BACKUP_TEST_LOCK) e um
+# <projeto>-restore que já existe. Os argumentos, as recusas, o check/redact e a varredura de vazamento vêm da
 # docker/gate/lib-roteiro.sh (o mesmo controle de segredo dos gates). A saída vai também para <dir do env>/backup-roteiro.out
 # (ou BACKUP_ROTEIRO_OUT). BACKUP_RESTORE_PORT (padrão: a porta do proxy + 1) é a porta do proxy do ambiente restaurado;
 # BACKUP_ROTEIRO_SECTIONS (lista de funções separadas por espaço) roda só essas seções, para depurar o roteiro.
@@ -592,5 +594,9 @@ s9_restored_sweep() {
 SECTIONS=(s1_full_backup s2_rpo s3_files_mirror s4_refusals s5_load s6_origin_sweep s7_restore s8_check_restored s9_restored_sweep)
 # shellcheck disable=SC2206
 [ -z "${BACKUP_ROTEIRO_SECTIONS:-}" ] || SECTIONS=($BACKUP_ROTEIRO_SECTIONS)
+
+# shellcheck source=docker/backup/roteiro-guard.sh
+. "$script_dir/roteiro-guard.sh"
+destructive_guard "$PROJECT" "${ZENY_BACKUP_TEST_LOCK:-}" project_empty || exit 2
 
 run_sections
