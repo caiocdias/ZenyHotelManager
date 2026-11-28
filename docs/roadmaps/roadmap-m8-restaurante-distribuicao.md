@@ -207,7 +207,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E16 | Expurgo dos dados sensíveis da FNRH | #pendente | — | Job de expurgo no prazo da Q-07, com simulação, auditoria e guarda de submissão pendente |
 | E17 | Cadeia de dependências pronta para produção | #pendente | — | `opentelemetry-api` corrigido, decisões de checksums e de scanner no CI aplicadas |
 | E18 | Coleta e entrega de alertas | #pendente | E10 | Prometheus e Alertmanager no compose, com alerta entregue a uma pessoa |
-| E19 | Pendências da FNRH agrupadas com a integração desligada | #pendente | — | Uma pendência por tipo no fechamento, em vez de uma por submissão, enquanto a FNRH não estiver configurada |
+| E19 | Pendências da FNRH agrupadas com a integração desligada | #em-andamento | — | Uma pendência por tipo no fechamento, em vez de uma por submissão, enquanto a FNRH não estiver configurada |
 
 **Implantação e inauguração**
 
@@ -1078,7 +1078,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E19 — Pendências da FNRH agrupadas com a integração desligada — #pendente
+## E19 — Pendências da FNRH agrupadas com a integração desligada — #em-andamento
 
 **Objetivo:** enquanto a FNRH estiver sem integração configurada (Q-12), o fechamento do dia registra as submissões acumuladas como pendências agrupadas por tipo, com a contagem, em vez de uma pendência por submissão; com a integração configurada, volta a uma pendência por submissão.
 
