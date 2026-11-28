@@ -5,12 +5,43 @@
 #   curl http://localhost/actuator/health/readiness
 #   docker compose -f docker/compose.yaml down
 #
-# Serviços: api (servidor), db (PostgreSQL 18), storage (MinIO, com o bucket e o usuário de serviço
-# da api criados pelo storage-init) e proxy (Caddy, só HTTP local). Nenhuma credencial fica neste arquivo: todas vêm
-# do docker/.env, que o Git ignora; sem elas o compose para com a mensagem da variável que falta.
-# TLS público, backup e a escolha nuvem × local ficam para o M8.
+# Serviços: api (servidor), db (PostgreSQL 18 com pgBackRest), storage (MinIO, com o bucket e o usuário de serviço
+# da api criados pelo storage-init), proxy (Caddy, só HTTP local) e o backup (E10 do M8, RNF-07): o db arquiva o WAL
+# no repositório do pgBackRest e o backup faz a base completa diária. Em desenvolvimento, o repositório é o backup-target
+# (um segundo MinIO com TLS, profile backup-target-local, simulando o storage externo); em produção, o endereço e a
+# credencial do storage S3 da nuvem vêm do docker/.env e o profile fica desligado. Nenhuma credencial fica neste arquivo:
+# todas vêm do docker/.env, que o Git ignora; sem elas o compose para com a mensagem da variável que falta.
+# TLS público e a escolha nuvem × local ficam para o M8.
 
 name: zeny
+
+# Repositório do pgBackRest (S3 sobre HTTPS, cifrado), lido do ambiente pelo db (archive-push) e pelo backup. As variáveis
+# obrigatórias param o compose, nomeando a que falta; a CA do backup-target só vale em desenvolvimento (vazia, valem as
+# CAs do sistema). O transporte nunca desliga a verificação do certificado.
+x-pgbackrest-env: &pgbackrest-env
+  PGBACKREST_STANZA: zeny
+  PGBACKREST_PG1_PATH: /var/lib/postgresql/18/docker
+  PGBACKREST_PG1_SOCKET_PATH: /var/run/postgresql
+  # O superusuário do cluster é o dono dos schemas (o POSTGRES_USER); o papel postgres não existe.
+  PGBACKREST_PG1_USER: ${ZENY_DB_MIGRATION_USERNAME:?defina ZENY_DB_MIGRATION_USERNAME no docker/.env}
+  PGBACKREST_PG1_DATABASE: ${ZENY_DB_NAME:-zeny}
+  PGBACKREST_REPO1_TYPE: s3
+  PGBACKREST_REPO1_PATH: /pgbackrest
+  PGBACKREST_REPO1_S3_ENDPOINT: ${ZENY_BACKUP_S3_ENDPOINT:-backup-target}
+  PGBACKREST_REPO1_STORAGE_PORT: ${ZENY_BACKUP_S3_PORT:-9000}
+  PGBACKREST_REPO1_S3_BUCKET: ${ZENY_BACKUP_S3_BUCKET:-zeny-backup}
+  PGBACKREST_REPO1_S3_REGION: ${ZENY_BACKUP_S3_REGION:-us-east-1}
+  PGBACKREST_REPO1_S3_URI_STYLE: path
+  PGBACKREST_REPO1_S3_KEY: ${ZENY_BACKUP_S3_ACCESS_KEY:?defina ZENY_BACKUP_S3_ACCESS_KEY no docker/.env}
+  PGBACKREST_REPO1_S3_KEY_SECRET: ${ZENY_BACKUP_S3_SECRET_KEY:?defina ZENY_BACKUP_S3_SECRET_KEY no docker/.env}
+  # O pgBackRest recusa a variável vazia: sem ZENY_BACKUP_S3_CA_FILE, valem as CAs do sistema (o pacote do Debian).
+  PGBACKREST_REPO1_STORAGE_CA_FILE: ${ZENY_BACKUP_S3_CA_FILE:-/etc/ssl/certs/ca-certificates.crt}
+  PGBACKREST_REPO1_CIPHER_TYPE: aes-256-cbc
+  PGBACKREST_REPO1_CIPHER_PASS: ${ZENY_BACKUP_CIPHER_PASS:?defina ZENY_BACKUP_CIPHER_PASS no docker/.env (e guarde-a fora do servidor, sem ela o backup não restaura)}
+  PGBACKREST_REPO1_RETENTION_FULL: ${ZENY_BACKUP_RETENTION_FULL:-7}
+  PGBACKREST_LOG_LEVEL_CONSOLE: info
+  PGBACKREST_LOG_LEVEL_FILE: "off"
+  PGBACKREST_LOCK_PATH: /tmp/pgbackrest
 
 services:
   api:
@@ -64,14 +95,33 @@ services:
   # primeira inicialização (volume vazio), o script de docker/postgres/initdb/ cria o papel da
   # aplicação (ZENY_DB_USERNAME/ZENY_DB_PASSWORD); num volume antigo, recrie-o (down -v) ou crie o
   # papel à mão (README.md).
+  # A imagem é a do docker/postgres/Dockerfile (postgres:18 + pgBackRest): o db arquiva o WAL no repositório
+  # (archive_command) e, com archive_timeout, troca o segmento de WAL no máximo a cada ZENY_BACKUP_ARCHIVE_TIMEOUT
+  # segundos (padrão 300), o que limita o RPO (RNF-07: ≤ 1h; a imagem recusa um valor fora de 1..3600). Destino fora do
+  # ar: o db não para, o WAL acumula em pg_wal e o archive_command repete.
   db:
-    image: postgres:18
+    build:
+      context: ./postgres
+    image: zeny-postgres:dev
     restart: unless-stopped
     # O log do servidor não leva valores das linhas (ARCHITECTURE §16): sem DETAIL, HINT e CONTEXT
     # nos erros (numa violação de unicidade, o DETAIL traz "Key (login)=(…)") e sem o STATEMENT
     # que falhou, com os parâmetros. O erro continua no log, com a mensagem e a constraint.
-    command: ["postgres", "-c", "log_error_verbosity=terse", "-c", "log_min_error_statement=panic"]
+    command:
+      - postgres
+      - -c
+      - log_error_verbosity=terse
+      - -c
+      - log_min_error_statement=panic
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=pgbackrest --stanza=zeny archive-push %p
+      - -c
+      - archive_timeout=${ZENY_BACKUP_ARCHIVE_TIMEOUT:-300}
     environment:
+      <<: *pgbackrest-env
+      ZENY_BACKUP_ARCHIVE_TIMEOUT: ${ZENY_BACKUP_ARCHIVE_TIMEOUT:-300}
       POSTGRES_DB: ${ZENY_DB_NAME:-zeny}
       POSTGRES_USER: ${ZENY_DB_MIGRATION_USERNAME:?defina ZENY_DB_MIGRATION_USERNAME no docker/.env}
       POSTGRES_PASSWORD: ${ZENY_DB_MIGRATION_PASSWORD:?defina ZENY_DB_MIGRATION_PASSWORD no docker/.env}
@@ -81,6 +131,14 @@ services:
       # O postgres:18 guarda os dados em /var/lib/postgresql/18/docker; o volume fica um nível acima.
       - db-data:/var/lib/postgresql
       - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
+      # O socket compartilhado com o backup (o pgBackRest do backup conecta por ele).
+      - db-socket:/var/run/postgresql
+      # A CA do backup-target (só desenvolvimento; em produção o volume fica vazio).
+      - backup-target-certs:/zeny/certs:ro
+    depends_on:
+      backup-target-certs:
+        condition: service_completed_successfully
+        required: false
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 5s
@@ -120,6 +178,9 @@ services:
       ZENY_STORAGE_BUCKET: ${ZENY_STORAGE_BUCKET:-zeny-files}
       ZENY_STORAGE_ACCESS_KEY: ${ZENY_STORAGE_ACCESS_KEY:?defina ZENY_STORAGE_ACCESS_KEY no docker/.env}
       ZENY_STORAGE_SECRET_KEY: ${ZENY_STORAGE_SECRET_KEY:?defina ZENY_STORAGE_SECRET_KEY no docker/.env}
+      # O usuário de só leitura do espelho dos anexos (storage-mirror).
+      ZENY_STORAGE_MIRROR_ACCESS_KEY: ${ZENY_STORAGE_MIRROR_ACCESS_KEY:?defina ZENY_STORAGE_MIRROR_ACCESS_KEY no docker/.env}
+      ZENY_STORAGE_MIRROR_SECRET_KEY: ${ZENY_STORAGE_MIRROR_SECRET_KEY:?defina ZENY_STORAGE_MIRROR_SECRET_KEY no docker/.env}
     volumes:
       - ./storage/init-storage.sh:/zeny/init-storage.sh:ro
     depends_on:
@@ -144,13 +205,147 @@ services:
       - api
       - storage
 
-  # backup (pgBackRest ou WAL-G, ARCHITECTURE §15.3): entra no M8, junto com o TLS público.
-  # backup:
-  #   image: ...
-  #   depends_on: [db]
+  # backup (pgBackRest, H7; ARCHITECTURE §15.3): sidecar do db (mesma imagem, usuário postgres). Lê o volume de dados
+  # (somente leitura) e o socket do db, cria o stanza, faz a base completa na subida (se o repositório não tiver
+  # nenhuma) e depois uma por dia, às ZENY_BACKUP_FULL_HOUR (UTC), com retenção de ZENY_BACKUP_RETENTION_FULL bases
+  # completas. Falha: registra (sem segredo) e tenta de novo em 15 min.
+  backup:
+    image: zeny-postgres:dev
+    pull_policy: never
+    restart: unless-stopped
+    user: postgres
+    entrypoint: ["/bin/sh", "/zeny/backup-entrypoint.sh"]
+    command: []
+    environment:
+      <<: *pgbackrest-env
+      ZENY_BACKUP_ARCHIVE_TIMEOUT: ${ZENY_BACKUP_ARCHIVE_TIMEOUT:-300}
+      ZENY_BACKUP_FULL_HOUR: ${ZENY_BACKUP_FULL_HOUR:-3}
+      ZENY_BACKUP_RETENTION_FULL: ${ZENY_BACKUP_RETENTION_FULL:-7}
+    volumes:
+      - db-data:/var/lib/postgresql:ro
+      - db-socket:/var/run/postgresql
+      - backup-target-certs:/zeny/certs:ro
+      - ./backup/backup-entrypoint.sh:/zeny/backup-entrypoint.sh:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      backup-target-init:
+        condition: service_completed_successfully
+        required: false
+    healthcheck:
+      # Saudável quando o repositório já tem uma base completa (o entrypoint grava o marcador).
+      test: ["CMD-SHELL", "test -f /tmp/backup-ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  # storage-mirror (RNF-07, ARCHITECTURE §15.3): espelha o bucket dos anexos no bucket de espelho do destino externo
+  # (mc mirror --watch --overwrite --remove; docker/backup/mirror-entrypoint.sh). Lê a origem com o usuário de só leitura
+  # do storage-init e escreve no destino com o usuário ZENY_BACKUP_S3_*, por HTTPS com o certificado verificado (a CA do
+  # backup-target em desenvolvimento; vazia, as CAs do sistema). Recusa o --remove com a origem vazia e o destino não.
+  storage-mirror:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    restart: unless-stopped
+    init: true
+    entrypoint: ["/bin/sh", "/zeny/mirror-entrypoint.sh"]
+    environment:
+      ZENY_STORAGE_MIRROR_ENDPOINT: http://storage:9000
+      ZENY_STORAGE_BUCKET: ${ZENY_STORAGE_BUCKET:-zeny-files}
+      ZENY_STORAGE_MIRROR_ACCESS_KEY: ${ZENY_STORAGE_MIRROR_ACCESS_KEY:?defina ZENY_STORAGE_MIRROR_ACCESS_KEY no docker/.env}
+      ZENY_STORAGE_MIRROR_SECRET_KEY: ${ZENY_STORAGE_MIRROR_SECRET_KEY:?defina ZENY_STORAGE_MIRROR_SECRET_KEY no docker/.env}
+      ZENY_BACKUP_S3_ENDPOINT: ${ZENY_BACKUP_S3_ENDPOINT:-backup-target}
+      ZENY_BACKUP_S3_PORT: ${ZENY_BACKUP_S3_PORT:-9000}
+      ZENY_BACKUP_FILES_BUCKET: ${ZENY_BACKUP_FILES_BUCKET:-zeny-files-mirror}
+      ZENY_BACKUP_S3_ACCESS_KEY: ${ZENY_BACKUP_S3_ACCESS_KEY:?defina ZENY_BACKUP_S3_ACCESS_KEY no docker/.env}
+      ZENY_BACKUP_S3_SECRET_KEY: ${ZENY_BACKUP_S3_SECRET_KEY:?defina ZENY_BACKUP_S3_SECRET_KEY no docker/.env}
+      ZENY_BACKUP_S3_CA_FILE: ${ZENY_BACKUP_S3_CA_FILE:-}
+    volumes:
+      - backup-target-certs:/zeny/certs:ro
+      - ./backup/mirror-entrypoint.sh:/zeny/mirror-entrypoint.sh:ro
+    depends_on:
+      storage-init:
+        condition: service_completed_successfully
+      backup-target-init:
+        condition: service_completed_successfully
+        required: false
+
+  # --- Destino externo simulado (só desenvolvimento, profile backup-target-local) -------------------------------------
+  # Em produção, o repositório é o storage S3 da nuvem (ZENY_BACKUP_S3_*) e o profile fica desligado.
+
+  # Gera uma vez a CA própria e o certificado do backup-target (o pgBackRest só fala S3 por HTTPS e confere o
+  # certificado); reaproveita o que já existe e ainda vale (docker/backup/backup-target-certs.sh).
+  backup-target-certs:
+    image: zeny-postgres:dev
+    pull_policy: never
+    profiles: [backup-target-local]
+    user: root
+    entrypoint: ["/bin/sh", "/zeny/backup-target-certs.sh"]
+    command: []
+    volumes:
+      - backup-target-certs:/certs
+      - ./backup/backup-target-certs.sh:/zeny/backup-target-certs.sh:ro
+    restart: "no"
+
+  # O segundo MinIO (mesma versão do storage), só na rede do compose e com TLS. A senha do root é conferida na
+  # partida: vazia, o MinIO usaria o root padrão publicado.
+  backup-target:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    profiles: [backup-target-local]
+    restart: unless-stopped
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ -z "$$MINIO_ROOT_USER" ] || [ -z "$$MINIO_ROOT_PASSWORD" ]; then
+          echo "defina ZENY_BACKUP_TARGET_ROOT_USER e ZENY_BACKUP_TARGET_ROOT_PASSWORD no docker/.env" >&2
+          exit 1
+        fi
+        exec minio server /data --certs-dir /certs --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${ZENY_BACKUP_TARGET_ROOT_USER:-}
+      MINIO_ROOT_PASSWORD: ${ZENY_BACKUP_TARGET_ROOT_PASSWORD:-}
+    volumes:
+      - backup-target-data:/data
+      - backup-target-certs:/certs:ro
+    depends_on:
+      backup-target-certs:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--cacert", "/certs/ca.crt", "-o", "/dev/null", "https://backup-target:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # Cria os buckets (zeny-backup e o do espelho dos anexos) e o usuário de serviço do destino, com política só
+  # desses dois buckets (docker/backup/init-backup-target.sh; idempotente) e termina.
+  backup-target-init:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    profiles: [backup-target-local]
+    entrypoint: ["/bin/sh", "/zeny/init-backup-target.sh"]
+    environment:
+      ZENY_BACKUP_INIT_ENDPOINT: https://backup-target:9000
+      MINIO_ROOT_USER: ${ZENY_BACKUP_TARGET_ROOT_USER:-}
+      MINIO_ROOT_PASSWORD: ${ZENY_BACKUP_TARGET_ROOT_PASSWORD:-}
+      ZENY_BACKUP_S3_BUCKET: ${ZENY_BACKUP_S3_BUCKET:-zeny-backup}
+      ZENY_BACKUP_FILES_BUCKET: ${ZENY_BACKUP_FILES_BUCKET:-zeny-files-mirror}
+      ZENY_BACKUP_FILES_NONCURRENT_DAYS: ${ZENY_BACKUP_FILES_NONCURRENT_DAYS:-30}
+      ZENY_BACKUP_S3_ACCESS_KEY: ${ZENY_BACKUP_S3_ACCESS_KEY:-}
+      ZENY_BACKUP_S3_SECRET_KEY: ${ZENY_BACKUP_S3_SECRET_KEY:-}
+    volumes:
+      - backup-target-certs:/certs:ro
+      - ./backup/init-backup-target.sh:/zeny/init-backup-target.sh:ro
+    depends_on:
+      backup-target:
+        condition: service_healthy
+    restart: "no"
 
 volumes:
   db-data:
+  db-socket:
+  backup-target-data:
+  backup-target-certs:
   storage-data:
   proxy-data:
   proxy-config:

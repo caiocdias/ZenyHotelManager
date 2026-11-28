@@ -23,6 +23,18 @@ services:
       fnrh-mock:
         condition: service_healthy
 
+  # As imagens do PostgreSQL com pgBackRest (docker/postgres/Dockerfile) também ganham a tag do gate: nem o gate nem o
+  # docker/backup/run-backup-test.sh regravam a zeny-postgres:dev do usuário. Os serviços de uso único do backup
+  # usam a mesma imagem.
+  db:
+    image: zeny-postgres:gate
+
+  backup:
+    image: zeny-postgres:gate
+
+  backup-target-certs:
+    image: zeny-postgres:gate
+
   # A FNRH de mentira: os stubs da API v2.4 de docker/gate/fnrh-mock/mappings/ (os mesmos contratos do FnrhTestServer
   # dos testes), com ids remotos sorteados por templating. Sem porta publicada: só a api (e o roteiro, por um
   # contêiner na rede do projeto) a alcançam em http://fnrh-mock:8080. Os logs e o diário de requisições

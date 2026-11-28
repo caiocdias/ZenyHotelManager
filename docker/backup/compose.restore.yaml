@@ -1,0 +1,92 @@
+# Override de restauração (E10 do M8, RNF-07, ARCHITECTURE §15.3): acrescenta ao docker/compose.yaml os serviços de uso
+# único da restauração e faz o db restaurado subir sem arquivar. Procedimento em docs/operacao/backup-e-restauracao.md;
+# o teste é o docker/backup/run-backup-test.sh (seções de restauração).
+#
+#   docker compose -p <projeto-novo> --env-file <env> -f docker/compose.yaml -f docker/backup/compose.restore.yaml \
+#       run --rm --no-deps -e ZENY_RESTORE_TARGET="<instante>" restore-db      # o banco, no volume db-data novo
+#   docker compose ... up -d db storage storage-init
+#   docker compose ... run --rm --no-deps restore-files                        # os anexos, do espelho
+#   docker compose ... up -d api proxy
+#
+# Só estes serviços tocam o repositório: restore-db (leitura) e o db restaurado (archive-get). Nenhum deles escreve nele:
+# o db restaurado sobe com archive_mode=off, porque a nova linha do tempo nunca pode ir para o repositório de origem
+# (um nova base completa e o arquivamento voltam só depois, por decisão, no procedimento).
+#
+# Os serviços de uso único usam a imagem do db (zeny-postgres, com o pgBackRest), na tag ZENY_POSTGRES_IMAGE (padrão
+# zeny-postgres:dev; o teste usa a :gate).
+
+x-pgbackrest-env: &pgbackrest-env
+  PGBACKREST_STANZA: zeny
+  PGBACKREST_PG1_PATH: /var/lib/postgresql/18/docker
+  PGBACKREST_PG1_SOCKET_PATH: /var/run/postgresql
+  PGBACKREST_PG1_USER: ${ZENY_DB_MIGRATION_USERNAME:?defina ZENY_DB_MIGRATION_USERNAME no docker/.env}
+  PGBACKREST_PG1_DATABASE: ${ZENY_DB_NAME:-zeny}
+  PGBACKREST_REPO1_TYPE: s3
+  PGBACKREST_REPO1_PATH: /pgbackrest
+  PGBACKREST_REPO1_S3_ENDPOINT: ${ZENY_BACKUP_S3_ENDPOINT:-backup-target}
+  PGBACKREST_REPO1_STORAGE_PORT: ${ZENY_BACKUP_S3_PORT:-9000}
+  PGBACKREST_REPO1_S3_BUCKET: ${ZENY_BACKUP_S3_BUCKET:-zeny-backup}
+  PGBACKREST_REPO1_S3_REGION: ${ZENY_BACKUP_S3_REGION:-us-east-1}
+  PGBACKREST_REPO1_S3_URI_STYLE: path
+  PGBACKREST_REPO1_S3_KEY: ${ZENY_BACKUP_S3_ACCESS_KEY:?defina ZENY_BACKUP_S3_ACCESS_KEY no docker/.env}
+  PGBACKREST_REPO1_S3_KEY_SECRET: ${ZENY_BACKUP_S3_SECRET_KEY:?defina ZENY_BACKUP_S3_SECRET_KEY no docker/.env}
+  PGBACKREST_REPO1_STORAGE_CA_FILE: ${ZENY_BACKUP_S3_CA_FILE:-/etc/ssl/certs/ca-certificates.crt}
+  PGBACKREST_REPO1_CIPHER_TYPE: aes-256-cbc
+  PGBACKREST_REPO1_CIPHER_PASS: ${ZENY_BACKUP_CIPHER_PASS:?defina ZENY_BACKUP_CIPHER_PASS no docker/.env}
+  PGBACKREST_LOG_LEVEL_CONSOLE: info
+  PGBACKREST_LOG_LEVEL_FILE: "off"
+  PGBACKREST_LOCK_PATH: /tmp/pgbackrest
+
+services:
+  # O banco restaurado: lê o WAL do repositório (restore_command, escrito pelo restore-db) até o alvo e promove. Sem
+  # arquivamento (archive_mode=off): não grava no repositório de origem.
+  db:
+    command:
+      - postgres
+      - -c
+      - log_error_verbosity=terse
+      - -c
+      - log_min_error_statement=panic
+      - -c
+      - archive_mode=off
+
+  # O banco restaurado já tem usuários: o administrador inicial não é pedido (com a senha no ambiente, a api avisa que
+  # a ignorou). A senha dele é a que valia no instante restaurado.
+  api:
+    environment:
+      ZENY_ADMIN_LOGIN: ""
+      ZENY_ADMIN_PASSWORD: ""
+
+  restore-db:
+    image: ${ZENY_POSTGRES_IMAGE:-zeny-postgres:dev}
+    pull_policy: never
+    user: postgres
+    entrypoint: ["/bin/sh", "/zeny/restore-db.sh"]
+    command: []
+    environment:
+      <<: *pgbackrest-env
+      ZENY_RESTORE_TARGET: ${ZENY_RESTORE_TARGET:-}
+    volumes:
+      - db-data:/var/lib/postgresql
+      - backup-target-certs:/zeny/certs:ro
+      - ./backup/restore-db.sh:/zeny/restore-db.sh:ro
+    restart: "no"
+
+  restore-files:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    entrypoint: ["/bin/sh", "/zeny/restore-files.sh"]
+    environment:
+      ZENY_STORAGE_RESTORE_ENDPOINT: http://storage:9000
+      ZENY_STORAGE_BUCKET: ${ZENY_STORAGE_BUCKET:-zeny-files}
+      MINIO_ROOT_USER: ${ZENY_STORAGE_ROOT_USER:?defina ZENY_STORAGE_ROOT_USER no docker/.env}
+      MINIO_ROOT_PASSWORD: ${ZENY_STORAGE_ROOT_PASSWORD:?defina ZENY_STORAGE_ROOT_PASSWORD no docker/.env}
+      ZENY_BACKUP_S3_ENDPOINT: ${ZENY_BACKUP_S3_ENDPOINT:-backup-target}
+      ZENY_BACKUP_S3_PORT: ${ZENY_BACKUP_S3_PORT:-9000}
+      ZENY_BACKUP_FILES_BUCKET: ${ZENY_BACKUP_FILES_BUCKET:-zeny-files-mirror}
+      ZENY_BACKUP_S3_ACCESS_KEY: ${ZENY_BACKUP_S3_ACCESS_KEY:?defina ZENY_BACKUP_S3_ACCESS_KEY no docker/.env}
+      ZENY_BACKUP_S3_SECRET_KEY: ${ZENY_BACKUP_S3_SECRET_KEY:?defina ZENY_BACKUP_S3_SECRET_KEY no docker/.env}
+      ZENY_BACKUP_S3_CA_FILE: ${ZENY_BACKUP_S3_CA_FILE:-}
+    volumes:
+      - backup-target-certs:/zeny/certs:ro
+      - ./backup/restore-files.sh:/zeny/restore-files.sh:ro
+    restart: "no"

@@ -4,8 +4,8 @@
 #   docker/gate/gate-env.sh [--check-dir] <dir> <porta>
 #
 # Grava <dir>/gate.env (modo 600) a partir do docker/.env.example (achado pelo caminho deste script, sem git: funciona
-# numa cópia limpa), com as chaves de cifragem e do JWT, as senhas do banco, do MinIO e do admin sorteadas pelo
-# openssl, o proxy em 127.0.0.1:<porta>, o profile prod e o push desligado. Imprime só o caminho do arquivo, nunca
+# numa cópia limpa), com as chaves de cifragem e do JWT, as senhas do banco, do MinIO, do backup (cifragem do repositório e destino) e
+# do admin sorteadas pelo openssl, o proxy em 127.0.0.1:<porta>, o profile prod e o push desligado. Imprime só o caminho do arquivo, nunca
 # valores. Recusa (exit 2) um <dir> dentro da raiz do projeto ou de qualquer repositório git (um ancestral com .git,
 # o que pega o checkout principal acima de um worktree): o env do gate nunca fica num repositório, e o docker/.env do
 # usuário nunca é lido nem tocado. Recusa (exit 2) também um <dir> onde já existe um gate.env (de outra execução ou de
@@ -83,11 +83,16 @@ db_password=$(openssl rand -hex 24)
 admin_password=$(openssl rand -hex 16)
 storage_root_password=$(openssl rand -hex 24)
 storage_secret_key=$(openssl rand -hex 24)
+backup_cipher_pass=$(openssl rand -hex 24)
+backup_s3_secret_key=$(openssl rand -hex 24)
+backup_target_root_password=$(openssl rand -hex 24)
+storage_mirror_secret_key=$(openssl rand -hex 24)
 
 # As variáveis que este script define saem do modelo e vão, com os valores do gate, no bloco do fim.
 generated='^(ZENY_PROFILE|ZENY_HTTP_PORT|ZENY_HTTP_ADDRESS|ZENY_DB_MIGRATION_PASSWORD|ZENY_DB_PASSWORD|'
 generated+='ZENY_ENCRYPTION_KEYS|ZENY_ENCRYPTION_ACTIVE_KEY_ID|ZENY_JWT_KEYS|ZENY_JWT_ACTIVE_KEY_ID|'
 generated+='ZENY_ADMIN_PASSWORD|ZENY_STORAGE_ROOT_PASSWORD|ZENY_STORAGE_SECRET_KEY|ZENY_STORAGE_PUBLIC_ENDPOINT|'
+generated+='ZENY_BACKUP_CIPHER_PASS|ZENY_BACKUP_S3_SECRET_KEY|ZENY_BACKUP_TARGET_ROOT_PASSWORD|ZENY_STORAGE_MIRROR_SECRET_KEY|COMPOSE_PROFILES|'
 generated+='ZENY_FCM_CREDENTIALS)='
 
 tmp_file=$(mktemp "$target_real/.gate.env.XXXXXX")
@@ -108,6 +113,12 @@ trap 'rm -f -- "$tmp_file"' EXIT
     printf 'ZENY_ADMIN_PASSWORD=%s\n' "$admin_password"
     printf 'ZENY_STORAGE_ROOT_PASSWORD=%s\n' "$storage_root_password"
     printf 'ZENY_STORAGE_SECRET_KEY=%s\n' "$storage_secret_key"
+    printf 'ZENY_BACKUP_CIPHER_PASS=%s\n' "$backup_cipher_pass"
+    printf 'ZENY_BACKUP_S3_SECRET_KEY=%s\n' "$backup_s3_secret_key"
+    printf 'ZENY_BACKUP_TARGET_ROOT_PASSWORD=%s\n' "$backup_target_root_password"
+    printf 'ZENY_STORAGE_MIRROR_SECRET_KEY=%s\n' "$storage_mirror_secret_key"
+    # O destino do backup simulado (segundo MinIO com TLS) sobe junto, como no .env de desenvolvimento.
+    printf 'COMPOSE_PROFILES=backup-target-local\n'
     printf 'ZENY_FCM_CREDENTIALS=\n'
 } >"$tmp_file"
 chmod 600 -- "$tmp_file"

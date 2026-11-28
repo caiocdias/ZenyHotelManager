@@ -765,15 +765,19 @@ flowchart LR
     api["api<br/>Spring Boot · JRE 25"]
     db[("db<br/>PostgreSQL 18")]
     storage[("storage<br/>MinIO")]
-    backup["backup<br/>pgBackRest / WAL-G"]
+    backup["backup<br/>pgBackRest"]
+    mirror["storage-mirror<br/>mc mirror"]
   end
   clients(("Clientes /<br/>Internet")) --> proxy --> api
   api --> db
   api --> storage
   backup --> db
-  backup -->|cópia externa| offsite[("Armazenamento externo<br/>S3 / B2")]
-  storage -->|espelhamento| offsite
+  db -->|WAL contínuo| offsite[("Armazenamento externo<br/>S3 / B2")]
+  backup -->|base completa diária| offsite
+  storage --> mirror -->|espelhamento| offsite
 ```
+
+O `db` usa a imagem de `docker/postgres/Dockerfile` (`postgres:18` com o pgBackRest) e arquiva o WAL (`archive_command`, `archive_timeout`); o `backup` é um *sidecar* do `db` que cria o *stanza* e faz a base completa; o `storage-mirror` espelha o bucket de anexos com `mc mirror --watch`. Em desenvolvimento, o destino externo é o `backup-target` (um segundo MinIO com TLS, profile `backup-target-local`, com `backup-target-certs` e `backup-target-init`); em produção, o S3 da nuvem (E11) e o profile fica desligado. A restauração tem o override `docker/backup/compose.restore.yaml` (serviços de uso único `restore-db` e `restore-files`).
 
 **Imagem**
 
@@ -805,9 +809,9 @@ A decisão está em aberto (SPEC Q-06). O código é o mesmo nos dois casos; mud
 
 ### 15.3 Backup e recuperação
 
-- **PostgreSQL**: base completa diária e **arquivamento contínuo de WAL** (pgBackRest ou WAL-G) para storage externo, com RPO ≤ 1h e na prática de minutos.
-- **Arquivos**: espelhamento do bucket para storage externo.
-- **Restauração testada** periodicamente em ambiente separado, com procedimento documentado no repositório.
+- **PostgreSQL**: base completa diária e **arquivamento contínuo de WAL** com o **pgBackRest** (H7, decidida na E10 do M8) para storage externo, com repositório cifrado (`aes-256-cbc`), retenção de 7 bases completas, RPO ≤ 1h (`archive_timeout`, padrão 300 s, que o `db` e o `backup` limitam a 1..3600) e RTO ≤ 4h, medido pelo teste de restauração.
+- **Arquivos**: espelhamento do bucket para storage externo (`storage-mirror`), com versionamento no destino e expiração das versões não correntes em 30 dias.
+- **Restauração testada** periodicamente em ambiente separado (`docker/backup/run-backup-test.sh`: ponto no tempo, anexos, valor cifrado e tempo medido), com o procedimento em [`docs/operacao/backup-e-restauracao.md`](operacao/backup-e-restauracao.md): restauração, verificação diária, periodicidade, chaves fora do servidor e o expurgo reaplicado depois de restaurar.
 
 ---
 

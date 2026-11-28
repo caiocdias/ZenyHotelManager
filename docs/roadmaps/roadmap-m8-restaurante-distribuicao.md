@@ -201,7 +201,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
-| E10 | Backup contínuo e restauração testada | #pendente | — | Serviço `backup` no compose, WAL contínuo com cópia externa, espelhamento do bucket, restauração documentada |
+| E10 | Backup contínuo e restauração testada | #concluida | — | Serviço `backup` no compose, WAL contínuo com cópia externa, espelhamento do bucket, restauração documentada |
 | E14 | Migrações fora da `api` | #pendente | — | Migração em container de uso único e `api` sem as credenciais do dono dos schemas |
 | E15 | Re-cifragem de todos os valores cifrados | #pendente | — | Job para cada valor cifrado, com toda chave antiga retirável do anel |
 | E16 | Expurgo dos dados sensíveis da FNRH | #pendente | — | Job de expurgo no prazo da Q-07, com simulação, auditoria e guarda de submissão pendente |
@@ -748,7 +748,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E10 — Backup contínuo e restauração testada — #pendente
+## E10 — Backup contínuo e restauração testada — #concluida
 
 **Objetivo:** cumprir a RNF-07 e a ARCHITECTURE §15.3: backup completo diário e arquivamento contínuo de WAL do PostgreSQL para armazenamento externo, espelhamento do bucket de arquivos e um procedimento de restauração documentado e testado.
 
@@ -768,14 +768,14 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Critérios de aceite:**
 
-- [ ] `docker compose -f docker/compose.yaml up -d` sobe o serviço `backup`, que faz base completa e arquiva WAL continuamente no destino externo simulado.
-- [ ] A configuração de arquivamento garante RPO ≤ 1h (intervalo máximo de troca de WAL documentado e testado).
-- [ ] O bucket de arquivos é espelhado no destino externo.
-- [ ] O script de restauração recupera, num ambiente separado e sem o volume original, os dados até um ponto no tempo escolhido; readiness `UP` e contagens conferidas; tempo medido abaixo de 4h.
-- [ ] `docs/operacao/backup-e-restauracao.md` descreve backup, restauração, verificação e periodicidade do teste.
-- [ ] No ambiente restaurado, um valor cifrado é lido, e um anexo comum e um sensível são baixados a partir do espelho do bucket (teste do script).
-- [ ] O documento diz onde ficam as chaves `ZENY_ENCRYPTION_KEYS` e JWT fora do servidor, sem as quais a restauração não serve, e que o expurgo da E16 é reaplicado depois de restaurar.
-- [ ] Nenhum segredo no repositório; build e testes oficiais passam.
+- [x] `docker compose -f docker/compose.yaml up -d` sobe o serviço `backup`, que faz base completa e arquiva WAL continuamente no destino externo simulado.
+- [x] A configuração de arquivamento garante RPO ≤ 1h (intervalo máximo de troca de WAL documentado e testado).
+- [x] O bucket de arquivos é espelhado no destino externo.
+- [x] O script de restauração recupera, num ambiente separado e sem o volume original, os dados até um ponto no tempo escolhido; readiness `UP` e contagens conferidas; tempo medido abaixo de 4h.
+- [x] `docs/operacao/backup-e-restauracao.md` descreve backup, restauração, verificação e periodicidade do teste.
+- [x] No ambiente restaurado, um valor cifrado é lido, e um anexo comum e um sensível são baixados a partir do espelho do bucket (teste do script).
+- [x] O documento diz onde ficam as chaves `ZENY_ENCRYPTION_KEYS` e JWT fora do servidor, sem as quais a restauração não serve, e que o expurgo da E16 é reaplicado depois de restaurar.
+- [x] Nenhum segredo no repositório; build e testes oficiais passam.
 
 **Validação obrigatória:**
 
@@ -802,12 +802,27 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- Plano: `docs/superpowers/plans/2026-11-28-m8-restaurante-distribuicao-e10.md` (3 fatias). Revisão de arquitetura obrigatória (serviços novos de runtime e imagem própria do `db`): **aprovado com notas**, rodada 0, `revisor-arquitetura` em opus, sem Crítico; os 10 Importantes e 2 Menores aplicados no plano sem re-revisão.
+- Commits: `8771fcf`, `504d093` (plano e revisão); Task 1 `7fdc125`, `75852f7`, `1a47d0f`; Task 2 `41a1c37`, `86b1cee`; Task 3 `926d8ac`, `4268fb8`; testador `2642381`; correção da revisão final `8330e58`.
+- Revisão final (`revisor-seguranca`, opus, `82046a6..4268fb8`): **aprovado com ressalvas**, 0 Crítico, 3 Importantes e 5 Menores, corrigidos numa rodada (`8330e58`, conferida no diff pelo orquestrador; sem re-revisão, porque não houve Crítico): o documento descrevia a E16 como já existente; a seção destrutiva do roteiro não tinha guarda própria (agora `docker/backup/roteiro-guard.sh`); o risco do repositório apagável pela credencial única ficou documentado, com nota para a E11. Testador de etapa: 102 casos sem Docker (`docker/backup/test/run-backup-selftest.sh`), 0 vermelhos.
+- Critérios verificados:
+  - gate `./gradlew build` no `4268fb8`: BUILD SUCCESSFUL in 36m 22s, 5679 testes, 0 falhas; o gate final roda no commit de fechamento desta etapa e o resultado vai na mensagem do merge na `main`; `api/`, `src/` e lockfiles sem mudança desde `82046a6` (contrato intacto);
+  - `docker/backup/run-backup-test.sh` (ponta a ponta, projeto Compose próprio): 188 conferências, 0 falhas, em 6m25s (no `8330e58`) e 7m13s (no `4268fb8`). Base completa no destino simulado, repositório cifrado (`aes-256-cbc`). RPO: segmento arquivado em ~306 s com `archive_timeout=300`, sem `pg_switch_wal()`. O `db` e o `backup` recusam `ZENY_BACKUP_ARCHIVE_TIMEOUT` 0, 3601, 7200 e `abc`. Espelho versionado com expiração em 30 dias, usuário de leitura sem escrita, recusa do `--remove` com origem vazia. **Restauração em ponto no tempo em 34 s** (47 s no `4268fb8`; limite 14400 s), num segundo projeto, sem os volumes originais (apagados e conferidos), `db` restaurado com `archive_mode=off`, marcador posterior a `T` ausente, contagens e `flyway_schema_history` iguais, CPF cifrado lido, anexos comum e sensível baixados com o mesmo sha256, varredura de segredos limpa nos dois projetos. Autotestes: `lib-selftest` 33/0, `lib-edge-selftest` 27/0, `run-gate-selftest` 43/0, `roteiro-guard-selftest` 7/0;
+  - `check_test_integrity.py --base 82046a6`: sem apontamento. `osv-scanner` 2.7.1 (`-L` nos dois lockfiles): 431 + 74 pacotes, 0 Critical, 0 High, 2 Medium e 3 Low, iguais ao M7. A imagem do `db` tem os mesmos totais da `postgres:18` (a camada do pgBackRest não acrescenta vulnerabilidade conhecida);
+  - `docker compose … down` ao final: os scripts derrubam os projetos por `trap` (0 contêineres, volumes e redes nos dois).
+- Decisões para o usuário (tomadas pela opção recomendada, revisáveis):
+  - H7: **pgBackRest** 2.60.1 do repositório PGDG (assinado, já presente na `postgres:18`), e não WAL-G (binário do GitHub). O `db` passa a usar a imagem própria `zeny-postgres` (`docker/postgres/Dockerfile`).
+  - Topologia: o `backup` é *sidecar* do `db` (volume de dados somente leitura e socket compartilhados), sem servidor TLS do pgBackRest.
+  - Destino simulado (`backup-target`, `backup-target-certs`, `backup-target-init`) no profile Compose `backup-target-local`, ligado por `COMPOSE_PROFILES` no `docker/.env`. Em produção (E11), basta não ligar o profile e apontar `ZENY_BACKUP_S3_*` para o S3 da nuvem.
+  - Espelho com `mc mirror --watch --remove` e versionamento, com expiração das versões não correntes em 30 dias (`ZENY_BACKUP_FILES_NONCURRENT_DAYS`). O dado expurgado fica até 7 bases no backup e 30 dias no espelho (documento, seção do expurgo).
+  - Políticas S3 ampliadas para o `mc mirror --watch`: `s3:ListenBucketNotification` no usuário de leitura da origem; `s3:GetBucketVersioning` e `s3:ListBucketVersions` no usuário do destino.
+  - Uma credencial só do destino, com `DeleteObject`, para o pgBackRest e o espelho: risco documentado; a decisão de imutabilidade fica para a E11.
+- Notas para a próxima etapa:
+  - **E11 (produção na VPS):** apontar `ZENY_BACKUP_S3_ENDPOINT`/`_PORT`/`_BUCKET`/`_REGION`/`_ACCESS_KEY`/`_SECRET_KEY` para o S3 da nuvem e deixar `COMPOSE_PROFILES` sem `backup-target-local`. `ZENY_BACKUP_S3_CA_FILE` cai no bundle do sistema (`/etc/ssl/certs/ca-certificates.crt`). O estilo de URI está fixo em `path` (`compose.yaml`) e pode precisar virar variável no S3 da nuvem. Ligar Object Lock ou versionamento com retenção no bucket do repositório e separar as credenciais do pgBackRest e do espelho. Configurar o versionamento e a expiração do bucket do espelho no S3 da nuvem. Guardar `ZENY_ENCRYPTION_KEYS`, `ZENY_JWT_KEYS`, `ZENY_BACKUP_CIPHER_PASS` e a credencial do destino fora do servidor (documento, "Chaves fora do servidor"). Rodar `docker/backup/run-backup-test.sh` na VPS antes de abrir.
+  - **E16:** atualizar o trecho "Expurgo" de `docs/operacao/backup-e-restauracao.md` quando o job entrar (hoje a reaplicação depois de restaurar é manual, pelos fluxos de `guests` e `files`).
+  - **E18:** alerta de idade da última base e do último WAL; o healthcheck do `backup` só diz que a primeira base existe.
+  - Um `docker/.env` antigo precisa das variáveis novas (`ZENY_BACKUP_*`, `ZENY_STORAGE_MIRROR_*`, `COMPOSE_PROFILES`): o `config` falha nomeando as obrigatórias, e sem `COMPOSE_PROFILES` e `ZENY_BACKUP_S3_CA_FILE` o arquivamento falha (README).
+  - O "depois de restaurar" (nova base na nova linha do tempo, religar o arquivamento) está documentado, mas o script não o exercita. O tempo medido (34–47 s) é de uma base de ~30 MB: medir de novo com dados reais.
 
 ---
 
