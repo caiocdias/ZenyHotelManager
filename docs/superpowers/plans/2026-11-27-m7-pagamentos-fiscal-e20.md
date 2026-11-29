@@ -59,7 +59,7 @@
 **Objetivo:** implementar D1, D2 e o expurgo pelo teto da D3 (a validade), com a aresta `payments → hotel`.
 
 **Áreas tocadas:**
-- migração nova `payments/V2026_11_27_1600__create_card_tokens.sql` (tabela, trigger, `REVOKE`);
+- migração nova `payments/V2026_11_27_1600__create_card_tokens.sql` (tabela, trigger, `REVOKE`; renumerada para `V2026_11_29_1000` em 2026-11-29, `1f17d73`, acima da maior migração da `main`, e a `_1700` da Task 2 para `V2026_11_29_1100`);
 - novo `payments/domain/CardToken.kt`, novo `payments/application/CardTokens.kt` (serviço e a interface `CardTokenStore`), novo `payments/infrastructure/CardTokenPersistence.kt`, novo `payments/infrastructure/CardTokenPurgeJob.kt`, `payments/PaymentsApi.kt` e `payments/application/PaymentIntentService.kt` (delegação), `payments/application/PaymentsAudit.kt`, `payments/PaymentsErrorCodes.kt`, `payments/infrastructure/PaymentsProperties.kt` e `application.yaml` (`zeny.payments.card-tokens.*`), `payments/PaymentsModule.kt` (aresta `hotel` e KDoc);
 - `src/test/kotlin/com/zeny/hotel/ModularityTest.kt` (o teste do `payments`); `docs/ARCHITECTURE.md` §3.1 (a linha do `payments` com `hotel`) e a linha "Arquitetura" do "Contexto confirmado" do roadmap;
 - testes.
