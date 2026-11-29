@@ -198,7 +198,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E18 | Cartão Smart POS pelo provedor | #concluida | E03 | Operação no terminal pela porta, resultado pela consulta com polling (H13, H17) |
 | E22 | Smart POS: webhook do terminal e recebimento na conta | #concluida | E18 | Aviso do terminal por webhook e Smart POS na conta, pagamento uma única vez (H17) |
 | E20 | Token de cartão para garantia | #concluida | E03 | Token do provedor para garantia de reserva, sem PAN (RF-PAG-04, H14 d) |
-| E19 | Pré-autorização e captura de cartão no TEF | #em-andamento | E03, E18, E22 | Pré-autorização TEF reportada pelo cliente, captura total ou parcial com liberação da sobra e liberação sem captura, no `payments` (H13, H18) |
+| E19 | Pré-autorização e captura de cartão no TEF | #concluida | E03, E18, E22 | Pré-autorização TEF reportada pelo cliente, captura total ou parcial com liberação da sobra e liberação sem captura, no `payments` (H13, H18) |
 | E24 | Cancelamento e estorno de cartão com aprovação | #pendente | E17, E22 | Estorno da venda de cartão nos dois modos pela conta, com aprovação; cancelamento da order vencida no terminal; `refundSupport` do cartão (H18) |
 | E23 | Pré-autorização e captura no Smart POS | #pendente | E19, E24 | Pré-autorização, captura e liberação pela porta do terminal e pelo `FAKE_PSP` (H18) |
 | E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16, E17, E18, E19, E22, E23, E24 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
@@ -1159,7 +1159,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
   - (b) Liberar a `Idempotency-Key` e não guardar o hash na recusa de PAN (`400 CARD_NUMBER_NOT_ACCEPTED`). Mais barato, mas só cobre esse caminho.
   - (c) Aceitar como risco documentado.
 - Notas: o registro trava a reserva antes do token (ordem reserva → tokens). Os nomes antigos das migrações (`V2026_11_27_1600`/`_1700`) seguem citados no roadmap e no plano da M8 E19, que são histórico.
-## E19 — Pré-autorização e captura de cartão no TEF — #em-andamento
+## E19 — Pré-autorização e captura de cartão no TEF — #concluida
 
 **Objetivo:** pré-autorizar no terminal TEF, capturar total ou parcialmente (liberando a sobra) e liberar sem captura, no `payments`, com o contrato de duas fases do TEF (H14 a), para a caução da E04 (H13, H18).
 
@@ -1175,9 +1175,9 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Critérios de aceite:**
 
-- [ ] Pré-autorização seguida de captura parcial registra o valor capturado e libera a sobra; captura acima do pré-autorizado → erro com `code` estável.
-- [ ] O reporte da pré-autorização, da captura e da liberação é idempotente por terminal e NSU, e o aprovado tardio vira divergência registrada (H14 a), sem pagamento.
-- [ ] Build, testes e verificação do contrato oficiais passam.
+- [x] Pré-autorização seguida de captura parcial registra o valor capturado e libera a sobra; captura acima do pré-autorizado → erro com `code` estável.
+- [x] O reporte da pré-autorização, da captura e da liberação é idempotente por terminal e NSU, e o aprovado tardio vira divergência registrada (H14 a), sem pagamento.
+- [x] Build, testes e verificação do contrato oficiais passam.
 
 **Validação obrigatória:**
 
@@ -1199,12 +1199,32 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- **Estado em 2026-11-29:** `#concluida` no oitavo lote do M7 (cadeia automática, sessão não interativa).
+- Plano: `docs/superpowers/plans/2026-11-29-m7-pagamentos-fiscal-e19.md`, 2 fatias. Revisão de arquitetura (`revisor-arquitetura`, opus): rodada 0 **bloqueada** por 1 Crítico (a liberação aprovada recusada com `409`, contra a H14 a) e 5 Importantes; **corrigido sem re-revisão** pelo orquestrador (a liberação aprovada fora de `AUTHORIZED` ou com captura pendente vira reporte `DISCREPANCY`; `Riscos:` completos; arquivos e critérios com teste; alternativas descartadas e renovação na §12.2).
+- Commits (`dac6b97..3cbde10` e o commit de fechamento; divisão H18 e plano antes, em `f845976..dac6b97`):
+  - Task 1 (agregado `payments.card_authorization`, reportes *append-only* `payments.card_authorization_report`, início, reporte em duas fases, leitura, expiração pelo `payments-tef-expiry`, `zeny.payments.tef.pre-authorization-validity`): `441939d`;
+  - Task 2 (captura como intenção TEF ligada por `payment_intent.card_authorization_id`, transação `CAPTURE`, sobra liberada, liberação sem captura, §12.2/§13 e matriz): `4ea2a72`, `12e9ab2` (matriz, orquestrador);
+  - fim da etapa: `01e5f5a` (heap dos testes 3g e relógio devolvido nos testes), `7c29fb5` (testador), `3cbde10` (correção da revisão final).
+- Revisão final (`dac6b97..01e5f5a`, `revisor-seguranca`, opus): **pronta para merge com ressalvas**, 0 Crítico, 1 Importante (o mesmo terminal+NSU aceito como venda e como captura, com dois `PaymentSucceeded` possíveis por erro do cliente) e 4 Menores; todos tratados numa rodada (`3cbde10`: o par já gravado em outro tipo dá `409 CARD_REPORT_CONFLICT`, que não desfaz no terminal; textos de `CARD_AUTHORIZATION_EXPIRED` alinhados ao código; lacunas de teste; relógio). Sem Crítico, sem re-revisão: o orquestrador conferiu no diff. Testador de etapa (opus): 7 testes de borda e corrida (`CardAuthorizationAttackTest`), nenhum defeito de produção.
+- Critérios verificados:
+  - captura parcial registra o capturado e libera a sobra (300,00 sobre 500,00 → 200,00 liberados; 499,99 → 0,01; teto 1.000.000,00); captura acima → `422 CARD_CAPTURE_EXCEEDS_AUTHORIZED` sem gravar: `CardCaptureTest`, `CardAuthorizationAttackTest`;
+  - idempotência por terminal, NSU e tipo, conflito entre tipos, aprovado tardio como `DISCREPANCY` sem pagamento, corrida reporte × expiração e captura × captura: `CardAuthorizationReportTest`, `CardAuthorizationReleaseTest`, `CardAuthorizationExpiryTest`, `CardCaptureConcurrencyTest`, `CardPairAcrossKindsTest`, `CardAuthorizationAttackTest`; migrações sobre linhas existentes: `CardAuthorizationMigrationTest`, `CardCaptureMigrationTest`;
+  - gate `./gradlew build`: ver a linha final deste handoff (HEAD do fechamento); no `01e5f5a`, BUILD SUCCESSFUL in 37m 5s, 5910 testes, 0 falhas; `check-api-breaking.sh` sem mudança (nada de web); `check_test_integrity.py --base dac6b97` sem apontamento; `osv-scanner` 2.7.1 (`-L` nos dois lockfiles): 430 + 74 pacotes, "No issues found", lockfiles sem mudança.
+- Gate (custo de ambiente): no `12e9ab2`, duas rodadas vermelhas por `OutOfMemoryError` no executor de testes (5680 testes, a base passava com 5857 e o mesmo heap): sem vazamento da E19, a margem já era estreita (16 contextos de ~80 MB + ~0,5 GB do import do ArchUnit no `ExtensibleEnumContractTest` + Kover > 2 GB); o heap dos testes subiu para 3g (`build.gradle.kts`, comentário com a conta). No `01e5f5a`, uma rodada caiu por o container do Postgres do Testcontainers morrer (18 `connection refused` em `persistence`, com outras sessões usando o Docker) e a repetição passou.
+- Decisões para o usuário (tomadas pela opção recomendada e revisáveis):
+  - **H18:** a E19 foi dividida; E24 (cancelamento e estorno com aprovação, com o critério `403 APPROVAL_REQUIRED`) e E23 (Smart POS) criadas. Custo se errada: só organização.
+  - **Renovação no TEF** (revisão de arquitetura, I5): o servidor não renova um TEF reportado pelo cliente; renovar é uma pré-autorização nova reportada pelo cliente mais a liberação da antiga, e a etapa 600 da E04 lista e alerta (§12.2 e matriz). Custo se errada: a E04 reabre o critério de renovação.
+  - **Uma captura por pré-autorização integrada** (a caução manual do `billing` aceita várias, `PARTIALLY_CAPTURED`): a captura encerra a pré-autorização e libera a sobra. Custo: a E04 não faz captura em duas vezes no TEF.
+  - **O terminal+NSU é uma operação só:** o par já gravado em outro tipo (venda, captura, pré-autorização, liberação) dá `409 CARD_REPORT_CONFLICT`; a corrida entre tabelas sem índice comum fica para a E05 (§12.2). Custo: um TEF que reuse NSU entre operações recebe `409`; a E10 confere.
+  - **Heap dos testes 3g** em vez de otimizar já o `ExtensibleEnumContractTest`. Custo: esconde crescimento de memória da suíte; a otimização está na "Dívida".
+  - Índice único `payment_intent_card_capture_open_uk` (uma captura `PENDING` ou `SUCCEEDED` por pré-autorização, no banco), além da trava.
+- Dívida: otimizar o `ExtensibleEnumContractTest` (descobrir os campos com `@ExtensibleEnum` por reflexão, ou rodar o ArchUnit num `Test` sem contextos Spring) para devolver a margem de heap; o testador não atacou o rollback da `api` com `CAPTURE` gravado (custo aceito na §12.2), o `job.run()` com o lote cheio no banco compartilhado e a trava do ShedLock, e a liberação × expiração e a liberação duplicada concorrentes.
+- Notas para a próxima etapa:
+  - **E04:** a caução TEF integrada usa `startCardAuthorization`, `reportCardAuthorizationResult`, `cardAuthorization`, `startCardCapture` (o `purpose` da captura, o `target` da pré-autorização) e `reportCardAuthorizationRelease`; uma captura só; renovação como pré-autorização nova + liberação; o `billing` liga a sua `CardPreAuthorization` (teto 1.000.000,00, validade até 90 dias; a integrada vai de `P1D` a `P30D`, padrão `P7D`) a esta pelo id; a `PENDING` de janela vencida antes do job dá `409 CARD_AUTHORIZATION_NOT_ACTIVE` na captura.
+  - **E05:** as divergências da pré-autorização e da liberação ficam só em `payments.card_authorization_report` (`outcome = DISCREPANCY`), sem `ConfirmationDiscrepancy` (que exige intenção); a captura aprovada depois do vencimento da intenção de captura é a `CARD_APPROVED_AFTER_FINAL` da E03; a corrida do mesmo par entre `card_transaction` e `card_authorization_report`.
+  - **E23:** o modelo da pré-autorização nasce aqui; o Smart POS precisa de evento para as transições assíncronas, que a E19 não tem; `CARD_AUTHORIZATION_MODE_NOT_SUPPORTED` sai quando o modo `SMART_POS` entrar.
+  - **E24:** o `refundSupport` da intenção de captura é `NOT_SUPPORTED`; a matriz (linha da devolução de cartão) passou a decisão à E24.
+  - **E10:** a validade da pré-autorização (`zeny.payments.tef.pre-authorization-validity`) e o NSU único por operação no TEF escolhido.
 
 ---
 
@@ -1848,3 +1868,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-11-29 (orquestrador, sexto lote, cadeia automática): E20 `#bloqueada` só pelo gate final, que caiu duas vezes por ambiente (token de cartão para garantia; construída e revisada, fora da `main`), retomada do ledger; migrações renumeradas para `V2026_11_29_1000`/`_1100` depois de integrar a `main` na branch; nenhuma tag de etapa não executada mudou.
 - 2026-11-29 (orquestrador, sétimo lote, cadeia automática): E20 `#concluida` pela ação de desbloqueio (gate de novo no `ed112b7`, código igual ao `70a73de`, com o Docker Desktop iniciado: BUILD SUCCESSFUL, 5857 testes, 0 falhas); integrada na `main` no fim do lote. Próxima elegível: E19.
 - 2026-11-29 (orquestrador, oitavo lote, cadeia automática): H18 decidida por delegação do usuário: a E19 foi dividida (fica com a pré-autorização e a captura no TEF, no `payments`) e as etapas novas E24 (cancelamento e estorno de cartão com aprovação) e E23 (pré-autorização e captura no Smart POS) foram criadas; a E04 e a E10 passam a depender delas. O M7 passa a ter 24 etapas. E19 `#em-andamento`. Nenhuma tag de etapa não executada mudou.
+- 2026-11-29 (orquestrador, oitavo lote, cadeia automática): E19 `#concluida` (pré-autorização e captura de cartão no TEF, no `payments`); heap dos testes em 3g.
