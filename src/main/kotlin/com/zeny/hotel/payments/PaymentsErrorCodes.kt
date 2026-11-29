@@ -99,4 +99,7 @@ object PaymentsErrorCodes {
      * 409: o token de cartão já foi removido ou expurgado (inclusive por outra remoção ou pelo expurgo ao mesmo tempo).
      */
     val CARD_TOKEN_NOT_ACTIVE = ErrorCode("CARD_TOKEN_NOT_ACTIVE")
+
+    /** 422: a pré-autorização de cartão só existe no terminal TEF; o Smart POS não a tem. */
+    val CARD_AUTHORIZATION_MODE_NOT_SUPPORTED = ErrorCode("CARD_AUTHORIZATION_MODE_NOT_SUPPORTED")
 }

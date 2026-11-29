@@ -141,17 +141,22 @@ data class PaymentsProperties(
     /**
      * O cartão no terminal TEF (`zeny.payments.tef`, D3 da E03 do M7): [enabled] liga o pedido de cartão novo (a
      * intenção já criada segue aceitando o reporte até vencer, RF-PAG-06) e [intentValidity] é a validade padrão da
-     * intenção, de 1 a 60 minutos (a mesma faixa que quem pede pode escolher). O [expiry] é o agendamento do job
+     * intenção, de 1 a 60 minutos (a mesma faixa que quem pede pode escolher). [preAuthorizationValidity] é a validade
+     * da pré-autorização aprovada (E19), de 1 a 30 dias. O [expiry] é o agendamento do job
      * `payments-tef-expiry`, que vence a intenção TEF depois da validade, sem consulta (o TEF não tem provedor).
      */
     data class Tef(
         val enabled: Boolean = false,
         val intentValidity: Duration = DEFAULT_TEF_VALIDITY,
+        val preAuthorizationValidity: Duration = DEFAULT_PRE_AUTHORIZATION_VALIDITY,
         val expiry: Expiry = Expiry(),
     ) {
         init {
             require(intentValidity in MIN_TEF_VALIDITY..MAX_TEF_VALIDITY) {
                 "zeny.payments.tef.intent-validity vai de 1 a 60 minutos"
+            }
+            require(preAuthorizationValidity in MIN_PRE_AUTHORIZATION_VALIDITY..MAX_PRE_AUTHORIZATION_VALIDITY) {
+                "zeny.payments.tef.pre-authorization-validity vai de 1 a 30 dias"
             }
         }
     }
@@ -291,6 +296,11 @@ data class PaymentsProperties(
         /** A faixa da validade de uma intenção TEF: de 1 a 60 minutos. */
         val MIN_TEF_VALIDITY: Duration = Duration.ofMinutes(1)
         val MAX_TEF_VALIDITY: Duration = Duration.ofMinutes(60)
+
+        /** A faixa da validade da pré-autorização TEF aprovada: de 1 a 30 dias (padrão 7). */
+        val MIN_PRE_AUTHORIZATION_VALIDITY: Duration = Duration.ofDays(1)
+        val MAX_PRE_AUTHORIZATION_VALIDITY: Duration = Duration.ofDays(30)
+        private val DEFAULT_PRE_AUTHORIZATION_VALIDITY: Duration = Duration.ofDays(7)
     }
 }
 

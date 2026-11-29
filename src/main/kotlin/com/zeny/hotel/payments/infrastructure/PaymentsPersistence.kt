@@ -205,6 +205,7 @@ class PaymentsAppendOnlyTablesConfiguration {
                 "payments.integration_call",
                 "payments.pix_charge",
                 "payments.card_transaction",
+                "payments.card_authorization_report",
             )
         }
 }

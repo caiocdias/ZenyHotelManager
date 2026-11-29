@@ -1,5 +1,8 @@
 package com.zeny.hotel.payments.application
 
+import com.zeny.hotel.payments.CardAuthorizationId
+import com.zeny.hotel.payments.CardAuthorizationRequest
+import com.zeny.hotel.payments.CardAuthorizationView
 import com.zeny.hotel.payments.CardIntentRequest
 import com.zeny.hotel.payments.CardIntentView
 import com.zeny.hotel.payments.CardReport
@@ -116,8 +119,9 @@ sealed interface ExpiryProof {
  * A [PaymentsApi] (H1 do M3): grava a intenção pendente, submete-a ao provedor e aplica o resultado; confirmada,
  * publica [PaymentSucceeded] na transação (o outbox o entrega depois do commit). A cobrança Pix é delegada ao
  * [PaymentPixCharges] (E02 do M7), a devolução de um Pix recebido ao [PaymentRefundOrders] (E16 do M7), o cartão TEF
- * ao [CardPayments] (E03 do M7), o token de cartão para garantia ao [CardTokens] (E20 do M7), e o
- * vencimento com prova ([expire]) é chamado pela verificação da cobrança. Sem conferir permissão; auditada.
+ * ao [CardPayments] (E03 do M7), o token de cartão para garantia ao [CardTokens] (E20 do M7), a pré-autorização de
+ * cartão ao [CardAuthorizations] (E19 do M7), e o vencimento com prova ([expire]) é chamado pela verificação da
+ * cobrança. Sem conferir permissão; auditada.
  */
 @Service
 @Suppress("LongParameterList", "TooManyFunctions") // as portas da intenção; a cobrança Pix e a devolução delegadas
@@ -135,6 +139,7 @@ class PaymentIntentService(
     private val cardPayments: CardPayments,
     private val terminalOperations: TerminalOperations,
     private val tokens: CardTokens,
+    private val cardAuthorizations: CardAuthorizations,
 ) : PaymentsApi {
     @Audited(PaymentsAudit.START_INTENT)
     @Transactional
@@ -278,6 +283,26 @@ class PaymentIntentService(
 
     override fun cardTransactions(intentId: PaymentIntentId): List<CardTransactionView> =
         cardPayments.transactions(intentId)
+
+    override fun startCardAuthorization(request: CardAuthorizationRequest): CardAuthorizationView =
+        cardAuthorizations.start(request)
+
+    override fun reportCardAuthorizationResult(
+        authorizationId: CardAuthorizationId,
+        report: CardReport,
+    ): CardReportOutcome = cardAuthorizations.report(authorizationId, report)
+
+    override fun cardAuthorization(authorizationId: CardAuthorizationId): CardAuthorizationView? =
+        cardAuthorizations.authorization(authorizationId)
+
+    /** As pré-autorizações TEF `PENDING` de janela do reporte passada (a seleção do job `payments-tef-expiry`). */
+    fun overdueCardAuthorizations(
+        now: Instant,
+        limit: Int,
+    ): List<CardAuthorizationId> = cardAuthorizations.overdue(now, limit)
+
+    /** Vence a pré-autorização TEF sem reporte, sob a trava dela; devolve se venceu (E19 do M7). */
+    fun expireCardAuthorization(id: CardAuthorizationId): Boolean = cardAuthorizations.expire(id)
 
     override fun registerCardToken(token: NewCardToken): CardTokenView = tokens.register(token)
 
