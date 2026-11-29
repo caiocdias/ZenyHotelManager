@@ -35,12 +35,13 @@ class CardTokenCommand(
 
 /**
  * O token de cartão para garantia pela reserva (D4 da E20 do M7, H16): listar exige `reservations.reservations.read`;
- * registrar e remover, `reservations.reservations.manage`. Guarda e remove pela `PaymentsApi` com o dono `RESERVATION` +
- * id da reserva. O registro **trava a reserva** ([BookingStore.reservationForUpdate], a trava do cancelamento e do
+ * registrar e remover, `reservations.reservations.manage`. Guarda e remove pela `PaymentsApi` com o dono `RESERVATION`
+ * + id da reserva. O registro **trava a reserva** ([BookingStore.reservationForUpdate], a trava do cancelamento e do
  * no-show, e a do ouvinte [ReservationCardTokenRetention]: reserva e depois tokens, sem ciclo) antes de qualquer
  * escrita do token e confere a situação: com a trava, o fim simultâneo da reserva ou espera o registro (e o ouvinte do
- * evento dele dá o prazo ao token novo) ou o registro vê a reserva encerrada e é recusado. A listagem e a remoção valem
- * em qualquer situação. A trilha (`reservations.card-token.register` e `.remove`) não leva o token nem o titular.
+ * evento dele dá o prazo ao token novo) ou o registro vê a reserva encerrada e é recusado. A listagem e a remoção
+ * valem em qualquer situação. A trilha (`reservations.card-token.register` e `.remove`) não leva o token nem o
+ * titular.
  */
 @Service
 class ReservationCardTokens(

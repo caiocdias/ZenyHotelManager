@@ -43,9 +43,9 @@ import java.util.concurrent.TimeUnit
 
 /**
  * O token de cartão pela reserva (D4 da E20 do M7; Review Focus 1 a 3): registrar, listar e remover com a permissão
- * certa, a resposta de escrita (e a guardada pela `Idempotency-Key`) sem o token nem o titular, a lista com o titular só
- * no `ACTIVE`, o PAN recusado sem eco e sem gravar, o corpo estrito, as situações da reserva que não aceitam token, o
- * token de outra reserva, o contrato sem `DELETE` e o registro simultâneo ao cancelamento.
+ * certa, a resposta de escrita (e a guardada pela `Idempotency-Key`) sem o token nem o titular, a lista com o titular
+ * só no `ACTIVE`, o PAN recusado sem eco e sem gravar, o corpo estrito, as situações da reserva que não aceitam token,
+ * o token de outra reserva, o contrato sem `DELETE` e o registro simultâneo ao cancelamento.
  */
 @IntegrationTest
 @Import(IamTestConfiguration::class, MutableClockConfiguration::class)
@@ -55,8 +55,8 @@ class ReservationCardTokensApiTest(
     @Autowired private val iam: IamTestSupport,
     @Autowired private val jdbc: JdbcClient,
     @Autowired private val hotelApi: HotelApi,
-    @Autowired private val mockMvc: MockMvc,
-    @Autowired private val jsonMapper: JsonMapper,
+    @Autowired mockMvc: MockMvc,
+    @Autowired jsonMapper: JsonMapper,
 ) : FakePspIntegrationTest() {
     private val support = ReservationsTestSupport(iam, mockMvc, jsonMapper, jdbc)
     private val billing = support.billing
