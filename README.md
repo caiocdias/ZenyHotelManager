@@ -107,7 +107,7 @@ A conta de serviço sai do console do Firebase (Configurações do projeto > Con
 
 ## Expurgo dos dados sensíveis da FNRH
 
-O job semanal `guests-sensitive-data-purge` apaga a raça/cor, a deficiência e a descrição do gênero 30 dias depois da última estadia (RN-19, Q-07). `ZENY_GUESTS_SENSITIVE_DATA_PURGE_MODE` (`OFF`, `SIMULATE` ou `PURGE`): o profile `local` roda em `PURGE`; o `prod` e o `docker/compose.prod.yaml` nascem em `SIMULATE` (só contam na trilha). A simulação pela API (`GET /api/v1/guests/sensitive-data-purge/simulation`, permissão `guests.sensitiveDataPurge.simulate`) e o passo a passo para ligar o `PURGE` estão em [`docs/operacao/implantacao.md`](docs/operacao/implantacao.md).
+O job semanal `guests-sensitive-data-purge` apaga a raça/cor, a deficiência e a descrição do gênero 30 dias depois da última estadia (RN-19, Q-07). `ZENY_GUESTS_SENSITIVE_DATA_PURGE_MODE` (`OFF`, `SIMULATE` ou `PURGE`): o profile `local` roda em `PURGE`; o `prod` e o `docker/compose.prod.yaml` nascem em `SIMULATE` (só contam na trilha). A simulação pela API (`GET /api/v1/guests/sensitive-data-purge/simulation`, permissão `guests.purge.simulate`) e o passo a passo para ligar o `PURGE` estão em [`docs/operacao/implantacao.md`](docs/operacao/implantacao.md).
 
 ## Autenticação: chaves JWT e administrador inicial
 

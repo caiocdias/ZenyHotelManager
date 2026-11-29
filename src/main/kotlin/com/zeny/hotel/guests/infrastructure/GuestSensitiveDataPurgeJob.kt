@@ -19,6 +19,7 @@ import org.springframework.stereotype.Component
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
+import java.time.Instant
 
 /**
  * O expurgo periódico dos dados sensíveis da FNRH (M8 E16, Q-07): a cada `zeny.guests.sensitive-data-purge.interval`
@@ -30,7 +31,9 @@ import java.time.Clock
  * Métricas (só as execuções do job as alimentam, não a simulação da API; `NaN` antes da primeira, em qualquer
  * modo): `zeny.guests.sensitive-data.purge.held` com a tag `reason`
  * (`in_house`, `fnrh_blocking`, `fnrh_capped`: titulares vencidos que ficaram retidos) e
- * `zeny.guests.sensitive-data.purge.past-cap` (titulares expurgados depois do teto da retenção da FNRH).
+ * `zeny.guests.sensitive-data.purge.past-cap` (titulares expurgados depois do teto da retenção da FNRH),
+ * `...purge.failed` (titulares que falharam na última execução) e `...purge.last-run` (instante, em segundos epoch,
+ * da última execução concluída do job; em `OFF` fica `NaN`).
  */
 @Component
 class GuestSensitiveDataPurgeJob(
@@ -49,6 +52,9 @@ class GuestSensitiveDataPurgeJob(
     /** O resultado da última execução **do job** (a simulação pela API não conta); `null` antes da primeira. */
     val lastResult: SensitiveDataPurgeResult? get() = last
 
+    @Volatile
+    private var lastRunAt: Instant? = null
+
     override fun bindTo(registry: MeterRegistry) {
         HELD_REASONS.forEach { (reason, count) ->
             Gauge
@@ -66,6 +72,18 @@ class GuestSensitiveDataPurgeJob(
                     ?.purgedPastCap
                     ?.toDouble() ?: Double.NaN
             }.description("Titulares expurgados depois do teto da retenção da FNRH na última execução")
+            .register(registry)
+        Gauge
+            .builder(FAILED_METRIC, this) { job ->
+                job.lastResult
+                    ?.failed
+                    ?.toDouble() ?: Double.NaN
+            }.description("Titulares cujo expurgo dos dados sensíveis falhou na última execução do job")
+            .register(registry)
+        Gauge
+            .builder(LAST_RUN_METRIC, this) { job ->
+                job.lastRunAt?.epochSecond?.toDouble() ?: Double.NaN
+            }.description("Instante (segundos epoch) da última execução concluída do job de expurgo")
             .register(registry)
     }
 
@@ -92,6 +110,7 @@ class GuestSensitiveDataPurgeJob(
         if (properties.mode == SensitiveDataPurgeMode.OFF) return null
         val result = service.run(properties.mode)
         last = result
+        lastRunAt = clock.instant()
         transactions.executeWithoutResult {
             audit.append(
                 listOf(
@@ -118,6 +137,8 @@ class GuestSensitiveDataPurgeJob(
         const val LOCK_NAME = "guests-sensitive-data-purge"
         const val HELD_METRIC = "zeny.guests.sensitive-data.purge.held"
         const val PAST_CAP_METRIC = "zeny.guests.sensitive-data.purge.past-cap"
+        const val FAILED_METRIC = "zeny.guests.sensitive-data.purge.failed"
+        const val LAST_RUN_METRIC = "zeny.guests.sensitive-data.purge.last-run"
 
         private val HELD_REASONS: List<Pair<String, (SensitiveDataPurgeResult) -> Int>> =
             listOf(

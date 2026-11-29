@@ -24,7 +24,7 @@ data class SensitiveDataPurgeSimulation(
  * A simulação do expurgo dos dados sensíveis da FNRH pedida pela API (M8 E16, D-E16-8): roda o
  * [GuestSensitiveDataPurgeService] em [SensitiveDataPurgeMode.SIMULATE] (não trava nem escreve em nenhum perfil e não
  * alimenta as métricas do job) e grava **uma entrada na trilha** com o usuário, o modo e as contagens, sem id nem dado
- * de hóspede. Exige `guests.sensitiveDataPurge.simulate`.
+ * de hóspede. Exige `guests.purge.simulate`.
  */
 @Service
 @Suppress("LongParameterList") // as portas da simulação: serviço, configuração, autorização, ator, trilha e relógio

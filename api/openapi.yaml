@@ -6844,7 +6844,7 @@ paths:
         ão do gênero, depois do prazo da Q-07), sem escrever em nenhum perfil nem\
         \ travar linhas, e grava a consulta na trilha (`guests.sensitive-data-purge.simulate`,\
         \ com o usuário e as contagens). É a revisão que antecede ligar o modo `PURGE`.\
-        \ Exige `guests.sensitiveDataPurge.simulate`."
+        \ Exige `guests.purge.simulate`."
       operationId: simulateGuestSensitiveDataPurge
       responses:
         "200":

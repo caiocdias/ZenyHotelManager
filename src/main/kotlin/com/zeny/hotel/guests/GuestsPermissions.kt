@@ -71,7 +71,7 @@ object GuestsPermissions : ModulePermissions {
     val DATA_ANONYMIZE = PermissionCode("guests.data.anonymize")
 
     /** Simular o expurgo dos dados sensíveis da FNRH (só contagens; nada é escrito). */
-    val SENSITIVE_DATA_PURGE_SIMULATE = PermissionCode("guests.sensitiveDataPurge.simulate")
+    val SENSITIVE_DATA_PURGE_SIMULATE = PermissionCode("guests.purge.simulate")
 
     private val all = TemplateGrant(ALL)
 

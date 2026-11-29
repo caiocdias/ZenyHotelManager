@@ -80,7 +80,7 @@ class GuestSensitiveDataPurgeController(
             "Conta o que o expurgo faria agora (raça/cor, deficiência e descrição do gênero, depois do prazo da " +
                 "Q-07), sem escrever em nenhum perfil nem travar linhas, e grava a consulta na trilha " +
                 "(`guests.sensitive-data-purge.simulate`, com o usuário e as contagens). É a revisão que antecede " +
-                "ligar o modo `PURGE`. Exige `guests.sensitiveDataPurge.simulate`.",
+                "ligar o modo `PURGE`. Exige `guests.purge.simulate`.",
     )
     fun simulate(): ResponseEntity<SensitiveDataPurgeSimulationResponse> =
         ResponseEntity

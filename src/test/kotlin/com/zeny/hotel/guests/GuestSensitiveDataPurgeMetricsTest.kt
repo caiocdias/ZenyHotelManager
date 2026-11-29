@@ -28,8 +28,14 @@ class GuestSensitiveDataPurgeMetricsTest(
             .value()
             .isNaN() shouldBe true
 
+        gauge("failed").isNaN() shouldBe true
+        gauge("last-run").isNaN() shouldBe true
+
         job.purgeNow()
 
+        gauge("failed") shouldBe 0.0
+        // Um instante em segundos epoch, de agora (o relógio dos testes pode estar adiantado, daí a folga larga).
+        (gauge("last-run") > MIN_EPOCH_SECONDS) shouldBe true
         names.forEach { held(it).isNaN() shouldBe false }
         registry
             .get("zeny.guests.sensitive-data.purge.past-cap")
@@ -38,10 +44,16 @@ class GuestSensitiveDataPurgeMetricsTest(
             .isNaN() shouldBe false
     }
 
+    private fun gauge(name: String): Double = registry.get("zeny.guests.sensitive-data.purge.$name").gauge().value()
+
     private fun held(reason: String): Double =
         registry
             .get("zeny.guests.sensitive-data.purge.held")
             .tag("reason", reason)
             .gauge()
             .value()
+
+    private companion object {
+        const val MIN_EPOCH_SECONDS = 1_700_000_000.0
+    }
 }

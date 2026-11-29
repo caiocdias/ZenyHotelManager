@@ -186,3 +186,18 @@ groups:
         annotations:
           summary: "Dados sensíveis foram expurgados com a submissão da FNRH ainda pendente"
           description: "{{ $value }} titular(es) tiveram o dado sensível expurgado depois do teto da retenção, com a submissão da FNRH ainda sem envio. Confira a pendência em GET /api/v1/fnrh/submissions e no fechamento do dia: o reenvio pode ser recusado por falta do dado."
+      - alert: ZenyGuestSensitiveDataPurgeFailed
+        expr: zeny_guests_sensitive_data_purge_failed > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "O expurgo dos dados sensíveis falhou para algum titular"
+          description: "{{ $value }} titular(es) falharam na última execução do expurgo dos dados sensíveis da FNRH e seguem com o dado. Veja os logs da api (só a classe do erro) e a entrada guests.sensitive-data-purge.run da trilha; a próxima execução tenta de novo."
+      # NaN (antes da primeira execução ou com o modo OFF) não compara: sem alerta. 8 dias = o intervalo semanal mais um dia.
+      - alert: ZenyGuestSensitiveDataPurgeNotRunning
+        expr: time() - zeny_guests_sensitive_data_purge_last_run > 8 * 86400
+        labels:
+          severity: warning
+        annotations:
+          summary: "O job do expurgo dos dados sensíveis não conclui uma execução há mais de 8 dias"
+          description: "A última execução concluída do expurgo tem {{ $value | humanizeDuration }}; o job é semanal. Veja os logs da api e a trava guests-sensitive-data-purge do ShedLock."

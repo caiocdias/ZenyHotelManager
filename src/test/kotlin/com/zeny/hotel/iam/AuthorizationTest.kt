@@ -219,7 +219,7 @@ class AuthorizationTest(
                 "guests.attachments.manage:ALL",
                 "guests.data.export:ALL",
                 "guests.data.anonymize:ALL",
-                "guests.sensitiveDataPurge.simulate:ALL",
+                "guests.purge.simulate:ALL",
                 "billing.codes.read:ALL",
                 "billing.codes.manage:ALL",
                 "billing.folios.read:ALL",

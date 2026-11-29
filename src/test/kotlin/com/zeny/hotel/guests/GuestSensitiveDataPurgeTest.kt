@@ -371,12 +371,14 @@ class GuestSensitiveDataPurgeTest(
     }
 
     @Test
-    fun `concurrent sensitive-data write after cutoff survives`() {
+    fun `value rewritten after cutoff by another transaction is reread per holder and survives`() {
         val a = newGuest()
         val b = newGuest()
         val (first, second) = listOf(a, b).sortedBy { it.toString() }
         clock.advance(Duration.ofDays(30))
-        // Com o primeiro titular travado pelo expurgo, outra transação grava de novo no segundo (ainda vencido).
+        // Na mesma thread e transação do expurgo (não é concorrência real; essa está no teste do testador):
+        // enquanto o primeiro titular é processado, o segundo é regravado, e a referência é relida por titular
+        // dentro da transação.
         stays.onCall = { ids ->
             if (GuestId(first) in ids) {
                 jdbc

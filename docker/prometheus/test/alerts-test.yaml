@@ -445,3 +445,60 @@ tests:
       - eval_time: 10m
         alertname: ZenyGuestSensitiveDataPurgedPastCap
         exp_alerts: []
+
+  # ---- ZenyGuestSensitiveDataPurgeFailed (M8 E16) ----
+  - name: ZenyGuestSensitiveDataPurgeFailed dispara com titular que falhou
+    interval: 1m
+    input_series:
+      - series: 'zeny_guests_sensitive_data_purge_failed{job="api", instance="api:8080"}'
+        values: "2x10"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ZenyGuestSensitiveDataPurgeFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: api
+              instance: "api:8080"
+            exp_annotations:
+              summary: "O expurgo dos dados sensíveis falhou para algum titular"
+              description: "2 titular(es) falharam na última execução do expurgo dos dados sensíveis da FNRH e seguem com o dado. Veja os logs da api (só a classe do erro) e a entrada guests.sensitive-data-purge.run da trilha; a próxima execução tenta de novo."
+  - name: ZenyGuestSensitiveDataPurgeFailed não dispara com 0 nem com NaN
+    interval: 1m
+    input_series:
+      - series: 'zeny_guests_sensitive_data_purge_failed{job="api", instance="api:8080"}'
+        values: "0 0 0 0 0 NaN NaN NaN NaN NaN"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: ZenyGuestSensitiveDataPurgeFailed
+        exp_alerts: []
+
+  # ---- ZenyGuestSensitiveDataPurgeNotRunning (M8 E16): a última execução tem mais de 8 dias = 691200 s ----
+  - name: ZenyGuestSensitiveDataPurgeNotRunning dispara com a última execução de mais de 8 dias
+    interval: 1d
+    input_series:
+      - series: 'zeny_guests_sensitive_data_purge_last_run{job="api", instance="api:8080"}'
+        values: "0x12"
+    alert_rule_test:
+      - eval_time: 7d
+        alertname: ZenyGuestSensitiveDataPurgeNotRunning
+        exp_alerts: []
+      - eval_time: 10d
+        alertname: ZenyGuestSensitiveDataPurgeNotRunning
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: api
+              instance: "api:8080"
+            exp_annotations:
+              summary: "O job do expurgo dos dados sensíveis não conclui uma execução há mais de 8 dias"
+              description: "A última execução concluída do expurgo tem 10d 0h 0m 0s; o job é semanal. Veja os logs da api e a trava guests-sensitive-data-purge do ShedLock."
+  - name: ZenyGuestSensitiveDataPurgeNotRunning não dispara com NaN
+    interval: 1d
+    input_series:
+      - series: 'zeny_guests_sensitive_data_purge_last_run{job="api", instance="api:8080"}'
+        values: "NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN"
+    alert_rule_test:
+      - eval_time: 10d
+        alertname: ZenyGuestSensitiveDataPurgeNotRunning
+        exp_alerts: []
