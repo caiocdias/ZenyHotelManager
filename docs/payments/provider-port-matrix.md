@@ -74,7 +74,7 @@ Casa e o que a E10 e a E05 conferem:
 Notas para as etapas seguintes:
 
 - O id remoto da order (`ORD` + letras maiúsculas e dígitos) é um formato próprio do `CHECK` do `remote_ref` desde a `V2026_11_27_1300` (E18), nas duas tabelas; como os outros, nunca é gravado com cara de número de cartão.
-- A devolução de cartão é pelo id da order, não por `endToEndId`. A API documenta só o reembolso total (corpo vazio), e o reembolso parcial pode ser recusado (`unsupported_partially_refunds`): a E19 decide entre uma variante para cartão e uma capacidade própria.
+- A devolução de cartão é pelo id da order, não por `endToEndId`. A API documenta só o reembolso total (corpo vazio), e o reembolso parcial pode ser recusado (`unsupported_partially_refunds`): a E24 decide entre uma variante para cartão e uma capacidade própria (H18).
 - Cancelar a order (`created` ou `at_terminal`) não tem operação na porta: entra na E24, junto com o cancelamento da pré-autorização.
 - Vários pagamentos numa order (E05 e E10): o falso só entende o único `processed` com tentativas `rejected` ou `failed`; dois `processed`, ou um pagamento em outra situação, é `UNKNOWN_OUTCOME`, e a intenção (pendente, vencida ou confirmada) fica segura como `UNKNOWN_STATE` ao fim da janela. A E10 confere o formato real de vários pagamentos numa order (segundo cartão, pagamento parcial) e a E05 concilia as seguras.
 - `date_approved` (E10): o falso só lê o instante com `Z`; um offset (`-03:00`) cai em `UNKNOWN_OUTCOME`. A E10 confere o formato do adquirente real.
