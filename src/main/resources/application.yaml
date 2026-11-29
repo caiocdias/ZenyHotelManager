@@ -387,6 +387,8 @@ zeny:
     tef:
       enabled: false
       intent-validity: PT15M
+      # Validade da pré-autorização de cartão aprovada (M7 E19), de P1D a P30D; fora disso o boot falha.
+      pre-authorization-validity: P7D
       # O job payments-tef-expiry, sob trava do ShedLock, vence sem consulta a intenção TEF que passou da validade
       # (o TEF não tem provedor a consultar), até batch-size por rodada, as mais vencidas primeiro. O aprovado que
       # chega depois vira divergência (CARD_APPROVED_AFTER_FINAL).

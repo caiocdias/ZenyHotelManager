@@ -102,9 +102,11 @@ data class CardTransaction(
     override fun toString(): String = "CardTransaction(id=$id, intentId=$intentId, outcome=$outcome)"
 
     companion object {
-        /** A transação do [report] para a intenção [intentId], com o [outcome] que o reporte teve. */
+        /** A transação [kind] do [report] para a intenção [intentId], com o [outcome] que o reporte teve. */
+        @Suppress("LongParameterList") // o reporte, o que ele fez e quem o fez
         fun of(
             intentId: PaymentIntentId,
+            kind: CardTransactionKind,
             report: CardReport,
             outcome: CardReportOutcome,
             reportedBy: UserId?,
@@ -113,7 +115,7 @@ data class CardTransaction(
             UuidV7.generate(),
             intentId,
             CardMode.TEF,
-            CardTransactionKind.SALE,
+            kind,
             CardTransactionSource.CLIENT_REPORT,
             report.terminalId,
             report.acquirer,

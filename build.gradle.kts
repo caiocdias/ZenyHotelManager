@@ -200,8 +200,10 @@ tasks.withType<Test>().configureEach {
     // O cache do Spring guarda um contexto por combinação de configuração de teste (cada um com o seu
     // pool do Hikari e o seu cliente S3); com os do módulo files, os 512 MB padrão do Gradle acabavam, e com
     // uns 22 contextos de ~55 MB o 1 GB também (OOM intermitente do executor, M3 E05/E06). O cache é limitado a 16
-    // contextos em src/test/resources/spring.properties.
-    maxHeapSize = "2g"
+    // contextos em src/test/resources/spring.properties. Na E19 do M7 os 2 GB também acabaram: 16 contextos de
+    // ~80 MB (~1,3–1,4 GB com o cache cheio), mais ~0,5 GB do import do ArchUnit no ExtensibleEnumContractTest
+    // (que roda perto do fim, com o cache cheio) e ~100 MB do Kover, passavam de 2 GB.
+    maxHeapSize = "3g"
     // Os testes rodam de propósito num fuso diferente de UTC: assim pegam qualquer código que
     // dependa do fuso da JVM em vez de gravar instantes em UTC (RN-01, ARCHITECTURE §11).
     systemProperty("user.timezone", "America/Sao_Paulo")

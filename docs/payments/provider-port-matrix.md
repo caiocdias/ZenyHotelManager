@@ -74,8 +74,8 @@ Casa e o que a E10 e a E05 conferem:
 Notas para as etapas seguintes:
 
 - O id remoto da order (`ORD` + letras maiúsculas e dígitos) é um formato próprio do `CHECK` do `remote_ref` desde a `V2026_11_27_1300` (E18), nas duas tabelas; como os outros, nunca é gravado com cara de número de cartão.
-- A devolução de cartão é pelo id da order, não por `endToEndId`. A API documenta só o reembolso total (corpo vazio), e o reembolso parcial pode ser recusado (`unsupported_partially_refunds`): a E19 decide entre uma variante para cartão e uma capacidade própria.
-- Cancelar a order (`created` ou `at_terminal`) não tem operação na porta: entra na E19, junto com a captura e a renovação da pré-autorização.
+- A devolução de cartão é pelo id da order, não por `endToEndId`. A API documenta só o reembolso total (corpo vazio), e o reembolso parcial pode ser recusado (`unsupported_partially_refunds`): a E24 decide entre uma variante para cartão e uma capacidade própria (H18).
+- Cancelar a order (`created` ou `at_terminal`) não tem operação na porta: entra na E24, junto com o cancelamento da pré-autorização.
 - Vários pagamentos numa order (E05 e E10): o falso só entende o único `processed` com tentativas `rejected` ou `failed`; dois `processed`, ou um pagamento em outra situação, é `UNKNOWN_OUTCOME`, e a intenção (pendente, vencida ou confirmada) fica segura como `UNKNOWN_STATE` ao fim da janela. A E10 confere o formato real de vários pagamentos numa order (segundo cartão, pagamento parcial) e a E05 concilia as seguras.
 - `date_approved` (E10): o falso só lê o instante com `Z`; um offset (`-03:00`) cai em `UNKNOWN_OUTCOME`. A E10 confere o formato do adquirente real.
 - Limite de dígitos (E10): o `CHECK` aceita o id do pagamento (`^[A-Z0-9]{1,40}$`) e o da order (`^ORD[0-9A-Z]{1,32}$`) sem limite de dígitos, e o servidor só recusa o que tem cara de número de cartão; a E10 decide se o formato real pede um limite (como os 12 dígitos do NSU), sem mudar o `CHECK` agora.
@@ -105,12 +105,12 @@ O `CHECK` de `payments.integration_call.remote_ref` lista os quatro formatos. Na
 
 ## TEF (M7 E03)
 
-O TEF não é um provedor integrado: não está em nenhuma coluna da matriz acima, não tem linha em `payments.provider_settings` nem credencial, e nenhuma operação da porta o atende (`RefundProvider`, `TerminalProvider` e `TransactionSource` não o implementam; `refundSupport` do TEF é `NOT_SUPPORTED` até a E19). Ele é o provedor `TEF` de `PaymentProviderCode`, ligado por `zeny.payments.tef.enabled`: o cliente executa a venda no terminal e a reporta por `PaymentsApi.reportCardResult` (ARCHITECTURE §12.2, "Cartão TEF (M7 E03)").
+O TEF não é um provedor integrado: não está em nenhuma coluna da matriz acima, não tem linha em `payments.provider_settings` nem credencial, e nenhuma operação da porta o atende (`RefundProvider`, `TerminalProvider` e `TransactionSource` não o implementam; `refundSupport` do TEF, inclusive da intenção de captura da pré-autorização, é `NOT_SUPPORTED` até a E24). Ele é o provedor `TEF` de `PaymentProviderCode`, ligado por `zeny.payments.tef.enabled`: o cliente executa a venda no terminal e a reporta por `PaymentsApi.reportCardResult` (ARCHITECTURE §12.2, "Cartão TEF (M7 E03)").
 
 ## O que entra depois
 
 - Cancelar ou remover uma cobrança (`PATCH /cob/{txid}` com `status` `REMOVIDA_PELO_USUARIO_RECEBEDOR`) e a cobrança com vencimento (`cobv`): quando houver chamador.
-- Captura, cancelamento e renovação de pré-autorização de cartão: E03 e E04.
+- Captura, cancelamento e renovação de pré-autorização de cartão: a captura e a liberação no TEF entraram na E19 (ARCHITECTURE §12.2, "Pré-autorização TEF (M7 E19)"), e a renovação no TEF é uma pré-autorização nova reportada pelo cliente mais a liberação da antiga; a pré-autorização no Smart POS entra na E23; o cancelamento, na E24.
 - Cobrança sobre token de cartão (RF-PAG-04): depois da E03.
 - OAuth2 com credenciais do cliente e mTLS com certificado, que a API Pix real exige: E09.
 - Transações do período (`TransactionSource`) no `FAKE_PSP`: E05.

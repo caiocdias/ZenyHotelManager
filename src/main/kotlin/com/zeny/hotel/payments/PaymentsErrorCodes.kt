@@ -71,8 +71,9 @@ object PaymentsErrorCodes {
 
     /**
      * 409: o terminal e o NSU do reporte já estão gravados com outros dados ou para outra intenção (inclusive a corrida
-     * entre dois reportes do mesmo par). O par já está gravado: quem reportou **não** desfaz a venda no terminal por
-     * este código; repete o reporte original ou escala.
+     * entre dois reportes do mesmo par), ou já estão gravados em outro tipo (venda, captura, pré-autorização ou
+     * liberação, E19 do M7). O par já está gravado: quem reportou **não** desfaz a venda no terminal por este código;
+     * repete o reporte original ou escala.
      */
     val CARD_REPORT_CONFLICT = ErrorCode("CARD_REPORT_CONFLICT")
 
@@ -99,4 +100,22 @@ object PaymentsErrorCodes {
      * 409: o token de cartão já foi removido ou expurgado (inclusive por outra remoção ou pelo expurgo ao mesmo tempo).
      */
     val CARD_TOKEN_NOT_ACTIVE = ErrorCode("CARD_TOKEN_NOT_ACTIVE")
+
+    /** 422: a pré-autorização de cartão só existe no terminal TEF; o Smart POS não a tem. */
+    val CARD_AUTHORIZATION_MODE_NOT_SUPPORTED = ErrorCode("CARD_AUTHORIZATION_MODE_NOT_SUPPORTED")
+
+    /** 409: a pré-autorização não está `AUTHORIZED` (pendente, recusada, capturada ou liberada): não se captura. */
+    val CARD_AUTHORIZATION_NOT_ACTIVE = ErrorCode("CARD_AUTHORIZATION_NOT_ACTIVE")
+
+    /**
+     * 422: a pré-autorização venceu (a `AUTHORIZED` de validade passada, ou a `PENDING` que o job venceu): não se
+     * captura; a liberação ainda vale para a `AUTHORIZED` vencida pela validade.
+     */
+    val CARD_AUTHORIZATION_EXPIRED = ErrorCode("CARD_AUTHORIZATION_EXPIRED")
+
+    /** 409: a pré-autorização já tem uma captura pendente; espere o reporte dela ou o vencimento. */
+    val CARD_CAPTURE_IN_PROGRESS = ErrorCode("CARD_CAPTURE_IN_PROGRESS")
+
+    /** 422: o valor da captura passa do pré-autorizado. */
+    val CARD_CAPTURE_EXCEEDS_AUTHORIZED = ErrorCode("CARD_CAPTURE_EXCEEDS_AUTHORIZED")
 }

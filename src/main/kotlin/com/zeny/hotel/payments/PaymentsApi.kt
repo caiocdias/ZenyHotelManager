@@ -149,7 +149,11 @@ interface PaymentsApi {
      * Recusas, sem gravar nada: valor diferente do da intenção, `422 CARD_AMOUNT_MISMATCH`; o terminal e o NSU já
      * gravados com outros dados ou para outra intenção (inclusive a corrida entre dois reportes), `409
      * CARD_REPORT_CONFLICT`. Intenção inexistente ou que não é do `TEF`: `IllegalArgumentException` (erro de
-     * programação).
+     * programação). Na intenção de captura de [startCardCapture] (E19 do M7), a transação é a `CAPTURE` e o aprovado
+     * numa intenção `PENDING` também deixa a pré-autorização `CAPTURED`, com a sobra liberada. Um terminal e um NSU são
+     * uma operação só no terminal: o par já gravado em outro tipo (a venda na captura e vice-versa, ou um reporte de
+     * [reportCardAuthorizationResult] ou [reportCardAuthorizationRelease]) também é `409 CARD_REPORT_CONFLICT`, sem
+     * gravar nada.
      */
     fun reportCardResult(
         intentId: PaymentIntentId,
@@ -158,6 +162,75 @@ interface PaymentsApi {
 
     /** As transações de cartão da intenção [intentId], da mais antiga à mais nova (uma intenção pode ter várias). */
     fun cardTransactions(intentId: PaymentIntentId): List<CardTransactionView>
+
+    /**
+     * Inicia a pré-autorização de cartão no terminal TEF [request] (E19 do M7): um agregado próprio, que não é intenção
+     * de pagamento e nunca publica [PaymentSucceeded]. Grava-a `PENDING`, com a janela do reporte de agora mais
+     * [CardAuthorizationRequest.expiresIn] (padrão `zeny.payments.tef.intent-validity`). Recusas, sem gravar nada:
+     * Smart POS, `422 CARD_AUTHORIZATION_MODE_NOT_SUPPORTED`; TEF desligado, `422 PAYMENT_TEF_NOT_ENABLED`; valor fora
+     * de 0,01 a 1.000.000,00 ou janela fora de 1 a 60 minutos, `400 PAYMENT_INTENT_INVALID`.
+     */
+    fun startCardAuthorization(request: CardAuthorizationRequest): CardAuthorizationView
+
+    /**
+     * Aplica o [report] do terminal à pré-autorização [authorizationId], no contrato de duas fases do TEF (como
+     * [reportCardResult]), idempotente por terminal e NSU normalizados. Aprovado numa `PENDING`: a pré-autorização
+     * passa a `AUTHORIZED` com os dados do terminal e a validade de agora mais
+     * `zeny.payments.tef.pre-authorization-validity` ([CardReportOutcome.RECORDED]); recusado, a `DECLINED`. Aprovado
+     * com ela já final ou já aprovada por outro NSU: o reporte fica gravado e a pré-autorização não muda
+     * ([CardReportOutcome.DISCREPANCY]). Recusado com ela final: nada gravado ([CardReportOutcome.DECLINED]).
+     * Recusas: valor diferente sem o par gravado, `422 CARD_AMOUNT_MISMATCH`; o par já gravado com outros dados ou
+     * para outra pré-autorização (inclusive a corrida), ou já gravado em outro tipo (uma venda, uma captura ou uma
+     * liberação), `409 CARD_REPORT_CONFLICT`, sem gravar nada. Pré-autorização inexistente: `IllegalArgumentException`.
+     */
+    fun reportCardAuthorizationResult(
+        authorizationId: CardAuthorizationId,
+        report: CardReport,
+    ): CardReportOutcome
+
+    /**
+     * A pré-autorização [authorizationId]; `null` se não existe. Uma `AUTHORIZED` de validade passada sai `EXPIRED`,
+     * sem escrita.
+     */
+    fun cardAuthorization(authorizationId: CardAuthorizationId): CardAuthorizationView?
+
+    /**
+     * Inicia a captura da pré-autorização [authorizationId] (E19 do M7): trava a pré-autorização e cria a intenção TEF
+     * `PENDING` de [amount], com a [purpose] dada, o destino da pré-autorização e a validade de agora mais
+     * `zeny.payments.tef.intent-validity`, ligada a ela (`payment_intent.card_authorization_id`; a
+     * [CardAuthorizationView.captureIntentId] é a mais recente). O terminal reporta a captura por [reportCardResult]
+     * nessa intenção: aprovada, a intenção confirma o capturado ([PaymentSucceeded] do valor capturado) e a
+     * pré-autorização passa a `CAPTURED`, com a sobra (o pré-autorizado menos o capturado) liberada; recusada, a
+     * intenção falha e a pré-autorização segue `AUTHORIZED` (nova captura possível). Uma captura só por
+     * pré-autorização. Recusas, nesta ordem e sem gravar nada: pré-autorização inexistente, `IllegalArgumentException`
+     * (erro de programação); TEF desligado, `422 PAYMENT_TEF_NOT_ENABLED`; valor não positivo, `400
+     * PAYMENT_INTENT_INVALID`; vencida (a `AUTHORIZED` de validade passada, ou a `PENDING` que o job já venceu), `422
+     * CARD_AUTHORIZATION_EXPIRED`; em outra situação que não `AUTHORIZED` (inclusive a `PENDING` de janela do reporte
+     * passada que o job ainda não venceu), `409 CARD_AUTHORIZATION_NOT_ACTIVE`; com uma captura pendente, `409
+     * CARD_CAPTURE_IN_PROGRESS`; valor acima do pré-autorizado, `422 CARD_CAPTURE_EXCEEDS_AUTHORIZED`.
+     */
+    fun startCardCapture(
+        authorizationId: CardAuthorizationId,
+        amount: Money,
+        purpose: PaymentPurpose,
+    ): CardIntentView
+
+    /**
+     * Aplica a liberação da pré-autorização [authorizationId] que o terminal TEF reportou ([report]; E19 do M7), no
+     * contrato de duas fases, idempotente por terminal, NSU e o tipo `RELEASE`. Aprovada numa `AUTHORIZED` (também a
+     * vencida pela validade; não a `PENDING` que o job venceu, que fica `DISCREPANCY`) sem captura pendente: passa a
+     * `RELEASED`, com o pré-autorizado todo liberado ([CardReportOutcome.RECORDED]). Aprovada com uma captura pendente
+     * ou com a pré-autorização fora de `AUTHORIZED`: o terminal já liberou, então o reporte fica gravado e a
+     * pré-autorização não muda ([CardReportOutcome.DISCREPANCY], nunca `409`). Recusada: o reporte fica gravado e a
+     * pré-autorização não muda ([CardReportOutcome.DECLINED]). Recusas: valor diferente do pré-autorizado sem o par
+     * gravado, `422 CARD_AMOUNT_MISMATCH`; o par já gravado com outros dados ou para outra pré-autorização (inclusive a
+     * corrida), ou já gravado em outro tipo (uma venda, uma captura ou uma pré-autorização), `409
+     * CARD_REPORT_CONFLICT`, sem gravar nada. Pré-autorização inexistente: `IllegalArgumentException`.
+     */
+    fun reportCardAuthorizationRelease(
+        authorizationId: CardAuthorizationId,
+        report: CardReport,
+    ): CardReportOutcome
 
     /**
      * Guarda o token de cartão para garantia [token] (D2 da E20 do M7; RF-PAG-04, RNF-10), já conferido pelo
@@ -403,9 +476,77 @@ enum class CardMode {
     SMART_POS,
 }
 
-/** O tipo da transação de cartão: a venda (a E19 acrescenta os dela). */
+/** Id de uma pré-autorização de cartão (E19 do M7). */
+@JvmInline
+value class CardAuthorizationId(
+    override val value: UUID,
+) : TypedId {
+    override fun toString(): String = value.toString()
+
+    companion object {
+        fun new(): CardAuthorizationId = CardAuthorizationId(UuidV7.generate())
+    }
+}
+
+/**
+ * A situação da pré-autorização: [PENDING] à espera do reporte do terminal, [AUTHORIZED] aprovada e dentro da validade,
+ * [DECLINED] recusada, [EXPIRED] sem reporte na janela (ou aprovada e vencida), [CAPTURED] capturada e [RELEASED]
+ * liberada.
+ */
+enum class CardAuthorizationStatus {
+    PENDING,
+    AUTHORIZED,
+    DECLINED,
+    EXPIRED,
+    CAPTURED,
+    RELEASED,
+}
+
+/**
+ * Uma pré-autorização de cartão nova (E19 do M7): a finalidade e o destino opacos (o destino é também o da captura), o
+ * valor de 0,01 a 1.000.000,00, o modo (só o TEF) e a janela do reporte de 1 a 60 minutos ([expiresIn]; nula, a padrão
+ * `zeny.payments.tef.intent-validity`).
+ */
+data class CardAuthorizationRequest(
+    val purpose: PaymentPurpose,
+    val target: PaymentTarget,
+    val amount: Money,
+    val mode: CardMode = CardMode.TEF,
+    val expiresIn: Duration? = null,
+)
+
+/**
+ * A pré-autorização como está em "agora" ([status] já com a validade aplicada: a `AUTHORIZED` vencida sai `EXPIRED`).
+ * O terminal, o NSU, a autorização, a bandeira e os 4 últimos são do reporte aprovado (o cliente precisa do NSU para
+ * capturar). O `toString` não mostra o NSU nem a autorização.
+ */
+@Suppress("LongParameterList") // as colunas da pré-autorização
+data class CardAuthorizationView(
+    val id: CardAuthorizationId,
+    val purpose: PaymentPurpose,
+    val target: PaymentTarget,
+    val amount: Money,
+    val mode: CardMode,
+    val status: CardAuthorizationStatus,
+    val reportExpiresAt: Instant,
+    val validUntil: Instant?,
+    val terminalId: String?,
+    val acquirer: String?,
+    val nsu: String?,
+    val authorizationCode: String?,
+    val brand: String?,
+    val last4: String?,
+    val capturedAmount: Money,
+    val releasedAmount: Money,
+    val captureIntentId: PaymentIntentId?,
+) {
+    override fun toString(): String = "CardAuthorizationView(id=$id, status=$status, amount=$amount)"
+}
+
+/** O tipo da transação de cartão: a venda e a captura de uma pré-autorização (E19 do M7). */
 enum class CardTransactionKind {
     SALE,
+    CAPTURE,
 }
 
 /**
