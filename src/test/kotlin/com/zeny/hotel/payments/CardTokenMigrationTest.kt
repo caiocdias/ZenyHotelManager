@@ -165,7 +165,7 @@ class CardTokenMigrationTest(
                 column shouldNotContainIgnoringCase "cvv"
             }
         }
-        val migration = Path.of("src/main/resources/db/migration/payments/V2026_11_27_1600__create_card_tokens.sql")
+        val migration = Path.of("src/main/resources/db/migration/payments/V2026_11_29_1000__create_card_tokens.sql")
         Files.readString(migration).lowercase().let { sql ->
             Regex("\\b(pan|card_number|cvv|cvc)\\b").containsMatchIn(sql.replace(Regex("--.*"), "")) shouldBe false
         }
