@@ -89,6 +89,7 @@ Integrar os meios de pagamento e a emissão fiscal ao servidor: cobrança Pix co
 | H15 | **Decidida pelo orquestrador em 2026-11-26, por delegação do usuário** (quarto lote), opção recomendada: a **guarda de PAN** saiu da E03 para a etapa nova **E21**, antes dela, e a E03 passa a depender da E21. Motivo: recontada contra o código na revisão de arquitetura do plano da E03 (rodada 1), a E03 somava cerca de cinco fatias (núcleo da guarda; cobertura de cerca de dez arquivos de DTO e teste de arquitetura; núcleo do TEF; expiração e divergência do TEF; conta e reembolso manual), acima do teto de 3 (mesma razão da H9 à H13). Alternativa descartada: uma fatia de mais de 12 arquivos como exceção. | Só muda a organização; revisável pelo usuário. | E03, E21 |
 | H16 | **Decidida pelo usuário em 2026-11-27** (entrevista de abertura do quinto lote, opção recomendada): na E20, o token de cartão fica no `payments` com dono `RESERVATION` + id, e a reserva o associa por um endpoint do `reservations.web` (`POST /reservations/{id}/card-tokens`), que confere a reserva e a permissão e chama a `PaymentsApi`. Aresta nova **`reservations → payments`** (camada inferior, acíclica, permitida pela regra por camadas), acrescentada à tabela da ARCHITECTURE §3.1, ao `ReservationsModule` e ao `ModularityTest` na E20; a ligação com a garantia (`GuaranteeMethod`) fica no `reservations` (E04 ou M8). Alternativas descartadas: dono opaco num endpoint do `payments.web` (o `payments` não confere a reserva nem a permissão dela, e a ligação com a garantia exigiria a aresta depois); passar pela `BillingApi` com o token dono da conta (o `billing` viraria repasse de algo que não é lançamento financeiro). | Se errada, a aresta sai e o endpoint muda de módulo, sem mudar o formato do token. | E20 |
 | H17 | **Decidida pelo orquestrador em 2026-11-27, por delegação do usuário** (quinto lote; intervenção humana só para arquitetura), opção recomendada: a E18 foi **dividida**. A E18 fica com o lado `payments` (porta `TerminalProvider` e `FAKE_PSP`, terminais por apelido, intenção Smart POS e pedido `START_TERMINAL_OPERATION`, verificação pela consulta com polling, expiração com prova, aprovado tardio pelo polling e a venda na `card_transaction`); a etapa nova **E22** fica com o webhook do terminal e o Smart POS na conta (pedido de recebimento, envio, leitura, contrato dos clientes). A E19, a E04, a E05 e a E10 passam a depender também da E22. Motivo: recontada contra o código na revisão de arquitetura do plano da E18 (rodada 0, I7), a etapa somava quatro fatias, acima do teto de 3 (mesma razão da H9 à H15). Alternativa descartada: uma fatia de 14 ou 15 arquivos como exceção. | Só muda a organização; revisável pelo usuário. | E18, E22, E19, E04, E05, E10 |
+| H18 | **Decidida pelo orquestrador em 2026-11-29, por delegação do usuário** (oitavo lote, cadeia automática; intervenção humana só para arquitetura), opção recomendada: a E19 foi **dividida em três**. A E19 fica com a pré-autorização e a captura no **TEF**, no lado `payments` (pré-autorização reportada pelo cliente em duas fases, captura total ou parcial com liberação da sobra, captura acima do autorizado recusada, liberação sem captura, validade configurável), consumida pela caução da E04; a etapa nova **E24** fica com o cancelamento e o estorno da venda de cartão com aprovação, nos dois modos, pela conta (o `refundSupport` do cartão, o cancelamento da order vencida no terminal e as notas obrigatórias da E22 sobre `chargeStatus`/`held`), e leva o critério `403 APPROVAL_REQUIRED`; a etapa nova **E23** fica com a pré-autorização, a captura e a liberação no **Smart POS** pela porta do terminal e pelo `FAKE_PSP`, e reaproveita a operação de cancelar a order da E24. A E04 e a E10 passam a depender também da E23 e da E24. Motivo: a conferência no código mostrou cerca de sete fatias (agregado da pré-autorização e reporte TEF; captura e liberação TEF; operações novas da porta do terminal e do `FAKE_PSP`; verificação da pré-autorização Smart POS; cancelamento da order vencida; estorno Smart POS pela porta; estorno TEF reportado com aprovação na conta), acima do teto de 3 (mesma razão da H9 à H17). A H13 descartou a divisão por modo porque repetiria pré-autorização e cancelamento em duas etapas; aqui o modelo nasce uma vez na E19 e a E23 só acrescenta o caminho da porta. Alternativas descartadas: dividir só por camada (`payments` × `billing`), que deixaria uma etapa `payments` de cinco fatias; adiar o Smart POS para a E10 (muda escopo: a D2 decide o modo de produção, mas a E18 e a E22 já entregaram o Smart POS no `FAKE_PSP`). | Só muda a organização; revisável pelo usuário. | E19, E23, E24, E04, E10 |
 | D1 | Q-05: qual PSP Pix. | Sem o fornecedor não há credenciais nem documentação para o adaptador real. | E09 (bloqueada) |
 | D2 | Q-05 e Q-13: adquirente e modo de cartão (TEF com biblioteca no cliente ou Smart POS com API em nuvem). | Define qual fluxo de cartão vai para produção e o adaptador real. | E10 (bloqueada) |
 | D3 | Q-05, Q-02 e Q-03: middleware fiscal, regime tributário, município (emissor nacional ou próprio, ISS, taxa de turismo). | Sem eles não há homologação de NFS-e/NFC-e nem validação do arredondamento (RN-02). | E11 (bloqueada) |
@@ -197,8 +198,10 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E18 | Cartão Smart POS pelo provedor | #concluida | E03 | Operação no terminal pela porta, resultado pela consulta com polling (H13, H17) |
 | E22 | Smart POS: webhook do terminal e recebimento na conta | #concluida | E18 | Aviso do terminal por webhook e Smart POS na conta, pagamento uma única vez (H17) |
 | E20 | Token de cartão para garantia | #concluida | E03 | Token do provedor para garantia de reserva, sem PAN (RF-PAG-04, H14 d) |
-| E19 | Pré-autorização, captura e cancelamento de cartão | #pendente | E03, E18, E22 | Pré-autorização, captura parcial com liberação da sobra e cancelamento com aprovação nos dois modos (H13) |
-| E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16, E17, E18, E19, E22 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
+| E19 | Pré-autorização e captura de cartão no TEF | #em-andamento | E03, E18, E22 | Pré-autorização TEF reportada pelo cliente, captura total ou parcial com liberação da sobra e liberação sem captura, no `payments` (H13, H18) |
+| E24 | Cancelamento e estorno de cartão com aprovação | #pendente | E17, E22 | Estorno da venda de cartão nos dois modos pela conta, com aprovação; cancelamento da order vencida no terminal; `refundSupport` do cartão (H18) |
+| E23 | Pré-autorização e captura no Smart POS | #pendente | E19, E24 | Pré-autorização, captura e liberação pela porta do terminal e pelo `FAKE_PSP` (H18) |
+| E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16, E17, E18, E19, E22, E23, E24 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
 | E05 | Conciliação de pagamentos | #pendente | E02, E03, E18, E22 | Transações do provedor × pagamentos, com divergências destacadas |
 
 **Fiscal**
@@ -214,7 +217,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
 | E09 | Adaptador real do PSP Pix | #bloqueada | E02 | Adaptador do PSP escolhido homologado |
-| E10 | Adaptador real do adquirente | #bloqueada | E03, E18, E19, E22 | Adaptador TEF ou Smart POS do adquirente escolhido homologado |
+| E10 | Adaptador real do adquirente | #bloqueada | E03, E18, E19, E22, E23, E24 | Adaptador TEF ou Smart POS do adquirente escolhido homologado |
 | E11 | Adaptador real do middleware fiscal | #bloqueada | E08 | NFS-e e NFC-e homologadas no middleware escolhido |
 
 **Encerramento**
@@ -1156,25 +1159,24 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
   - (b) Liberar a `Idempotency-Key` e não guardar o hash na recusa de PAN (`400 CARD_NUMBER_NOT_ACCEPTED`). Mais barato, mas só cobre esse caminho.
   - (c) Aceitar como risco documentado.
 - Notas: o registro trava a reserva antes do token (ordem reserva → tokens). Os nomes antigos das migrações (`V2026_11_27_1600`/`_1700`) seguem citados no roadmap e no plano da M8 E19, que são histórico.
-## E19 — Pré-autorização, captura e cancelamento de cartão — #pendente
+## E19 — Pré-autorização e captura de cartão no TEF — #em-andamento
 
-**Objetivo:** pré-autorizar, capturar total ou parcialmente (liberando a sobra) e cancelar transações de cartão nos dois modos (TEF e Smart POS), com o cancelamento como ação sensível (H13).
+**Objetivo:** pré-autorizar no terminal TEF, capturar total ou parcialmente (liberando a sobra) e liberar sem captura, no `payments`, com o contrato de duas fases do TEF (H14 a), para a caução da E04 (H13, H18).
 
-**Por que agora:** nasceu da divisão da E03 (H13). A caução no check-in e a captura no check-out (E04) partem dela.
+**Por que agora:** nasceu da divisão da E03 (H13) e da própria E19 (H18). A caução no check-in e a captura no check-out (E04) partem dela.
 
 **Dependências:** E03, E18, E22 (H17).
 
 **Escopo:**
 
-- Operações: pré-autorização, captura total ou parcial (libera a sobra), cancelamento (ação sensível com step-up), em TEF (reportado pelo cliente) e em Smart POS (pela porta); a operação de cancelar entra na porta.
-- Estorno de cartão pela operação do adquirente (só total, quando o adquirente não aceitar parcial), distinto da devolução Pix.
+- `payments`: a pré-autorização de cartão no TEF como agregado próprio (não é uma intenção de pagamento: só a captura vira pagamento), reportada pelo cliente em duas fases e idempotente por terminal e NSU; a validade da pré-autorização configurável; a captura total ou parcial como uma intenção TEF ligada à pré-autorização, que confirma o valor capturado (`PaymentSucceeded`) e libera a sobra; a captura acima do autorizado recusada com `code` estável; a liberação sem captura reportada pelo cliente; a expiração da pré-autorização não reportada pelo job do TEF.
 
-**Fora de escopo:** caução e renovação no fechamento (E04); adaptador real (E10).
+**Fora de escopo:** caução na conta, check-in, check-out e renovação no fechamento (E04); cancelamento e estorno da venda com aprovação (E24); pré-autorização no Smart POS (E23); adaptador real (E10).
 
 **Critérios de aceite:**
 
 - [ ] Pré-autorização seguida de captura parcial registra o valor capturado e libera a sobra; captura acima do pré-autorizado → erro com `code` estável.
-- [ ] Cancelamento sem aprovação → `403 APPROVAL_REQUIRED`; com aprovação, auditado com solicitante e aprovador.
+- [ ] O reporte da pré-autorização, da captura e da liberação é idempotente por terminal e NSU, e o aprovado tardio vira divergência registrada (H14 a), sem pagamento.
 - [ ] Build, testes e verificação do contrato oficiais passam.
 
 **Validação obrigatória:**
@@ -1187,6 +1189,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 **Notas para o plano:**
 
 - Leia o handoff da M3 E09 (`CardPreAuthorization` no `billing`, validade máxima de 90 dias, `BillingApi.cardPreAuthorizationsExpiring`) e os da E03 e da E18.
+- O critério do cancelamento com aprovação (`403 APPROVAL_REQUIRED`) foi para a E24 (H18).
 
 **Bloqueios:** Nenhum bloqueio conhecido.
 
@@ -1205,13 +1208,111 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
+## E24 — Cancelamento e estorno de cartão com aprovação — #pendente
+
+**Objetivo:** cancelar (estornar) a venda de cartão nos dois modos a partir da conta, como ação sensível com aprovação, e cancelar no terminal a order Smart POS da intenção vencida (H13, H18).
+
+**Por que agora:** nasceu da divisão da E19 (H18). A E04 (reembolso do cartão na conta) e a E23 (liberação da pré-autorização no Smart POS, pela mesma operação de cancelar a order) partem dela.
+
+**Dependências:** E17, E22.
+
+**Escopo:**
+
+- `payments`: a operação de cancelar a order entra na porta do terminal e no `FAKE_PSP`; a order pendente da intenção Smart POS vencida é cancelada no terminal; o estorno da venda Smart POS pela operação do adquirente (só total, quando o adquirente não aceitar parcial), distinto da devolução Pix; o estorno da venda TEF reportado pelo cliente em duas fases; o `refundSupport` do cartão passa a `SUPPORTED`.
+- `billing`: o estorno do cartão pelo pedido de reembolso integrado da E17, com aprovação; a regra do reembolso manual (H14 c) passa a apontar o cartão para `/refund-requests`.
+- Contrato: as notas obrigatórias da E22 (a descrição de `chargeStatus`/`held` e o `chargeStatus = SUCCEEDED` fixo do pagamento).
+
+**Fora de escopo:** pré-autorização (E19, E23); caução (E04); adaptador real (E10).
+
+**Critérios de aceite:**
+
+- [ ] Cancelamento sem aprovação → `403 APPROVAL_REQUIRED`; com aprovação, auditado com solicitante e aprovador.
+- [ ] A order Smart POS da intenção vencida é cancelada no terminal pelo adaptador falso, e um aprovado nela continua virando divergência.
+- [ ] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- Leia os handoffs da E16, da E17, da E03, da E18 e da E22 (notas "E19" deles, que passam a esta etapa) e a matriz `docs/payments/provider-port-matrix.md` (cancelar e reembolsar a order).
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- O estorno parcial de cartão depende do adquirente: só total até a E10.
+
+**Evidências e handoff:**
+
+- Plano: —
+- Commits: —
+- Revisão final: —
+- Critérios verificados: —
+- Decisões para o usuário: —
+- Notas para a próxima etapa: —
+
+---
+
+## E23 — Pré-autorização e captura no Smart POS — #pendente
+
+**Objetivo:** pré-autorizar, capturar total ou parcialmente (liberando a sobra) e liberar no Smart POS pela porta do terminal, sobre o modelo da E19 (H18).
+
+**Por que agora:** nasceu da divisão da E19 (H18). A caução no Smart POS (E04) parte dela.
+
+**Dependências:** E19, E24 (a operação de cancelar a order).
+
+**Escopo:**
+
+- `payments`: as operações de pré-autorização, captura e liberação na porta do terminal e no `FAKE_PSP`; o envio pelos pedidos da E14; a verificação pela consulta com polling e webhook; a pré-autorização da E19 no modo `SMART_POS`.
+
+**Fora de escopo:** caução na conta (E04); adaptador real (E10).
+
+**Critérios de aceite:**
+
+- [ ] Pré-autorização Smart POS seguida de captura parcial registra o valor capturado e libera a sobra; captura acima do pré-autorizado → o mesmo erro da E19.
+- [ ] O resultado incerto de cada operação é conciliado pela consulta, sem repetir às cegas (ARCHITECTURE §12).
+- [ ] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- Leia os handoffs da E18, da E22, da E19 e da E24. A API Orders do adquirente de exemplo pode não ter pré-autorização no Point: confira e registre na matriz; o adaptador real fica com a E10.
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Pré-autorização no terminal pode não existir no adquirente escolhido (Q-13): a porta fica neutra e a E10 confere.
+
+**Evidências e handoff:**
+
+- Plano: —
+- Commits: —
+- Revisão final: —
+- Critérios verificados: —
+- Decisões para o usuário: —
+- Notas para a próxima etapa: —
+
+---
+
 ## E04 — Caução, renovação e reembolso — #pendente
 
 **Objetivo:** implementar a caução da RF-CTA-08: pré-autorização de cartão (ou cobrança Pix) no check-in, captura total ou parcial no check-out com liberação da sobra, renovação de pré-autorizações perto do vencimento como etapa do fechamento do dia, e reembolsos com aprovação (RF-CTA-15).
 
 **Por que agora:** depende dos fluxos de Pix (E02) e cartão (E03) e é o que liga pagamentos integrados à recepção.
 
-**Dependências:** E02, E03, E15 (H10), E16 (H11), E17 (H12), E18 e E19 (H13), E22 (H17). Independente de E05 (podem rodar em branches separadas); conflito de edição em `api/openapi.yaml`.
+**Dependências:** E02, E03, E15 (H10), E16 (H11), E17 (H12), E18 e E19 (H13), E22 (H17), E23 e E24 (H18). Independente de E05 (podem rodar em branches separadas); conflito de edição em `api/openapi.yaml`.
 
 **Escopo:**
 
@@ -1565,7 +1666,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** é a primeira integração real com adquirente; caução e PDV dependem dela em produção.
 
-**Dependências:** E03, E18 e E19 (H13), E22 (H17). Independente de E09 e E11 (podem rodar em branches separadas); conflito de edição na configuração de integrações.
+**Dependências:** E03, E18 e E19 (H13), E22 (H17), E23 e E24 (H18). Independente de E09 e E11 (podem rodar em branches separadas); conflito de edição na configuração de integrações.
 
 **Escopo:** Smart POS: adaptador (a criar em `payments/infrastructure/`) com testes de contrato e homologação. TEF: ajustes no contrato de reporte do cliente conforme a biblioteca escolhida (SiTef, PayGo ou outra) e documentação para o repositório do cliente; importação do extrato do adquirente para a conciliação (E05). Tokenização pelo componente do provedor. Validade real da pré-autorização para a renovação (E04).
 
@@ -1746,3 +1847,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-11-28 — **preparação para a cadeia automática de lotes** (decisão do usuário; skill `development-roadmap`, modo atualização, nesta branch, com a E20 `#em-andamento`). Armadilha de migração no cabeçalho e nas notas da E20: a `main` já tem a `V2026_11_27_1800__create_fnrh_report_integration_status.sql` (M8 E19), que vai à produção em 03/12, e as migrações da E20 (`V2026_11_27_1600__create_card_tokens.sql` e `V2026_11_27_1700__require_no_end_actor_on_active_card_tokens.sql`) precisam ser renumeradas acima dela antes do merge, com a conferência no fechamento do lote. Restrição de produção desde 2026-12-03 (migração só aditiva ou em duas fases). Sincronização da regra 2 restrita à etapa em execução ("Como usar" e passo "Conferência"). Nenhuma etapa renumerada; tags, evidências e handoffs inalterados.
 - 2026-11-29 (orquestrador, sexto lote, cadeia automática): E20 `#bloqueada` só pelo gate final, que caiu duas vezes por ambiente (token de cartão para garantia; construída e revisada, fora da `main`), retomada do ledger; migrações renumeradas para `V2026_11_29_1000`/`_1100` depois de integrar a `main` na branch; nenhuma tag de etapa não executada mudou.
 - 2026-11-29 (orquestrador, sétimo lote, cadeia automática): E20 `#concluida` pela ação de desbloqueio (gate de novo no `ed112b7`, código igual ao `70a73de`, com o Docker Desktop iniciado: BUILD SUCCESSFUL, 5857 testes, 0 falhas); integrada na `main` no fim do lote. Próxima elegível: E19.
+- 2026-11-29 (orquestrador, oitavo lote, cadeia automática): H18 decidida por delegação do usuário: a E19 foi dividida (fica com a pré-autorização e a captura no TEF, no `payments`) e as etapas novas E24 (cancelamento e estorno de cartão com aprovação) e E23 (pré-autorização e captura no Smart POS) foram criadas; a E04 e a E10 passam a depender delas. O M7 passa a ter 24 etapas. E19 `#em-andamento`. Nenhuma tag de etapa não executada mudou.
