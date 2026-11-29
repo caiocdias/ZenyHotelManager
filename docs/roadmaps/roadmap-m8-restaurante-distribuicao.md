@@ -216,7 +216,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E10 | Backup contínuo e restauração testada | #concluida | — | Serviço `backup` no compose, WAL contínuo com cópia externa, espelhamento do bucket, restauração documentada |
 | E14 | Migrações fora da `api` | #concluida | — | Migração em container de uso único e `api` sem as credenciais do dono dos schemas |
 | E15 | Re-cifragem de todos os valores cifrados | #pendente | — | Job para cada valor cifrado, com toda chave antiga retirável do anel |
-| E16 | Expurgo dos dados sensíveis da FNRH | #pendente | — | Job de expurgo no prazo da Q-07, com simulação, auditoria e guarda de submissão pendente |
+| E16 | Expurgo dos dados sensíveis da FNRH | #em-andamento | — | Job de expurgo no prazo da Q-07, com simulação, auditoria e guarda de submissão pendente |
 | E17 | Cadeia de dependências pronta para produção | #concluida | — | `opentelemetry-api` corrigido, decisões de checksums e de scanner no CI aplicadas |
 | E18 | Coleta e entrega de alertas | #concluida | E10 | Prometheus e Alertmanager no compose, com alerta entregue a uma pessoa |
 | E19 | Pendências da FNRH agrupadas com a integração desligada | #concluida | — | Uma pendência por tipo no fechamento, em vez de uma por submissão, enquanto a FNRH não estiver configurada |
@@ -955,7 +955,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E16 — Expurgo dos dados sensíveis da FNRH — #pendente
+## E16 — Expurgo dos dados sensíveis da FNRH — #em-andamento
 
 **Objetivo:** expurgar raça/cor e deficiência no prazo da Q-07 (padrão: 30 dias após o check-out, configurável), por um job semanal, antes de o hotel receber o primeiro hóspede real (RN-19).
 
