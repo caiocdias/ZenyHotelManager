@@ -108,10 +108,16 @@ class CardAuthorizationStartTest(
         approved.toString() shouldNotContain report.nsu!!
         approved.toString() shouldNotContain "AUTH01"
 
-        clock.advance(Duration.ofDays(7))
+        // O contexto e o banco são compartilhados: o relógio volta no fim, para nada ficar à frente da hora real.
+        val start = clock.instant()
+        try {
+            clock.advance(Duration.ofDays(7))
 
-        payments.cardAuthorization(id).shouldNotBeNull().status shouldBe CardAuthorizationStatus.EXPIRED
-        support.statusOf(id) shouldBe "AUTHORIZED"
+            payments.cardAuthorization(id).shouldNotBeNull().status shouldBe CardAuthorizationStatus.EXPIRED
+            support.statusOf(id) shouldBe "AUTHORIZED"
+        } finally {
+            clock.advance(Duration.between(clock.instant(), start))
+        }
     }
 
     @Test

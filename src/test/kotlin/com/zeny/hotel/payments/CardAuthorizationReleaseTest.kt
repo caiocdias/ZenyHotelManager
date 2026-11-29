@@ -51,14 +51,20 @@ class CardAuthorizationReleaseTest(
     @Test
     fun `an authorization past its validity is still released`() {
         val id = support.authorized("500.00")
-        clock.advance(properties.tef.preAuthorizationValidity + Duration.ofMinutes(1))
-        payments.cardAuthorization(id)?.status shouldBe CardAuthorizationStatus.EXPIRED
+        // O contexto e o banco são compartilhados: o relógio volta no fim, para nada ficar à frente da hora real.
+        val start = clock.instant()
+        try {
+            clock.advance(properties.tef.preAuthorizationValidity + Duration.ofMinutes(1))
+            payments.cardAuthorization(id)?.status shouldBe CardAuthorizationStatus.EXPIRED
 
-        payments.reportCardAuthorizationRelease(id, terminal.approved(amount = "500.00")) shouldBe
-            CardReportOutcome.RECORDED
+            payments.reportCardAuthorizationRelease(id, terminal.approved(amount = "500.00")) shouldBe
+                CardReportOutcome.RECORDED
 
-        payments.cardAuthorization(id)?.status shouldBe CardAuthorizationStatus.RELEASED
-        support.capturedAndReleased(id) shouldBe ("0.00" to "500.00")
+            payments.cardAuthorization(id)?.status shouldBe CardAuthorizationStatus.RELEASED
+            support.capturedAndReleased(id) shouldBe ("0.00" to "500.00")
+        } finally {
+            clock.advance(Duration.between(clock.instant(), start))
+        }
     }
 
     @Test

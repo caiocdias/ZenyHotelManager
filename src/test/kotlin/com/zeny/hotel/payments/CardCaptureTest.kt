@@ -120,18 +120,19 @@ class CardCaptureTest(
     fun `an authorization past its validity or expired by the job is CARD_AUTHORIZATION_EXPIRED`() {
         val stale = support.authorized("500.00")
         val unreported = support.start("500.00", Duration.ofMinutes(1))
-        clock.advance(properties.tef.preAuthorizationValidity + Duration.ofMinutes(1))
-        job.run()
+        ahead(properties.tef.preAuthorizationValidity + Duration.ofMinutes(1)) {
+            job.run()
 
-        payments.cardAuthorization(stale)?.status shouldBe CardAuthorizationStatus.EXPIRED
-        support.statusOf(stale) shouldBe "AUTHORIZED"
-        support.statusOf(unreported) shouldBe "EXPIRED"
-        listOf(stale, unreported).forEach { id ->
-            shouldThrow<BusinessRuleException> { support.capture(id, "600.00") }.code shouldBe
-                PaymentsErrorCodes.CARD_AUTHORIZATION_EXPIRED
-            shouldThrow<InvalidInputException> { support.capture(id, "0.00") }.code shouldBe
-                PaymentsErrorCodes.PAYMENT_INTENT_INVALID
-            support.captureIntents(id) shouldBe 0
+            payments.cardAuthorization(stale)?.status shouldBe CardAuthorizationStatus.EXPIRED
+            support.statusOf(stale) shouldBe "AUTHORIZED"
+            support.statusOf(unreported) shouldBe "EXPIRED"
+            listOf(stale, unreported).forEach { id ->
+                shouldThrow<BusinessRuleException> { support.capture(id, "600.00") }.code shouldBe
+                    PaymentsErrorCodes.CARD_AUTHORIZATION_EXPIRED
+                shouldThrow<InvalidInputException> { support.capture(id, "0.00") }.code shouldBe
+                    PaymentsErrorCodes.PAYMENT_INTENT_INVALID
+                support.captureIntents(id) shouldBe 0
+            }
         }
     }
 
@@ -155,20 +156,21 @@ class CardCaptureTest(
     fun `an approved capture after its intent expired is a discrepancy and the authorization stays intact`() {
         val id = support.authorized("500.00")
         val late = support.capture(id, "300.00")
-        clock.advance(properties.tef.intentValidity + Duration.ofMinutes(1))
-        job.run()
-        payments.intent(late)?.status shouldBe PaymentIntentStatus.EXPIRED
+        ahead(properties.tef.intentValidity + Duration.ofMinutes(1)) {
+            job.run()
+            payments.intent(late)?.status shouldBe PaymentIntentStatus.EXPIRED
 
-        payments.reportCardResult(late, terminal.approved(amount = "300.00")) shouldBe CardReportOutcome.DISCREPANCY
+            payments.reportCardResult(late, terminal.approved(amount = "300.00")) shouldBe CardReportOutcome.DISCREPANCY
 
-        discrepancies(late) shouldBe 1
-        terminal.publications(PaymentSucceeded::class.java, late) shouldBe 0
-        support.statusOf(id) shouldBe "AUTHORIZED"
-        support.capturedAndReleased(id) shouldBe ("0.00" to "0.00")
-        support.transactionKinds(late) shouldBe listOf("CAPTURE")
-        val again = support.capture(id, "300.00")
-        payments.reportCardResult(again, terminal.approved(amount = "300.00")) shouldBe CardReportOutcome.RECORDED
-        support.statusOf(id) shouldBe "CAPTURED"
+            discrepancies(late) shouldBe 1
+            terminal.publications(PaymentSucceeded::class.java, late) shouldBe 0
+            support.statusOf(id) shouldBe "AUTHORIZED"
+            support.capturedAndReleased(id) shouldBe ("0.00" to "0.00")
+            support.transactionKinds(late) shouldBe listOf("CAPTURE")
+            val again = support.capture(id, "300.00")
+            payments.reportCardResult(again, terminal.approved(amount = "300.00")) shouldBe CardReportOutcome.RECORDED
+            support.statusOf(id) shouldBe "CAPTURED"
+        }
     }
 
     @Test
@@ -210,6 +212,23 @@ class CardCaptureTest(
         val trail = cardTrail().joinToString("\n")
         trail shouldNotContain checkNotNull(report.nsu)
         trail shouldNotContain "SECRETAUTH"
+    }
+
+    /**
+     * Roda [block] com o relógio [by] à frente e o devolve no fim: o contexto e o banco são compartilhados, então nada
+     * fica à frente da hora real.
+     */
+    private fun ahead(
+        by: Duration,
+        block: () -> Unit,
+    ) {
+        val start = clock.instant()
+        clock.advance(by)
+        try {
+            block()
+        } finally {
+            clock.advance(Duration.between(clock.instant(), start))
+        }
     }
 
     /** A trilha das ações de cartão (o início da captura, o reporte e a pré-autorização), com os retratos. */
