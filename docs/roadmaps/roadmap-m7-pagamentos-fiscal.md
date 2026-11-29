@@ -196,7 +196,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E03 | Cartão TEF | #concluida | E01, E14, E21 | Cartão reportado pelo cliente (TEF) em duas fases com "não verificado" e reembolso manual só sem devolução pelo provedor (H13, H14, H15) |
 | E18 | Cartão Smart POS pelo provedor | #concluida | E03 | Operação no terminal pela porta, resultado pela consulta com polling (H13, H17) |
 | E22 | Smart POS: webhook do terminal e recebimento na conta | #concluida | E18 | Aviso do terminal por webhook e Smart POS na conta, pagamento uma única vez (H17) |
-| E20 | Token de cartão para garantia | #bloqueada | E03 | Token do provedor para garantia de reserva, sem PAN (RF-PAG-04, H14 d) |
+| E20 | Token de cartão para garantia | #em-andamento | E03 | Token do provedor para garantia de reserva, sem PAN (RF-PAG-04, H14 d) |
 | E19 | Pré-autorização, captura e cancelamento de cartão | #pendente | E03, E18, E22 | Pré-autorização, captura parcial com liberação da sobra e cancelamento com aprovação nos dois modos (H13) |
 | E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16, E17, E18, E19, E22 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
 | E05 | Conciliação de pagamentos | #pendente | E02, E03, E18, E22 | Transações do provedor × pagamentos, com divergências destacadas |
@@ -1084,7 +1084,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
   - Captura do brain: `00 Inbox/2026-11-27 - ZenyHotelManager - atualização m7-pagamentos-fiscal E22 - a907df40.md`.
   - `cardOf` dá `500` se a intenção de um pedido sumir (ela nunca é apagada; mesmo padrão do `RefundRequestService`).
   - Lacunas de teste que ficaram: o aviso repetido de intenção confirmada pelo webhook contando consultas; o pedido pendente cuja busca acha uma order que não casa; o `retry` por SQL com atraso de 1,2 s no `TerminalOperationExpiryTest`; o `withClue` do `PaymentsApiTest`; e as herdadas da E18 (apelido repontado, atomicidade da criação, isolamento do `checkDue`).
-## E20 — Token de cartão para garantia — #bloqueada
+## E20 — Token de cartão para garantia — #em-andamento
 
 **Objetivo:** guardar o token gerado pelo componente do provedor para garantia de reserva (RF-PAG-04), sem PAN nem CVV, e associá-lo a um titular/reserva (H14 d).
 
