@@ -22,6 +22,7 @@ import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import org.flywaydb.core.Flyway
+import org.flywaydb.core.api.FlywayException
 import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
@@ -139,26 +140,43 @@ class MigrationEntryPointAttackTest {
         log shouldNotContain ROW_VALUE
     }
 
-    /** A mesma falha, com o parâmetro na URL: o teste acima é o que falta na [MigrationMain], não no driver. */
+    /** A mesma falha, com o parâmetro na URL de `ZENY_DB_URL`: a [MigrationMain] o respeita. */
     @Test
     fun `with logServerErrorDetail off in the url the row value stays out of the migration log`() {
-        val url = SchemaOwnerPostgresContainer.freshDatabase()
-        val withoutDetail = "$url?logServerErrorDetail=false"
+        val withoutDetail = "${SchemaOwnerPostgresContainer.freshDatabase()}?logServerErrorDetail=false"
 
         val (status, log) = capturingLog { MigrationMain.migrate(settings(withoutDetail), DEFAULT + DETAIL) }
-        val (rawStatus, rawLog) =
-            capturingLog {
-                MigrationMain.migrate(
-                    settings(SchemaOwnerPostgresContainer.freshDatabase()),
-                    DEFAULT + DETAIL,
-                )
-            }
 
         status shouldBe 1
         log shouldContain "entrypoint_detail_probe"
         log shouldNotContain ROW_VALUE
-        rawStatus shouldBe 1
-        rawLog shouldContain ROW_VALUE
+    }
+
+    /**
+     * Controle da migração de prova: um Flyway montado direto, sem a [MigrationMain] e com a URL sem o parâmetro (o
+     * padrão do driver), leva o valor de linha à mensagem da exceção. Sem isso, os dois testes acima passariam também
+     * com uma migração de prova que não vazasse nada.
+     */
+    @Test
+    fun `the probe migration leaks the row value through a connection without the protection`() {
+        val url = SchemaOwnerPostgresContainer.freshDatabase()
+        val flyway =
+            ZenyFlywayConfiguration
+                .apply(
+                    Flyway
+                        .configure()
+                        .dataSource(
+                            url,
+                            SchemaOwnerPostgresContainer.OWNER_USERNAME,
+                            SchemaOwnerPostgresContainer.ownerPassword,
+                        ).locations(*(DEFAULT + DETAIL).toTypedArray()),
+                    PostgresContainer.APP_USERNAME,
+                ).load()
+
+        val error = shouldThrow<FlywayException> { flyway.migrate() }
+
+        generateSequence<Throwable>(error) { it.cause }.joinToString("\n") { it.message.orEmpty() } shouldContain
+            ROW_VALUE
     }
 
     private fun settings(url: String) =
