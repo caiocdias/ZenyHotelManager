@@ -1,5 +1,5 @@
 # Biblioteca comum dos roteiros curl do gate de marco (M5 E12, M6 E12): os argumentos e as recusas, o check/redact,
-# o HTTP, o psql do dono, o diário do fnrh-mock, os operadores, os dados de hóspede, a varredura de vazamento e o laço
+# o HTTP, o psql do superusuário, o diário do fnrh-mock, os operadores, os dados de hóspede, a varredura de vazamento e o laço
 # das seções. Um lugar só para os controles de segredo: uma correção aqui vale para todos os roteiros.
 #
 # Uso, no começo de um roteiro (docker/gate/<roteiro>-roteiro.sh), depois do set -uo pipefail e do umask 077:
@@ -59,7 +59,7 @@ done
 DC=(docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f "$ROOT/docker/compose.yaml" -f "$ROOT/docker/gate/compose.gate.yaml")
 
 # A varredura de vazamento (leak_sweep): os serviços varridos e se o diário do fnrh-mock entra (o roteiro troca depois do source).
-SWEEP_SERVICES=(api db proxy storage storage-init)
+SWEEP_SERVICES=(api migrate db proxy storage storage-init)
 SWEEP_MOCK=1
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/$ROTEIRO-roteiro.XXXXXX")
@@ -206,7 +206,7 @@ is_money() {
     [[ $1 =~ ^[0-9]+\.[0-9]{2}$ ]]
 }
 
-# require_uuid <nome> <valor>: um id só entra no SQL do dono se for um UUID (senão nada roda e a conferência falha).
+# require_uuid <nome> <valor>: um id só entra no SQL do superusuário se for um UUID (senão nada roda e a conferência falha).
 require_uuid() {
     is_uuid "$2" && return 0
     printf 'id inválido para o SQL: %s\n' "$1" >&2
@@ -281,7 +281,7 @@ starts_with_pdf() {
     [ "$(head -c 5 "$T/body")" = "%PDF-" ]
 }
 
-# --- Banco (psql do dono, SQL pela entrada padrão) e o diário do fnrh-mock ------------------------------------------
+# --- Banco (psql do superusuário, SQL pela entrada padrão) e o diário do fnrh-mock ------------------------------------------
 
 # O stderr do psql (e do compose) nunca sai cru: num erro, o psql ecoa o comando (LINE n:, QUERY:), que pode levar
 # um segredo (o token do agente vai no SQL); ele passa pelo redact antes de ir para a saída (e para o .out).
@@ -520,6 +520,7 @@ env_value() {
 # Os segredos do env do gate (banco, MinIO, chaves de cifragem e do JWT): redigidos na saída e procurados na varredura.
 register_env_secrets() {
     local v
+    secret "$(env_value ZENY_DB_ADMIN_PASSWORD)" "senha do banco"
     secret "$(env_value ZENY_DB_MIGRATION_PASSWORD)" "senha do banco"
     secret "$(env_value ZENY_DB_PASSWORD)" "senha do banco"
     secret "$(env_value ZENY_STORAGE_ROOT_PASSWORD)" "senha do MinIO"
@@ -653,7 +654,7 @@ log_review() {
 
 # leak_sweep <seção> <mínimo de valores>: a varredura, sempre a última seção. Antes dela, a revisão do log da api
 # (log_review): a lista dos WARN e ERROR distintos, as linhas que não são JSON, nenhum ERROR e nenhum WARN fora de
-# WARN_ALLOWED. Os logs dos serviços de SWEEP_SERVICES (api, db, proxy, storage e storage-init; o fnrh-mock fica de fora: faz o papel
+# WARN_ALLOWED. Os logs dos serviços de SWEEP_SERVICES (api, migrate, db, proxy, storage e storage-init; o fnrh-mock fica de fora: faz o papel
 # do Serpro) e a própria saída do roteiro (com a lista) não contêm nenhum valor registrado com secret nem o prefixo de
 # um JWT; na falha, só o tipo do valor achado. O mínimo conta valores distintos.
 leak_sweep() {

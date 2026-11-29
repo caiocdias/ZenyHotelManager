@@ -6,7 +6,7 @@
 #   docker/prod/preflight.sh <arquivo-env>
 #
 # Saída 0: sem erros (os avisos não falham); 1: ao menos um erro; 2: erro de uso (sem argumento, arquivo inexistente).
-# Recusa: arquivo que não seja modo 600 e do usuário; variável obrigatória ausente ou vazia; ZENY_TLS_ISSUER definida e
+# Recusa: papéis do banco com nomes repetidos (superusuário, dono dos schemas e aplicação); arquivo que não seja modo 600 e do usuário; variável obrigatória ausente ou vazia; ZENY_TLS_ISSUER definida e
 # diferente de acme; COMPOSE_PROFILES com backup-target-local; destino do backup vazio, backup-target ou local;
 # ZENY_BACKUP_S3_CA_FILE definida; segredo com valor público de desenvolvimento ou com menos de 16 caracteres;
 # destino dos alertas (ZENY_ALERT_EMAIL_TO, _EMAIL_FROM, _SMTP_HOST, _SMTP_USERNAME e _SMTP_PASSWORD ausentes ou vazios;
@@ -61,11 +61,21 @@ local_endpoint() {
 }
 
 # ---------- obrigatórias (identificadores, domínio, versão, destino) ----------
-for v in ZENY_DOMAIN ZENY_ACME_EMAIL ZENY_VERSION ZENY_DB_MIGRATION_USERNAME ZENY_DB_USERNAME ZENY_ENCRYPTION_ACTIVE_KEY_ID \
+for v in ZENY_DOMAIN ZENY_ACME_EMAIL ZENY_VERSION ZENY_DB_ADMIN_USERNAME ZENY_DB_MIGRATION_USERNAME ZENY_DB_USERNAME ZENY_ENCRYPTION_ACTIVE_KEY_ID \
     ZENY_JWT_ACTIVE_KEY_ID ZENY_STORAGE_ROOT_USER ZENY_STORAGE_ACCESS_KEY ZENY_STORAGE_MIRROR_ACCESS_KEY ZENY_BACKUP_S3_REGION \
     ZENY_BACKUP_S3_BUCKET ZENY_BACKUP_S3_ACCESS_KEY ZENY_BACKUP_FILES_BUCKET; do
     filled "$v" || err "$v: ausente ou vazia"
 done
+
+# ---------- papéis do banco: superusuário, dono dos schemas e aplicação, distintos dois a dois (E14) ----------
+if filled ZENY_DB_ADMIN_USERNAME && filled ZENY_DB_MIGRATION_USERNAME && filled ZENY_DB_USERNAME; then
+    [ "$(val ZENY_DB_ADMIN_USERNAME)" != "$(val ZENY_DB_MIGRATION_USERNAME)" ] ||
+        err "ZENY_DB_ADMIN_USERNAME: igual a ZENY_DB_MIGRATION_USERNAME (o dono dos schemas não pode ser o superusuário)"
+    [ "$(val ZENY_DB_MIGRATION_USERNAME)" != "$(val ZENY_DB_USERNAME)" ] ||
+        err "ZENY_DB_MIGRATION_USERNAME: igual a ZENY_DB_USERNAME (a aplicação não pode ser o dono dos schemas)"
+    [ "$(val ZENY_DB_ADMIN_USERNAME)" != "$(val ZENY_DB_USERNAME)" ] ||
+        err "ZENY_DB_ADMIN_USERNAME: igual a ZENY_DB_USERNAME (a aplicação não pode ser o superusuário)"
+fi
 
 # ---------- destino dos alertas (E18): o Alertmanager entrega por e-mail; a senha só não pode ser vazia ----------
 for v in ZENY_ALERT_EMAIL_TO ZENY_ALERT_EMAIL_FROM ZENY_ALERT_SMTP_HOST ZENY_ALERT_SMTP_USERNAME ZENY_ALERT_SMTP_PASSWORD; do
@@ -80,11 +90,11 @@ check_secret() {
     local v=$1 s
     s=$(val "$v")
     case $s in
-        zeny | zeny_app | zeny-app-dev-only | minioadmin) err "$v: valor público de desenvolvimento"; return ;;
+        zeny | zeny_admin | zeny_app | zeny-app-dev-only | minioadmin) err "$v: valor público de desenvolvimento"; return ;;
     esac
     [ "${#s}" -ge 16 ] || err "$v: menos de 16 caracteres"
 }
-for v in ZENY_DB_MIGRATION_PASSWORD ZENY_DB_PASSWORD ZENY_ENCRYPTION_KEYS ZENY_JWT_KEYS ZENY_STORAGE_ROOT_PASSWORD \
+for v in ZENY_DB_ADMIN_PASSWORD ZENY_DB_MIGRATION_PASSWORD ZENY_DB_PASSWORD ZENY_ENCRYPTION_KEYS ZENY_JWT_KEYS ZENY_STORAGE_ROOT_PASSWORD \
     ZENY_STORAGE_SECRET_KEY ZENY_STORAGE_MIRROR_SECRET_KEY ZENY_BACKUP_CIPHER_PASS ZENY_BACKUP_S3_SECRET_KEY; do
     if filled "$v"; then check_secret "$v"; else err "$v: ausente ou vazia"; fi
 done

@@ -37,35 +37,26 @@ Profiles disponíveis: `local` e `prod`. As versões de dependências e plugins 
 
 PostgreSQL 18, com um schema por módulo e migrações Flyway em `src/main/resources/db/migration/<módulo>/V<aaaa>_<mm>_<dd>_<hhmm>__<descricao>.sql` (passo a passo para um módulo novo na nota "Schemas, migrações e views de relatório" do Second Brain do projeto).
 
-O banco tem **dois papéis** (ARCHITECTURE §11):
+O banco tem **três papéis** (ARCHITECTURE §11), cada um com credencial própria e em um só lugar:
 
-- o **dono dos schemas**, usado só pelo Flyway para migrar (`ZENY_DB_MIGRATION_USERNAME` e `ZENY_DB_MIGRATION_PASSWORD`);
-- o **papel da aplicação** (`ZENY_DB_USERNAME` e `ZENY_DB_PASSWORD`), com que o servidor conecta. Ele só lê e escreve linhas: não cria, altera nem remove tabelas (nem temporárias), e na trilha de auditoria só lê e insere.
+- o **superusuário do banco** (`ZENY_DB_ADMIN_USERNAME` e `ZENY_DB_ADMIN_PASSWORD`, o `POSTGRES_USER` do container `db`), que só o `db`, o `backup` e a restauração recebem;
+- o **dono dos schemas** (`ZENY_DB_MIGRATION_USERNAME` e `ZENY_DB_MIGRATION_PASSWORD`), **não superusuário**, usado só pelo container `migrate` para aplicar as migrações Flyway;
+- o **papel da aplicação** (`ZENY_DB_USERNAME` e `ZENY_DB_PASSWORD`), com que a `api` conecta. Ele só lê e escreve linhas: não cria, altera nem remove tabelas (nem temporárias), na trilha de auditoria só lê e insere e no histórico do Flyway só lê.
 
-A URL vem de `ZENY_DB_URL` e vale para os dois. O papel da aplicação é criado fora das migrações, que só concedem privilégios a ele, e nenhuma senha de papel fica no repositório. Se o servidor conectar com o dono, ou com um papel que altere a trilha, ele não sobe.
+A `api` nunca recebe `ZENY_DB_MIGRATION_*` nem `ZENY_DB_ADMIN_*`. No compose, o serviço `migrate` (a mesma imagem da `api`, com o ponto de entrada `MigrationMain`) roda antes dela e sai com código 0; a `api` só sobe depois disso e, com `ZENY_FLYWAY_MODE=validate` (o padrão), só **confere** que não há migração pendente, sem aplicar nada. A URL vem de `ZENY_DB_URL` e vale para os três. Os papéis do dono e da aplicação são criados fora das migrações ([`05-create-migration-role.sh`](docker/postgres/initdb/05-create-migration-role.sh) e [`10-create-app-role.sh`](docker/postgres/initdb/10-create-app-role.sh)), que só concedem privilégios a eles, e nenhuma senha de papel fica no repositório. Se a `api` conectar com o dono, ou com um papel que altere a trilha, ela não sobe; o `migrate` recusa um dono superusuário.
 
-No profile `local`, o padrão é o banco `zeny` em `localhost:5432`, com o dono `zeny`/`zeny` e o papel da aplicação `zeny_app`/`zeny_app` (valores só de desenvolvimento). Para rodar a aplicação fora do compose (`bootRun`), suba só esse banco. O script [`docker/postgres/initdb/10-create-app-role.sh`](docker/postgres/initdb/10-create-app-role.sh) cria o papel da aplicação na primeira inicialização:
+No profile `local`, o padrão é o banco `zeny` em `localhost:5432`, com o dono `zeny`/`zeny` e o papel da aplicação `zeny_app`/`zeny_app` (valores só de desenvolvimento). O `bootRun` com o profile `local` usa `zeny.flyway.mode=migrate` e **continua migrando no boot**, com o dono padrão; não há container `migrate` nesse caminho. Para rodar a aplicação fora do compose, suba só esse banco. Os scripts de [`docker/postgres/initdb`](docker/postgres/initdb) criam o dono e o papel da aplicação na primeira inicialização (o `05-` só age se `ZENY_DB_MIGRATION_USERNAME` e `ZENY_DB_MIGRATION_PASSWORD` vierem, e o dono não pode ser o `POSTGRES_USER`, que é o superusuário):
 
 ```bash
-docker run -d --name zeny-db -e POSTGRES_DB=zeny -e POSTGRES_USER=zeny -e POSTGRES_PASSWORD=zeny \
+docker run -d --name zeny-db -e POSTGRES_DB=zeny -e POSTGRES_USER=zeny_admin -e POSTGRES_PASSWORD=zeny_admin \
+  -e ZENY_DB_MIGRATION_USERNAME=zeny -e ZENY_DB_MIGRATION_PASSWORD=zeny \
   -e ZENY_DB_USERNAME=zeny_app -e ZENY_DB_PASSWORD=zeny_app \
   -v "$PWD/docker/postgres/initdb:/docker-entrypoint-initdb.d:ro" -p 5432:5432 postgres:18
 ```
 
-O script só roda com o volume de dados vazio. Num banco criado antes da separação dos papéis, há duas saídas:
+Os scripts só rodam com o volume de dados vazio. **Banco antigo:** um volume criado quando o dono dos schemas era o superusuário (`POSTGRES_USER` = `ZENY_DB_MIGRATION_USERNAME`) só tem um caminho: recriá-lo (`docker rm -f zeny-db` e o comando acima, ou `docker compose -f docker/compose.yaml down -v` no compose). Não há migração do dono no lugar: o `REASSIGN OWNED` não tira os objetos do superusuário de bootstrap e os `ALTER DEFAULT PRIVILEGES` antigos não passam ao dono novo. Isso vale para o desenvolvimento e para a VPS de ensaio, que não têm dado real; o `migrate` recusa o dono superusuário com uma mensagem que aponta para esta seção.
 
-- recriá-lo: `docker rm -f zeny-db` e o comando acima, ou `docker compose -f docker/compose.yaml down -v` no compose;
-- criar o papel uma vez à mão, com a senha que estiver em `ZENY_DB_PASSWORD`, e reiniciar a aplicação, cujas migrações concedem os privilégios:
-
-  ```bash
-  docker exec -it zeny-db psql -U zeny -d zeny \
-    -c "CREATE ROLE zeny_app LOGIN PASSWORD '<senha>' NOSUPERUSER NOCREATEDB NOCREATEROLE" \
-    -c "REVOKE TEMPORARY ON DATABASE zeny FROM PUBLIC" -c "GRANT CONNECT ON DATABASE zeny TO zeny_app"
-  ```
-
-  No compose, troque `zeny-db` por `docker compose -f docker/compose.yaml exec db`.
-
-Uma implantação nova segue o mesmo passo: o administrador do banco cria o papel da aplicação, sem privilégios de criação, antes do primeiro boot.
+Uma implantação nova segue o mesmo passo: o volume vazio nasce com os três papéis, e o dono e a aplicação não têm privilégio de superusuário.
 
 ## Cifragem de campo
 
@@ -134,7 +125,7 @@ export ZENY_ADMIN_LOGIN=admin ZENY_ADMIN_PASSWORD="$(openssl rand -base64 18)"
 
 O [`docker/compose.yaml`](docker/compose.yaml) sobe o servidor como em produção (RNF-01): `api` (a imagem de [`docker/Dockerfile`](docker/Dockerfile)), `db` (PostgreSQL 18), `storage` (MinIO, com o bucket e o usuário de serviço da `api` criados pelo serviço `storage-init`) e `proxy` (Caddy, só HTTP local; repassa ao MinIO só o `GET`/`HEAD` de um objeto do bucket com a assinatura na URL e sem cabeçalho `Authorization`, as URLs pré-assinadas dos anexos; a listagem, a raiz do bucket e a assinatura por cabeçalho vão para a `api` e dão 401; o canal de tempo real, `/api/v1/stream`, vai à `api` sem buffer, para cada evento SSE chegar na hora). O `db` usa a imagem de [`docker/postgres/Dockerfile`](docker/postgres/Dockerfile) (`postgres:18` com o pgBackRest) e arquiva o WAL continuamente; o `backup` faz a base completa diária no destino externo (RNF-07, ARCHITECTURE §15.3). Em desenvolvimento, o destino é o `backup-target`, um segundo MinIO com TLS (profile `backup-target-local`, preparado por `backup-target-certs` e `backup-target-init`); em produção, o profile fica desligado e o destino é o storage S3 da nuvem. O `storage-mirror` copia o bucket dos anexos para o bucket de espelho do destino (`mc mirror --watch --remove`, usuário de só leitura na origem, TLS verificado); o bucket de espelho é versionado e expira as versões não correntes em `ZENY_BACKUP_FILES_NONCURRENT_DAYS` (padrão 30), e o espelho recusa o `--remove` se a origem está vazia e o destino não. O TLS público de produção está na seção "Produção (VPS)".
 
-1. Crie o `docker/.env` a partir do modelo. Ele traz o nome do banco (`ZENY_DB_NAME`, padrão `zeny`) e os dois papéis do banco: `ZENY_DB_MIGRATION_*`, o dono dos schemas e `POSTGRES_USER` do container, e `ZENY_DB_USERNAME`/`ZENY_DB_PASSWORD`, o papel da aplicação, criado na primeira inicialização do volume. Um `docker/.env` antigo precisa das duas variáveis novas e de um `ZENY_DB_USERNAME` diferente do dono; o volume antigo precisa ser recriado ou receber o papel à mão (seção "Banco de dados"). Gere também a chave de cifragem (guarde-a enquanto usar o mesmo volume do banco: o que ela cifrou só se lê com ela), a chave JWT e a senha do administrador inicial:
+1. Crie o `docker/.env` a partir do modelo. Ele traz o nome do banco (`ZENY_DB_NAME`, padrão `zeny`) e os três papéis do banco: `ZENY_DB_ADMIN_*` (o superusuário, `POSTGRES_USER` do container `db`), `ZENY_DB_MIGRATION_*` (o dono dos schemas, só do `migrate`) e `ZENY_DB_USERNAME`/`ZENY_DB_PASSWORD` (o papel da aplicação, só da `api`), todos com nomes diferentes e criados na primeira inicialização do volume. Um `docker/.env` antigo precisa das variáveis `ZENY_DB_ADMIN_*` novas e de nomes distintos para os três; o volume antigo precisa ser recriado (seção "Banco de dados"). Gere também a chave de cifragem (guarde-a enquanto usar o mesmo volume do banco: o que ela cifrou só se lê com ela), a chave JWT e a senha do administrador inicial:
 
    ```bash
    cp docker/.env.example docker/.env

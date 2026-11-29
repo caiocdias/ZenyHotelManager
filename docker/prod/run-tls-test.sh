@@ -10,7 +10,7 @@
 # Passos: (1) env sorteado pelo docker/gate/gate-env.sh num diretório temporário fora do repositório (modo 600), mais o
 # domínio zeny-tls.localhost, o emissor internal e a tag das imagens do teste (a :dev do usuário nunca é regravada);
 # (2) confere a composição de produção SEM o override de teste (só o proxy publica porta, exatamente 80/tcp e 443/tcp, a
-# lista de chaves da api, a rotação do log em todos os serviços, o destino dos alertas obrigatório e o TLS do SMTP fixo
+# lista de chaves da api (sem ZENY_DB_MIGRATION_*, com o migrate antes dela), a rotação do log em todos os serviços, o destino dos alertas obrigatório e o TLS do SMTP fixo
 # em true) e a de teste (nenhuma porta fora de 127.0.0.1), só por
 # nomes e booleanos (nunca imprime valores); (3) up -d --build, copia a raiz da CA interna do volume do Caddy e espera o
 # readiness por TLS; (4) o roteiro (troca da senha do admin, smoke-test.sh, busca de hóspede, anexo pela URL
@@ -39,9 +39,10 @@ started_at=$SECONDS
 
 DOMAIN=zeny-tls.localhost
 VERSION=tls-test
-# As chaves da api na composição de produção (nomes, nunca valores): uma a mais ou a menos reprova.
-API_KEYS=(SPRING_PROFILES_ACTIVE ZENY_DB_URL ZENY_DB_USERNAME ZENY_DB_PASSWORD ZENY_DB_MIGRATION_USERNAME
-    ZENY_DB_MIGRATION_PASSWORD ZENY_ENCRYPTION_KEYS ZENY_ENCRYPTION_ACTIVE_KEY_ID ZENY_JWT_KEYS ZENY_JWT_ACTIVE_KEY_ID
+# As chaves da api na composição de produção (nomes, nunca valores): uma a mais ou a menos reprova. Nenhuma é
+# ZENY_DB_MIGRATION_*: o dono dos schemas é só do container migrate (E14).
+API_KEYS=(SPRING_PROFILES_ACTIVE ZENY_DB_URL ZENY_DB_USERNAME ZENY_DB_PASSWORD ZENY_FLYWAY_MODE
+    ZENY_ENCRYPTION_KEYS ZENY_ENCRYPTION_ACTIVE_KEY_ID ZENY_JWT_KEYS ZENY_JWT_ACTIVE_KEY_ID
     ZENY_ADMIN_LOGIN ZENY_ADMIN_PASSWORD ZENY_STORAGE_ENDPOINT ZENY_STORAGE_PUBLIC_ENDPOINT ZENY_STORAGE_BUCKET
     ZENY_STORAGE_ACCESS_KEY ZENY_STORAGE_SECRET_KEY ZENY_FCM_CREDENTIALS)
 
@@ -161,6 +162,12 @@ pre_check "produção: o proxy publica exatamente 80/tcp e 443/tcp, sem endereç
         and all(.services.proxy.ports[]; (.host_ip // "") == "")')"
 pre_check "produção: a lista de chaves da api é exatamente a fixada (${#API_KEYS[@]})" \
     "$(jq_ok "$prod_json" '(.services.api.environment | keys) == ($ARGS.positional | sort)' --args "${API_KEYS[@]}")"
+pre_check "produção: a api sem nenhuma ZENY_DB_MIGRATION_* e com ZENY_FLYWAY_MODE=validate" \
+    "$(jq_ok "$prod_json" '(.services.api.environment | keys | map(select(startswith("ZENY_DB_MIGRATION_"))) | length == 0)
+        and .services.api.environment.ZENY_FLYWAY_MODE == "validate"')"
+pre_check "produção: o migrate usa a imagem da api, não reinicia e a api espera a conclusão dele" \
+    "$(jq_ok "$prod_json" --arg v "$VERSION" '.services.migrate.image == "zeny-hotel-manager:\($v)" and .services.migrate.restart == "no"
+        and .services.api.depends_on.migrate.condition == "service_completed_successfully"')"
 pre_check "produção: a api no profile prod e com o endereço público HTTPS dos anexos" \
     "$(jq_ok "$prod_json" --arg d "$DOMAIN" '.services.api.environment.SPRING_PROFILES_ACTIVE == "prod"
         and .services.api.environment.ZENY_STORAGE_PUBLIC_ENDPOINT == "https://\($d)"')"
@@ -232,6 +239,22 @@ done
 echo "readiness por TLS (HTTP 200) após ~$((SECONDS - ready_started))s"
 "${DC[@]}" ps -a --format 'table {{.Service}}\t{{.State}}\t{{.Status}}'
 
+# E14: o migrate terminou com 0 e o ambiente da api (docker inspect, só nomes) não tem nenhuma ZENY_DB_MIGRATION_*.
+migrate_id=$("${DC[@]}" ps -a -q migrate 2>/dev/null)
+api_id=$("${DC[@]}" ps -q api 2>/dev/null)
+if [ -n "$migrate_id" ] && [ "$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$migrate_id" 2>/dev/null)" = "exited:0" ]; then
+    echo "ok     o migrate terminou com saída 0"
+else
+    echo "FALHA  o migrate não terminou com saída 0"
+    exit 1
+fi
+if [ -n "$api_id" ] && ! docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$api_id" 2>/dev/null | cut -d= -f1 | grep -q '^ZENY_DB_MIGRATION_'; then
+    echo "ok     o ambiente da api não tem ZENY_DB_MIGRATION_*"
+else
+    echo "FALHA  o ambiente da api tem ZENY_DB_MIGRATION_* (ou não consegui inspecioná-lo)"
+    exit 1
+fi
+
 # --- 3. O roteiro (num subshell: a biblioteca arma o próprio trap e a saída para o .out) --------------------------------
 
 echo "== roteiro tls"
@@ -242,7 +265,7 @@ echo "== roteiro tls"
     . "$ROOT/docker/gate/lib-roteiro.sh" "https://$DOMAIN" "$PROJECT" "$ENV_FILE"
     # A biblioteca aponta o DC para o override do gate (com o fnrh-mock): aqui vale a composição do teste.
     DC=("${TEST_DC[@]}")
-    SWEEP_SERVICES=(api db proxy storage storage-init)
+    SWEEP_SERVICES=(api migrate db proxy storage storage-init)
     SWEEP_MOCK=0
     OPERATORS=(admin)
 

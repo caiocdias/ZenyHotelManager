@@ -78,6 +78,7 @@ encryption_key=$(openssl rand -base64 32)
 jwt_key=$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 2>/dev/null |
     openssl pkcs8 -topk8 -nocrypt -outform DER | base64 | tr -d '\n')
 # Senhas em hexadecimal: sem caractere que precise de escape no env, no SQL do initdb ou no JSON do roteiro.
+db_admin_password=$(openssl rand -hex 24)
 db_migration_password=$(openssl rand -hex 24)
 db_password=$(openssl rand -hex 24)
 admin_password=$(openssl rand -hex 16)
@@ -89,7 +90,7 @@ backup_target_root_password=$(openssl rand -hex 24)
 storage_mirror_secret_key=$(openssl rand -hex 24)
 
 # As variáveis que este script define saem do modelo e vão, com os valores do gate, no bloco do fim.
-generated='^(ZENY_PROFILE|ZENY_HTTP_PORT|ZENY_HTTP_ADDRESS|ZENY_DB_MIGRATION_PASSWORD|ZENY_DB_PASSWORD|'
+generated='^(ZENY_PROFILE|ZENY_HTTP_PORT|ZENY_HTTP_ADDRESS|ZENY_DB_ADMIN_PASSWORD|ZENY_DB_MIGRATION_PASSWORD|ZENY_DB_PASSWORD|'
 generated+='ZENY_ENCRYPTION_KEYS|ZENY_ENCRYPTION_ACTIVE_KEY_ID|ZENY_JWT_KEYS|ZENY_JWT_ACTIVE_KEY_ID|'
 generated+='ZENY_ADMIN_PASSWORD|ZENY_STORAGE_ROOT_PASSWORD|ZENY_STORAGE_SECRET_KEY|ZENY_STORAGE_PUBLIC_ENDPOINT|'
 generated+='ZENY_BACKUP_CIPHER_PASS|ZENY_BACKUP_S3_SECRET_KEY|ZENY_BACKUP_TARGET_ROOT_PASSWORD|ZENY_STORAGE_MIRROR_SECRET_KEY|COMPOSE_PROFILES|'
@@ -104,6 +105,7 @@ trap 'rm -f -- "$tmp_file"' EXIT
     printf 'ZENY_HTTP_PORT=%s\n' "$port"
     printf 'ZENY_HTTP_ADDRESS=127.0.0.1\n'
     printf 'ZENY_STORAGE_PUBLIC_ENDPOINT=http://localhost:%s\n' "$port"
+    printf 'ZENY_DB_ADMIN_PASSWORD=%s\n' "$db_admin_password"
     printf 'ZENY_DB_MIGRATION_PASSWORD=%s\n' "$db_migration_password"
     printf 'ZENY_DB_PASSWORD=%s\n' "$db_password"
     printf 'ZENY_ENCRYPTION_KEYS=gate:%s\n' "$encryption_key"

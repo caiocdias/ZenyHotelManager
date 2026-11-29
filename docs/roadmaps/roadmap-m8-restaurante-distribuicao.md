@@ -214,7 +214,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
 | E10 | Backup contínuo e restauração testada | #concluida | — | Serviço `backup` no compose, WAL contínuo com cópia externa, espelhamento do bucket, restauração documentada |
-| E14 | Migrações fora da `api` | #pendente | — | Migração em container de uso único e `api` sem as credenciais do dono dos schemas |
+| E14 | Migrações fora da `api` | #concluida | — | Migração em container de uso único e `api` sem as credenciais do dono dos schemas |
 | E15 | Re-cifragem de todos os valores cifrados | #pendente | — | Job para cada valor cifrado, com toda chave antiga retirável do anel |
 | E16 | Expurgo dos dados sensíveis da FNRH | #pendente | — | Job de expurgo no prazo da Q-07, com simulação, auditoria e guarda de submissão pendente |
 | E17 | Cadeia de dependências pronta para produção | #concluida | — | `opentelemetry-api` corrigido, decisões de checksums e de scanner no CI aplicadas |
@@ -839,7 +839,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E14 — Migrações fora da `api` — #pendente
+## E14 — Migrações fora da `api` — #concluida
 
 **Objetivo:** rodar as migrações Flyway num container de uso único, com o dono dos schemas, e tirar da `api` as credenciais `ZENY_DB_MIGRATION_*`.
 
@@ -853,15 +853,15 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Critérios de aceite:**
 
-- [ ] `docker compose -f docker/compose.yaml up -d --build` aplica as migrações antes de a `api` subir, e a `api` não sobe com migração pendente.
-- [ ] O ambiente do container `api` não tem `ZENY_DB_MIGRATION_*` (`docker inspect`).
-- [ ] A `api` no profile `prod` não executa Flyway e conecta só com o papel restrito; o `DatabaseRoleGuard` continua passando.
-- [ ] No compose de produção, o dono dos schemas não é o superusuário do container, ou o handoff registra por que o modelo não permite.
-- [ ] A versão anterior da `api` sobe com uma migração aditiva mais nova aplicada: a conferência não impede o rollback de versão (teste).
-- [ ] Migração com falha impede a `api` de subir e deixa o erro no log do container de migração.
-- [ ] `./gradlew bootRun` no profile `local` e os testes de integração seguem funcionando, com o caminho documentado.
-- [ ] O override de produção, o pré-voo e o teste TLS de `docker/prod/` usam o container de migração, e `docs/operacao/implantacao.md` e o checklist mínimo descrevem o caminho novo e deixam de listar a E14 entre os riscos aceitos.
-- [ ] Nenhum segredo no repositório; build e testes oficiais passam; `README.md` e captura de atualização do brain atualizados.
+- [x] `docker compose -f docker/compose.yaml up -d --build` aplica as migrações antes de a `api` subir, e a `api` não sobe com migração pendente.
+- [x] O ambiente do container `api` não tem `ZENY_DB_MIGRATION_*` (`docker inspect`).
+- [x] A `api` no profile `prod` não executa Flyway e conecta só com o papel restrito; o `DatabaseRoleGuard` continua passando.
+- [x] No compose de produção, o dono dos schemas não é o superusuário do container, ou o handoff registra por que o modelo não permite.
+- [x] A versão anterior da `api` sobe com uma migração aditiva mais nova aplicada: a conferência não impede o rollback de versão (teste).
+- [x] Migração com falha impede a `api` de subir e deixa o erro no log do container de migração.
+- [x] `./gradlew bootRun` no profile `local` e os testes de integração seguem funcionando, com o caminho documentado.
+- [x] O override de produção, o pré-voo e o teste TLS de `docker/prod/` usam o container de migração, e `docs/operacao/implantacao.md` e o checklist mínimo descrevem o caminho novo e deixam de listar a E14 entre os riscos aceitos.
+- [x] Nenhum segredo no repositório; build e testes oficiais passam; `README.md` e captura de atualização do brain atualizados.
 
 **Validação obrigatória:**
 
@@ -882,13 +882,28 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
-
+- Plano: `docs/superpowers/plans/2026-11-28-m8-restaurante-distribuicao-e14.md`. Revisão de arquitetura **aprovada com notas** (rodada 0, `revisor-arquitetura` em opus): 0 Crítico, 7 Importantes e 2 Menores, todos aplicados no plano sem re-revisão (Flyway em `validate` sempre com o DataSource da aplicação, inclusive no `local`; `locations` preservadas para as migrações de teste; inicializadores de teste em `migrate`; recusa de dono superusuário; banco antigo só com `down -v`; `Riscos:` com autorização e a Task 1 como fatia crítica; decisões registradas na ARCHITECTURE). `Riscos:` dado pessoal ou segredo; autenticação ou autorização (papéis e privilégios do banco).
+- Commits (`5546f86..a6490ec`, branch `roadmap/m8-restaurante-distribuicao`): `a04fc03` e `54b79d4` plano e revisão; `0126b22` modo `zeny.flyway.mode` (`ZENY_FLYWAY_MODE`: `validate` padrão, `migrate` no `local`), `ZenyFlywayConfiguration`, `MigrationMain` (ponto de entrada sem Spring, recusa dono superusuário), `GRANT SELECT` em `shared.flyway_schema_history` (`V2026_11_28_1900`), `05-create-migration-role.sh` e `springBoot.mainClass` (Task 1, opus high); `72e2a37` serviço `migrate`, `ZENY_DB_ADMIN_*`, override de produção, pré-voo, teste TLS, restauração e gates (Task 2); `b0a584f` README, `docs/operacao/` e ARCHITECTURE §11, §15.1 e §18 (Task 3); `cc72237` isolamento do logging dos contextos do `FlywayModeTest` (gate vermelho do fim da construção: o `ScheduledJobErrorLogTest` herdava o console ECS por ordem de testes); `b62c599` e `f787643` testador de etapa (`MigrationEntryPointAttackTest`, `ComposeDatabaseCredentialsTest`, chave `zeny.flyway.mode` no `EndOfDayDatabaseHardeningTest`); `8fe7dbc`, `c5d5864` e `a6490ec` rodada de correção.
+- Revisão final (`revisor-seguranca`, opus, `5546f86..cc72237`): **With fixes**, 0 Crítico, 1 Importante, 5 Menores; testador de etapa (opus high): 1 defeito. Corrigidos na rodada única: I1 (o procedimento de atualização prometia a `api` anterior no ar com o `migrate` falhando, falso no Compose v2; agora `$DC run --rm --no-deps migrate` com a tag nova antes do `up -d`, conferido numa pilha isolada: com senha errada sai 1 e a `api` anterior segue com o mesmo container, healthy); M1 (comentários do caminho manual removido e do `psql` do dono); M2 (`migrate` nas varreduras de vazamento dos gates e do backup); M3 = defeito D1 do testador (a `MigrationMain` levava o DETAIL do PostgreSQL, com valores de linha, ao log; agora `logServerErrorDetail=false`, provado pelo teste do testador); M4 (rollback para antes da E14 e passagem do ensaio pré-E14 documentados como recriar o banco). Teste de controle do testador contestado pelo desenvolvedor (fixava o vazamento) e corrigido pelo próprio testador (`c5d5864`). Sem Crítico, sem re-revisão; Importante conferido no diff.
+- Critérios verificados (gate no HEAD `a6490ec`: `./gradlew build` → `BUILD SUCCESSFUL in 25m 4s`, 5751 testes, 0 falhas, 0 pulados; `.github/scripts/check-api-breaking.sh main` → `No changes detected`; `osv-scanner` 2.7.1 com `-L gradle.lockfile -L buildscript-gradle.lockfile`, 430 + 74 pacotes → `No issues found`; `check_test_integrity.py --base 5546f86` → 1 apontamento justificado: o desenvolvedor retirou o `@Disabled` do teste do testador que provava o D1, como pedido na correção):
+  - migrações antes da `api` e `api` sem subir com pendência: pilha isolada `-p zeny-e14` (`migrate` `Exited (0)` antes da `api`, readiness `UP`; segundo `up` reexecuta o `migrate` com 0) e `FlywayModeTest` `validate mode refuses to boot with a pending migration`;
+  - `api` sem `ZENY_DB_MIGRATION_*`: `docker inspect` na pilha isolada e no teste TLS completo; `ComposeDatabaseCredentialsTest` sobre o `docker compose config` de quatro combinações de arquivos;
+  - `api` no `prod` só com o papel restrito: em `validate` o Flyway só lê o histórico (`validate()`, sem `migrate`) pelo DataSource da aplicação, e o `DatabaseRoleGuard` passa (`FlywayModeTest` `validate mode boots with the application role…` e `an explicit validate mode wins over the local profile`, que confere o `current_user`). Interpretação registrada: "não executa Flyway" = não migra; a leitura do histórico é o que impede subir com migração pendente;
+  - dono não superusuário no compose de produção: `rolsuper = f` na pilha isolada; `MigrationMainTest` `migrations apply with a non superuser schema owner`; `MigrationEntryPointAttackTest` (sem atributo privilegiado, não é dono do banco);
+  - rollback: `FlywayModeTest` `validate mode tolerates a newer additive migration already applied` e `MigrationMainTest` `an older entry point succeeds over a newer additive migration`;
+  - migração com falha: `MigrationMainTest` `a failing migration returns 1 and logs the error`; na pilha isolada, com a senha errada, `migrate` sai 1, erro no log sem a senha, `api` não iniciada;
+  - `local` e testes de integração: toda a suíte de integração sobe o contexto no profile `local` em modo `migrate` (5751 testes); o `./gradlew bootRun` em si **não foi executado** nesta etapa (o caminho está no README);
+  - override, pré-voo e teste TLS: `preflight-selftest.sh` 238 casos, 0 falhas; teste TLS completo (17 + 89 conferências, 0 falhas, `migrate` saída 0); `docs/operacao/implantacao.md` e o checklist mínimo sem a E14 entre os riscos aceitos;
+  - sem segredo no repositório (revisão final); README atualizado; captura do brain publicada: `00 Inbox/2026-11-28 - ZenyHotelManager - atualização m8-restaurante-distribuicao E14 - 1dc086aa.md` (notas Ambiente, Docker, Schemas, Estado por marco e hub).
+- Decisões para o usuário (tomadas pela opção recomendada, revisáveis):
+  - **Três papéis no banco, com `ZENY_DB_ADMIN_*` novo** para o superusuário do cluster (o pgBackRest precisa dele, e o dono deixa de ser superusuário). Prós: a `api` e o `migrate` não têm superusuário. Contras: mais um par de variáveis no `docker/.env` da VPS e o banco do ensaio pré-E14 precisa ser recriado. Desfazer: voltar o `POSTGRES_USER` para o dono (perde o critério do dono não superusuário).
+  - **`SELECT` do papel da aplicação em `shared.flyway_schema_history`** (reverte a decisão do M1 de deixar o histórico só com o dono), necessário para a `api` recusar subir com migração pendente. Prós: rollback e conferência sem credencial de migração. Contras: a `api` lê o histórico (só lê; escrita testada como negada).
+  - **Ponto de entrada de migração sem Spring**, na mesma imagem (descartados o Flyway CLI, que duplicaria a configuração, e a aplicação inteira em outro profile, que levaria chaves de cifragem e JWT ao container de migração).
+  - **Atualização em dois passos** (`run --rm --no-deps migrate` e depois `up -d`). O que revisar antes de implantar (lista "Revisões antes de implantar"): `docs/operacao/implantacao.md` (Instalação, Atualização passo 4, Rollback e o bloco "Do ensaio de antes da E14 para a E14") e `docs/operacao/checklist-inauguracao-minima.md`; o `docker/.env` da VPS ganha `ZENY_DB_ADMIN_USERNAME`/`ZENY_DB_ADMIN_PASSWORD`, e um banco de ensaio criado antes da E14 é recriado.
+- Notas para a próxima etapa:
+  - **Dívida:** (1) `docker/postgres/initdb/05-create-migration-role.sh`: os caminhos de erro (só uma variável; nome igual ao `POSTGRES_USER`) só foram conferidos à mão, sem autoteste de shell (M5 da revisão final); (2) `ProductionProfileApiTest` (fora do diff) deixa `CONSOLE_LOG_STRUCTURED_FORMAT=ecs` como propriedade do sistema da JVM de teste, o mesmo risco de ordem que derrubou o gate desta etapa (o testador sugere uma extensão JUnit que restaure essas propriedades); (3) o testador não atacou o compose real, a recusa de nomes iguais nos scripts `05-`/`10-`, o `preflight.sh` além do autoteste e dois `migrate` simultâneos.
+  - A migração nova é `V2026_11_28_1900`: o M7 renumera as dele acima da maior da `main` no merge.
+  - A E16 (última do recorte) parte do procedimento novo; a tag `inauguracao-2026-12-03` sai no merge dela, ou, se a linha de corte chegar antes, no merge desta etapa.
 ---
 
 ## E15 — Re-cifragem de todos os valores cifrados — #pendente
