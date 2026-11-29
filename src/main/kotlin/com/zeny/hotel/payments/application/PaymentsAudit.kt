@@ -1,5 +1,6 @@
 package com.zeny.hotel.payments.application
 
+import com.zeny.hotel.payments.domain.CardToken
 import com.zeny.hotel.payments.domain.ConfirmationDiscrepancy
 import com.zeny.hotel.payments.domain.PaymentProviderRequest
 import com.zeny.hotel.payments.domain.PaymentProviderSettings
@@ -62,7 +63,38 @@ object PaymentsAudit {
 
     /** O resultado de um envio gravado pelo `PaymentRequestRecorder` (ator: o sistema). */
     const val SEND_REQUEST = "payments.request.send"
+
+    /** Um token de cartão para garantia e as ações dele (D2 da E20 do M7); nunca o token nem o titular na trilha. */
+    const val CARD_TOKEN = "payments.card-token"
+    const val REGISTER_CARD_TOKEN = "payments.card-token.register"
+    const val REMOVE_CARD_TOKEN = "payments.card-token.remove"
+
+    /** O expurgo do token que passou do teto da retenção ou do prazo pelo fim do dono (ator: o sistema; D3 da E20). */
+    const val PURGE_CARD_TOKEN = "payments.card-token.purge"
+
+    /** O prazo de expurgo pelo fim do dono, gravado e limpo (a retenção pela finalidade; D3 da E20 do M7). */
+    const val SCHEDULE_CARD_TOKEN_PURGE = "payments.card-token.schedule-purge"
+    const val CANCEL_CARD_TOKEN_PURGE = "payments.card-token.cancel-purge"
 }
+
+/**
+ * O retrato de um token de cartão para a trilha (D2 da E20 do M7): o dono, o provedor, o ambiente, a bandeira, os 4
+ * últimos, a validade, a situação, o prazo de expurgo e o fim. **Nunca** o token do provedor nem o titular.
+ */
+internal fun CardToken.auditState(): Map<String, Any?> =
+    mapOf(
+        "ownerType" to owner.type.name,
+        "ownerId" to owner.id.toString(),
+        "provider" to provider.value,
+        "environment" to environment.name,
+        "brand" to brand,
+        "last4" to last4,
+        "expiryMonth" to expiryMonth,
+        "expiryYear" to expiryYear,
+        "status" to status.name,
+        "purgeAfter" to purgeAfter?.toString(),
+        "endedAt" to endedAt?.toString(),
+    )
 
 /**
  * O retrato da configuração de um provedor para a trilha (D7 da E01 do M7): sem `clientId` nem segredo, só se existem;

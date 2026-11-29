@@ -35,3 +35,8 @@ zeny:
         # solta, ela consultaria, no banco compartilhado, as operações de outros testes e gastaria as respostas do
         # WireMock global.
         initial-delay: PT24H
+    card-tokens:
+      purge:
+        # O expurgo dos tokens de cartão só roda quando o teste o chama (M7 E20, como a expiração do TEF): solto, um
+        # contexto com o relógio adiantado expurgaria, no banco compartilhado, os tokens de outros testes.
+        initial-delay: PT24H

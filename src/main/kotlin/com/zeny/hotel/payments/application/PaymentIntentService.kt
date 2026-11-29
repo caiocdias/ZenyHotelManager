@@ -5,7 +5,11 @@ import com.zeny.hotel.payments.CardIntentView
 import com.zeny.hotel.payments.CardReport
 import com.zeny.hotel.payments.CardReportOutcome
 import com.zeny.hotel.payments.CardTerminalView
+import com.zeny.hotel.payments.CardTokenId
+import com.zeny.hotel.payments.CardTokenOwner
+import com.zeny.hotel.payments.CardTokenView
 import com.zeny.hotel.payments.CardTransactionView
+import com.zeny.hotel.payments.NewCardToken
 import com.zeny.hotel.payments.NewPaymentIntent
 import com.zeny.hotel.payments.PaymentFailed
 import com.zeny.hotel.payments.PaymentIntentId
@@ -112,7 +116,7 @@ sealed interface ExpiryProof {
  * A [PaymentsApi] (H1 do M3): grava a intenção pendente, submete-a ao provedor e aplica o resultado; confirmada,
  * publica [PaymentSucceeded] na transação (o outbox o entrega depois do commit). A cobrança Pix é delegada ao
  * [PaymentPixCharges] (E02 do M7), a devolução de um Pix recebido ao [PaymentRefundOrders] (E16 do M7), o cartão TEF
- * ao [CardPayments] (E03 do M7), e o
+ * ao [CardPayments] (E03 do M7), o token de cartão para garantia ao [CardTokens] (E20 do M7), e o
  * vencimento com prova ([expire]) é chamado pela verificação da cobrança. Sem conferir permissão; auditada.
  */
 @Service
@@ -130,6 +134,7 @@ class PaymentIntentService(
     private val refundOrders: PaymentRefundOrders,
     private val cardPayments: CardPayments,
     private val terminalOperations: TerminalOperations,
+    private val tokens: CardTokens,
 ) : PaymentsApi {
     @Audited(PaymentsAudit.START_INTENT)
     @Transactional
@@ -273,6 +278,22 @@ class PaymentIntentService(
 
     override fun cardTransactions(intentId: PaymentIntentId): List<CardTransactionView> =
         cardPayments.transactions(intentId)
+
+    override fun registerCardToken(token: NewCardToken): CardTokenView = tokens.register(token)
+
+    override fun cardTokens(owner: CardTokenOwner): List<CardTokenView> = tokens.ofOwner(owner)
+
+    override fun removeCardToken(
+        owner: CardTokenOwner,
+        id: CardTokenId,
+    ): CardTokenView = tokens.remove(owner, id)
+
+    override fun scheduleCardTokenPurge(
+        owner: CardTokenOwner,
+        endedAt: Instant,
+    ): Int = tokens.schedulePurge(owner, endedAt)
+
+    override fun cancelCardTokenPurge(owner: CardTokenOwner): Int = tokens.cancelPurge(owner)
 
     private fun now(): Instant = clock.instant().truncatedTo(ChronoUnit.MICROS)
 }

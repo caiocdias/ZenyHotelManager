@@ -1,16 +1,18 @@
 # Roadmap — M7 Pagamentos integrados e fiscal
 
-> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-11-26
+> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-11-29
 >
 > Marco 7 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · anterior: [M6 — Operação diária e fechamento](roadmap-m6-operacao-fechamento.md) · próximo: [M8 — Restaurante, distribuição e inauguração](roadmap-m8-restaurante-distribuicao.md)
 >
 > **Pré-requisito:** o gate do marco M6 (última etapa de `docs/roadmaps/roadmap-m6-operacao-fechamento.md`) está `#concluida`. **Atendido:** o gate E12 do M6 está `#concluida`, com a revisão humana aprovada pelo usuário em 2026-11-20 (H24 d do M6), e foi integrado na `main` em `93b3124` e `8450920`. A homologação da FNRH (M5 E09) segue `#bloqueada` pela Q-12, cobrada pelo gate de inauguração (M8 E13).
+>
+> **Migrações fora de ordem (2026-11-28):** a `main` já tem a `V2026_11_27_1800__create_fnrh_report_integration_status.sql` (M8 E19), que vai à produção em 2026-12-03. As migrações da E20 nesta branch, `payments/V2026_11_27_1600__create_card_tokens.sql` e `payments/V2026_11_27_1700__require_no_end_actor_on_active_card_tokens.sql`, ficam abaixo dela, e o Flyway recusa a validação num banco que já aplicou a `_1800` (migração resolvida e não aplicada abaixo da última aplicada). Antes do merge na `main`, elas são renumeradas para um timestamp acima de `V2026_11_27_1800` e de qualquer migração mais nova da `main` na data, sem mudar o conteúdo. No fechamento do lote, o merge da `main` na branch confere isso: nenhuma migração que a branch acrescenta (`git diff --name-only main...HEAD -- src/main/resources/db/migration`) pode ter versão menor ou igual à maior versão já presente na `main`. Vale para toda migração nova deste marco. **Feito em 2026-11-29 (E20, `1f17d73`):** com a `main` integrada na branch (`fe8cb8a`; maior migração dela, `V2026_11_28_2000`), as duas viraram `payments/V2026_11_29_1000__create_card_tokens.sql` e `payments/V2026_11_29_1100__require_no_end_actor_on_active_card_tokens.sql`, sem mudar o conteúdo. Os nomes antigos seguem citados no roadmap e no plano da M8 E19, que são histórico.
 
 ## Como usar
 
 Inicie uma sessão limpa do Claude Code na raiz do repositório com `claude --agent orquestrador` e cole o "Prompt de execução". Ele executa até 3 etapas em sequência na branch `roadmap/m7-pagamentos-fiscal`, cada uma planejada pelo plugin superpowers e executada pelas souls (subagentes do Second Brain), e para para revisão. No fim do lote, o orquestrador integra a branch na `main` com merge local e deixa pronto o `git push origin main`, que fica com você. Para não parar em cada pedido de permissão, libere antes os comandos de build/teste do projeto nas permissões do Claude Code (os comandos oficiais estão na tabela do `CLAUDE.md`; o Docker é necessário para os testes de integração).
 
-**Sincronizado com o código em 2026-11-21** (`main` em `8450920`, depois do gate do M6), pela skill `development-roadmap` no modo atualização (regra 2 de `docs/roadmaps/README.md`). O que o M6 deixou e foi conferido no código está em "Base técnica herdada do M6", em "Contexto confirmado". Se a `main` mudar antes do primeiro lote, confira de novo os itens citados.
+**Sincronizado com o código em 2026-11-21** (`main` em `8450920`, depois do gate do M6), pela skill `development-roadmap` no modo atualização (regra 2 de `docs/roadmaps/README.md`). O que o M6 deixou e foi conferido no código está em "Base técnica herdada do M6", em "Contexto confirmado". Se a `main` mudar antes do primeiro lote, confira de novo os itens citados. Desde 2026-11-28 (decisão do usuário, cadeia automática de lotes; regra 2 de `docs/roadmaps/README.md`), a sincronização fica restrita à etapa em execução: na conferência, o planejador ajusta a etapa ao código e registra o ajuste no handoff, sem parar.
 
 ## Objetivo
 
@@ -23,7 +25,7 @@ Integrar os meios de pagamento e a emissão fiscal ao servidor: cobrança Pix co
 - Máquina de estados do documento fiscal: SPEC §8.4. Eventos `PaymentSucceeded` e `FiscalDocumentAuthorized`/`Rejected`: SPEC §8.3.
 - Regras: RN-02 (arredondamento único validado com o middleware), RN-03 (imutabilidade financeira), RN-12 (ações sensíveis), RNF-02 (sem portas abertas com servidor local), RNF-10 (PCI-DSS).
 - Revisão de arquitetura dos roadmaps: `docs/superpowers/specs/2026-11-06-revisao-arquitetura-roadmaps-design.md`.
-- Arquitetura: módulos `payments` (depende de `shared` e `notifications`; o código ainda só de `shared`), `fiscal` (depende de `shared`, `hotel`, `files`, `notifications`), `billing` (depende de `payments` e `fiscal`), `frontdesk` (depende de `payments`, `fiscal`, `billing`) e `endofday` (depende de `payments`, `billing`) — ARCHITECTURE §3.1. Padrão de integração, tabela de integrações e conciliação de TEF: ARCHITECTURE §12. Jobs de polling e renovação de pré-autorizações: §13. Idempotência: §7. PCI e cifragem de credenciais: §8.3. XMLs fiscais no armazenamento de arquivos: §14. Regra por camadas da §3.1: qualquer módulo pode chamar os serviços de plataforma (`files`, `notifications`, `printing`, `hotel`) e depender de camadas inferiores sem aprovação, desde que o grafo siga acíclico e a aresta nova seja acrescentada à tabela §3.1 na mesma mudança. **No código (conferido em 2026-11-21)**, as arestas que o M7 usa ainda não estão nas `allowedDependencies`: `PaymentsModule` só tem `shared`; `BillingModule` não tem `fiscal`; `FrontdeskModule` não tem `payments` nem `fiscal`; `EndOfDayModule` não tem `payments`. Cada etapa que usar uma delas a acrescenta ao módulo e ao `ModularityTest`, que confere as arestas exatas.
+- Arquitetura: módulos `payments` (depende de `shared`, `notifications` e `hotel`; a aresta `payments` → `hotel`, Plataforma, entra na E20 para o fuso da validade do token de cartão, pela `HotelApi`), `fiscal` (depende de `shared`, `hotel`, `files`, `notifications`), `billing` (depende de `payments` e `fiscal`), `frontdesk` (depende de `payments`, `fiscal`, `billing`) e `endofday` (depende de `payments`, `billing`) — ARCHITECTURE §3.1. Padrão de integração, tabela de integrações e conciliação de TEF: ARCHITECTURE §12. Jobs de polling e renovação de pré-autorizações: §13. Idempotência: §7. PCI e cifragem de credenciais: §8.3. XMLs fiscais no armazenamento de arquivos: §14. Regra por camadas da §3.1: qualquer módulo pode chamar os serviços de plataforma (`files`, `notifications`, `printing`, `hotel`) e depender de camadas inferiores sem aprovação, desde que o grafo siga acíclico e a aresta nova seja acrescentada à tabela §3.1 na mesma mudança. **No código (conferido em 2026-11-27, na E20)**, o `PaymentsModule` tem `shared`, `notifications` e `hotel` (a aresta da E20), o `BillingModule` tem `payments` e não tem `fiscal`, o `ReservationsModule` tem `payments` (E20, H16), e as arestas que o M7 ainda não usou seguem de fora: `FrontdeskModule` não tem `payments` nem `fiscal`; `EndOfDayModule` não tem `payments`. Cada etapa que usar uma delas a acrescenta ao módulo e ao `ModularityTest`, que confere as arestas exatas.
 - Convenções herdadas (ler nos handoffs e nas notas de tema do brain): M0 (API, erros, `Money`, IDs, `Idempotency-Key`, outbox, ShedLock, CI), M1 (autorização, step-up por PIN, auditoria, `hotel`, `files`), M2 (notificações), M3 (`billing` e `payments` com registro manual e `PaymentIntent` neutro), M5 (padrão de integração porta + adaptador + outbox + WireMock da FNRH, credenciais de serviço), M6 (etapas do fechamento do dia, trava da data operacional, entrada estrita, `409 CONCURRENT_UPDATE`, gate em `docker/gate/`).
 - Caminhos (pacote base `com.zeny.hotel`, em `src/main/kotlin/com/zeny/hotel/`): `payments/` existe desde o M3, com `PaymentsApi` (`start`, `intent`), `PaymentSucceeded` em `PaymentsEvents.kt`, `application/` (`PaymentIntentService`, porta `PaymentProvider` em `PaymentProviders.kt`), `domain/PaymentIntent.kt` e `infrastructure/` (`ManualPaymentProvider`, `PaymentsPersistence`), sem `web/`; nenhum commit em `payments` desde o gate do M5. `fiscal/` (a criar). Migrações em `src/main/resources/db/migration/payments` (duas, de 2026-10-20) e na pasta `fiscal` (a criar).
 - Comandos de build, teste e lint: os oficiais da tabela do `CLAUDE.md` (definidos em M0 E01).
@@ -64,6 +66,7 @@ Integrar os meios de pagamento e a emissão fiscal ao servidor: cobrança Pix co
 - **Saúde:** status por endpoint e métricas; a readiness não depende de provedor externo, sem `HealthIndicator` novo (ARCHITECTURE §16).
 - **Contrato:** enum de resposta que cresce sai como `x-extensible-enum`; `pattern` válido em ECMA-262; sem `DELETE`. Biblioteca nova entra pelo catálogo, com os lockfiles regravados e sem High ou Critical novo no scanner.
 - **Arredondamento:** só a função única de `Money` (M0 E03); nenhum módulo arredonda por conta própria.
+- **Produção desde 2026-12-03:** com o recorte de inauguração do M8, há dado real em produção a partir de 03/12. Toda migração deste marco é só aditiva ou em duas fases (a versão anterior da `api` continua subindo com ela aplicada), com backup e o procedimento de implantação da M8 E11 (`docs/operacao/implantacao.md`) antes de cada versão, e com versão acima da maior migração da `main` (ver o cabeçalho).
 
 ## Hipóteses e decisões em aberto
 
@@ -129,7 +132,7 @@ Souls: este protocolo exige `orquestrador`, `desenvolvedor`, `testador`, `reviso
 **Por etapa**
 
 1. **Escolha:** a primeira etapa, na ordem do documento, marcada `#pendente` e com todas as dependências `#concluida`. Etapas `#bloqueada` e as que dependem delas ficam para trás.
-2. **Conferência:** leia a seção da etapa, os handoffs das dependências e o código que eles citam. Se o código divergiu do que a etapa supõe, pare e relate.
+2. **Conferência:** leia a seção da etapa, os handoffs das dependências e o código que eles citam. Se o código divergiu do que a etapa supõe, o planejador ajusta a etapa ao código e registra o ajuste no handoff, sem parar (sincronização restrita à etapa em execução, ver "Como usar"). Só para e relata a divergência que deixe a etapa sem caminho viável ou exija decisão de arquitetura.
 3. **Início:** troque a tag para `#em-andamento` (índice e título).
 4. **Plano:** use `superpowers:writing-plans`. A spec é a seção desta etapa mais os documentos citados em "Contexto confirmado"; as "Restrições e invariantes" entram como Global Constraints. Salve em `docs/superpowers/plans/AAAA-MM-DD-m7-pagamentos-fiscal-eNN.md` (AAAA-MM-DD = a data do dia). Antes de executar, o plano passa pela revisão de arquitetura do `orquestrador` (`revisor-arquitetura`); as regras (rodadas, veredito, seção no plano) vivem só nele. A execução já está definida (abaixo): não pergunte ao usuário o método, apenas siga.
 5. **Execução:** use `superpowers:subagent-driven-development` com esse plano, executado pelas souls conforme o ciclo por tarefa, a verificação mecânica dos testes e a revisão final da etapa definidos no `orquestrador` (as regras de encaixe vivem só nele). Não invoque `superpowers:finishing-a-development-branch` ao fim da etapa: ele roda uma vez, no fim do lote.
@@ -193,7 +196,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E03 | Cartão TEF | #concluida | E01, E14, E21 | Cartão reportado pelo cliente (TEF) em duas fases com "não verificado" e reembolso manual só sem devolução pelo provedor (H13, H14, H15) |
 | E18 | Cartão Smart POS pelo provedor | #concluida | E03 | Operação no terminal pela porta, resultado pela consulta com polling (H13, H17) |
 | E22 | Smart POS: webhook do terminal e recebimento na conta | #concluida | E18 | Aviso do terminal por webhook e Smart POS na conta, pagamento uma única vez (H17) |
-| E20 | Token de cartão para garantia | #pendente | E03 | Token do provedor para garantia de reserva, sem PAN (RF-PAG-04, H14 d) |
+| E20 | Token de cartão para garantia | #concluida | E03 | Token do provedor para garantia de reserva, sem PAN (RF-PAG-04, H14 d) |
 | E19 | Pré-autorização, captura e cancelamento de cartão | #pendente | E03, E18, E22 | Pré-autorização, captura parcial com liberação da sobra e cancelamento com aprovação nos dois modos (H13) |
 | E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16, E17, E18, E19, E22 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
 | E05 | Conciliação de pagamentos | #pendente | E02, E03, E18, E22 | Transações do provedor × pagamentos, com divergências destacadas |
@@ -1078,9 +1081,10 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
   - **E19 (obrigatória):** a descrição de `chargeStatus`/`held` no contrato precisa dizer que, no Smart POS, até a E19 cancelar a order vencida, `EXPIRED` sem `held` não autoriza cobrar de novo sem conferir o terminal (revisão final da E22, M3); cancelar a order no vencimento; o estorno faz o `refundSupport` virar `SUPPORTED`; rever o `chargeStatus = SUCCEEDED` fixo do pagamento.
   - **E05:** as intenções seguras (`MISMATCH`, `UNKNOWN_STATE`, `ORDER_NOT_RECORDED`); condicionar o `UPDATE` do `hold` ao pedido esgotado (`TerminalOperationPersistence.hold`), para fechar a janela entre a releitura e a trava; o N+1 das listas; `PROVIDER_CONFIRMED` × `UNVERIFIED` × conferido.
   - **E10:** o esquema de autenticação e o formato reais do webhook do adquirente (o Mercado Pago assina por cabeçalho); o `data.id` com cara de PAN dá `400` (o provedor pode desativar o webhook).
+  - Captura do brain: `00 Inbox/2026-11-27 - ZenyHotelManager - atualização m7-pagamentos-fiscal E22 - a907df40.md`.
   - `cardOf` dá `500` se a intenção de um pedido sumir (ela nunca é apagada; mesmo padrão do `RefundRequestService`).
   - Lacunas de teste que ficaram: o aviso repetido de intenção confirmada pelo webhook contando consultas; o pedido pendente cuja busca acha uma order que não casa; o `retry` por SQL com atraso de 1,2 s no `TerminalOperationExpiryTest`; o `withClue` do `PaymentsApiTest`; e as herdadas da E18 (apelido repontado, atomicidade da criação, isolamento do `checkDue`).
-## E20 — Token de cartão para garantia — #pendente
+## E20 — Token de cartão para garantia — #concluida
 
 **Objetivo:** guardar o token gerado pelo componente do provedor para garantia de reserva (RF-PAG-04), sem PAN nem CVV, e associá-lo a um titular/reserva (H14 d).
 
@@ -1098,9 +1102,9 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Critérios de aceite:**
 
-- [ ] Tokenização grava só token, bandeira, 4 últimos, titular e validade; a resposta nunca traz o token do provedor (teste).
-- [ ] Corpo com PAN → recusado pela guarda da E03 (teste).
-- [ ] Build, testes e verificação do contrato oficiais passam.
+- [x] Tokenização grava só token, bandeira, 4 últimos, titular e validade; a resposta nunca traz o token do provedor (teste).
+- [x] Corpo com PAN → recusado pela guarda da E03 (teste).
+- [x] Build, testes e verificação do contrato oficiais passam (verde no `33c2661` e, no sétimo lote, no `ed112b7`, código igual ao `70a73de`: BUILD SUCCESSFUL, 5857 testes, 0 falhas; `check-api-breaking.sh` sem `ERR`).
 
 **Validação obrigatória:**
 
@@ -1112,8 +1116,9 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 **Notas para o plano:**
 
 - Leia a revisão de arquitetura do plano da E03 (I9, Menores 5 e 10: §8.3, rotação, `ownerType`, token de uso único que não serve para garantia).
+- **Renumerar as migrações antes do merge (2026-11-28):** a `main` já tem a `V2026_11_27_1800__create_fnrh_report_integration_status.sql` (M8 E19), que vai à produção em 03/12. As migrações desta etapa, `payments/V2026_11_27_1600__create_card_tokens.sql` e `payments/V2026_11_27_1700__require_no_end_actor_on_active_card_tokens.sql`, ficam fora de ordem, e o Flyway recusa a validação. Na retomada, renumere as duas acima de `V2026_11_27_1800` (e de qualquer migração mais nova da `main`), mantendo a ordem entre elas e o conteúdo, e atualize as referências ao nome no código, nos testes e na documentação. No fechamento do lote, o merge da `main` na branch confere isso antes do gate (cabeçalho). **Feito em 2026-11-29** (`1f17d73`): `V2026_11_29_1000` e `V2026_11_29_1100`, acima da `V2026_11_28_2000` da `main`.
 
-**Bloqueios:** Nenhum bloqueio conhecido.
+**Bloqueios:** Nenhum. O bloqueio de 2026-11-29 (gate final caído duas vezes por ambiente no `70a73de`: container do Testcontainers recusando conexão e OOM do executor, com outra sessão rodando Gradle) foi resolvido no sétimo lote pela ação de desbloqueio: o mesmo gate, com a máquina sem outro Gradle e o Docker Desktop iniciado, deu verde no `ed112b7`, sem ajuste de build (o `maxHeapSize` do `Test` segue em 2g).
 
 **Riscos e mitigação:**
 
@@ -1121,15 +1126,36 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
-
----
-
+- **Estado em 2026-11-29 (sétimo lote):** `#concluida`. O sexto lote a deixou `#bloqueada` só pelo gate final, caído duas vezes por ambiente; o sétimo rodou a ação de desbloqueio (gate de novo, sem mudar código) e ficou verde no `ed112b7`, integrado na `main` no fim do lote. Revisão final **aprovada com notas** (`revisor-seguranca`, opus): 0 Crítico, 0 Importante, 5 Menores (o Menor 1 corrigido; os outros abaixo).
+- Plano: `docs/superpowers/plans/2026-11-27-m7-pagamentos-fiscal-e20.md`, 3 fatias. Revisão de arquitetura **aprovada com notas** na rodada 2 (`revisor-arquitetura`, opus). A rodada 0 apontou a âncora da retenção LGPD como decisão do usuário; o orquestrador decidiu pela opção recomendada (retenção pela finalidade: fim da reserva + 30 dias, com a validade do cartão como teto, D3), com a concordância do revisor na rodada 1, e ela vai à revisão do usuário (abaixo).
+- Commits (início da etapa `afdb956`; plano em `7d62563..afdb956`):
+  - Task 1 (token no `payments`, cifrado, guarda de PAN, expurgo pelo teto, aresta `payments → hotel`): `855ae1e`, `2798fd1`, `9ecbfda`, `60b8519`, com revisão da fatia **aprovada**;
+  - Task 2 (retenção pela finalidade, ouvinte do `reservations`, aresta `reservations → payments`): `916974a` (Menores herdados da Task 1), `de06f52`, `8d30ff7`, `dc386c5`, com revisão da fatia **aprovada**;
+  - Task 3 (endpoint `/reservations/{id}/card-tokens`, contrato e documentação): `501a689` (Menor herdado da Task 2), `3203c06`, `9492904`, `cb96054`; na retomada, `1f17d73` (renumeração das migrações) e `c6897d2` (lint). Sem revisão de fatia: a revisão final cobriu o diff inteiro.
+  - Merge da `main` (`1772346`, M8) na branch antes do gate: `fe8cb8a`, sem conflito.
+  - Gate e fechamento: `33c2661` (testador: os 4 schemas do token na lista PCI do `billing/PaymentsApiTest`, que o primeiro gate pegou); `f0c16cf` (testador de etapa, 11 testes); `70a73de` (correção: separador repetido no token); `c35f557` (handoff do bloqueio); `ed112b7` (retomada no sétimo lote, só roadmap).
+- Evidências:
+  - Verificação da Task 3 (desenvolvedor, depois da renumeração): `payments.*`, `reservations.*`, `architecture.*` e `ModularityTest`, 987 testes, 0 falhas; `checkOpenApi lint` verdes. Rodada de correção: os mesmos pacotes mais o `billing.PaymentsApiTest`, 990 testes, 0 falhas.
+  - Gate `./gradlew build`: no `c6897d2`, BUILD FAILED (5844 testes, 1 falha: a lista de chaves `card*` do `billing/PaymentsApiTest` não tinha os schemas do token, já que a verificação da fatia não roda o pacote `billing`); no `33c2661`, BUILD SUCCESSFUL em 28m 46s (5844 testes, 0 falhas); no `70a73de`, a 1ª rodada deu BUILD FAILED em 26m 1s (5857 testes, 18 falhas de conexão recusada pelo container) e a 2ª BUILD FAILED em 29m 51s (OOM do executor, 5627 testes, 0 falhas até cair). Ver "Bloqueios". No sétimo lote, no `ed112b7` (código igual ao `70a73de`; Docker Desktop iniciado, máquina sem outro Gradle): **BUILD SUCCESSFUL em 29m 15s, 5857 testes, 0 falhas, 0 ignorados**.
+  - `check-api-breaking.sh` no `33c2661` e no `ed112b7`: sem `ERR` em `/api/v1` ("No breaking changes to report"). A comparação é com o merge-base de `origin/main` (`5d0a815`); o diff do `api/openapi.yaml` desde a `main` local `1772346` só acrescenta 3 operações e 4 schemas.
+  - `check_test_integrity.py --base 1772346` no `70a73de` e no `ed112b7`: exit 0, nenhum apontamento, com os avisos `SEM_SOUL` no `6856c2e` (commit só de roadmap) e `MERGE_IGNORADO` no `fe8cb8a` (merge da `main`, a própria base). A `ASSERCAO_REMOVIDA` do `CardNumberGuardArchitectureTest`, que nos intervalos anteriores era a troca por um superconjunto, foi julgada pela revisora e sumiu com a asserção restaurada no `70a73de`.
+  - `osv-scanner` 2.7.1 (`-L gradle.lockfile -L buildscript-gradle.lockfile`) no `c6897d2`: 430 + 74 pacotes, **No issues found**. Lockfiles e catálogo não mudaram na etapa.
+  - Testador de etapa (opus): 11 testes. 9 ficaram verdes: PAN na bandeira e nos 4 últimos; separadores misturados; bordas de 12 e 13 dígitos; `PRODUCTION` gravado; `ended_by`/`ended_at` imutáveis; prazo × expurgo concorrente; ator sistema no prazo. 2 ficaram vermelhos (`NewCardTokenPanGuardTest`, `ReservationCardTokenStageAttackTest`): o token com separador repetido (`4111__1111__1111__1111`, `4111--1111--…`) era aceito e gravado. Foram corrigidos no `70a73de`: todo `-`, `_`, `.` e `:` é apagado antes de procurar 13 ou mais dígitos. **Não atacado:** `422` com `zeny.payments.card-provider` vazio; registro ao mesmo tempo que o check-out ou o no-show reais; `purge_after` alterado num token já encerrado.
+- **Dívida** (Menores abertos da revisão final):
+  - `PaymentsApi.kt` (`NewCardToken.refuseCardNumbers`): letra como separador (`4111x1111x1111x1111`) passa pela guarda. Fica para a E10, com o formato real do token, porque apagar letras recusaria tokens legítimos.
+  - `reservations/application/ReservationCardTokenRetention.kt:48`: no no-show, o prazo usa `event.markedAt`, porque a reserva não grava o instante do no-show. Um no-show de um ciclo anterior reentregue fora de ordem daria um prazo mais cedo. Gravar o instante quando o M8 mexer na multa.
+  - A listagem decifra o titular: um token com chave fora do anel quebra a leitura do dono (M8 E15, com a rotação que passa a re-cifrar `payments.card_token`).
+  - **Fora do diff, do `shared` (M0 e E21), apontado pela revisora:** o hash de idempotência é SHA-256 sem chave sobre o corpo inteiro (`IdempotencyFilter.kt:116` e `:312-331`) e fica guardado 24 h, inclusive na recusa `400 CARD_NUMBER_NOT_ACCEPTED`. Quem tem acesso ao banco e conhece o resto do corpo pode recuperar por força bruta o PAN recusado (PCI DSS 3.5.1.1 pede hash com chave). A decisão está abaixo.
+- Decisões para o usuário (tomadas e revisáveis):
+  - **Retenção LGPD do token pela finalidade** (D3): fim da reserva + `P30D`, para a multa de no-show e o chargeback do M8, com a validade do cartão + `P30D` como teto. Alternativas descartadas: remoção imediata no fim da reserva; só a validade.
+  - `DELETE` recusado por trigger em vez de `REVOKE`, o padrão das tabelas do `payments`.
+  - **Falha fechada no token:** qualquer sequência de 13 ou mais dígitos, depois de apagar todo `-`, `_`, `.` e `:`, é recusada como PAN, inclusive `1234567_890123`, que não passa no Luhn. A E10 confere o formato real do token. Custo se errada: um token legítimo do provedor com 13 ou mais dígitos entre separadores é recusado até lá.
+  - A `main` foi integrada na branch antes do gate, e não só no fechamento.
+- Pergunta ao usuário, em forma de entrevista (não bloqueia nada do M7): **"O hash de idempotência deve passar a ter chave?"**
+  - (a) **(Recomendado)** HMAC-SHA-256 com uma chave do servidor no hash do corpo, numa etapa de manutenção do `shared` (M8 E15, junto da rotação de chaves). Fecha o PCI DSS 3.5.1.1 para todo corpo guardado. Custa uma chave nova no ambiente e mudar um formato interno (as chaves de 24 h em curso perdem o replay uma vez).
+  - (b) Liberar a `Idempotency-Key` e não guardar o hash na recusa de PAN (`400 CARD_NUMBER_NOT_ACCEPTED`). Mais barato, mas só cobre esse caminho.
+  - (c) Aceitar como risco documentado.
+- Notas: o registro trava a reserva antes do token (ordem reserva → tokens). Os nomes antigos das migrações (`V2026_11_27_1600`/`_1700`) seguem citados no roadmap e no plano da M8 E19, que são histórico.
 ## E19 — Pré-autorização, captura e cancelamento de cartão — #pendente
 
 **Objetivo:** pré-autorizar, capturar total ou parcialmente (liberando a sobra) e cancelar transações de cartão nos dois modos (TEF e Smart POS), com o cancelamento como ação sensível (H13).
@@ -1717,3 +1743,6 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-11-26 (orquestrador, quarto lote): H15 decidida por delegação do usuário: a guarda de PAN saiu da E03 para a etapa nova E21, antes dela; a E03 volta a `#pendente` até a E21 fechar. O M7 passa a ter 21 etapas. Nenhuma tag de etapa não executada mudou.
 - 2026-11-27 (orquestrador, quarto lote): E21 `#concluida` (guarda de PAN nos DTOs e no log).
 - 2026-11-27 (orquestrador, quarto lote): E03 `#concluida` (cartão TEF); fim do lote com E16, E17, E21 e E03 concluídas (limite de 4).
+- 2026-11-28 — **preparação para a cadeia automática de lotes** (decisão do usuário; skill `development-roadmap`, modo atualização, nesta branch, com a E20 `#em-andamento`). Armadilha de migração no cabeçalho e nas notas da E20: a `main` já tem a `V2026_11_27_1800__create_fnrh_report_integration_status.sql` (M8 E19), que vai à produção em 03/12, e as migrações da E20 (`V2026_11_27_1600__create_card_tokens.sql` e `V2026_11_27_1700__require_no_end_actor_on_active_card_tokens.sql`) precisam ser renumeradas acima dela antes do merge, com a conferência no fechamento do lote. Restrição de produção desde 2026-12-03 (migração só aditiva ou em duas fases). Sincronização da regra 2 restrita à etapa em execução ("Como usar" e passo "Conferência"). Nenhuma etapa renumerada; tags, evidências e handoffs inalterados.
+- 2026-11-29 (orquestrador, sexto lote, cadeia automática): E20 `#bloqueada` só pelo gate final, que caiu duas vezes por ambiente (token de cartão para garantia; construída e revisada, fora da `main`), retomada do ledger; migrações renumeradas para `V2026_11_29_1000`/`_1100` depois de integrar a `main` na branch; nenhuma tag de etapa não executada mudou.
+- 2026-11-29 (orquestrador, sétimo lote, cadeia automática): E20 `#concluida` pela ação de desbloqueio (gate de novo no `ed112b7`, código igual ao `70a73de`, com o Docker Desktop iniciado: BUILD SUCCESSFUL, 5857 testes, 0 falhas); integrada na `main` no fim do lote. Próxima elegível: E19.

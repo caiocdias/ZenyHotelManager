@@ -32,6 +32,8 @@ import java.util.concurrent.TimeUnit
  *   vence a intenção que passou da validade.
  * - [smartPos]: o cartão no terminal Smart POS pelo provedor (E18): os terminais por apelido, a validade padrão da
  *   intenção, as margens da expiração e o job de verificação.
+ * - [cardTokens]: o token de cartão para garantia (E20): a retenção depois da validade e depois do fim do dono, e o
+ *   job do expurgo.
  */
 @ConfigurationProperties("zeny.payments")
 data class PaymentsProperties(
@@ -44,7 +46,43 @@ data class PaymentsProperties(
     val refunds: Refunds = Refunds(),
     val tef: Tef = Tef(),
     val smartPos: SmartPos = SmartPos(),
+    val cardTokens: CardTokenSettings = CardTokenSettings(),
 ) {
+    /**
+     * O token de cartão para garantia (`zeny.payments.card-tokens`, D3 da E20 do M7): [retention] é quanto o token
+     * ativo fica depois do fim da validade do cartão (o fim do mês, no fuso do hotel) antes de ser expurgado (o teto da
+     * retenção, LGPD); [retentionAfterEnd] é quanto ele fica depois do fim do dono (a reserva cancelada, encerrada ou
+     * no-show: a janela da multa de no-show e do chargeback), o prazo pela finalidade; e [purge] é o agendamento do
+     * job `payments-card-token-purge`.
+     */
+    data class CardTokenSettings(
+        val retention: Duration = Duration.ofDays(DEFAULT_CARD_TOKEN_RETENTION_DAYS),
+        val retentionAfterEnd: Duration = Duration.ofDays(DEFAULT_CARD_TOKEN_RETENTION_DAYS),
+        val purge: CardTokenPurge = CardTokenPurge(),
+    ) {
+        init {
+            require(!retention.isNegative) { "zeny.payments.card-tokens.retention não pode ser negativo" }
+            require(!retentionAfterEnd.isNegative) {
+                "zeny.payments.card-tokens.retention-after-end não pode ser negativo"
+            }
+        }
+    }
+
+    /**
+     * O job `payments-card-token-purge` (`zeny.payments.card-tokens.purge`, D3 da E20 do M7): roda a cada [interval],
+     * depois de [initialDelay], com até [batchSize] tokens por rodada, os de teto mais antigo primeiro.
+     */
+    data class CardTokenPurge(
+        val interval: Duration = Duration.ofHours(1),
+        val initialDelay: Duration = DEFAULT_CARD_TOKEN_PURGE_DELAY,
+        val batchSize: Int = 50,
+    ) {
+        // Recusa no boot o lote que desligaria o expurgo em silêncio.
+        init {
+            require(batchSize > 0) { "zeny.payments.card-tokens.purge.batch-size precisa ser positivo" }
+        }
+    }
+
     /**
      * O cartão no terminal Smart POS (`zeny.payments.smart-pos`, D1, D2, D6 e D8 da E18 do M7).
      *
@@ -247,6 +285,8 @@ data class PaymentsProperties(
         private val DEFAULT_CLAIM_MARGIN: Duration = Duration.ofSeconds(10)
         private val DEFAULT_UNSENT_TIMEOUT: Duration = Duration.ofHours(24)
         private val DEFAULT_TEF_VALIDITY: Duration = Duration.ofMinutes(15)
+        private const val DEFAULT_CARD_TOKEN_RETENTION_DAYS = 30L
+        private val DEFAULT_CARD_TOKEN_PURGE_DELAY: Duration = Duration.ofMinutes(5)
 
         /** A faixa da validade de uma intenção TEF: de 1 a 60 minutos. */
         val MIN_TEF_VALIDITY: Duration = Duration.ofMinutes(1)

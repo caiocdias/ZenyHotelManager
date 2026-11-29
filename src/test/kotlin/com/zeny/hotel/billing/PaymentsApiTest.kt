@@ -720,6 +720,10 @@ class PaymentsApiTest(
                             "cardresultrequest",
                             "cardresultresponse",
                             "cardterminalresponse", // E22, D5: só o apelido do terminal Smart POS, sem número de cartão
+                            "cardtokenrequest", // E20: o token do provedor para garantia, sem número nem CVV
+                            "cardtokenresponse", // E20: a resposta não traz o token, só bandeira, 4 últimos e validade
+                            "cardtokenlistitemresponse", // E20: item da listagem, sem token nem número
+                            "cardtokensresponse", // E20: a lista de tokens da reserva
                         )
                 }
                 keys.filter { key -> key == "pan" || SECRET_CARD_KEYS.any { key.contains(it) } } shouldBe emptyList()

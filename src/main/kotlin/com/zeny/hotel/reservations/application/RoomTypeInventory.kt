@@ -34,6 +34,7 @@ internal object ReservationsAudit {
 
     const val BOOKING = "reservations.booking"
     const val RESERVATION = "reservations.reservation"
+    const val CARD_TOKEN = "reservations.card-token"
 
     const val CREATE_BOOKING = "reservations.booking.create"
     const val REPOINT_GUEST = "reservations.guest-reference.repoint"
@@ -47,6 +48,8 @@ internal object ReservationsAudit {
     const val UNDO_CHECK_IN = "reservations.reservation.undo-check-in"
     const val CHECK_OUT = "reservations.reservation.check-out"
     const val MOVE_ROOM = "reservations.reservation.move-room"
+    const val REGISTER_CARD_TOKEN = "reservations.card-token.register"
+    const val REMOVE_CARD_TOKEN = "reservations.card-token.remove"
 
     const val ROOM_ASSIGNMENT = "reservations.room-assignment"
     const val ASSIGN_ROOM = "reservations.room-assignment.assign"

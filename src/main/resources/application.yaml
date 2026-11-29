@@ -424,6 +424,19 @@ zeny:
         interval: PT1M
         initial-delay: PT1M
         batch-size: 50
+    # Token de cartão para garantia (M7 E20). retention é quanto o token ativo fica depois do fim da validade do cartão
+    # (o fim do mês, no fuso do hotel): o teto da retenção (LGPD). retention-after-end é quanto ele fica depois do fim
+    # do dono (a reserva cancelada, encerrada ou no-show; a janela da multa de no-show e do chargeback): o prazo pela
+    # finalidade, gravado pelo ouvinte do reservations e limpo na reativação. O job payments-card-token-purge, sob
+    # trava do ShedLock, expurga (apaga o token e o titular, PURGED) o token ativo que passou do teto ou do prazo, até
+    # batch-size por rodada, os de validade mais antiga primeiro.
+    card-tokens:
+      retention: P30D
+      retention-after-end: P30D
+      purge:
+        interval: PT1H
+        initial-delay: PT5M
+        batch-size: 50
   # Fila de impressão (M5 E10): tetos de conteúdo, prazos do job (confirmação, validade, retenção do conteúdo), entrega
   # (long-poll, SSE) e o job de manutenção, sob trava do ShedLock.
   printing:
