@@ -48,6 +48,13 @@ interface FnrhSubmissionStore {
         reservationId: UUID? = null,
     ): List<UUID>
 
+    /**
+     * O status da cabeça não resolvida da fila de cada reserva de [reservationIds] (a de menor
+     * `(causalVersion, posto, sequence)` entre `PENDING`, `FAILED` e `INVALID`); a reserva sem submissão não resolvida
+     * fica de fora. Só lê (M8 E16: a retenção do expurgo dos dados sensíveis).
+     */
+    fun unresolvedHeadStatuses(reservationIds: Collection<UUID>): List<FnrhSubmissionStatus>
+
     /** As submissões não resolvidas (`PENDING`, `FAILED`, `INVALID`) da reserva e da operação. */
     fun unresolvedOf(
         reservationId: UUID,

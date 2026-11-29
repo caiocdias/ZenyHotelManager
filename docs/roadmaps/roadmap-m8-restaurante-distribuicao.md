@@ -19,6 +19,8 @@ Decisão de prazo do usuário em 2026-11-27: um hotel real começa a usar o sist
   5. **E16 (expurgo dos dados sensíveis da FNRH):** fica por último, porque é irreversível. Desde 2026-11-28 tem "Revisão humana: não" (as cadeias de lotes rodam sem o usuário): o job nasce em modo simulação ou desligado em produção até o usuário ligá-lo, e ele revisa a simulação antes da primeira execução real (lista "Revisões antes de implantar" do `docs/roadmaps/README.md`). O prazo-limite de 2026-12-20 continua valendo (nota da decisão revisável na etapa).
 
   O que da segunda leva não estiver `#concluida` até a linha de corte fica para depois da inauguração, como o resto.
+
+  **Estado em 2026-11-29:** a segunda leva está toda `#concluida` (E20, E18, E17, E14 e, por último, E16), e o recorte terminou. A tag `inauguracao-2026-12-03` foi criada no merge do lote da E16 na `main` (handoff da E16).
 - **Calendário:** de sáb 28/11 a qua 02/12, execução das etapas do recorte, uma por sessão, em paralelo com o front desktop; qui 03/12 até as 12:00, entrega da build (ver abaixo), sem etapa nova do recorte; a partir das 12:00 de qui 03/12, o usuário implanta na VPS, cadastra os dados reais pelas telas, valida no Windows com o roteiro de inauguração do front e faz o ensaio geral. O ritmo medido é de cerca de 3 h por etapa, e os lotes param por cota: o recorte é conservador de propósito.
 - **Linha de corte:** o que não estiver `#concluida` até a noite de qua 02/12 sai do recorte e fica para depois da inauguração. O que dele for configuração vira carga pela etapa de carga inicial do front (M7 E17 do `ZenyHotelManager-DesktopFront`).
 - **Entrega da build (qui 03/12, até as 12:00):** a tag `inauguracao-2026-12-03` (item seguinte), com o gate do projeto verde no commit dela, a imagem da `api` gerada a partir desse commit e o override de produção e o procedimento da E11 (com as atualizações das etapas da segunda leva concluídas), com a tag e o commit registrados no handoff da última etapa do recorte. Nenhuma etapa do recorte começa depois da linha de corte; as de fora dele podem seguir na cadeia de lotes, porque não entram na build. Na manhã de 03/12, só se fecha e integra o lote do recorte em andamento, se houver, e se cria a tag, se ainda não existir.
@@ -216,7 +218,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E10 | Backup contínuo e restauração testada | #concluida | — | Serviço `backup` no compose, WAL contínuo com cópia externa, espelhamento do bucket, restauração documentada |
 | E14 | Migrações fora da `api` | #concluida | — | Migração em container de uso único e `api` sem as credenciais do dono dos schemas |
 | E15 | Re-cifragem de todos os valores cifrados | #pendente | — | Job para cada valor cifrado, com toda chave antiga retirável do anel |
-| E16 | Expurgo dos dados sensíveis da FNRH | #pendente | — | Job de expurgo no prazo da Q-07, com simulação, auditoria e guarda de submissão pendente |
+| E16 | Expurgo dos dados sensíveis da FNRH | #concluida | — | Job de expurgo no prazo da Q-07, com simulação, auditoria e guarda de submissão pendente |
 | E17 | Cadeia de dependências pronta para produção | #concluida | — | `opentelemetry-api` corrigido, decisões de checksums e de scanner no CI aplicadas |
 | E18 | Coleta e entrega de alertas | #concluida | E10 | Prometheus e Alertmanager no compose, com alerta entregue a uma pessoa |
 | E19 | Pendências da FNRH agrupadas com a integração desligada | #concluida | — | Uma pendência por tipo no fechamento, em vez de uma por submissão, enquanto a FNRH não estiver configurada |
@@ -955,7 +957,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E16 — Expurgo dos dados sensíveis da FNRH — #pendente
+## E16 — Expurgo dos dados sensíveis da FNRH — #concluida
 
 **Objetivo:** expurgar raça/cor e deficiência no prazo da Q-07 (padrão: 30 dias após o check-out, configurável), por um job semanal, antes de o hotel receber o primeiro hóspede real (RN-19).
 
@@ -1011,12 +1013,36 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- Plano: `docs/superpowers/plans/2026-11-28-m8-restaurante-distribuicao-e16.md`. Revisão de arquitetura (`revisor-arquitetura`, opus, uma rodada): **aprovado com notas**, 0 Crítico, 10 Importantes e 6 Menores, aplicados no plano antes da execução (seção "Revisão de arquitetura" do plano).
+- Ajustes ao código (sincronização restrita à etapa): (1) o `guests` não conhece o fuso do hotel (só depende de `shared` e `files`), então o prazo é calculado em instantes (último check-out ou `sensitive_data_recorded_at`, + 30 dias); (2) a submissão da FNRH é por reserva, não por hóspede, e com a integração desligada fica `PENDING` para sempre (E19): a retenção olha a cabeça da fila de cada reserva do titular e não vale sem a integração configurada; (3) todo `@Scheduled` do projeto é `fixedDelay`, sem cron: o job é `interval: P7D`; (4) critério "a validação local acusa `REQUIRED`": o validador acusa `person.race`/`REQUIRED`, que o envio leva como o erro neutro `person.sensitiveData`/`INVALID_VALUE` (decisão de privacidade do M5), mais `person.genderDescription`/`REQUIRED`; a deficiência nula não é exigida; (5) `PermissionCode` não aceita hífen: a permissão é `guests.purge.simulate`.
+- Commits (`28c8209..5e34041` + fechamento, branch `roadmap/m8-restaurante-distribuicao`): `9144817` e `82f3514` plano e revisão; `576a6fc` Task 1 (portas `GuestStayHistory` e `GuestFnrhPurgeHold` em `guests/GuestsRetention.kt`, migração aditiva `V2026_11_28_2000__add_guest_sensitive_data_recorded_at.sql`, `GuestSensitiveDataPurgeService`, `GuestSensitiveDataPurgeJob` com ShedLock `guests-sensitive-data-purge`, modos `OFF`/`SIMULATE`/`PURGE`, trilha `guests.sensitive-data-purge.run`, gauges `held{reason}` e `past-cap`); `707efbe` Task 2 (`ReservationsGuestStayHistory`, `ReservationsApi.reservationIdsOfGuests`, `FnrhGuestPurgeHold`, teste ponta a ponta); `d34201c` Task 3 (`GET /api/v1/guests/sensitive-data-purge/simulation`, alertas, `ZENY_GUESTS_SENSITIVE_DATA_PURGE_MODE` no override, `docs/operacao/`, ARCHITECTURE §13, SPEC); `c73b3da` testador de etapa (`GuestSensitiveDataPurgeAttackTest`, 9 testes); `abad0c6` rodada de correção; `5e34041` asserção do `CardNumberGuardApiTest` tornada específica (testador); `de57308` e o commit de fechamento, handoff.
+- Revisão final (`revisor-seguranca`, opus, `28c8209..d34201c`): **aprovado com ressalvas**, 0 Crítico, 1 Importante, 6 Menores; testador de etapa (opus high): verde, 0 defeitos. Corrigidos na rodada única (`abad0c6`): I1 (falha do expurgo e job parado sem sinal: gauges `zeny.guests.sensitive-data.purge.failed` e `...purge.last-run`, alertas `ZenyGuestSensitiveDataPurgeFailed` e `ZenyGuestSensitiveDataPurgeNotRunning`), M1 (permissão `guests.purge.simulate`), M2 (texto do `REQUIRED` na ARCHITECTURE), M3 (teste renomeado ao que prova; a corrida real é o teste do testador), M4 (alerta de teto documentado). M5 e M6 por ruling (abaixo). Sem Crítico, sem re-revisão; o Importante foi conferido no diff.
+- Critérios verificados: gate do fechamento no HEAD `5e34041`: `./gradlew build` → `BUILD SUCCESSFUL in 25m 44s`, 5808 testes, 0 falhas, 0 pulados; `.github/scripts/check-api-breaking.sh main` (em `abad0c6`; depois só mudou um teste) → `Nenhuma mudança incompatível (nível ERR) em /api/v1`; `osv-scanner` 2.7.1 com `-L gradle.lockfile -L buildscript-gradle.lockfile`, 430 + 74 pacotes → `No issues found` (nenhum lockfile mudou); `check_test_integrity.py --base 28c8209` → nenhum apontamento (avisos `SEM_SOUL` só nos dois commits do plano). O gate depois da correção (`abad0c6`) ficou vermelho num teste antigo, `CardNumberGuardApiTest`: a asserção contava `LIKE '%4111%'` na trilha do banco de teste inteiro e casou com o UUID `…-d4111502b41d` do fólio do próprio teste, sem vazamento; o testador a tornou específica (`5e34041`: o número inteiro nos valores de texto de antes e depois), e o gate do fechamento passou.
+  - Depois do prazo apaga, antes não (`MutableClock`): `GuestSensitiveDataPurgeTest` (`purges after retention and not before`) e o ataque de T+30d menos 1 µs.
+  - Hospedado e submissão a enviar/em nova tentativa retêm e entram na execução seguinte: `GuestSensitiveDataPurgeTest`, `FnrhSensitiveDataPurgeEndToEndTest`.
+  - `FAILED`/`INVALID` só até o teto, e o caso segue na lista de pendências da FNRH: `FnrhGuestPurgeHoldTest`, `FnrhSensitiveDataPurgeEndToEndTest`.
+  - Retido em métrica e alerta: gauges `held{reason}`, `past-cap`, `failed`, `last-run`; `docker/prometheus/test/run-rules-test.sh` → OK (relatório da correção).
+  - Reexecução sem efeito e ShedLock: `rerun changes nothing`, `runs once under ShedLock`.
+  - Simulação sem escrita, sob permissão própria: `GuestSensitiveDataPurgeApiTest` e os ataques de 401, token de agente e escopo.
+  - `prod` e override em `SIMULATE`: `ProductionProfileApiTest` e `ComposeProductionPurgeModeTest` (`docker compose config`); `docs/operacao/implantacao.md`, seção "Expurgo dos dados sensíveis da FNRH" (simular, revisar, ligar com `ZENY_GUESTS_SENSITIVE_DATA_PURGE_MODE=PURGE`, voltar).
+  - Trilha por execução com contagens, sem dado pessoal: `audit has counts and no personal data`.
+  - Expurgado que volta tem os dados pedidos de novo, sem erro de decifragem: `returning purged guest gets REQUIRED without decrypt error` (ajuste 4).
+  - `guests` sem depender de `reservations` nem de `fnrh`: `ModularityTest` no gate; ARCHITECTURE §13 (`guests-sensitive-data-purge`) e SPEC RN-19/§9 atualizadas.
+  - Backups: `docs/operacao/backup-e-restauracao.md` (o dado fica nos backups até a retenção deles; a primeira execução do job em `PURGE` depois da restauração o reaplica) e o checklist mínimo de inauguração.
+- Decisões para o usuário (tomadas pela opção recomendada, revisáveis; nenhuma de arquitetura espera resposta):
+  - **D-E16-1:** prazo contado do maior entre o último check-out e a gravação do dado (`sensitive_data_recorded_at`). Os perfis anteriores à coluna usam `created_at`: ao ligar o `PURGE`, os com mais de 30 dias saem na primeira execução.
+  - **D-E16-2:** reserva futura não retém (minimização; o dado é pedido de novo na chegada). Alternativa: reter até a chegada.
+  - **D-E16-3:** a descrição de gênero (M5 E15) segue o mesmo prazo.
+  - **D-E16-4 (I5 da revisão de arquitetura):** com a FNRH **não configurada, nenhuma submissão retém** (sem isso, nada seria expurgado em produção; reter dobraria o prazo para 60 dias). Contra: quando a FNRH for ligada, as submissões antigas desses hóspedes vão a `INVALID` por dado obrigatório ausente. Alternativa: tratar como `CAPPED` e aceitar 60 dias.
+  - **D-E16-4:** cabeça `FAILED`/`INVALID` retém a reserva inteira só até o teto (`fnrh-hold-cap`, 30 dias depois do vencimento); passado o teto, o dado sai e a submissão segue na lista de pendências da FNRH.
+  - **D-E16-7:** produção nasce em `SIMULATE` (o job conta e grava na trilha toda semana, sem apagar).
+  - Permissão nova `guests.purge.simulate`, só `ALL`, sugerida ao modelo do Gerente; roles já criadas precisam recebê-la à mão (`implantacao.md`).
+- Revisão antes de implantar (lista "Revisões antes de implantar" do `docs/roadmaps/README.md`): rodar a simulação (`GET /api/v1/guests/sensitive-data-purge/simulation`, permissão `guests.purge.simulate`) e ler a entrada semanal `guests.sensitive-data-purge.run` da trilha; conferir as contagens; só então `ZENY_GUESTS_SENSITIVE_DATA_PURGE_MODE=PURGE` no host. Rodar também `docker/prod/run-tls-test.sh`, cujo pré-voo novo só passou em `bash -n` (M5 da revisão final).
+- Tag de inauguração: a E16 é a última etapa do recorte (segunda leva concluída); a tag anotada local `inauguracao-2026-12-03` é criada no commit de merge deste lote na `main` (`git rev-list -n 1 inauguracao-2026-12-03`), sem push. O gate do projeto rodou verde na árvore de código desse merge (a `main` não andou desde `28c8209`; depois do gate só entrou o commit de fechamento, só `.md`).
+- Notas para a próxima etapa:
+  - **Dívida:** (1) o testador não atacou a corrida real com check-in e com mesclagem (possível deadlock entre o `FOR UPDATE` do expurgo e a trava do `reservations`, na mesma ordem da anonimização), a mesclagem pela API mexendo em `recorded_at` nem o check-out parcial ponta a ponta; (2) `GuestSensitiveDataPurgeTest` zera o dado sensível de todos os perfis do banco de teste no `@BeforeEach` (não afeta outras classes; a suíte roda em série); (3) o teste ponta a ponta chama o serviço, não o job; (4) o alerta `ZenyGuestSensitiveDataPurgedPastCap` fica disparado até a execução semanal seguinte; (5) `PUT /{id}/sensitive-data` concorrente com o expurgo termina em `OptimisticLockingFailureException` (sem perda silenciosa de dado).
+  - Os dois commits do plano (`9144817`, `82f3514`) têm o trailer `Soul: orquestrador` fora do bloco final (aviso `SEM_SOUL` justificado pela revisora).
+  - Concluído o recorte, a "Escolha" volta à ordem do documento com o pré-requisito do cabeçalho: E01–E08, E12 e E15 exigem M7 E01–E08 `#concluida` (hoje E04–E08 do M7 seguem pendentes).
 
 ---
 

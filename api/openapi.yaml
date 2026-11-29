@@ -6838,6 +6838,30 @@ paths:
       summary: Buscar perfis por documento
       tags:
       - guests
+  /api/v1/guests/sensitive-data-purge/simulation:
+    get:
+      description: "Conta o que o expurgo faria agora (raça/cor, deficiência e descriç\
+        ão do gênero, depois do prazo da Q-07), sem escrever em nenhum perfil nem\
+        \ travar linhas, e grava a consulta na trilha (`guests.sensitive-data-purge.simulate`,\
+        \ com o usuário e as contagens). É a revisão que antecede ligar o modo `PURGE`.\
+        \ Exige `guests.purge.simulate`."
+      operationId: simulateGuestSensitiveDataPurge
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SensitiveDataPurgeSimulationResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Simular o expurgo dos dados sensíveis da FNRH
+      tags:
+      - guests
   /api/v1/guests/{id}:
     get:
       description: "Exige `guests.profiles.read`. Os documentos vêm mascarados (só\
@@ -32406,6 +32430,70 @@ components:
       - name
       - startsOn
       - updatedAt
+    SensitiveDataPurgeSimulationResponse:
+      type: object
+      description: "O que o expurgo dos dados sensíveis da FNRH faria agora, em contagens\
+        \ por titular (o perfil e os absorvidos por ele). Sem id nem dado de hóspede."
+      properties:
+        asOf:
+          type: string
+          format: date-time
+          description: O instante de corte da simulação.
+        configuredMode:
+          type: string
+          description: "O modo do job agendado: `OFF`, `SIMULATE` ou `PURGE`. A lista\
+            \ pode crescer (`x-extensible-enum`): trate um valor desconhecido sem\
+            \ falhar."
+          x-extensible-enum:
+          - "OFF"
+          - SIMULATE
+          - PURGE
+        fnrhHoldCapDays:
+          type: integer
+          format: int64
+          description: Dias a mais que uma submissão da FNRH com falha ainda retém
+            o expurgo.
+        heldFnrhBlocking:
+          type: integer
+          format: int32
+          description: "Titulares retidos por submissão da FNRH pendente, sem teto."
+        heldFnrhCapped:
+          type: integer
+          format: int32
+          description: "Titulares retidos por submissão da FNRH com falha, até o teto."
+        heldInHouse:
+          type: integer
+          format: int32
+          description: Titulares com o prazo vencido retidos por estadia em curso.
+        notDue:
+          type: integer
+          format: int32
+          description: Titulares ainda dentro do prazo.
+        retentionDays:
+          type: integer
+          format: int64
+          description: Dias depois do último check-out ou da gravação do dado até
+            o expurgo.
+        wouldPurge:
+          type: integer
+          format: int32
+          description: Titulares que seriam expurgados (inclui `wouldPurgePastCap`).
+        wouldPurgePastCap:
+          type: integer
+          format: int32
+          description: "Titulares que seriam expurgados depois do teto, com a FNRH\
+            \ ainda pendente."
+      required:
+      - asOf
+      - configuredMode
+      - fnrhHoldCapDays
+      - heldFnrhBlocking
+      - heldFnrhCapped
+      - heldInHouse
+      - notDue
+      - retentionDays
+      - wouldPurge
+      - wouldPurgePastCap
     ServerVersionResponse:
       type: object
       properties:

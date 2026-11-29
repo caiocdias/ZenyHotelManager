@@ -119,7 +119,7 @@ class ComposeDatabaseCredentialsTest {
 
     private val configs = mutableMapOf<List<String>, Map<String, Map<String, String>>>()
 
-    private companion object {
+    internal companion object {
         const val TIMEOUT_SECONDS = 60L
         val MAPPER: JsonMapper = JsonMapper.builder().build()
 

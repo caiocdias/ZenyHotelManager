@@ -716,8 +716,19 @@ Os webhooks dos provedores de pagamento (Pix, M7 E02, e terminal, M7 E22) dispar
 | Renovação de pré-autorizações perto do vencimento | No fechamento |
 | Geração de preventivas, faxinas programadas e rotinas de checklist | Após `BusinessDateAdvanced` |
 | Alertas de estoque mínimo | Por evento, com consolidação diária |
-| Expurgo dos dados sensíveis da FNRH (M8 E16) | Semanal |
+| Expurgo dos dados sensíveis da FNRH (`guests-sensitive-data-purge`, M8 E16; ShedLock, `lockAtMostFor` de 1 h): raça/cor, deficiência e descrição do gênero de cada titular saem 30 dias depois do fim da última estadia; um titular por transação, com as linhas travadas e as portas de estadia e da FNRH reconsultadas dentro da trava; uma entrada de trilha por execução; modo `OFF`/`SIMULATE`/`PURGE` (`zeny.guests.sensitive-data-purge.mode`, `ZENY_GUESTS_SENSITIVE_DATA_PURGE_MODE`), `SIMULATE` no `prod` e no override de produção. Decisões da E16 abaixo | Semanal (`interval` P7D, `initial-delay` PT15M; sem cron) |
 | Anonimização de perfis por prazo (M10 E13) | Semanal |
+
+Decisões do expurgo dos dados sensíveis da FNRH (M8 E16; rulings do orquestrador, revisáveis pelo usuário):
+
+- **D-E16-1, referência do prazo em instantes:** `max(último check-out do hóspede em qualquer reserva, sensitive_data_recorded_at ou, sem ele, created_at)` mais `retention` (P30D); a coluna `guests.guest.sensitive_data_recorded_at` (anulável, só aditiva) é gravada pelo domínio quando o dado ou a descrição passa a um valor novo. O `guests` não conhece o fuso do hotel.
+- **D-E16-2, reserva futura não retém:** a recepção pede os dados de novo na chegada (a validação local da FNRH recusa o envio sem o dado: raça/cor ausente sai como o erro neutro `person.sensitiveData`/`INVALID_VALUE`, decisão de privacidade do M5, e a descrição do gênero `OTHER` ausente como `person.genderDescription`/`REQUIRED`; a deficiência nula não é exigida). Minimização (RN-19, LGPD art. 6º III).
+- **D-E16-3, a descrição do gênero (M5 E15) segue o mesmo prazo;** o gênero `OTHER` fica.
+- **D-E16-4, retenção pela FNRH, por reserva, só com a integração configurada:** a cabeça não resolvida da fila (`PENDING`, `FAILED` ou `INVALID`): `PENDING` retém sem teto; `FAILED` e `INVALID` retêm só até `fnrh-hold-cap` (P30D) depois do prazo, e a submissão segue na lista de pendências. Sem integração configurada, nada retém.
+- **D-E16-5, estadia em curso (`IN_HOUSE`) retém sem teto.**
+- **D-E16-6, titular inteiro:** itera por titular `ACTIVE` e a cadeia dos absorvidos; JDBC com `FOR UPDATE` em ordem de id, sem carregar a entidade nem decifrar (valor ilegível é anulado e contado).
+- **D-E16-7, produção nasce em `SIMULATE`:** o job conta na trilha sem escrever até o usuário trocar a variável para `PURGE` no host (`docs/operacao/implantacao.md`).
+- **D-E16-8, trilha:** uma entrada por execução (`guests.sensitive-data-purge.run`, sem usuário) e uma por simulação pela API (`guests.sensitive-data-purge.simulate`, com o usuário), só modo e contagens. A simulação (`GET /api/v1/guests/sensitive-data-purge/simulation`, permissão `guests.purge.simulate`) não escreve, não trava e **não alimenta as métricas**, que são só do job (`zeny_guests_sensitive_data_purge_held{reason}` e `zeny_guests_sensitive_data_purge_past_cap`, com os alertas `ZenyGuestSensitiveDataPurgeHeldByFnrh` e `ZenyGuestSensitiveDataPurgedPastCap`).
 
 ---
 

@@ -4,6 +4,7 @@ import com.zeny.hotel.ZenyHotelApplication
 import com.zeny.hotel.shared.infrastructure.events.EventPublicationResubmissionJob
 import com.zeny.hotel.testsupport.FILES_PURGE_DEFERRED
 import com.zeny.hotel.testsupport.GUESTS_REKEY_DEFERRED
+import com.zeny.hotel.testsupport.GUESTS_SENSITIVE_PURGE_DEFERRED
 import com.zeny.hotel.testsupport.INVENTORY_HORIZON_DEFERRED
 import com.zeny.hotel.testsupport.IntegrationTest
 import com.zeny.hotel.testsupport.LOST_FOUND_EXPIRY_DEFERRED
@@ -151,6 +152,7 @@ class EventPublicationRegistryTest(
                 "--$OUTBOX_PURGE_DEFERRED",
                 "--$FILES_PURGE_DEFERRED",
                 "--$GUESTS_REKEY_DEFERRED",
+                "--$GUESTS_SENSITIVE_PURGE_DEFERRED",
                 "--$INVENTORY_HORIZON_DEFERRED",
                 "--$PROVISIONAL_EXPIRY_DEFERRED",
                 "--$LOST_FOUND_EXPIRY_DEFERRED",

@@ -10,6 +10,7 @@ import com.zeny.hotel.shared.infrastructure.persistence.ZenyFlywayConfiguration
 import com.zeny.hotel.testsupport.FILES_PURGE_DEFERRED
 import com.zeny.hotel.testsupport.FNRH_SEND_DEFERRED
 import com.zeny.hotel.testsupport.GUESTS_REKEY_DEFERRED
+import com.zeny.hotel.testsupport.GUESTS_SENSITIVE_PURGE_DEFERRED
 import com.zeny.hotel.testsupport.INVENTORY_HORIZON_DEFERRED
 import com.zeny.hotel.testsupport.LOST_FOUND_EXPIRY_DEFERRED
 import com.zeny.hotel.testsupport.OUTBOX_PURGE_DEFERRED
@@ -227,6 +228,7 @@ class FlywayModeTest {
                     "--$OUTBOX_PURGE_DEFERRED",
                     "--$FILES_PURGE_DEFERRED",
                     "--$GUESTS_REKEY_DEFERRED",
+                    "--$GUESTS_SENSITIVE_PURGE_DEFERRED",
                     "--$INVENTORY_HORIZON_DEFERRED",
                     "--$PROVISIONAL_EXPIRY_DEFERRED",
                     "--$FNRH_SEND_DEFERRED",

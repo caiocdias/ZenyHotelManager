@@ -14,7 +14,7 @@
 #   _SMTP_PASSWORD, obrigatórias) e exige TLS no SMTP ("true" fixo, como o profile da api; docker/prod/preflight.sh recusa
 #   outro valor no docker/.env). O prometheus e o alertmanager seguem sem porta publicada.
 # Não liga o profile backup-target-local (o destino do backup é o S3 da nuvem) nem acrescenta variável de integração
-# (provedores de pagamento, FNRH): a api só recebe as chaves da base. docker/prod/run-tls-test.sh confere isso tudo.
+# (provedores de pagamento, FNRH): a api só recebe as chaves da base e o modo do expurgo dos dados sensíveis. docker/prod/run-tls-test.sh confere isso tudo.
 
 x-logging: &logging
   driver: json-file
@@ -29,6 +29,9 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: prod
       ZENY_STORAGE_PUBLIC_ENDPOINT: https://${ZENY_DOMAIN:?defina ZENY_DOMAIN no docker/.env (o domínio do hotel)}
+      # Expurgo dos dados sensíveis da FNRH (M8 E16): nasce em SIMULATE (só conta na trilha); troque por PURGE no docker/.env
+      # depois de revisar a simulação (docs/operacao/implantacao.md) e recrie a api.
+      ZENY_GUESTS_SENSITIVE_DATA_PURGE_MODE: ${ZENY_GUESTS_SENSITIVE_DATA_PURGE_MODE:-SIMULATE}
 
   migrate:
     image: zeny-hotel-manager:${ZENY_VERSION:?defina ZENY_VERSION no docker/.env (a tag das imagens)}

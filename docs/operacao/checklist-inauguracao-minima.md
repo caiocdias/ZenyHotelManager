@@ -24,6 +24,7 @@ Marque cada item; os de provisionamento ficam prontos **antes** de qui 03/12, e 
 - [ ] Primeiro boot: **trocar a senha do administrador**, apagar `ZENY_ADMIN_PASSWORD` do `.env` e guardar a senha nova no cofre ("Primeiro boot").
 - [ ] `docker/prod/smoke-test.sh` contra a VPS, com todos os itens `ok` ("Smoke test").
 - [ ] **Alerta de teste recebido no destino real:** o comando de alerta de teste de `implantacao.md` ("Alertas", passo 3) e o e-mail na caixa de entrada de cada destinatário (é a única prova da autenticação SMTP); os alvos `api` e `backup` do Prometheus `up`.
+- [ ] **Expurgo dos dados sensíveis da FNRH em `SIMULATE`:** `docker inspect` da `api` mostra `ZENY_GUESTS_SENSITIVE_DATA_PURGE_MODE=SIMULATE`; revisar a simulação (`GET /api/v1/guests/sensitive-data-purge/simulation`) antes de ligar o `PURGE` (`implantacao.md`, "Expurgo dos dados sensíveis da FNRH").
 - [ ] Primeira cópia no **bucket real** (`pgbackrest check` e `info`, objeto de teste no espelho, negação da exclusão de versão) e `docker/backup/run-backup-test.sh` na VPS antes de abrir ("Primeira cópia do backup").
 
 **Dados do hotel (pelas telas do front)**
@@ -44,5 +45,5 @@ Nada disto é falha: o recorte de 2026-11-27 deixou para depois da inauguração
 - **NFS-e e NFC-e:** não são emitidas pelo sistema (NFS-e pelo portal da prefeitura).
 - **FNRH integrada:** **não configurada em 03/12**; as submissões ficam paradas como "sem integração configurada" (as pendências são agrupadas pela E19, depois). O hóspede se registra à mão no sistema da FNRH até lá.
 - **Re-cifragem e rotação de chaves (E15):** uma chave de cifragem comprometida não sai do anel sem perder dado.
-- **Expurgo automático de dados (E16), com prazo-limite de 2026-12-20:** o job de expurgo da LGPD ainda não existe; depois de restaurar um backup, a reaplicação é manual. Se a E16 não estiver concluída até **2026-12-20**, o assunto volta ao usuário para decisão.
+- **Expurgo automático dos dados sensíveis da FNRH (E16):** o job existe e nasce em `SIMULATE`: ele só conta na trilha até o usuário revisar a simulação e ligar o `PURGE` (`implantacao.md`, "Expurgo dos dados sensíveis da FNRH"). Depois de restaurar um backup, o job reaplica o expurgo sozinho (em `PURGE`); o apagamento a pedido do titular segue manual.
 - **Teste de desempenho com dados reais (E12)** e o **gate E13 completo** (inclusive o checklist de inauguração completo): depois.
