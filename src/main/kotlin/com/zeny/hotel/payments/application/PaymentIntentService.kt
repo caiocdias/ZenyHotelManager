@@ -20,6 +20,7 @@ import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.PaymentIntentSummary
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentProviderEnvironment
+import com.zeny.hotel.payments.PaymentPurpose
 import com.zeny.hotel.payments.PaymentSucceeded
 import com.zeny.hotel.payments.PaymentsApi
 import com.zeny.hotel.payments.PixChargeRequest
@@ -74,6 +75,13 @@ interface PaymentIntentStore {
         now: Instant,
         limit: Int,
     ): List<PaymentIntentId>
+
+    /**
+     * A intenção de captura mais recente da pré-autorização [authorizationId] (`payment_intent.card_authorization_id`,
+     * E19 do M7), lida do banco; `null` se ela nunca teve captura. Sem trava: quem decide por ela trava a
+     * pré-autorização.
+     */
+    fun latestCaptureOf(authorizationId: CardAuthorizationId): PaymentIntent?
 
     /** A soma das devoluções confirmadas da intenção (zero se nenhuma). */
     fun refundedAmount(id: PaymentIntentId): Money
@@ -295,6 +303,17 @@ class PaymentIntentService(
     override fun cardAuthorization(authorizationId: CardAuthorizationId): CardAuthorizationView? =
         cardAuthorizations.authorization(authorizationId)
 
+    override fun startCardCapture(
+        authorizationId: CardAuthorizationId,
+        amount: Money,
+        purpose: PaymentPurpose,
+    ): CardIntentView = cardAuthorizations.startCapture(authorizationId, amount, purpose)
+
+    override fun reportCardAuthorizationRelease(
+        authorizationId: CardAuthorizationId,
+        report: CardReport,
+    ): CardReportOutcome = cardAuthorizations.release(authorizationId, report)
+
     /** As pré-autorizações TEF `PENDING` de janela do reporte passada (a seleção do job `payments-tef-expiry`). */
     fun overdueCardAuthorizations(
         now: Instant,
@@ -353,7 +372,10 @@ internal fun PaymentIntent.succeeded() =
 internal fun PaymentIntent.failed() =
     PaymentFailed(id.value, purpose.value, target.type, target.id, checkNotNull(failureCode))
 
-/** Retrato da trilha de uma intenção: ids, valor, provedor e situação (a referência, só se existe). */
+/**
+ * Retrato da trilha de uma intenção: ids, valor, provedor e situação (a referência, só se existe; a pré-autorização,
+ * só na captura).
+ */
 internal fun PaymentIntent.auditState(): Map<String, Any?> =
     mapOf(
         "purpose" to purpose.value,
@@ -363,4 +385,4 @@ internal fun PaymentIntent.auditState(): Map<String, Any?> =
         "provider" to provider.value,
         "status" to status.name,
         "hasProviderReference" to (providerReference != null),
-    )
+    ) + cardAuthorizationId?.let { mapOf("cardAuthorizationId" to it.value.toString()) }.orEmpty()

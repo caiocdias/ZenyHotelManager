@@ -4,19 +4,25 @@ import com.zeny.hotel.payments.CardAuthorizationId
 import com.zeny.hotel.payments.CardAuthorizationRequest
 import com.zeny.hotel.payments.CardAuthorizationStatus
 import com.zeny.hotel.payments.CardAuthorizationView
+import com.zeny.hotel.payments.CardIntentView
 import com.zeny.hotel.payments.CardMode
 import com.zeny.hotel.payments.CardReport
 import com.zeny.hotel.payments.CardReportOutcome
+import com.zeny.hotel.payments.PaymentIntentStatus
+import com.zeny.hotel.payments.PaymentProviderCode
+import com.zeny.hotel.payments.PaymentPurpose
 import com.zeny.hotel.payments.PaymentsErrorCodes
 import com.zeny.hotel.payments.domain.CardAuthorization
 import com.zeny.hotel.payments.domain.CardAuthorizationReport
 import com.zeny.hotel.payments.domain.CardAuthorizationReportKind
+import com.zeny.hotel.payments.domain.PaymentIntent
 import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
 import com.zeny.hotel.shared.BusinessRuleException
 import com.zeny.hotel.shared.ConflictException
 import com.zeny.hotel.shared.CurrentActor
+import com.zeny.hotel.shared.DomainException
 import com.zeny.hotel.shared.FieldViolation
 import com.zeny.hotel.shared.InvalidInputException
 import com.zeny.hotel.shared.Money
@@ -67,15 +73,18 @@ interface CardAuthorizationReportStore {
 /**
  * A pré-autorização de cartão no terminal TEF (E19 do M7), atrás da [com.zeny.hotel.payments.PaymentsApi]: [start] a
  * grava `PENDING`, [report] aplica o resultado do terminal em duas fases (idempotente por terminal e NSU), [expire] a
- * vence sem reporte e [authorization] a lê. Não é intenção de pagamento: nunca cria intenção nem publica
- * `PaymentSucceeded`. Quem só mexe na pré-autorização trava só ela. Não confere permissão. Nada de NSU ou autorização
- * em log, trilha ou texto de erro.
+ * vence sem reporte, [startCapture] cria a intenção de captura (o reporte dela é o do [CardPayments]), [release] aplica
+ * a liberação reportada e [authorization] a lê. Não é intenção de pagamento: só a captura cria uma, e nunca publica
+ * `PaymentSucceeded` por conta própria. Quem só mexe na pré-autorização trava só ela. Não confere permissão. Nada de
+ * NSU ou autorização em log, trilha ou texto de erro.
  */
 @Service
 @Suppress("LongParameterList", "TooManyFunctions") // as portas da pré-autorização e os passos do reporte
 class CardAuthorizations(
     private val authorizations: CardAuthorizationStore,
     private val reports: CardAuthorizationReportStore,
+    private val intents: PaymentIntentStore,
+    private val providers: PaymentProviders,
     private val properties: PaymentsProperties,
     private val audit: AuditContext,
     private val currentActor: CurrentActor,
@@ -131,10 +140,7 @@ class CardAuthorizations(
         authorizationId: CardAuthorizationId,
         report: CardReport,
     ): CardReportOutcome {
-        val authorization =
-            requireNotNull(authorizations.findForUpdate(authorizationId)) {
-                "Pré-autorização $authorizationId inexistente"
-            }
+        val authorization = locked(authorizationId)
         // O par já gravado vem antes do valor: o replay de um reporte gravado nunca manda desfazê-lo.
         val known =
             report.nsu?.let { reports.find(report.terminalId, it, CardAuthorizationReportKind.PRE_AUTHORIZATION) }
@@ -170,6 +176,159 @@ class CardAuthorizations(
         return true
     }
 
+    /**
+     * Inicia a captura da pré-autorização [authorizationId] (ver
+     * [com.zeny.hotel.payments.PaymentsApi.startCardCapture]): trava só a pré-autorização (o início não toca intenção
+     * existente), recusa na ordem do contrato ([captureRefusal]) e cria a intenção TEF `PENDING` ligada a ela. A trava
+     * enfileira duas capturas ao mesmo tempo: a segunda vê a primeira pendente.
+     */
+    @Audited(PaymentsAudit.START_CARD_CAPTURE)
+    @Transactional
+    fun startCapture(
+        authorizationId: CardAuthorizationId,
+        amount: Money,
+        purpose: PaymentPurpose,
+    ): CardIntentView {
+        val authorization = locked(authorizationId)
+        val now = now()
+        captureRefusal(authorization, amount, now)?.let { throw it }
+        val intent =
+            PaymentIntent.start(
+                purpose,
+                authorization.target,
+                amount,
+                PaymentProviderCode.TEF,
+                currentActor.currentOrNull()?.userId,
+                now,
+                now + properties.tef.intentValidity,
+                authorization.id,
+            )
+        audit.created(PaymentsAudit.PAYMENT_INTENT, intent.id.value) { intent.auditState() }
+        intents.add(intent)
+        when (val outcome = providers.of(PaymentProviderCode.TEF).start(intent, null)) {
+            is ProviderOutcome.Pending -> intent.markPending(outcome.reference)
+            else -> error("O provedor TEF só deixa a intenção pendente")
+        }
+        intents.flush()
+        return CardIntentView(intent.id, intent.amount, CardMode.TEF, intent.status, checkNotNull(intent.expiresAt))
+    }
+
+    /**
+     * A recusa da captura da pré-autorização já travada, na ordem do contrato: o TEF desligado (`422
+     * PAYMENT_TEF_NOT_ENABLED`), [amount] não positivo (`400 PAYMENT_INTENT_INVALID`), vencida em [now] (`422
+     * CARD_AUTHORIZATION_EXPIRED`), fora de `AUTHORIZED` (`409 CARD_AUTHORIZATION_NOT_ACTIVE`), com captura pendente
+     * (`409 CARD_CAPTURE_IN_PROGRESS`) e [amount] acima do pré-autorizado (`422 CARD_CAPTURE_EXCEEDS_AUTHORIZED`);
+     * `null` se a captura pode começar.
+     */
+    private fun captureRefusal(
+        authorization: CardAuthorization,
+        amount: Money,
+        now: Instant,
+    ): DomainException? {
+        val status = authorization.statusAt(now)
+        return when {
+            !properties.tef.enabled -> {
+                BusinessRuleException(
+                    PaymentsErrorCodes.PAYMENT_TEF_NOT_ENABLED,
+                    "O cartão no terminal TEF não está ligado.",
+                )
+            }
+
+            !amount.isPositive() -> {
+                invalid("amount", "O valor da captura precisa ser positivo.")
+            }
+
+            status == CardAuthorizationStatus.EXPIRED -> {
+                BusinessRuleException(
+                    PaymentsErrorCodes.CARD_AUTHORIZATION_EXPIRED,
+                    "A pré-autorização venceu e não pode mais ser capturada.",
+                )
+            }
+
+            status != CardAuthorizationStatus.AUTHORIZED -> {
+                ConflictException(
+                    PaymentsErrorCodes.CARD_AUTHORIZATION_NOT_ACTIVE,
+                    "A pré-autorização não está autorizada para captura.",
+                )
+            }
+
+            captureInProgress(authorization) -> {
+                ConflictException(
+                    PaymentsErrorCodes.CARD_CAPTURE_IN_PROGRESS,
+                    "A pré-autorização já tem uma captura em andamento.",
+                )
+            }
+
+            amount > authorization.amount -> {
+                BusinessRuleException(
+                    PaymentsErrorCodes.CARD_CAPTURE_EXCEEDS_AUTHORIZED,
+                    "O valor da captura passa do valor pré-autorizado.",
+                )
+            }
+
+            else -> {
+                null
+            }
+        }
+    }
+
+    /**
+     * Aplica a liberação reportada pelo terminal à pré-autorização [authorizationId] (ver
+     * [com.zeny.hotel.payments.PaymentsApi.reportCardAuthorizationRelease]). Trava só a pré-autorização; confere o
+     * valor; com o terminal, o NSU e `RELEASE` já gravados, repete o resultado ou recusa com `409
+     * CARD_REPORT_CONFLICT`. A captura pendente é lida com a pré-autorização travada: o reporte da captura trava a
+     * intenção e só depois a pré-autorização, então ou a captura ainda está pendente aqui, ou já deixou a
+     * pré-autorização `CAPTURED`; nos dois casos a liberação é a divergência.
+     */
+    @Audited(PaymentsAudit.RELEASE_CARD_AUTHORIZATION)
+    @Transactional
+    fun release(
+        authorizationId: CardAuthorizationId,
+        report: CardReport,
+    ): CardReportOutcome {
+        val authorization = locked(authorizationId)
+        // O par já gravado vem antes do valor: o replay de uma liberação gravada nunca manda desfazê-la.
+        val known = report.nsu?.let { reports.find(report.terminalId, it, CardAuthorizationReportKind.RELEASE) }
+        if (known == null && report.amount != authorization.amount) {
+            throw BusinessRuleException(
+                PaymentsErrorCodes.CARD_AMOUNT_MISMATCH,
+                "O valor da liberação no terminal não é o valor pré-autorizado.",
+            )
+        }
+        val now = now()
+        val kind = CardAuthorizationReportKind.RELEASE
+        return when {
+            known != null -> {
+                repeated(authorization, known, report)
+            }
+
+            !report.approved -> {
+                record(reportOf(authorization, kind, report, CardReportOutcome.DECLINED, now))
+                CardReportOutcome.DECLINED
+            }
+
+            authorization.status != CardAuthorizationStatus.AUTHORIZED || captureInProgress(authorization) -> {
+                // O terminal já liberou: fica gravado para a conciliação e a pré-autorização não muda (H14 a).
+                record(reportOf(authorization, kind, report, CardReportOutcome.DISCREPANCY, now))
+                CardReportOutcome.DISCREPANCY
+            }
+
+            else -> {
+                record(reportOf(authorization, kind, report, CardReportOutcome.RECORDED, now))
+                audit.track(PaymentsAudit.CARD_AUTHORIZATION, authorization.id.value) { authorization.auditState() }
+                authorization.release(now)
+                authorizations.update(authorization)
+                CardReportOutcome.RECORDED
+            }
+        }
+    }
+
+    private fun captureInProgress(authorization: CardAuthorization): Boolean =
+        intents.latestCaptureOf(authorization.id)?.status == PaymentIntentStatus.PENDING
+
+    private fun locked(authorizationId: CardAuthorizationId): CardAuthorization =
+        requireNotNull(authorizations.findForUpdate(authorizationId)) { "Pré-autorização $authorizationId inexistente" }
+
     /** A seleção do job `payments-tef-expiry`: ver [CardAuthorizationStore.overdue]. */
     @Transactional(readOnly = true)
     fun overdue(
@@ -180,8 +339,7 @@ class CardAuthorizations(
     /** A pré-autorização [authorizationId] como está em agora; `null` se não existe. */
     @Transactional(readOnly = true)
     fun authorization(authorizationId: CardAuthorizationId): CardAuthorizationView? =
-        // A última intenção de captura entra com a captura (Task 2).
-        authorizations.find(authorizationId)?.view(now(), null)
+        authorizations.find(authorizationId)?.view(now(), intents.latestCaptureOf(authorizationId)?.id)
 
     /** O mesmo reporte de novo devolve o mesmo resultado, sem trilha; qualquer outro, conflito. */
     private fun repeated(
@@ -204,10 +362,10 @@ class CardAuthorizations(
     ): CardReportOutcome {
         val now = now()
         if (authorization.status != CardAuthorizationStatus.PENDING) {
-            record(reportOf(authorization, report, CardReportOutcome.DISCREPANCY, now))
+            record(reportOf(authorization, PRE_AUTHORIZATION, report, CardReportOutcome.DISCREPANCY, now))
             return CardReportOutcome.DISCREPANCY
         }
-        record(reportOf(authorization, report, CardReportOutcome.RECORDED, now))
+        record(reportOf(authorization, PRE_AUTHORIZATION, report, CardReportOutcome.RECORDED, now))
         audit.track(PaymentsAudit.CARD_AUTHORIZATION, authorization.id.value) { authorization.auditState() }
         authorization.authorize(report, now + properties.tef.preAuthorizationValidity, now)
         authorizations.update(authorization)
@@ -224,7 +382,7 @@ class CardAuthorizations(
             return CardReportOutcome.DECLINED
         }
         val now = now()
-        record(reportOf(authorization, report, CardReportOutcome.DECLINED, now))
+        record(reportOf(authorization, PRE_AUTHORIZATION, report, CardReportOutcome.DECLINED, now))
         audit.track(PaymentsAudit.CARD_AUTHORIZATION, authorization.id.value) { authorization.auditState() }
         authorization.decline(now)
         authorizations.update(authorization)
@@ -233,12 +391,13 @@ class CardAuthorizations(
 
     private fun reportOf(
         authorization: CardAuthorization,
+        kind: CardAuthorizationReportKind,
         report: CardReport,
         outcome: CardReportOutcome,
         now: Instant,
     ) = CardAuthorizationReport.of(
         authorization.id,
-        CardAuthorizationReportKind.PRE_AUTHORIZATION,
+        kind,
         report,
         outcome,
         currentActor.currentOrNull()?.userId,
@@ -285,6 +444,7 @@ class CardAuthorizations(
     private fun now(): Instant = clock.instant().truncatedTo(ChronoUnit.MICROS)
 
     private companion object {
+        val PRE_AUTHORIZATION = CardAuthorizationReportKind.PRE_AUTHORIZATION
         val MIN_AMOUNT: Money = Money.of("0.01")
         val MAX_AMOUNT: Money = Money.of("1000000.00")
     }

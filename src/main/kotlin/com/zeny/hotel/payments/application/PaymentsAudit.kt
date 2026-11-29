@@ -33,6 +33,10 @@ object PaymentsAudit {
     const val CARD_AUTHORIZATION_REPORT = "payments.card-authorization.report"
     const val EXPIRE_CARD_AUTHORIZATION = "payments.card-authorization.expire"
 
+    /** O início da captura (a intenção de captura) e a liberação reportada pelo terminal (E19 do M7). */
+    const val START_CARD_CAPTURE = "payments.card-authorization.capture"
+    const val RELEASE_CARD_AUTHORIZATION = "payments.card-authorization.release"
+
     /** O reporte do terminal gravado para uma pré-autorização (a entidade da trilha do reporte). */
     const val CARD_AUTHORIZATION_REPORT_ENTRY = "payments.card-authorization-report"
 

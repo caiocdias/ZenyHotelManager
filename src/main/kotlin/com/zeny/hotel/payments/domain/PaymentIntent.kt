@@ -1,5 +1,6 @@
 package com.zeny.hotel.payments.domain
 
+import com.zeny.hotel.payments.CardAuthorizationId
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.PaymentProviderCode
@@ -50,6 +51,8 @@ class PaymentIntent private constructor(
     private val createdByValue: UUID?,
     @Column(name = "expires_at", updatable = false)
     val expiresAt: Instant?,
+    @Column(name = "card_authorization_id", updatable = false)
+    private val cardAuthorizationValue: UUID?,
 ) {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -92,6 +95,9 @@ class PaymentIntent private constructor(
     val provider: PaymentProviderCode get() = PaymentProviderCode(providerValue)
 
     val createdBy: UserId? get() = createdByValue?.let(::UserId)
+
+    /** A pré-autorização que esta intenção captura (E19 do M7); `null` em toda intenção que não é captura. */
+    val cardAuthorizationId: CardAuthorizationId? get() = cardAuthorizationValue?.let(::CardAuthorizationId)
 
     /**
      * O provedor confirmou, com a referência dele (no manual, a informada) e, no Pix, o [endToEndId] do pagamento (no
@@ -168,7 +174,8 @@ class PaymentIntent private constructor(
 
         /**
          * Uma intenção nova, pendente, com o valor positivo e, opcional, a validade [expiresAt], que vem de quem cria a
-         * intenção: depois de [now] e nunca no `MANUAL` (que confirma na hora).
+         * intenção: depois de [now] e nunca no `MANUAL` (que confirma na hora). [cardAuthorizationId] liga a intenção
+         * à pré-autorização que ela captura (E19 do M7).
          */
         @Suppress("LongParameterList") // os dados da intenção
         fun start(
@@ -179,6 +186,7 @@ class PaymentIntent private constructor(
             createdBy: UserId?,
             now: Instant,
             expiresAt: Instant? = null,
+            cardAuthorizationId: CardAuthorizationId? = null,
         ): PaymentIntent {
             if (!amount.isPositive()) throw invalid("amount", "O valor da intenção de pagamento precisa ser positivo.")
             validityProblem(provider, now, expiresAt)?.let { throw invalid("expiresAt", it) }
@@ -192,6 +200,7 @@ class PaymentIntent private constructor(
                 now,
                 createdBy?.value,
                 expiresAt,
+                cardAuthorizationId?.value,
             )
         }
 

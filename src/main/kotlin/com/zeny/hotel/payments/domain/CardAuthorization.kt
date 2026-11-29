@@ -115,6 +115,30 @@ class CardAuthorization(
         updatedAt = now
     }
 
+    /**
+     * A captura aprovada de [captured] numa `AUTHORIZED`: `CAPTURED`, com a sobra (o pré-autorizado menos o capturado,
+     * sem arredondar) liberada. O capturado vai de 0,01 ao pré-autorizado.
+     */
+    fun capture(
+        captured: Money,
+        now: Instant,
+    ) {
+        check(status == CardAuthorizationStatus.AUTHORIZED) { "Só a pré-autorização autorizada é capturada" }
+        require(captured.isPositive() && captured <= amount) { "O capturado vai de 0,01 ao pré-autorizado" }
+        status = CardAuthorizationStatus.CAPTURED
+        capturedAmount = captured
+        releasedAmount = amount - captured
+        updatedAt = now
+    }
+
+    /** A liberação aprovada numa `AUTHORIZED`, também a vencida pela validade: `RELEASED`, com tudo liberado. */
+    fun release(now: Instant) {
+        check(status == CardAuthorizationStatus.AUTHORIZED) { "Só a pré-autorização autorizada é liberada" }
+        status = CardAuthorizationStatus.RELEASED
+        releasedAmount = amount
+        updatedAt = now
+    }
+
     /** A vista em [now]; [captureIntentId] é a última intenção de captura, se há. */
     fun view(
         now: Instant,
@@ -203,7 +227,7 @@ class CardAuthorization(
     }
 }
 
-/** O tipo do reporte da pré-autorização: o da pré-autorização em si e o da liberação (Task 2). */
+/** O tipo do reporte da pré-autorização: o da pré-autorização em si e o da liberação. */
 enum class CardAuthorizationReportKind {
     PRE_AUTHORIZATION,
     RELEASE,

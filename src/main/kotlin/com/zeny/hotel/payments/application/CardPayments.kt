@@ -1,5 +1,6 @@
 package com.zeny.hotel.payments.application
 
+import com.zeny.hotel.payments.CardAuthorizationId
 import com.zeny.hotel.payments.CardIntentRequest
 import com.zeny.hotel.payments.CardIntentView
 import com.zeny.hotel.payments.CardMode
@@ -95,6 +96,7 @@ class CardPayments(
     private val currentActor: CurrentActor,
     private val clock: Clock,
     private val terminalOperations: TerminalOperations,
+    private val authorizations: CardAuthorizationStore,
 ) {
     /**
      * Inicia a intenção de cartão pelo modo do pedido. Terminal no TEF, ou Smart POS sem terminal: `400
@@ -180,9 +182,10 @@ class CardPayments(
 
     /**
      * Aplica o [report] do terminal à intenção [intentId] (ver [com.zeny.hotel.payments.PaymentsApi.reportCardResult]).
-     * Trava a intenção; confere o valor; com o terminal e o NSU já gravados, repete o resultado (mesma intenção, mesmos
-     * dados) ou recusa com `409 CARD_REPORT_CONFLICT`; senão aplica pela situação da intenção. O `23505` da corrida
-     * entre dois reportes do mesmo par (duas intenções) também é o `409 CARD_REPORT_CONFLICT`, nunca um `500`.
+     * Trava a intenção; confere o valor; com o terminal e o NSU já gravados no tipo da intenção (a venda, ou a captura
+     * na intenção ligada a uma pré-autorização, E19 do M7), repete o resultado (mesma intenção, mesmos dados) ou recusa
+     * com `409 CARD_REPORT_CONFLICT`; senão aplica pela situação da intenção. O `23505` da corrida entre dois reportes
+     * do mesmo par (duas intenções) também é o `409 CARD_REPORT_CONFLICT`, nunca um `500`.
      */
     @Audited(PaymentsAudit.CARD_REPORT)
     @Transactional
@@ -193,7 +196,7 @@ class CardPayments(
         val intent = requireNotNull(intents.intentForUpdate(intentId)) { "Intenção $intentId inexistente" }
         require(intent.provider == PaymentProviderCode.TEF) { "A intenção $intentId não é de cartão TEF" }
         // O par já gravado vem antes do valor: o replay de uma venda registrada nunca manda desfazê-la.
-        val known = report.nsu?.let { transactions.find(report.terminalId, it, CardTransactionKind.SALE) }
+        val known = report.nsu?.let { transactions.find(report.terminalId, it, intent.cardTransactionKind) }
         if (known == null && report.amount != intent.amount) {
             throw BusinessRuleException(
                 PaymentsErrorCodes.CARD_AMOUNT_MISMATCH,
@@ -295,7 +298,28 @@ class CardPayments(
         // O NSU fica só na transação: a referência da intenção (índice único do provedor) vai nula.
         if (intent.markSucceeded(null, now)) events.publishEvent(intent.succeeded())
         intents.flush()
+        intent.cardAuthorizationId?.let { capture(it, intent, now) }
         return CardReportOutcome.RECORDED
+    }
+
+    /**
+     * A captura aprovada da intenção [intent] confirma o capturado na pré-autorização [authorizationId] (E19 do M7):
+     * trava a pré-autorização depois da intenção (a ordem de todo o módulo; a liberação trava só a pré-autorização),
+     * e ela passa a `CAPTURED` com a sobra liberada. Com a captura pendente a pré-autorização está sempre
+     * `AUTHORIZED`: o início da captura exige isso e a liberação não a muda enquanto a captura está pendente.
+     */
+    private fun capture(
+        authorizationId: CardAuthorizationId,
+        intent: PaymentIntent,
+        now: Instant,
+    ) {
+        val authorization =
+            requireNotNull(authorizations.findForUpdate(authorizationId)) {
+                "Pré-autorização $authorizationId inexistente"
+            }
+        audit.track(PaymentsAudit.CARD_AUTHORIZATION, authorization.id.value) { authorization.auditState() }
+        authorization.capture(intent.amount, now)
+        authorizations.update(authorization)
     }
 
     /**
@@ -340,7 +364,18 @@ class CardPayments(
         report: CardReport,
         outcome: CardReportOutcome,
         now: Instant,
-    ) = CardTransaction.of(intent.id, report, outcome, currentActor.currentOrNull()?.userId, now)
+    ) = CardTransaction.of(
+        intent.id,
+        intent.cardTransactionKind,
+        report,
+        outcome,
+        currentActor.currentOrNull()?.userId,
+        now,
+    )
+
+    /** A transação do reporte: a captura na intenção ligada a uma pré-autorização, senão a venda. */
+    private val PaymentIntent.cardTransactionKind: CardTransactionKind
+        get() = if (cardAuthorizationId != null) CardTransactionKind.CAPTURE else CardTransactionKind.SALE
 
     /** Grava a transação e a põe na trilha; a corrida no índice do terminal e do NSU é o conflito. */
     private fun record(transaction: CardTransaction) {

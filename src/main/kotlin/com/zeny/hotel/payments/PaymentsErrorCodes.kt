@@ -102,4 +102,16 @@ object PaymentsErrorCodes {
 
     /** 422: a pré-autorização de cartão só existe no terminal TEF; o Smart POS não a tem. */
     val CARD_AUTHORIZATION_MODE_NOT_SUPPORTED = ErrorCode("CARD_AUTHORIZATION_MODE_NOT_SUPPORTED")
+
+    /** 409: a pré-autorização não está `AUTHORIZED` (pendente, recusada, capturada ou liberada): não se captura. */
+    val CARD_AUTHORIZATION_NOT_ACTIVE = ErrorCode("CARD_AUTHORIZATION_NOT_ACTIVE")
+
+    /** 422: a pré-autorização venceu (a janela do reporte ou a validade): não se captura; a liberação ainda vale. */
+    val CARD_AUTHORIZATION_EXPIRED = ErrorCode("CARD_AUTHORIZATION_EXPIRED")
+
+    /** 409: a pré-autorização já tem uma captura pendente; espere o reporte dela ou o vencimento. */
+    val CARD_CAPTURE_IN_PROGRESS = ErrorCode("CARD_CAPTURE_IN_PROGRESS")
+
+    /** 422: o valor da captura passa do pré-autorizado. */
+    val CARD_CAPTURE_EXCEEDS_AUTHORIZED = ErrorCode("CARD_CAPTURE_EXCEEDS_AUTHORIZED")
 }

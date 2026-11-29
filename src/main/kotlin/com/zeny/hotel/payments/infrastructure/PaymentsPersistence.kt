@@ -1,5 +1,6 @@
 package com.zeny.hotel.payments.infrastructure
 
+import com.zeny.hotel.payments.CardAuthorizationId
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.application.ConfirmationDiscrepancyStore
@@ -84,6 +85,17 @@ class JpaPaymentIntentStore(
             .param("limit", limit)
             .query { rs, _ -> PaymentIntentId(rs.getObject(1, UUID::class.java)) }
             .list()
+
+    override fun latestCaptureOf(authorizationId: CardAuthorizationId): PaymentIntent? =
+        jdbc
+            .sql(
+                "SELECT id FROM payments.payment_intent WHERE card_authorization_id = :authorization " +
+                    "ORDER BY created_at DESC, id DESC LIMIT 1",
+            ).param("authorization", authorizationId.value)
+            .query { rs, _ -> checkNotNull(rs.getObject(1, UUID::class.java)) }
+            .optional()
+            .map { intents.findById(it).orElse(null) }
+            .orElse(null)
 
     override fun refundedAmount(id: PaymentIntentId): Money =
         Money.of(

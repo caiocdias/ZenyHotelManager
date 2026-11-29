@@ -38,6 +38,57 @@ class CardAuthorizationTestSupport(
             ).id
     }
 
+    /** Uma pré-autorização de [amount] já aprovada pelo terminal (`AUTHORIZED`). */
+    fun authorized(amount: String = AMOUNT): CardAuthorizationId {
+        val id = start(amount)
+        check(
+            payments.reportCardAuthorizationResult(id, reports.approved(amount = amount)) == CardReportOutcome.RECORDED,
+        )
+        return id
+    }
+
+    /** A intenção de captura de [amount] da pré-autorização [id]. */
+    fun capture(
+        id: CardAuthorizationId,
+        amount: String,
+    ): PaymentIntentId = payments.startCardCapture(id, Money.of(amount), CAPTURE_PURPOSE).intentId
+
+    /** O capturado e o liberado gravados na pré-autorização, como texto (`300.00`). */
+    fun capturedAndReleased(id: CardAuthorizationId): Pair<String, String> =
+        jdbc
+            .sql("SELECT captured_amount, released_amount FROM payments.card_authorization WHERE id = :id")
+            .param("id", id.value)
+            .query { rs, _ -> rs.getBigDecimal(1).toPlainString() to rs.getBigDecimal(2).toPlainString() }
+            .single()
+
+    /** Os resultados dos reportes de liberação da pré-autorização, em ordem. */
+    fun releaseOutcomes(id: CardAuthorizationId): List<String> =
+        jdbc
+            .sql(
+                "SELECT outcome FROM payments.card_authorization_report WHERE authorization_id = :id " +
+                    "AND kind = 'RELEASE' ORDER BY reported_at, id",
+            ).param("id", id.value)
+            .query(String::class.java)
+            .list()
+            .filterNotNull()
+
+    /** As intenções de captura da pré-autorização (`payment_intent.card_authorization_id`). */
+    fun captureIntents(id: CardAuthorizationId): Int =
+        jdbc
+            .sql("SELECT count(*) FROM payments.payment_intent WHERE card_authorization_id = :id")
+            .param("id", id.value)
+            .query(Int::class.java)
+            .single()
+
+    /** Os tipos das transações de cartão da intenção, em ordem. */
+    fun transactionKinds(intent: PaymentIntentId): List<String> =
+        jdbc
+            .sql("SELECT kind FROM payments.card_transaction WHERE intent_id = :intent ORDER BY reported_at, id")
+            .param("intent", intent.value)
+            .query(String::class.java)
+            .list()
+            .filterNotNull()
+
     fun statusOf(id: CardAuthorizationId): String =
         jdbc
             .sql("SELECT status FROM payments.card_authorization WHERE id = :id")
@@ -95,4 +146,8 @@ class CardAuthorizationTestSupport(
             ).query(String::class.java)
             .list()
             .filterNotNull()
+
+    companion object {
+        val CAPTURE_PURPOSE = PaymentPurpose("test.capture")
+    }
 }
