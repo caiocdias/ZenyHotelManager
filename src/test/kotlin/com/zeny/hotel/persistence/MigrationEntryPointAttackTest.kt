@@ -23,7 +23,6 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import org.flywaydb.core.Flyway
 import org.flywaydb.core.api.FlywayException
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import org.springframework.jdbc.core.simple.JdbcClient
@@ -125,10 +124,6 @@ class MigrationEntryPointAttackTest {
      * crua de `ZENY_DB_URL`, sem esse parâmetro: uma migração que falha sobre dados existentes (um `UNIQUE` novo sobre
      * dados de hóspede, por exemplo) leva os valores ao log do container de migração.
      */
-    @Disabled(
-        "defeito (testador, M8 E14): a MigrationMain não liga logServerErrorDetail=false na conexão do Flyway, e o " +
-            "DETAIL do PostgreSQL leva valores de linha ao log do container de migração",
-    )
     @Test
     fun `a failing migration does not log row values from the server error detail`() {
         val url = SchemaOwnerPostgresContainer.freshDatabase()

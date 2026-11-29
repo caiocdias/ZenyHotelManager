@@ -4,9 +4,11 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.LoggerContext
 import org.flywaydb.core.Flyway
 import org.flywaydb.core.api.FlywayException
+import org.postgresql.ds.PGSimpleDataSource
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import java.sql.SQLException
+import javax.sql.DataSource
 import kotlin.system.exitProcess
 
 /**
@@ -76,7 +78,7 @@ object MigrationMain {
                     .apply(
                         Flyway
                             .configure(MigrationMain::class.java.classLoader)
-                            .dataSource(settings.url, settings.owner, settings.ownerPassword)
+                            .dataSource(ownerDataSource(settings))
                             .locations(*locations.toTypedArray()),
                         settings.appRole,
                     ).load()
@@ -121,6 +123,25 @@ object MigrationMain {
             }
         return migrate(settings)
     }
+
+    /**
+     * A conexão do dono dos schemas, sem o DETAIL do servidor (`logServerErrorDetail=false`, como o datasource da `api`
+     * no application.yaml) na mensagem das exceções do driver: o DETAIL traz valores de linha ("Key (v)=(...) already
+     * exists"), e a mensagem vai para o log do container de migração. Os outros parâmetros de `ZENY_DB_URL` valem como
+     * estão; uma URL que o driver não lê é recusada sem o texto dela na mensagem (poderia trazer uma senha).
+     */
+    @Suppress("SwallowedException") // a mensagem do driver repete a URL; a causa não segue para o log
+    private fun ownerDataSource(settings: MigrationSettings): DataSource =
+        PGSimpleDataSource().apply {
+            try {
+                setUrl(settings.url)
+            } catch (e: IllegalArgumentException) {
+                throw FlywayException("${MigrationSettings.URL} não é uma URL JDBC do PostgreSQL")
+            }
+            user = settings.owner
+            password = settings.ownerPassword
+            logServerErrorDetail = false
+        }
 
     private fun ownerIsSuperuser(flyway: Flyway): Boolean =
         flyway.configuration.dataSource.connection.use { connection ->
