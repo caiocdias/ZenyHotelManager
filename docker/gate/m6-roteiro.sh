@@ -126,7 +126,7 @@ room_charges() {
          | map("\(.businessDate):\(.amount):\(.source)") | join(",")' "$T/body" 2>/dev/null
 }
 
-# Quantos lançamentos de diária a conta tem por noite, pelo psql do dono: "data:n,…" (a conta conferida como UUID).
+# Quantos lançamentos de diária a conta tem por noite, pelo psql do superusuário: "data:n,…" (a conta conferida como UUID).
 room_charges_per_night() {
     require_uuid FOLIO_ID "$FOLIO_ID" || return 1
     sql <<SQL

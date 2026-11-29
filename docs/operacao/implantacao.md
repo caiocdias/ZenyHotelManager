@@ -177,7 +177,9 @@ O ensaio geral roda na própria VPS, com hóspedes, reservas, contas e anexos de
 Cada versão nova é uma tag nova em `ZENY_VERSION`, construída do commit da `main` com o gate verde. **Antes de atualizar, o backup:**
 
 1. **Backup antes.** Faça uma base completa agora e confira: `$DC exec backup pgbackrest --stanza=zeny --type=full backup` (ou espere a base diária, se a última tem menos de 24 h e o `check` passa) e `info`. Anote o commit e a tag em uso (o ponto de rollback) e o horário.
-2. **Migrações só aditivas.** O `up -d` do passo seguinte roda o serviço `migrate` (a imagem nova, com o dono dos schemas, `ZENY_DB_MIGRATION_*`) **antes** da `api`: se ele falhar, a `api` nova nem sobe (veja `$DC logs migrate`) e a anterior continua no ar. A `api` não recebe essas credenciais e só confere, em modo `validate`, que não há migração pendente. Por isso toda versão que vá a produção tem migração **só aditiva** (colunas e tabelas novas, nunca remover ou renomear o que a versão anterior usa): a imagem anterior tem de continuar funcionando sobre o banco migrado (é o que torna o rollback possível). Migração destrutiva exige duas versões e decisão explícita.
+2. **Migrações só aditivas.** As migrações da versão nova rodam no passo 4 **antes** de a `api` ser trocada, num `migrate` avulso com a imagem nova e o dono dos schemas (`ZENY_DB_MIGRATION_*`), enquanto a `api` anterior continua no ar. A `api` não recebe essas credenciais e só confere, em modo `validate`, que não há migração pendente; a anterior tolera a migração mais nova já aplicada. Por isso toda versão que vá a produção tem migração **só aditiva** (colunas e tabelas novas, nunca remover ou renomear o que a versão anterior usa): a imagem anterior tem de continuar funcionando sobre o banco migrado (é o que torna o rollback possível). Migração destrutiva exige duas versões e decisão explícita.
+
+   **Do ensaio de antes da E14 para a E14:** um banco criado por uma versão anterior à E14 não tem o dono dos schemas separado do superusuário, e o `migrate` recusa um dono superusuário. Essa passagem não é uma atualização: recrie o banco (seção "Depois do ensaio geral", passos 1 a 4, ou o README, "Banco de dados") e suba a versão nova como numa instalação.
 3. **Traga o commit novo e construa as imagens dele.** A imagem, o `Caddyfile.prod`, o `routes.caddy` e os scripts que a composição monta do checkout (`docker/backup/backup-entrypoint.sh`, `docker/backup/mirror-entrypoint.sh`, `docker/storage/init-storage.sh`, `docker/postgres/initdb/`, `docker/prometheus/prometheus.yml`, `docker/prometheus/alerts.yaml` e `docker/alertmanager/alertmanager-entrypoint.sh`) têm de ser do **mesmo commit**: por isso o checkout vem antes do build e do `up`.
 
    ```bash
@@ -188,7 +190,15 @@ Cada versão nova é uma tag nova em `ZENY_VERSION`, construída do commit da `m
    ```
 
    **Mude `ZENY_VERSION` no `docker/.env`** para a tag nova, rode `docker/prod/preflight.sh docker/.env` e construa as imagens com a tag nova (Instalação, passo 6: `$DC build` na VPS, ou `docker load` do arquivo construído na sua máquina no mesmo commit).
-4. **Suba a versão nova:** `$DC up -d --no-build` (com `--no-build`, uma tag que não foi construída faz o `up` falhar em vez de construir outra imagem; recria só o que mudou; o `db` e o `backup`, que usam a imagem `zeny-postgres`, também recriam: o `db` reinicia com uma pequena parada). **Logo depois**, recrie os serviços que só montam arquivos do checkout: `$DC up -d --no-build --force-recreate proxy storage-mirror storage-init prometheus alertmanager`. O Compose não recria um serviço cuja configuração não mudou (ele não olha o conteúdo dos arquivos montados), e o bind mount de um arquivo único fica preso ao inode antigo depois do `git checkout`, que grava o arquivo novo em outro inode. Sem a recriação, o `proxy` seguiria com o `Caddyfile.prod` e o `routes.caddy` antigos, o `storage-mirror` com o `mirror-entrypoint.sh` antigo o `storage-init` (de uso único e idempotente: roda de novo) com o `init-storage.sh` antigo, e o `prometheus` e o `alertmanager` com as regras, a configuração e o entrypoint antigos. A `api`, o `db` e o `backup` já foram recriados pela troca da tag; o `proxy` fica alguns segundos fora. Acompanhe: `$DC logs -f --tail 50 api` até a readiness, e `docker/prod/smoke-test.sh` (seção acima).
+4. **Migre primeiro, com a `api` anterior no ar:** rode o `migrate` da tag nova sozinho, sobre o `db` em execução, e só siga com saída 0:
+
+   ```bash
+   $DC run --rm --no-deps migrate; echo "saída do migrate: $?"
+   ```
+
+   O `--no-deps` não recria nem reinicia o `db`, e a `api` anterior segue atendendo enquanto ele roda. Com saída diferente de 0, **pare aqui**: nenhum container foi trocado, a versão anterior continua no ar e o erro está na saída do comando (sem a senha). Cada migração roda na sua transação: as que passaram antes da que falhou ficam aplicadas e, aditivas, a `api` anterior as tolera. Volte `ZENY_VERSION` e o checkout para a versão anterior (Rollback, passo 1) e investigue. Não pule para o `up -d` com o `migrate` falhando: o Compose recria a `api` com a tag nova antes de esperar o `migrate`, e a `api` nova não sobe, sem a anterior no lugar.
+
+   **Suba a versão nova:** `$DC up -d --no-build` (o `migrate` roda de novo e não acha nada pendente; com `--no-build`, uma tag que não foi construída faz o `up` falhar em vez de construir outra imagem; recria só o que mudou; o `db` e o `backup`, que usam a imagem `zeny-postgres`, também recriam: o `db` reinicia com uma pequena parada). **Logo depois**, recrie os serviços que só montam arquivos do checkout: `$DC up -d --no-build --force-recreate proxy storage-mirror storage-init prometheus alertmanager`. O Compose não recria um serviço cuja configuração não mudou (ele não olha o conteúdo dos arquivos montados), e o bind mount de um arquivo único fica preso ao inode antigo depois do `git checkout`, que grava o arquivo novo em outro inode. Sem a recriação, o `proxy` seguiria com o `Caddyfile.prod` e o `routes.caddy` antigos, o `storage-mirror` com o `mirror-entrypoint.sh` antigo o `storage-init` (de uso único e idempotente: roda de novo) com o `init-storage.sh` antigo, e o `prometheus` e o `alertmanager` com as regras, a configuração e o entrypoint antigos. A `api`, o `db` e o `backup` já foram recriados pela troca da tag; o `proxy` fica alguns segundos fora. Acompanhe: `$DC logs -f --tail 50 api` até a readiness, e `docker/prod/smoke-test.sh` (seção acima).
 5. **Verificação pós-implantação** (próxima seção). Se falhar: rollback.
 
 Evite atualizar com o hotel em operação (recepção e PDV ficam sem o servidor por alguns minutos; os apps com modo offline seguem).
@@ -219,7 +229,11 @@ Depois de qualquer subida (primeira ou atualização):
 
 ## Rollback
 
-Voltar de versão **não muda dados** e só funciona porque as migrações são aditivas: a `api` da versão anterior, em modo `validate`, confere o histórico e tolera uma migração mais nova já aplicada, e o `migrate` da versão anterior não desfaz nada (não há migração de volta):
+Voltar de versão **não muda dados** e só funciona porque as migrações são aditivas: a `api` da versão anterior, em modo `validate`, confere o histórico e tolera uma migração mais nova já aplicada, e o `migrate` da versão anterior não desfaz nada (não há migração de volta).
+
+**Não volte para uma tag anterior à E14** num banco criado com os três papéis (superusuário, dono dos schemas e papel da aplicação): a composição dessas versões supõe que o dono dos schemas (`ZENY_DB_MIGRATION_*`) é o superusuário do cluster: entrega à `api` a senha dele, migra na partida dela e faz o backup (`PGBACKREST_PG1_USER`) com ele, que agora não é superusuário. Esse caminho não foi testado. O rollback vale entre versões da E14 em diante; para uma anterior, o caminho é o backup de antes da troca (passo 3).
+
+
 
 1. **Volte o checkout para o commit registrado da versão anterior** (o do passo 1 da atualização), para o `Caddyfile.prod`, o `routes.caddy` e os scripts montados voltarem junto com a imagem, e volte `ZENY_VERSION` no `docker/.env` para a tag anterior:
 

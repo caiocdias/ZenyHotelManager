@@ -27,7 +27,7 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$script_dir/../gate/lib-roteiro.sh" "$@"
 
 # Esta varredura cobre os serviços do backup e não usa o fnrh-mock.
-SWEEP_SERVICES=(api db proxy storage storage-init storage-mirror backup backup-target backup-target-certs backup-target-init)
+SWEEP_SERVICES=(api migrate db proxy storage storage-init storage-mirror backup backup-target backup-target-certs backup-target-init)
 SWEEP_MOCK=0
 # O ambiente de origem: a seção da restauração troca o DC pelo do projeto restaurado, e o destino externo (backup-target)
 # continua no projeto de origem.
@@ -535,7 +535,7 @@ s7_restore() {
 
     # De agora em diante, o DC é o do projeto restaurado.
     DC=(restore_dc)
-    SWEEP_SERVICES=(api db proxy storage storage-init)
+    SWEEP_SERVICES=(api migrate db proxy storage storage-init)
 
     out=$(restore_dc run --rm --no-deps -e "ZENY_RESTORE_TARGET=$RESTORE_TARGET" restore-db 2>&1)
     rc=$?

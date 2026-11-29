@@ -9,9 +9,8 @@
 # (a trilha de auditoria) só SELECT e INSERT, e a leitura do histórico do Flyway.
 #
 # A imagem postgres roda os scripts de /docker-entrypoint-initdb.d/ só na primeira inicialização,
-# com o volume de dados vazio. Num banco que já existe, crie o papel uma vez à mão (README.md) e
-# reinicie a aplicação: as migrações concedem os privilégios. Os testes (Testcontainers) usam este
-# mesmo script. A senha vem do ambiente e nunca é gravada no repositório nem no log.
+# com o volume de dados vazio. Um banco que já existe não ganha o papel por aqui: recrie o volume
+# (down -v; README.md, "Banco de dados"). Os testes (Testcontainers) usam este mesmo script. A senha vem do ambiente e nunca é gravada no repositório nem no log.
 set -eu
 
 : "${ZENY_DB_USERNAME:?defina ZENY_DB_USERNAME (papel da aplicação)}"

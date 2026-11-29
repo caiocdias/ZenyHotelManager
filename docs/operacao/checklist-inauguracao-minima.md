@@ -20,6 +20,7 @@ Marque cada item; os de provisionamento ficam prontos **antes** de qui 03/12, e 
 
 - [ ] `docker/.env` do modelo de produção, `docker/prod/preflight.sh docker/.env` com saída 0, primeiro `up` com o staging do Let's Encrypt e depois com o de produção (`implantacao.md`, "Instalação").
 - [ ] Migrações fora da `api`: `$DC ps -a` mostra o `migrate` como `Exited (0)` e a `api` `healthy`; `docker inspect` da `api` (`.Config.Env`) não tem nenhuma variável `ZENY_DB_MIGRATION_*` nem `ZENY_DB_ADMIN_*` e mostra `ZENY_FLYWAY_MODE=validate` ("Verificação").
+- [ ] **Atualização** depois do ensaio (correção ou build nova): `$DC run --rm --no-deps migrate` com a tag nova, com a `api` anterior no ar, e só com saída 0 o `$DC up -d --no-build`; com saída diferente de 0, a versão anterior continua no ar e nada é trocado (`implantacao.md`, "Atualização", passo 4). Um banco do ensaio criado antes da E14 não se atualiza: recrie-o (`implantacao.md`, "Atualização", passo 2). Rollback só para tag da E14 em diante (`implantacao.md`, "Rollback").
 - [ ] Primeiro boot: **trocar a senha do administrador**, apagar `ZENY_ADMIN_PASSWORD` do `.env` e guardar a senha nova no cofre ("Primeiro boot").
 - [ ] `docker/prod/smoke-test.sh` contra a VPS, com todos os itens `ok` ("Smoke test").
 - [ ] **Alerta de teste recebido no destino real:** o comando de alerta de teste de `implantacao.md` ("Alertas", passo 3) e o e-mail na caixa de entrada de cada destinatário (é a única prova da autenticação SMTP); os alvos `api` e `backup` do Prometheus `up`.

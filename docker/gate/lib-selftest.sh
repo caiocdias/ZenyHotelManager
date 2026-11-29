@@ -120,7 +120,7 @@ ensure_tokens
 check "ensure_tokens no shell principal faz login" presente "$([ -e "$work/login-marker" ] && echo presente || echo ausente)"
 
 # --- Pontos de variação da varredura e os segredos do backup no env ------------------------------------------------------
-check "varredura: serviços e mock dos gates por padrão (os roteiros m5 e m6 não mudam)" "api db proxy storage storage-init 1" \
+check "varredura: serviços e mock dos gates por padrão (os roteiros m5 e m6 não mudam)" "api migrate db proxy storage storage-init 1" \
     "${SWEEP_SERVICES[*]} $SWEEP_MOCK"
 printf 'ZENY_BACKUP_CIPHER_PASS=cifra-backup-xyz\nZENY_BACKUP_S3_SECRET_KEY=chave-destino-xyz\nZENY_BACKUP_TARGET_ROOT_PASSWORD=root-destino-xyz\nZENY_STORAGE_MIRROR_SECRET_KEY=leitura-espelho-xyz\n' >"$work/gate.env"
 SECRETS=()
