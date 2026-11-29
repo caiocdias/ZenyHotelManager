@@ -234,6 +234,7 @@ class CardNumberGuardArchitectureTest {
         }
         val roots = guardedRoots()
         guardedBodyParameters().shouldNotBeEmpty()
+        GUARDED_PACKAGES.flatMap { bodyParameters(it) }.shouldNotBeEmpty()
         closure(roots)
             .flatMap { type ->
                 instanceFields(type).flatMap { field ->

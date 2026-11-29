@@ -282,7 +282,7 @@ data class NewCardToken private constructor(
 
     companion object {
         private val TOKEN = Regex("^[A-Za-z0-9_.:-]{8,255}$")
-        private val TOKEN_SEPARATORS = Regex("[_.:]")
+        private val TOKEN_SEPARATORS = Regex("[_.:-]")
 
         /** 13 ou mais dígitos seguidos: um PAN, com ou sem o CVV ou a validade colados (falha fechada). */
         private val PAN_DIGIT_RUN = Regex("[0-9]{13,}")
@@ -317,8 +317,9 @@ data class NewCardToken private constructor(
         }
 
         /**
-         * O token que parece um PAN com os separadores dele, ou com uma sequência contígua de 13 ou mais dígitos depois
-         * de trocar `_`, `.` e `:` por espaço; o PAN nos outros.
+         * O token que parece um PAN com os separadores dele, ou com 13 ou mais dígitos seguidos depois de apagar todo
+         * `-`, `_`, `.` e `:` (em qualquer quantidade, como em `4111__1111__1111__1111`); o PAN nos outros. Falha
+         * fechada: `1234567_890123` (13 dígitos sem Luhn) também é recusado.
          */
         private fun refuseCardNumbers(
             token: String,
@@ -326,8 +327,11 @@ data class NewCardToken private constructor(
             last4: String,
             holderName: String,
         ) {
-            val spaced = token.replace(TOKEN_SEPARATORS, " ")
-            if (CardNumbers.looksLikeCardNumber(spaced) || PAN_DIGIT_RUN.containsMatchIn(spaced)) {
+            val squeezed = token.replace(TOKEN_SEPARATORS, "")
+            if (CardNumbers.looksLikeCardNumber(token.replace(TOKEN_SEPARATORS, " ")) ||
+                CardNumbers.looksLikeCardNumber(token) ||
+                PAN_DIGIT_RUN.containsMatchIn(squeezed)
+            ) {
                 throw cardNumberNotAccepted("token")
             }
             mapOf("brand" to brand, "last4" to last4, "holderName" to holderName).forEach { (field, text) ->
