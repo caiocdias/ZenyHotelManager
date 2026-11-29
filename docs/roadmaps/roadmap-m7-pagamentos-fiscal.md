@@ -1225,6 +1225,8 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
   - **E23:** o modelo da pré-autorização nasce aqui; o Smart POS precisa de evento para as transições assíncronas, que a E19 não tem; `CARD_AUTHORIZATION_MODE_NOT_SUPPORTED` sai quando o modo `SMART_POS` entrar.
   - **E24:** o `refundSupport` da intenção de captura é `NOT_SUPPORTED`; a matriz (linha da devolução de cartão) passou a decisão à E24.
   - **E10:** a validade da pré-autorização (`zeny.payments.tef.pre-authorization-validity`) e o NSU único por operação no TEF escolhido.
+  - Captura do brain: `00 Inbox/2026-11-29 - ZenyHotelManager - atualização m7-pagamentos-fiscal E19 - 4b4db7e8.md`.
+- Gate do fechamento no `5d4e407` (código igual ao merge): `./gradlew build` BUILD SUCCESSFUL in 24m 26s, 5924 testes, 0 falhas, 0 ignorados; `check-api-breaking.sh main` sem mudança.
 
 ---
 
