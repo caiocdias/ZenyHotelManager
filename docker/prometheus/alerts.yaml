@@ -167,3 +167,22 @@ groups:
         annotations:
           summary: "O Prometheus não consegue raspar a api há mais de 5 minutos"
           description: "Sem a raspagem da api, os alertas do outbox e do fechamento do dia calam. Veja docker compose ps e os logs da api."
+  # M8 E16: o expurgo dos dados sensíveis da FNRH (Q-07, RN-19). Os gauges vêm do job semanal e valem NaN antes da primeira
+  # execução (NaN > 0 é falso). Só a retenção pela FNRH alerta: a estadia em curso (in_house) é normal.
+  - name: zeny-guests
+    rules:
+      - alert: ZenyGuestSensitiveDataPurgeHeldByFnrh
+        expr: zeny_guests_sensitive_data_purge_held{reason=~"fnrh_.*"} > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "O expurgo dos dados sensíveis está retido por submissão da FNRH"
+          description: "{{ $value }} titular(es) com o prazo do expurgo vencido seguem retidos por uma submissão da FNRH ainda não enviada ({{ $labels.reason }}). Resolva a pendência em GET /api/v1/fnrh/submissions; a retenção \"fnrh_capped\" vale só até o teto (fnrh-hold-cap), depois o dado é expurgado."
+      - alert: ZenyGuestSensitiveDataPurgedPastCap
+        expr: zeny_guests_sensitive_data_purge_past_cap > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Dados sensíveis foram expurgados com a submissão da FNRH ainda pendente"
+          description: "{{ $value }} titular(es) tiveram o dado sensível expurgado depois do teto da retenção, com a submissão da FNRH ainda sem envio. Confira a pendência em GET /api/v1/fnrh/submissions e no fechamento do dia: o reenvio pode ser recusado por falta do dado."

@@ -61,8 +61,8 @@ interface GuestSensitiveDataPurgeStore {
 /**
  * O expurgo dos dados sensíveis da FNRH (M8 E16, Q-07, RN-19): a raça/cor, a deficiência e a descrição do gênero de
  * um titular saem [GuestSensitiveDataPurgeProperties.retention] depois da referência (o mais recente entre o último
- * check-out e a gravação do dado), salvo estadia em curso e retenção da FNRH (D-E16-4, D-E16-5). Consumido pelo job e
- * pela simulação da API.
+ * check-out e a gravação do dado), salvo estadia em curso e retenção da FNRH (D-E16-4, D-E16-5). Consumido pelo job
+ * (que alimenta as métricas) e pela simulação da API (que não as toca).
  *
  * Um titular por transação: as linhas ficam travadas e as portas e a referência são consultadas de novo dentro da
  * trava, de modo que um dado regravado depois do corte não é apagado. A [SensitiveDataPurgeMode.SIMULATE] não trava
@@ -80,12 +80,6 @@ class GuestSensitiveDataPurgeService(
     private val log = LoggerFactory.getLogger(javaClass)
     private val transactions = TransactionTemplate(transactionManager)
 
-    @Volatile
-    private var last: SensitiveDataPurgeResult? = null
-
-    /** O resultado da última execução, em qualquer modo e por qualquer chamador; `null` antes da primeira. */
-    val lastResult: SensitiveDataPurgeResult? get() = last
-
     fun run(mode: SensitiveDataPurgeMode): SensitiveDataPurgeResult {
         val now = clock.instant()
         val totals = Totals()
@@ -98,7 +92,7 @@ class GuestSensitiveDataPurgeService(
                 totals.count(outcome)
             }
         }
-        return totals.result(mode, now).also { last = it }
+        return totals.result(mode, now)
     }
 
     private fun process(

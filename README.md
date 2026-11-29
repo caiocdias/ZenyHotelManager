@@ -105,6 +105,10 @@ As notificações internas (RF-NOT-01) aparecem no painel do destinatário (`GET
 
 A conta de serviço sai do console do Firebase (Configurações do projeto > Contas de serviço > Gerar nova chave privada). Ela manda push em nome do projeto: guarde-a só no `docker/.env` (ou no cofre de segredos da implantação), nunca no repositório, e apague o arquivo JSON depois de copiá-la.
 
+## Expurgo dos dados sensíveis da FNRH
+
+O job semanal `guests-sensitive-data-purge` apaga a raça/cor, a deficiência e a descrição do gênero 30 dias depois da última estadia (RN-19, Q-07). `ZENY_GUESTS_SENSITIVE_DATA_PURGE_MODE` (`OFF`, `SIMULATE` ou `PURGE`): o profile `local` roda em `PURGE`; o `prod` e o `docker/compose.prod.yaml` nascem em `SIMULATE` (só contam na trilha). A simulação pela API (`GET /api/v1/guests/sensitive-data-purge/simulation`, permissão `guests.sensitiveDataPurge.simulate`) e o passo a passo para ligar o `PURGE` estão em [`docs/operacao/implantacao.md`](docs/operacao/implantacao.md).
+
 ## Autenticação: chaves JWT e administrador inicial
 
 O login (`POST /api/v1/auth/login`) devolve um access token JWT de 15 min, assinado em RS256, e um refresh token rotativo da sessão do dispositivo (ARCHITECTURE §8.1). As chaves de assinatura vêm de `ZENY_JWT_KEYS` (`kid:base64[,kid:base64…]`, cada uma uma chave privada RSA de 2048 bits ou mais em PKCS#8 DER, em base64) e `ZENY_JWT_ACTIVE_KEY_ID` (o `kid` que assina), obrigatórias em todos os profiles e sem valor padrão: sem elas a aplicação não sobe. Para desenvolvimento:

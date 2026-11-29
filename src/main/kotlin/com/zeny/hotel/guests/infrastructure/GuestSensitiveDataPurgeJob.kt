@@ -27,8 +27,9 @@ import java.time.Clock
  * (`guests.sensitive-data-purge.run`, sem usuário: é o sistema), com o modo e as contagens, sem id nem dado de
  * hóspede.
  *
- * Métricas (`NaN` antes da primeira execução, em qualquer modo): `zeny.guests.sensitive-data.purge.held` com a tag
- * `reason` (`in_house`, `fnrh_blocking`, `fnrh_capped`: titulares vencidos que ficaram retidos) e
+ * Métricas (só as execuções do job as alimentam, não a simulação da API; `NaN` antes da primeira, em qualquer
+ * modo): `zeny.guests.sensitive-data.purge.held` com a tag `reason`
+ * (`in_house`, `fnrh_blocking`, `fnrh_capped`: titulares vencidos que ficaram retidos) e
  * `zeny.guests.sensitive-data.purge.past-cap` (titulares expurgados depois do teto da retenção da FNRH).
  */
 @Component
@@ -42,20 +43,26 @@ class GuestSensitiveDataPurgeJob(
     private val log = LoggerFactory.getLogger(javaClass)
     private val transactions = TransactionTemplate(transactionManager)
 
+    @Volatile
+    private var last: SensitiveDataPurgeResult? = null
+
+    /** O resultado da última execução **do job** (a simulação pela API não conta); `null` antes da primeira. */
+    val lastResult: SensitiveDataPurgeResult? get() = last
+
     override fun bindTo(registry: MeterRegistry) {
         HELD_REASONS.forEach { (reason, count) ->
             Gauge
                 .builder(
                     HELD_METRIC,
                     this,
-                ) { job -> job.service.lastResult?.let { count(it).toDouble() } ?: Double.NaN }
+                ) { job -> job.lastResult?.let { count(it).toDouble() } ?: Double.NaN }
                 .tag("reason", reason)
                 .description("Titulares com o prazo vencido que o expurgo dos dados sensíveis reteve, por motivo")
                 .register(registry)
         }
         Gauge
             .builder(PAST_CAP_METRIC, this) { job ->
-                job.service.lastResult
+                job.lastResult
                     ?.purgedPastCap
                     ?.toDouble() ?: Double.NaN
             }.description("Titulares expurgados depois do teto da retenção da FNRH na última execução")
@@ -84,6 +91,7 @@ class GuestSensitiveDataPurgeJob(
     fun purgeNow(): SensitiveDataPurgeResult? {
         if (properties.mode == SensitiveDataPurgeMode.OFF) return null
         val result = service.run(properties.mode)
+        last = result
         transactions.executeWithoutResult {
             audit.append(
                 listOf(

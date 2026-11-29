@@ -1,5 +1,7 @@
 package com.zeny.hotel.shared.web
 
+import com.zeny.hotel.guests.application.GuestSensitiveDataPurgeProperties
+import com.zeny.hotel.guests.application.SensitiveDataPurgeMode
 import com.zeny.hotel.testsupport.FILES_PURGE_DEFERRED
 import com.zeny.hotel.testsupport.GUESTS_REKEY_DEFERRED
 import com.zeny.hotel.testsupport.GUESTS_SENSITIVE_PURGE_DEFERRED
@@ -16,6 +18,7 @@ import com.zeny.hotel.testsupport.TestStorageInitializer
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.ints.shouldBeGreaterThanOrEqual
+import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldNotContainIgnoringCase
@@ -76,6 +79,11 @@ class ProductionProfileApiTest(
                 body shouldNotContain "openapi:"
             }
         }
+    }
+
+    @Test
+    fun `the sensitive data purge starts in SIMULATE in prod without the variable`() {
+        context.getBean(GuestSensitiveDataPurgeProperties::class.java).mode shouldBe SensitiveDataPurgeMode.SIMULATE
     }
 
     @Test

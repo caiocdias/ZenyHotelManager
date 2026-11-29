@@ -44,7 +44,7 @@ VERSION=tls-test
 API_KEYS=(SPRING_PROFILES_ACTIVE ZENY_DB_URL ZENY_DB_USERNAME ZENY_DB_PASSWORD ZENY_FLYWAY_MODE
     ZENY_ENCRYPTION_KEYS ZENY_ENCRYPTION_ACTIVE_KEY_ID ZENY_JWT_KEYS ZENY_JWT_ACTIVE_KEY_ID
     ZENY_ADMIN_LOGIN ZENY_ADMIN_PASSWORD ZENY_STORAGE_ENDPOINT ZENY_STORAGE_PUBLIC_ENDPOINT ZENY_STORAGE_BUCKET
-    ZENY_STORAGE_ACCESS_KEY ZENY_STORAGE_SECRET_KEY ZENY_FCM_CREDENTIALS)
+    ZENY_STORAGE_ACCESS_KEY ZENY_STORAGE_SECRET_KEY ZENY_FCM_CREDENTIALS ZENY_GUESTS_SENSITIVE_DATA_PURGE_MODE)
 
 # leftovers: "contêineres N, volumes N, redes N" do projeto; se o docker falhar, a função falha em vez de imprimir um 0.
 leftovers() {
@@ -171,6 +171,8 @@ pre_check "produção: o migrate usa a imagem da api, não reinicia e a api espe
 pre_check "produção: a api no profile prod e com o endereço público HTTPS dos anexos" \
     "$(jq_ok "$prod_json" --arg d "$DOMAIN" '.services.api.environment.SPRING_PROFILES_ACTIVE == "prod"
         and .services.api.environment.ZENY_STORAGE_PUBLIC_ENDPOINT == "https://\($d)"')"
+pre_check "produção: o expurgo dos dados sensíveis da FNRH nasce em SIMULATE (ZENY_GUESTS_SENSITIVE_DATA_PURGE_MODE)" \
+    "$(jq_ok "$prod_json" '.services.api.environment.ZENY_GUESTS_SENSITIVE_DATA_PURGE_MODE == "SIMULATE"')"
 pre_check "produção: rotação do log (json-file, 10m, 5 arquivos) em todos os serviços" \
     "$(jq_ok "$prod_json" '[.services[] | .logging.driver == "json-file" and .logging.options["max-size"] == "10m"
         and .logging.options["max-file"] == "5"] | (length > 0) and all')"

@@ -453,7 +453,7 @@ class GuestSensitiveDataPurgeTest(
         holds.hold(capped, FnrhPurgeHold.CAPPED)
         holds.hold(pastCap, FnrhPurgeHold.CAPPED)
         clock.advance(Duration.ofDays(30))
-        service.run(SensitiveDataPurgeMode.PURGE)
+        job.purgeNow()
         gauge("in_house") shouldBe 1.0
         gauge("fnrh_blocking") shouldBe 1.0
         gauge("fnrh_capped") shouldBe 2.0
@@ -462,7 +462,7 @@ class GuestSensitiveDataPurgeTest(
         // Só o `pastCap` continua com a retenção CAPPED; o `capped` perde a dele e é expurgado dentro do prazo.
         holds.release(capped)
         clock.advance(Duration.ofDays(30))
-        service.run(SensitiveDataPurgeMode.SIMULATE)
+        job.purgeNow()
         gauge("in_house") shouldBe 1.0
         gauge("fnrh_blocking") shouldBe 1.0
         gauge("fnrh_capped") shouldBe 0.0
