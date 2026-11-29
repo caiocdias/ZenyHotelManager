@@ -40,6 +40,12 @@ internal object GuestsAudit {
     const val DEACTIVATE_COMPANY = "guests.company.deactivate"
     const val REACTIVATE_COMPANY = "guests.company.reactivate"
 
+    /** Uma execução do expurgo dos dados sensíveis (M8 E16, D-E16-8): modo e contagens, sem id nem dado de hóspede. */
+    const val SENSITIVE_DATA_PURGE_RUN = "guests.sensitive-data-purge.run"
+
+    /** Uma simulação pedida pela API (o mesmo retrato, com o usuário). */
+    const val SENSITIVE_DATA_PURGE_SIMULATE = "guests.sensitive-data-purge.simulate"
+
     const val CHANGED_FIELDS = "changedFields"
 
     /** A origem de uma correção feita a pedido do titular (RF-HOS-07), no retrato depois da mudança. */
@@ -93,3 +99,17 @@ internal fun withChangedFields(
     state: Map<String, Any?>,
     changed: List<String>,
 ): Map<String, Any?> = state + (GuestsAudit.CHANGED_FIELDS to changed)
+
+/** O retrato de uma execução do expurgo na trilha (D-E16-8): modo, instante de corte e contagens por titular. */
+internal fun SensitiveDataPurgeResult.auditState(): Map<String, Any?> =
+    mapOf(
+        "mode" to mode.name,
+        "asOf" to asOf.toString(),
+        "purged" to purged,
+        "notDue" to notDue,
+        "heldInHouse" to heldInHouse,
+        "heldFnrhBlocking" to heldFnrhBlocking,
+        "heldFnrhCapped" to heldFnrhCapped,
+        "purgedPastCap" to purgedPastCap,
+        "failed" to failed,
+    )

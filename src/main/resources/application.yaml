@@ -315,6 +315,16 @@ zeny:
     document-rekey:
       interval: PT1H
       initial-delay: PT10M
+    # Expurgo dos dados sensíveis da FNRH (M8 E16, Q-07): o GuestSensitiveDataPurgeJob, sob trava do ShedLock, apaga a
+    # raça/cor, a deficiência e a descrição do gênero `retention` depois do último check-out ou da gravação do dado,
+    # salvo estadia em curso e retenção da FNRH (esta até `fnrh-hold-cap` depois do prazo). Durações em dias inteiros.
+    # mode: OFF (nada) | SIMULATE (só conta na trilha, sem escrever) | PURGE (apaga). Base e produção: SIMULATE.
+    sensitive-data-purge:
+      mode: SIMULATE
+      retention: P30D
+      fnrh-hold-cap: P30D
+      interval: P7D
+      initial-delay: PT15M
   # Inventário por tipo de UH e data (módulo reservations, H3 do M4): o InventoryHorizonJob, sob trava do ShedLock, cria
   # as datas que faltam até 730 dias da data operacional e refaz o total e o OOO pela RoomsApi.
   reservations:
@@ -499,6 +509,9 @@ spring:
 zeny:
   flyway:
     mode: migrate
+  guests:
+    sensitive-data-purge:
+      mode: PURGE
   payments:
     tef:
       enabled: true
@@ -544,3 +557,10 @@ logging:
       console: ecs
   level:
     root: INFO
+
+# O expurgo dos dados sensíveis da FNRH nasce só simulando (M8 E16, D-E16-7): conta na trilha sem escrever em perfil
+# nenhum, até o usuário trocar ZENY_GUESTS_SENSITIVE_DATA_PURGE_MODE para PURGE no host.
+zeny:
+  guests:
+    sensitive-data-purge:
+      mode: ${ZENY_GUESTS_SENSITIVE_DATA_PURGE_MODE:SIMULATE}
