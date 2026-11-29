@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component
 /**
  * Confere na partida, antes de qualquer outra tarefa de boot, que a aplicação está conectada com
  * o **papel restrito** (H4, ARCHITECTURE §8.3 e §11) e não com o dono dos schemas, que é o do
- * Flyway (`ZENY_DB_MIGRATION_*`):
+ * container de migração ([MigrationMain], `ZENY_DB_MIGRATION_*`, M8 E14):
  *
  * - o papel não é superusuário nem cria papéis, bancos ou ignora RLS, e não cria schemas nem
  *   tabelas temporárias no banco;
@@ -38,7 +38,8 @@ class DatabaseRoleGuard(
         val problems = problems().joinToString("; ")
         check(problems.isEmpty()) {
             "O papel do banco da aplicação (ZENY_DB_USERNAME) não é o papel restrito: $problems. " +
-                "Use o papel da aplicação, sem DDL, e deixe o dono dos schemas para o Flyway (ZENY_DB_MIGRATION_*)."
+                "Use o papel da aplicação, sem DDL, e deixe o dono dos schemas (ZENY_DB_MIGRATION_*) só para o " +
+                "container de migração."
         }
         log.info("Papel do banco da aplicação conferido: sem DDL e sem alterar as tabelas append-only")
     }

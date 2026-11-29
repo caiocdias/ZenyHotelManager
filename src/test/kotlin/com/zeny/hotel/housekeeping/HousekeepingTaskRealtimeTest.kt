@@ -9,6 +9,7 @@ import com.zeny.hotel.shared.UuidV7
 import com.zeny.hotel.staff.StaffApi
 import com.zeny.hotel.testsupport.FILES_PURGE_DEFERRED
 import com.zeny.hotel.testsupport.GUESTS_REKEY_DEFERRED
+import com.zeny.hotel.testsupport.GUESTS_SENSITIVE_PURGE_DEFERRED
 import com.zeny.hotel.testsupport.INVENTORY_HORIZON_DEFERRED
 import com.zeny.hotel.testsupport.LOST_FOUND_EXPIRY_DEFERRED
 import com.zeny.hotel.testsupport.OUTBOX_PURGE_DEFERRED
@@ -60,6 +61,7 @@ import java.util.concurrent.CopyOnWriteArrayList
         OUTBOX_PURGE_DEFERRED,
         FILES_PURGE_DEFERRED,
         GUESTS_REKEY_DEFERRED,
+        GUESTS_SENSITIVE_PURGE_DEFERRED,
         INVENTORY_HORIZON_DEFERRED,
         PROVISIONAL_EXPIRY_DEFERRED,
         LOST_FOUND_EXPIRY_DEFERRED,

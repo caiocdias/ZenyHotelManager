@@ -45,6 +45,7 @@ import com.zeny.hotel.reservations.StayGuestSummary
 import com.zeny.hotel.reservations.StayTransitionRecord
 import com.zeny.hotel.reservations.application.BookingStore
 import com.zeny.hotel.reservations.application.GuestRepointing
+import com.zeny.hotel.reservations.application.GuestStays
 import com.zeny.hotel.reservations.application.PendingGuaranteeRow
 import com.zeny.hotel.reservations.application.RoomAssignmentStore
 import com.zeny.hotel.reservations.domain.InventoryKey
@@ -689,6 +690,20 @@ class JdbcBookingStore(
                 """.trimIndent(),
             ).param("ids", array(guestIds.map { it.value }))
             .query(Boolean::class.java)
+            .single()
+
+    override fun guestStays(guestIds: Collection<GuestId>): GuestStays =
+        jdbc
+            .sql(
+                """
+                SELECT COALESCE(bool_or(r.status = 'IN_HOUSE' AND g.checked_out_at IS NULL), false) AS in_house,
+                       max(g.checked_out_at) AS last_check_out_at
+                FROM reservations.reservation_guest g
+                JOIN reservations.reservation r ON r.id = g.reservation_id
+                WHERE g.guest_id = ANY (CAST(:ids AS uuid[]))
+                """.trimIndent(),
+            ).param("ids", array(guestIds.map { it.value }))
+            .query { rs, _ -> GuestStays(rs.getBoolean("in_house"), rs.instant("last_check_out_at")) }
             .single()
 
     override fun reservationsOfGuests(guestIds: Collection<GuestId>): List<ReservationId> =

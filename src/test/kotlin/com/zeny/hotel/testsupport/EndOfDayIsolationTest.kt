@@ -108,6 +108,7 @@ class EndOfDayIsolationTest(
                     "--$OUTBOX_PURGE_DEFERRED",
                     "--$FILES_PURGE_DEFERRED",
                     "--$GUESTS_REKEY_DEFERRED",
+                    "--$GUESTS_SENSITIVE_PURGE_DEFERRED",
                     "--$INVENTORY_HORIZON_DEFERRED",
                     "--$PROVISIONAL_EXPIRY_DEFERRED",
                     "--$FNRH_SEND_DEFERRED",

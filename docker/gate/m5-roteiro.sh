@@ -11,7 +11,7 @@
 # troca obrigatória da senha do admin inicial, então não roda duas vezes no mesmo banco. Ele não sobe nem derruba nada:
 # o up e o down -v (sempre, também em falha) ficam com quem o chama (docker/gate/README.md).
 #
-# Ferramentas: curl, jq, openssl e o psql do contêiner db (docker compose exec, como o dono dos schemas), além do bash
+# Ferramentas: curl, jq, openssl e o psql do contêiner db (docker compose exec, como o superusuário, POSTGRES_USER), além do bash
 # e do coreutils. Toda conferência passa por check, que imprime o rótulo e OK/FALHA e, na falha, o esperado e o obtido
 # com os segredos e os dados de hóspede trocados por ***. Senhas, PIN, tokens e a credencial da FNRH ficam só em
 # variáveis e em arquivos temporários (modo 600, apagados na saída), nunca em argumentos de processo nem na saída. A

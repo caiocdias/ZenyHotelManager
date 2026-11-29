@@ -8,13 +8,20 @@ buildscript {
         lockAllConfigurations()
         lockMode = LockMode.STRICT
     }
-    // Restrição do freemarker que o kover arrasta (GHSA-27j2-h3m2-8237); motivo e saída no catálogo.
+    // Restrições do freemarker que o kover arrasta (GHSA-27j2-h3m2-8237) e do commons-lang3 do plugin do Spring Boot;
+    // motivo e saída no catálogo.
     dependencies {
         constraints {
             classpath(libs.freemarker) {
                 because(
                     "O kover 0.9.11 traz o freemarker 2.3.32 (GHSA-27j2-h3m2-8237); " +
                         "sai quando o kover trouxer o freemarker >= 2.3.35",
+                )
+            }
+            classpath(libs.commons.lang3) {
+                because(
+                    "O plugin do Spring Boot 4.1.2 traz o commons-lang3 3.16.0 (via commons-compress); " +
+                        "sai quando o plugin do Spring Boot trouxer o commons-lang3 >= 3.18.0",
                 )
             }
         }
@@ -70,6 +77,15 @@ allOpen {
 // gerado pelo `--write-locks` e versionado para a regeneração não sujar a árvore; hoje não tem
 // dependências), com `./gradlew dependencies --write-locks`. A CI regrava os lockfiles e falha se
 // algum mudar ou aparecer sem rastreio, o que pega a versão menor no catálogo.
+//
+// Os checksums sha256 de cada artefato ficam em gradle/verification-metadata.xml (sem PGP; só
+// -sources.jar e -javadoc.jar são confiados sem checagem, por causa da IDE). Toda mudança de
+// dependência ou plugin roda, no mesmo commit, `./gradlew dependencies --write-locks` e a geração
+// em home limpa do Gradle (com cache quente faltam .module/pom e só o docker build quebra):
+// `GRADLE_USER_HOME="$(mktemp -d)" ./gradlew --write-verification-metadata sha256 help`.
+// Revise o diff do verification-metadata.xml: entrada nova é artefato novo, e sha256 diferente para
+// a mesma versão de um componente é sinal de alerta, não atualização. O modo de escrita não remove
+// entradas velhas.
 dependencyLocking {
     lockAllConfigurations()
     lockMode = LockMode.STRICT
@@ -82,6 +98,8 @@ dependencies {
     implementation(platform(libs.aws.sdk.bom))
     // Jackson 2 do springdoc em versão corrigida; motivo e advisories no catálogo (versão jackson2).
     implementation(platform(libs.jackson2.bom))
+    // OpenTelemetry alinhado na 1.67.0 (GHSA-ccrj-gw8r-854m); motivo e saída no catálogo (versão opentelemetry).
+    implementation(platform(libs.opentelemetry.bom))
 
     implementation(libs.spring.boot.starter)
     implementation(libs.spring.modulith.starter.core)
@@ -167,6 +185,9 @@ configurations.configureEach {
 // Gera META-INF/build-info.properties (versão do servidor em GET /api/v1/meta/version). Sem o
 // horário do build, para a tarefa não ficar desatualizada a cada execução.
 springBoot {
+    // A aplicação; o ponto de entrada de migração (MigrationMain, M8 E14) também tem `main`, e sem isto o plugin não
+    // escolhe entre os dois. O container de migração chama o MigrationMain com `java -cp`.
+    mainClass = "com.zeny.hotel.ZenyHotelApplicationKt"
     buildInfo {
         excludes.add("time")
     }
@@ -258,6 +279,19 @@ detekt {
 
 ktlint {
     version = libs.versions.ktlint.cli
+}
+
+// Restrição do logback na configuração ktlint (o ktlint-cli 1.8.0 resolve o 1.3.16); motivo e saída no catálogo.
+// O logback-core e o logback-classic sobem juntos, o que o logback exige.
+dependencies {
+    constraints {
+        add("ktlint", libs.logback.core) {
+            because("O ktlint-cli 1.8.0 traz o logback 1.3.16; sai quando o ktlint-cli trouxer o logback >= 1.5.34")
+        }
+        add("ktlint", libs.logback.classic) {
+            because("O ktlint-cli 1.8.0 traz o logback 1.3.16; sai quando o ktlint-cli trouxer o logback >= 1.5.34")
+        }
+    }
 }
 
 // O plugin do detekt liga ao `check` só a análise sem resolução de tipos; as tarefas com

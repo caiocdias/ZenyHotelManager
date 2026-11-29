@@ -63,6 +63,10 @@ class EndOfDayRunTransitions(
      * de uma trava vencida), devolve `false` sem chamar o [work] e sem efeito. Uma exceção do [work] escapa e desfaz
      * tudo, inclusive as pendências levantadas por ele. Os avisos delas saem agrupados por tipo
      * ([EndOfDayIssues.notifyGrouped]), depois do [work], na mesma transação.
+     *
+     * A primeira instrução da transação troca o `idle_in_transaction_session_timeout` dela por
+     * [STEP_IDLE_IN_TRANSACTION_TIMEOUT] (o `SET LOCAL`, feito por `set_config(…, true)`, desfeito no commit ou no
+     * rollback).
      */
     @Audited(EndOfDayAudit.COMPLETE_STEP)
     @Transactional
@@ -72,6 +76,7 @@ class EndOfDayRunTransitions(
         attempts: Int,
         work: (EndOfDayStepContext) -> EndOfDayStepOutcome,
     ): Boolean {
+        runs.limitIdleInTransaction(STEP_IDLE_IN_TRANSACTION_TIMEOUT)
         val run = locked(runId)
         val step = run.steps.firstOrNull { it.name == stepName }
         if (run.status != RunStatus.RUNNING || step?.status != StepStatus.RUNNING || step.attempts != attempts) {
@@ -162,6 +167,20 @@ class EndOfDayRunTransitions(
         const val STEP_UNREGISTERED = "STEP_UNREGISTERED"
 
         private const val UNREGISTERED_MESSAGE = "A etapa não está registrada nesta versão do servidor e foi pulada."
+
+        /**
+         * O `idle_in_transaction_session_timeout` da transação de uma etapa (M8 E20), no lugar dos 60 s da sessão
+         * (`options` do pool, M8 E11). Enquanto o trabalho por item roda em `REQUIRES_NEW` (outra conexão), a
+         * transação da etapa fica ociosa; com os 60 s, uma etapa com itens somando mais que isso tinha a sessão
+         * encerrada pelo servidor e falhava. 30 min fica muito acima de uma etapa real (segundos a poucos minutos com
+         * 30 UHs) e ainda é finito: derruba uma transação presa (parada em I/O externo, como o arquivo no S3),
+         * soltando a trava `FOR NO KEY UPDATE` de `endofday.run` e o horizonte do snapshot, o que o ShedLock com
+         * *keep-alive* não faz. Custo aceito: a transação tem xid desde o `FOR NO KEY UPDATE` de `endofday.run`, então
+         * segura o download offline de todas as fontes (cursor, ARCHITECTURE §9) enquanto dura, até este teto. Não
+         * `0`: o download offline e o vacuum ficariam parados sem limite até reiniciar a `api`. O `lock_timeout` de
+         * 10 s da sessão continua valendo.
+         */
+        const val STEP_IDLE_IN_TRANSACTION_TIMEOUT = "30min"
 
         /**
          * O motivo gravado de uma falha: o `ErrorCode` de uma [DomainException], senão o nome simples da classe da

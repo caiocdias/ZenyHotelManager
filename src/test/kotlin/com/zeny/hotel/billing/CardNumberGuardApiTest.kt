@@ -103,6 +103,29 @@ class CardNumberGuardApiTest(
         logged(output).let { log -> listOf(pan, grouped, withCvv).forEach { log shouldNotContain it } }
     }
 
+    /**
+     * As entradas da trilha (de qualquer teste: o banco é compartilhado) com o número do cartão em algum valor de texto
+     * do retrato, antes ou depois, solto, agrupado ou seguido de CVV: os dígitos de cada valor, sem separadores, contêm
+     * o PAN inteiro. Não busca um trecho curto como `4111`, que aparece por acaso num UUID (um `folioId`
+     * `…-d4111502b41d` já fez o teste falhar sem vazamento nenhum).
+     */
+    private fun auditEntriesWithTheCardNumber(): Long =
+        jdbc
+            .sql(
+                """
+                SELECT count(*) FROM audit.audit_entry a
+                WHERE EXISTS (
+                    SELECT 1 FROM jsonb_path_query(COALESCE(a.after_state, '{}'::jsonb), 'strict $.**') v
+                    WHERE jsonb_typeof(v) = 'string' AND regexp_replace(v #>> '{}', '[^0-9]', '', 'g') LIKE :digits
+                ) OR EXISTS (
+                    SELECT 1 FROM jsonb_path_query(COALESCE(a.before_state, '{}'::jsonb), 'strict $.**') v
+                    WHERE jsonb_typeof(v) = 'string' AND regexp_replace(v #>> '{}', '[^0-9]', '', 'g') LIKE :digits
+                )
+                """.trimIndent(),
+            ).param("digits", "%$pan%")
+            .query(Long::class.java)
+            .single()
+
     /** O log da aplicação, sem o eco do próprio MockMvc (`Body = ...`), que não é log do servidor. */
     private fun logged(output: CapturedOutput) =
         output.all
@@ -164,11 +187,7 @@ class CardNumberGuardApiTest(
             }
             postings(folio).size shouldBe 1
             balance(folio) shouldBe "300.00"
-            jdbc
-                .sql("SELECT count(*) FROM audit.audit_entry WHERE after_state::text LIKE :pan")
-                .param("pan", "%4111%")
-                .query(Long::class.java)
-                .single() shouldBe 0L
+            auditEntriesWithTheCardNumber() shouldBe 0L
         }
 
     @Test

@@ -168,6 +168,15 @@ class Guest private constructor(
     @Column(name = "sensitive_data")
     private var encodedSensitiveData: String? = null
 
+    /**
+     * Quando um dado sensível da FNRH (os dados de [recordSensitiveData] ou a descrição do gênero) passou a um valor
+     * novo; `null` se nunca foi gravado ou se o perfil é anterior à coluna. Referência do prazo do expurgo (M8 E16,
+     * Q-07): reenviar o mesmo valor não a muda.
+     */
+    @Column(name = "sensitive_data_recorded_at")
+    var sensitiveDataRecordedAt: Instant? = null
+        protected set
+
     /** `MERGED` depois de absorvido por outro perfil ([mergedInto]); nunca volta a `ACTIVE`. */
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -343,6 +352,7 @@ class Guest private constructor(
         val current = sensitiveData ?: EMPTY_SENSITIVE
         if (current == data) return false
         encodedSensitiveData = if (data.isEmpty) null else data.encode()
+        if (!data.isEmpty) sensitiveDataRecordedAt = now
         updatedAt = now
         return true
     }
@@ -480,6 +490,7 @@ class Guest private constructor(
         restrictedAt = null
         restrictedByUuid = null
         encodedSensitiveData = null
+        sensitiveDataRecordedAt = null
         dietaryRestrictions = null
         genderDescription = null
         val removed = documentList.toList()
@@ -541,15 +552,10 @@ class Guest private constructor(
     ): GuestMergeResult {
         requireMergeable(merged)
         val (moved, duplicates) = planDocuments(merged, sameNumber)
+        val recordedBefore = sensitiveDataRecordedAt
+        val descriptionBefore = genderDescription
         val changed = apply(mergedProfile(merged, takeFromMerged), now).toMutableList()
-        val sensitive =
-            pick(GuestMergeField.SENSITIVE_DATA in takeFromMerged, encodedSensitiveData) {
-                merged.encodedSensitiveData
-            }
-        if (sensitive != encodedSensitiveData) {
-            encodedSensitiveData = sensitive
-            changed += "sensitiveData"
-        }
+        if (absorbSensitiveData(merged, takeFromMerged, recordedBefore, descriptionBefore)) changed += "sensitiveData"
         val consentMoves =
             merged.consentList.map { theirs ->
                 val prevailing =
@@ -588,6 +594,28 @@ class Guest private constructor(
         merged.mergedByUuid = by?.value
         merged.updatedAt = now
         return GuestMergeResult(changed, moved, duplicates, consentMoves)
+    }
+
+    /**
+     * Os dados sensíveis da FNRH na mesclagem, com a referência do prazo do expurgo: quem fica com o dado ou a
+     * descrição do gênero vindos do absorvido leva o mais recente dos dois instantes; senão mantém o seu (o [apply]
+     * trocaria por `now` o instante da descrição, e a mesclagem não coleta nada). Devolve se o dado sensível mudou.
+     */
+    private fun absorbSensitiveData(
+        merged: Guest,
+        take: Set<GuestMergeField>,
+        recordedBefore: Instant?,
+        descriptionBefore: String?,
+    ): Boolean {
+        val before = encodedSensitiveData
+        val sensitive = pick(GuestMergeField.SENSITIVE_DATA in take, before) { merged.encodedSensitiveData }
+        encodedSensitiveData = sensitive
+        val tookData = sensitive != null && sensitive != before
+        val tookDescription = genderDescription != null && genderDescription != descriptionBefore
+        val took = tookData || tookDescription
+        sensitiveDataRecordedAt =
+            if (took) listOfNotNull(recordedBefore, merged.sensitiveDataRecordedAt).maxOrNull() else recordedBefore
+        return sensitive != before
     }
 
     /** Os documentos do absorvido que passam para cá e os iguais aos daqui; conflito, `409`. */
@@ -712,6 +740,7 @@ class Guest private constructor(
         changes.set("gender", this.gender, profile.gender) { this.gender = it }
         changes.set("genderDescription", this.genderDescription, genderDescription) {
             this.genderDescription = it
+            if (it != null) sensitiveDataRecordedAt = now
         }
         changes.set("email", this.email, email) { this.email = it }
         changes.set("phone", this.phone, phone) { this.phone = it }

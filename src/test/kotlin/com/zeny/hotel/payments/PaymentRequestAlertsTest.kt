@@ -13,6 +13,7 @@ import com.zeny.hotel.payments.application.PaymentRefunds
 import com.zeny.hotel.payments.application.PaymentRequestRecorder
 import com.zeny.hotel.payments.application.PaymentRequests
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
+import com.zeny.hotel.shared.CardNumbers
 import com.zeny.hotel.shared.Money
 import com.zeny.hotel.shared.PermissionCode
 import com.zeny.hotel.shared.PermissionScope.ALL
@@ -153,7 +154,8 @@ class PaymentRequestAlertsTest(
         val warn = output.all.lines().filter { "alerta do pedido" in it }
         warn shouldHaveSize 1
         warn.single() shouldContain "WARN"
-        warn.single() shouldContain id.toString()
+        // O log passa por CardNumbers.mask: um UUIDv7 aleatório às vezes forma candidato a PAN (Luhn) e sai mascarado.
+        warn.single() shouldContain CardNumbers.mask(id.toString())
         warn.single() shouldContain "CREATE_PIX_CHARGE"
         warn.single() shouldContain "IllegalStateException"
         warn.single() shouldNotContain "SEGREDO"

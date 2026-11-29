@@ -1,0 +1,43 @@
+# Varredura de dependências (M8 E17): osv-scanner 2.7.1 nos lockfiles do Gradle. Falha com qualquer
+# vulnerabilidade não listada em osv-scanner.toml (exceção só com id, reason e ignoreUntil).
+# Roda em push na main, em PR e toda segunda-feira (vulnerabilidade nova em dependência já travada).
+# Atualizar o scanner: troque a versão e o sha256 (osv-scanner_SHA256SUMS do release oficial) juntos.
+name: Dependency scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  osv-scanner:
+    name: osv-scanner nos lockfiles
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      OSV_SCANNER_VERSION: "2.7.1"
+      # sha256 de osv-scanner_linux_amd64 em osv-scanner_SHA256SUMS do release v2.7.1.
+      OSV_SCANNER_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Baixa o osv-scanner e confere o sha256
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  $RUNNER_TEMP/osv-scanner" | sha256sum --check --strict
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+
+      - name: Varre os lockfiles
+        run: >
+          "$RUNNER_TEMP/osv-scanner" scan source --config osv-scanner.toml
+          -L gradle.lockfile -L buildscript-gradle.lockfile

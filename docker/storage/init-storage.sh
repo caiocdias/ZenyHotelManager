@@ -9,6 +9,9 @@
 #   MINIO_ROOT_USER / MINIO_ROOT_PASSWORD         credencial root, usada só por este script
 #   ZENY_STORAGE_BUCKET                           bucket dos anexos
 #   ZENY_STORAGE_ACCESS_KEY / ZENY_STORAGE_SECRET_KEY   usuário de serviço da aplicação
+# Opcionais (os dois juntos; sem eles, nada muda: é o caso do MinioContainer dos testes):
+#   ZENY_STORAGE_MIRROR_ACCESS_KEY / ZENY_STORAGE_MIRROR_SECRET_KEY   usuário de serviço do espelho dos anexos
+#                                                (storage-mirror), com política só de leitura do bucket
 set -eu
 
 : "${ZENY_STORAGE_INIT_ENDPOINT:?defina ZENY_STORAGE_INIT_ENDPOINT}"
@@ -30,6 +33,20 @@ esac
 if [ "$ZENY_STORAGE_ACCESS_KEY" = "$MINIO_ROOT_USER" ]; then
   echo "ZENY_STORAGE_ACCESS_KEY precisa ser diferente do usuário root do MinIO" >&2
   exit 1
+fi
+
+# O usuário do espelho é opcional, mas só vale com a chave e o segredo juntos e distintos do root e da aplicação.
+mirror_access_key="${ZENY_STORAGE_MIRROR_ACCESS_KEY:-}"
+mirror_secret_key="${ZENY_STORAGE_MIRROR_SECRET_KEY:-}"
+if [ -n "$mirror_access_key$mirror_secret_key" ]; then
+  if [ -z "$mirror_access_key" ] || [ -z "$mirror_secret_key" ]; then
+    echo "defina ZENY_STORAGE_MIRROR_ACCESS_KEY e ZENY_STORAGE_MIRROR_SECRET_KEY juntas (ou nenhuma das duas)" >&2
+    exit 1
+  fi
+  if [ "$mirror_access_key" = "$MINIO_ROOT_USER" ] || [ "$mirror_access_key" = "$ZENY_STORAGE_ACCESS_KEY" ]; then
+    echo "ZENY_STORAGE_MIRROR_ACCESS_KEY precisa ser diferente do usuário root do MinIO e de ZENY_STORAGE_ACCESS_KEY" >&2
+    exit 1
+  fi
 fi
 
 export MC_CONFIG_DIR="${MC_CONFIG_DIR:-/tmp/zeny-mc}"
@@ -84,5 +101,39 @@ case "$user_info" in
     exit 1
     ;;
 esac
+
+if [ -n "$mirror_access_key" ]; then
+  # Só leitura do bucket (copiar para o destino externo): listar, ler e acompanhar os eventos (mc mirror --watch). Nem gravar, nem apagar, nem administrar.
+  mirror_policy_name="zeny-mirror-read-$ZENY_STORAGE_BUCKET"
+  cat >"$policy_file" <<POLICY
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:GetBucketLocation", "s3:ListBucket", "s3:ListenBucketNotification"],
+      "Resource": ["arn:aws:s3:::$ZENY_STORAGE_BUCKET"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["s3:GetObject"],
+      "Resource": ["arn:aws:s3:::$ZENY_STORAGE_BUCKET/*"]
+    }
+  ]
+}
+POLICY
+  mc admin policy create zeny "$mirror_policy_name" "$policy_file" >/dev/null
+  printf '%s\n%s\n' "$mirror_access_key" "$mirror_secret_key" | mc admin user add zeny >/dev/null
+  mc admin policy attach zeny "$mirror_policy_name" --user "$mirror_access_key" >/dev/null 2>&1 || true
+  user_info="$(mc admin user info zeny "$mirror_access_key" --json)"
+  case "$user_info" in
+    *"\"$mirror_policy_name\""*) ;;
+    *)
+      echo "A política $mirror_policy_name não ficou anexada ao usuário do espelho" >&2
+      exit 1
+      ;;
+  esac
+  echo "Usuário de leitura do espelho $mirror_access_key pronto (política $mirror_policy_name)"
+fi
 
 echo "Bucket $ZENY_STORAGE_BUCKET e usuário de serviço $ZENY_STORAGE_ACCESS_KEY prontos (política $policy_name)"

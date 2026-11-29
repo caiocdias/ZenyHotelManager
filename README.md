@@ -37,35 +37,26 @@ Profiles disponíveis: `local` e `prod`. As versões de dependências e plugins 
 
 PostgreSQL 18, com um schema por módulo e migrações Flyway em `src/main/resources/db/migration/<módulo>/V<aaaa>_<mm>_<dd>_<hhmm>__<descricao>.sql` (passo a passo para um módulo novo na nota "Schemas, migrações e views de relatório" do Second Brain do projeto).
 
-O banco tem **dois papéis** (ARCHITECTURE §11):
+O banco tem **três papéis** (ARCHITECTURE §11), cada um com credencial própria e em um só lugar:
 
-- o **dono dos schemas**, usado só pelo Flyway para migrar (`ZENY_DB_MIGRATION_USERNAME` e `ZENY_DB_MIGRATION_PASSWORD`);
-- o **papel da aplicação** (`ZENY_DB_USERNAME` e `ZENY_DB_PASSWORD`), com que o servidor conecta. Ele só lê e escreve linhas: não cria, altera nem remove tabelas (nem temporárias), e na trilha de auditoria só lê e insere.
+- o **superusuário do banco** (`ZENY_DB_ADMIN_USERNAME` e `ZENY_DB_ADMIN_PASSWORD`, o `POSTGRES_USER` do container `db`), que só o `db`, o `backup` e a restauração recebem;
+- o **dono dos schemas** (`ZENY_DB_MIGRATION_USERNAME` e `ZENY_DB_MIGRATION_PASSWORD`), **não superusuário**, usado só pelo container `migrate` para aplicar as migrações Flyway;
+- o **papel da aplicação** (`ZENY_DB_USERNAME` e `ZENY_DB_PASSWORD`), com que a `api` conecta. Ele só lê e escreve linhas: não cria, altera nem remove tabelas (nem temporárias), na trilha de auditoria só lê e insere e no histórico do Flyway só lê.
 
-A URL vem de `ZENY_DB_URL` e vale para os dois. O papel da aplicação é criado fora das migrações, que só concedem privilégios a ele, e nenhuma senha de papel fica no repositório. Se o servidor conectar com o dono, ou com um papel que altere a trilha, ele não sobe.
+A `api` nunca recebe `ZENY_DB_MIGRATION_*` nem `ZENY_DB_ADMIN_*`. No compose, o serviço `migrate` (a mesma imagem da `api`, com o ponto de entrada `MigrationMain`) roda antes dela e sai com código 0; a `api` só sobe depois disso e, com `ZENY_FLYWAY_MODE=validate` (o padrão), só **confere** que não há migração pendente, sem aplicar nada. A URL vem de `ZENY_DB_URL` e vale para os três. Os papéis do dono e da aplicação são criados fora das migrações ([`05-create-migration-role.sh`](docker/postgres/initdb/05-create-migration-role.sh) e [`10-create-app-role.sh`](docker/postgres/initdb/10-create-app-role.sh)), que só concedem privilégios a eles, e nenhuma senha de papel fica no repositório. Se a `api` conectar com o dono, ou com um papel que altere a trilha, ela não sobe; o `migrate` recusa um dono superusuário.
 
-No profile `local`, o padrão é o banco `zeny` em `localhost:5432`, com o dono `zeny`/`zeny` e o papel da aplicação `zeny_app`/`zeny_app` (valores só de desenvolvimento). Para rodar a aplicação fora do compose (`bootRun`), suba só esse banco. O script [`docker/postgres/initdb/10-create-app-role.sh`](docker/postgres/initdb/10-create-app-role.sh) cria o papel da aplicação na primeira inicialização:
+No profile `local`, o padrão é o banco `zeny` em `localhost:5432`, com o dono `zeny`/`zeny` e o papel da aplicação `zeny_app`/`zeny_app` (valores só de desenvolvimento). O `bootRun` com o profile `local` usa `zeny.flyway.mode=migrate` e **continua migrando no boot**, com o dono padrão; não há container `migrate` nesse caminho. Para rodar a aplicação fora do compose, suba só esse banco. Os scripts de [`docker/postgres/initdb`](docker/postgres/initdb) criam o dono e o papel da aplicação na primeira inicialização (o `05-` só age se `ZENY_DB_MIGRATION_USERNAME` e `ZENY_DB_MIGRATION_PASSWORD` vierem, e o dono não pode ser o `POSTGRES_USER`, que é o superusuário):
 
 ```bash
-docker run -d --name zeny-db -e POSTGRES_DB=zeny -e POSTGRES_USER=zeny -e POSTGRES_PASSWORD=zeny \
+docker run -d --name zeny-db -e POSTGRES_DB=zeny -e POSTGRES_USER=zeny_admin -e POSTGRES_PASSWORD=zeny_admin \
+  -e ZENY_DB_MIGRATION_USERNAME=zeny -e ZENY_DB_MIGRATION_PASSWORD=zeny \
   -e ZENY_DB_USERNAME=zeny_app -e ZENY_DB_PASSWORD=zeny_app \
   -v "$PWD/docker/postgres/initdb:/docker-entrypoint-initdb.d:ro" -p 5432:5432 postgres:18
 ```
 
-O script só roda com o volume de dados vazio. Num banco criado antes da separação dos papéis, há duas saídas:
+Os scripts só rodam com o volume de dados vazio. **Banco antigo:** um volume criado quando o dono dos schemas era o superusuário (`POSTGRES_USER` = `ZENY_DB_MIGRATION_USERNAME`) só tem um caminho: recriá-lo (`docker rm -f zeny-db` e o comando acima, ou `docker compose -f docker/compose.yaml down -v` no compose). Não há migração do dono no lugar: o `REASSIGN OWNED` não tira os objetos do superusuário de bootstrap e os `ALTER DEFAULT PRIVILEGES` antigos não passam ao dono novo. Isso vale para o desenvolvimento e para a VPS de ensaio, que não têm dado real; o `migrate` recusa o dono superusuário com uma mensagem que aponta para esta seção.
 
-- recriá-lo: `docker rm -f zeny-db` e o comando acima, ou `docker compose -f docker/compose.yaml down -v` no compose;
-- criar o papel uma vez à mão, com a senha que estiver em `ZENY_DB_PASSWORD`, e reiniciar a aplicação, cujas migrações concedem os privilégios:
-
-  ```bash
-  docker exec -it zeny-db psql -U zeny -d zeny \
-    -c "CREATE ROLE zeny_app LOGIN PASSWORD '<senha>' NOSUPERUSER NOCREATEDB NOCREATEROLE" \
-    -c "REVOKE TEMPORARY ON DATABASE zeny FROM PUBLIC" -c "GRANT CONNECT ON DATABASE zeny TO zeny_app"
-  ```
-
-  No compose, troque `zeny-db` por `docker compose -f docker/compose.yaml exec db`.
-
-Uma implantação nova segue o mesmo passo: o administrador do banco cria o papel da aplicação, sem privilégios de criação, antes do primeiro boot.
+Uma implantação nova segue o mesmo passo: o volume vazio nasce com os três papéis, e o dono e a aplicação não têm privilégio de superusuário.
 
 ## Cifragem de campo
 
@@ -114,6 +105,10 @@ As notificações internas (RF-NOT-01) aparecem no painel do destinatário (`GET
 
 A conta de serviço sai do console do Firebase (Configurações do projeto > Contas de serviço > Gerar nova chave privada). Ela manda push em nome do projeto: guarde-a só no `docker/.env` (ou no cofre de segredos da implantação), nunca no repositório, e apague o arquivo JSON depois de copiá-la.
 
+## Expurgo dos dados sensíveis da FNRH
+
+O job semanal `guests-sensitive-data-purge` apaga a raça/cor, a deficiência e a descrição do gênero 30 dias depois da última estadia (RN-19, Q-07). `ZENY_GUESTS_SENSITIVE_DATA_PURGE_MODE` (`OFF`, `SIMULATE` ou `PURGE`): o profile `local` roda em `PURGE`; o `prod` e o `docker/compose.prod.yaml` nascem em `SIMULATE` (só contam na trilha). A simulação pela API (`GET /api/v1/guests/sensitive-data-purge/simulation`, permissão `guests.purge.simulate`) e o passo a passo para ligar o `PURGE` estão em [`docs/operacao/implantacao.md`](docs/operacao/implantacao.md).
+
 ## Autenticação: chaves JWT e administrador inicial
 
 O login (`POST /api/v1/auth/login`) devolve um access token JWT de 15 min, assinado em RS256, e um refresh token rotativo da sessão do dispositivo (ARCHITECTURE §8.1). As chaves de assinatura vêm de `ZENY_JWT_KEYS` (`kid:base64[,kid:base64…]`, cada uma uma chave privada RSA de 2048 bits ou mais em PKCS#8 DER, em base64) e `ZENY_JWT_ACTIVE_KEY_ID` (o `kid` que assina), obrigatórias em todos os profiles e sem valor padrão: sem elas a aplicação não sobe. Para desenvolvimento:
@@ -132,9 +127,9 @@ export ZENY_ADMIN_LOGIN=admin ZENY_ADMIN_PASSWORD="$(openssl rand -base64 18)"
 
 ## Ambiente completo em Docker
 
-O [`docker/compose.yaml`](docker/compose.yaml) sobe o servidor como em produção (RNF-01): `api` (a imagem de [`docker/Dockerfile`](docker/Dockerfile)), `db` (PostgreSQL 18), `storage` (MinIO, com o bucket e o usuário de serviço da `api` criados pelo serviço `storage-init`) e `proxy` (Caddy, só HTTP local; repassa ao MinIO só o `GET`/`HEAD` de um objeto do bucket com a assinatura na URL e sem cabeçalho `Authorization`, as URLs pré-assinadas dos anexos; a listagem, a raiz do bucket e a assinatura por cabeçalho vão para a `api` e dão 401; o canal de tempo real, `/api/v1/stream`, vai à `api` sem buffer, para cada evento SSE chegar na hora). Backup e TLS público ficam para o M8.
+O [`docker/compose.yaml`](docker/compose.yaml) sobe o servidor como em produção (RNF-01): `api` (a imagem de [`docker/Dockerfile`](docker/Dockerfile)), `db` (PostgreSQL 18), `storage` (MinIO, com o bucket e o usuário de serviço da `api` criados pelo serviço `storage-init`) e `proxy` (Caddy, só HTTP local; repassa ao MinIO só o `GET`/`HEAD` de um objeto do bucket com a assinatura na URL e sem cabeçalho `Authorization`, as URLs pré-assinadas dos anexos; a listagem, a raiz do bucket e a assinatura por cabeçalho vão para a `api` e dão 401; o canal de tempo real, `/api/v1/stream`, vai à `api` sem buffer, para cada evento SSE chegar na hora). O `db` usa a imagem de [`docker/postgres/Dockerfile`](docker/postgres/Dockerfile) (`postgres:18` com o pgBackRest) e arquiva o WAL continuamente; o `backup` faz a base completa diária no destino externo (RNF-07, ARCHITECTURE §15.3). Em desenvolvimento, o destino é o `backup-target`, um segundo MinIO com TLS (profile `backup-target-local`, preparado por `backup-target-certs` e `backup-target-init`); em produção, o profile fica desligado e o destino é o storage S3 da nuvem. O `storage-mirror` copia o bucket dos anexos para o bucket de espelho do destino (`mc mirror --watch --remove`, usuário de só leitura na origem, TLS verificado); o bucket de espelho é versionado e expira as versões não correntes em `ZENY_BACKUP_FILES_NONCURRENT_DAYS` (padrão 30), e o espelho recusa o `--remove` se a origem está vazia e o destino não. O TLS público de produção está na seção "Produção (VPS)".
 
-1. Crie o `docker/.env` a partir do modelo. Ele traz o nome do banco (`ZENY_DB_NAME`, padrão `zeny`) e os dois papéis do banco: `ZENY_DB_MIGRATION_*`, o dono dos schemas e `POSTGRES_USER` do container, e `ZENY_DB_USERNAME`/`ZENY_DB_PASSWORD`, o papel da aplicação, criado na primeira inicialização do volume. Um `docker/.env` antigo precisa das duas variáveis novas e de um `ZENY_DB_USERNAME` diferente do dono; o volume antigo precisa ser recriado ou receber o papel à mão (seção "Banco de dados"). Gere também a chave de cifragem (guarde-a enquanto usar o mesmo volume do banco: o que ela cifrou só se lê com ela), a chave JWT e a senha do administrador inicial:
+1. Crie o `docker/.env` a partir do modelo. Ele traz o nome do banco (`ZENY_DB_NAME`, padrão `zeny`) e os três papéis do banco: `ZENY_DB_ADMIN_*` (o superusuário, `POSTGRES_USER` do container `db`), `ZENY_DB_MIGRATION_*` (o dono dos schemas, só do `migrate`) e `ZENY_DB_USERNAME`/`ZENY_DB_PASSWORD` (o papel da aplicação, só da `api`), todos com nomes diferentes e criados na primeira inicialização do volume. Um `docker/.env` antigo precisa das variáveis `ZENY_DB_ADMIN_*` novas e de nomes distintos para os três; o volume antigo precisa ser recriado (seção "Banco de dados"). Gere também a chave de cifragem (guarde-a enquanto usar o mesmo volume do banco: o que ela cifrou só se lê com ela), a chave JWT e a senha do administrador inicial:
 
    ```bash
    cp docker/.env.example docker/.env
@@ -143,9 +138,14 @@ O [`docker/compose.yaml`](docker/compose.yaml) sobe o servidor como em produçã
    sed -i "s|^ZENY_ADMIN_PASSWORD=.*|ZENY_ADMIN_PASSWORD=$(openssl rand -base64 18)|" docker/.env
    sed -i "s|^ZENY_STORAGE_ROOT_PASSWORD=.*|ZENY_STORAGE_ROOT_PASSWORD=$(openssl rand -base64 24)|" docker/.env
    sed -i "s|^ZENY_STORAGE_SECRET_KEY=.*|ZENY_STORAGE_SECRET_KEY=$(openssl rand -base64 24)|" docker/.env
+   sed -i "s|^ZENY_BACKUP_CIPHER_PASS=.*|ZENY_BACKUP_CIPHER_PASS=$(openssl rand -hex 24)|" docker/.env
+   sed -i "s|^ZENY_BACKUP_S3_SECRET_KEY=.*|ZENY_BACKUP_S3_SECRET_KEY=$(openssl rand -hex 24)|" docker/.env
+   sed -i "s|^ZENY_BACKUP_TARGET_ROOT_PASSWORD=.*|ZENY_BACKUP_TARGET_ROOT_PASSWORD=$(openssl rand -hex 24)|" docker/.env
    ```
 
    O `docker/.env` é ignorado pelo Git. Os segredos (chaves, senha do administrador e as duas senhas do MinIO) vêm vazios no modelo, e o compose não sobe sem eles; os demais valores são só de desenvolvimento. Num ambiente real, troque todos.
+
+   Backup do PostgreSQL (pgBackRest): `ZENY_BACKUP_CIPHER_PASS` cifra o repositório (guarde-a fora do servidor: sem ela o backup não restaura), `ZENY_BACKUP_S3_ACCESS_KEY`/`ZENY_BACKUP_S3_SECRET_KEY` são o usuário do destino (só os buckets do backup e do espelho dos anexos) e `ZENY_BACKUP_TARGET_ROOT_USER`/`ZENY_BACKUP_TARGET_ROOT_PASSWORD` o root do `backup-target` (só desenvolvimento, com `COMPOSE_PROFILES=backup-target-local`). `ZENY_BACKUP_ARCHIVE_TIMEOUT` (padrão 300 s, de 1 a 3600) limita o RPO: a cada tantos segundos o `db` fecha o segmento de WAL e o arquiva; o `db` e o `backup` recusam subir com valor fora disso. `ZENY_BACKUP_FULL_HOUR` (hora UTC da base completa diária, padrão 3) e `ZENY_BACKUP_RETENTION_FULL` (bases completas mantidas, padrão 7). O destino é configurável (`ZENY_BACKUP_S3_ENDPOINT`, `_PORT`, `_BUCKET`, `_REGION`, `_CA_FILE`; os padrões apontam o `backup-target`) e o do espelho dos anexos usa `ZENY_BACKUP_FILES_BUCKET`. `ZENY_STORAGE_MIRROR_ACCESS_KEY`/`ZENY_STORAGE_MIRROR_SECRET_KEY` são o usuário de leitura do espelho dos anexos (gere o segredo como no cabeçalho do `.env.example`). Todas estão comentadas no `docker/.env.example`. Num `docker/.env` de antes da E10 do M8, o compose para nomeando a variável que falta.
 
    O MinIO tem dois usuários. `ZENY_STORAGE_ROOT_USER`/`ZENY_STORAGE_ROOT_PASSWORD` é o root, usado só pelo `storage` e pelo `storage-init`. `ZENY_STORAGE_ACCESS_KEY`/`ZENY_STORAGE_SECRET_KEY` é o usuário de serviço que a `api` usa, criado pelo `storage-init` com política só do bucket. Quem conhece a senha dele lê o bucket inteiro, então gere as duas senhas (comandos acima), sobretudo antes de abrir o proxy à rede com `ZENY_HTTP_ADDRESS=0.0.0.0`. O bucket (`ZENY_STORAGE_BUCKET`) não pode se chamar `api` nem `actuator`. Num `docker/.env` de antes da E08 do M1, o `ZENY_STORAGE_ACCESS_KEY`/`ZENY_STORAGE_SECRET_KEY` era o root. Mova esses valores para `ZENY_STORAGE_ROOT_*`, para o root continuar o mesmo, e defina um usuário de serviço diferente. Se o proxy não estiver na porta 80, ajuste também o `ZENY_STORAGE_PUBLIC_ENDPOINT` (ex.: `http://localhost:8000`).
 
@@ -183,9 +183,25 @@ O [`docker/compose.yaml`](docker/compose.yaml) sobe o servidor como em produçã
    docker compose -f docker/compose.yaml down -v           # apaga também os volumes
    ```
 
+Para testar o backup de ponta a ponta num ambiente descartável (base completa no destino simulado, WAL arquivado dentro do RPO, recusas de configuração, espelho dos anexos e a **restauração em ponto no tempo** num segundo projeto, sem os volumes originais, com hóspede, valor cifrado e anexos conferidos e o tempo medido contra o RTO de 4 h), rode `docker/backup/run-backup-test.sh <workdir fora do repositório> <porta> [projeto]` (~10 min; a `<porta>` e a seguinte precisam estar livres; o projeto restaurado é `<projeto>-restore`; `down -v` dos dois no fim). Um `docker/.env` de antes da E10 do M8 precisa, além das variáveis que o compose nomeia, de `COMPOSE_PROFILES=backup-target-local` (só em desenvolvimento) e de `ZENY_BACKUP_S3_CA_FILE=/zeny/certs/ca.crt` (o `.env.example` tem o valor); sem elas o `db` sobe com o arquivamento falhando e o `backup` fica `unhealthy`. O procedimento de operação (verificação diária, restauração, periodicidade, chaves fora do servidor e expurgo) está em [`docs/operacao/backup-e-restauracao.md`](docs/operacao/backup-e-restauracao.md).
+
 Para verificar um marco de ponta a ponta num ambiente descartável (compose isolado, com um WireMock fazendo o papel da FNRH), siga o roteiro de [`docker/gate/README.md`](docker/gate/README.md): `docker/gate/run-gate.sh <workdir fora do repositório> <porta> <projeto>` roda o gate do M5 (o padrão) e, com `m6` no 4º argumento, o do M6 (o cenário da Fase 1: fechamentos de três dias, governança offline, check-out, arquivo do fechamento, pendências, relatórios, OS com OOO, achado e dano), sempre com `down -v` no fim.
 
 Para só construir a imagem: `docker build -f docker/Dockerfile -t zeny-hotel-manager .` (na raiz; ela roda como o usuário não-root `zeny` e não traz profile nem segredos, que vêm do ambiente).
+
+## Produção (VPS)
+
+O ambiente de produção é a VPS do hotel (D20 da ARCHITECTURE §2): o `docker/compose.yaml` mais o override [`docker/compose.prod.yaml`](docker/compose.prod.yaml), com o Caddy em HTTPS por Let's Encrypt para o domínio do hotel, só as portas 80 e 443 publicadas, o profile `prod` da `api` (sem Swagger UI, sem provedor falso, FNRH não configurada) e os segredos só no `docker/.env` do host. O modelo do `.env` é [`docker/.env.prod.example`](docker/.env.prod.example) (modo 600; cada segredo com o comando `openssl`), e [`docker/prod/preflight.sh`](docker/prod/preflight.sh) o confere antes do primeiro `up`, recusando valores de teste:
+
+```bash
+install -m 600 docker/.env.prod.example docker/.env     # preencha e gere os segredos
+docker/prod/preflight.sh docker/.env                    # saída 0 antes de subir
+docker compose -f docker/compose.yaml -f docker/compose.prod.yaml up -d --build
+read -rs ZENY_SMOKE_PASSWORD && export ZENY_SMOKE_PASSWORD   # a senha não vai à linha de comando nem ao histórico
+ZENY_SMOKE_LOGIN=<login> docker/prod/smoke-test.sh https://<domínio>
+```
+
+O procedimento completo (pré-requisitos, instalação com o staging do Let's Encrypt, primeiro boot, primeira cópia do backup no bucket real, atualização, rollback, monitor externo e contingência de internet) está em [`docs/operacao/implantacao.md`](docs/operacao/implantacao.md); a lista do que o usuário prepara e do que o sistema não faz na inauguração, em [`docs/operacao/checklist-inauguracao-minima.md`](docs/operacao/checklist-inauguracao-minima.md). A composição de produção é testada localmente, com a CA interna do Caddy e sem tocar nas portas do host, por [`docker/prod/run-tls-test.sh`](docker/prod/run-tls-test.sh) (precisa de Docker; deixa as imagens `zeny-hotel-manager:tls-test` e `zeny-postgres:tls-test` como cache: `docker image rm` nelas quando não precisar). O autoteste do `preflight.sh`, sem Docker, é `bash docker/prod/test/preflight-selftest.sh`.
 
 ## Observabilidade
 

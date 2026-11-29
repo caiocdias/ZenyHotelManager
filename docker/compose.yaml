@@ -5,12 +5,48 @@
 #   curl http://localhost/actuator/health/readiness
 #   docker compose -f docker/compose.yaml down
 #
-# Serviços: api (servidor), db (PostgreSQL 18), storage (MinIO, com o bucket e o usuário de serviço
-# da api criados pelo storage-init) e proxy (Caddy, só HTTP local). Nenhuma credencial fica neste arquivo: todas vêm
-# do docker/.env, que o Git ignora; sem elas o compose para com a mensagem da variável que falta.
-# TLS público, backup e a escolha nuvem × local ficam para o M8.
+# Serviços: api (servidor), db (PostgreSQL 18 com pgBackRest), storage (MinIO, com o bucket e o usuário de serviço
+# da api criados pelo storage-init), proxy (Caddy, só HTTP local) e o backup (E10 do M8, RNF-07): o db arquiva o WAL
+# no repositório do pgBackRest e o backup faz a base completa diária. Em desenvolvimento, o repositório é o backup-target
+# (um segundo MinIO com TLS, profile backup-target-local, simulando o storage externo); em produção, o endereço e a
+# credencial do storage S3 da nuvem vêm do docker/.env e o profile fica desligado. Nenhuma credencial fica neste arquivo:
+# todas vêm do docker/.env, que o Git ignora; sem elas o compose para com a mensagem da variável que falta.
+# Alertas (E18 do M8, ARCHITECTURE D19 e §16): o prometheus raspa a api (/actuator/prometheus) e o backup (backup:9188) e avalia
+# docker/prometheus/alerts.yaml; o alertmanager entrega por e-mail (SMTP, ZENY_ALERT_* do docker/.env; sem
+# ZENY_ALERT_EMAIL_TO ele sobe sem entrega e avisa no log, só para desenvolvimento). Nenhum dos dois publica porta: o
+# alertmanager fica numa rede própria (alerting) só com o prometheus, e a api não o alcança.
+# TLS público e a escolha nuvem × local ficam para o M8.
 
 name: zeny
+
+# Repositório do pgBackRest (S3 sobre HTTPS, cifrado), lido do ambiente pelo db (archive-push) e pelo backup. As variáveis
+# obrigatórias param o compose, nomeando a que falta; a CA do backup-target só vale em desenvolvimento (vazia, valem as
+# CAs do sistema). O transporte nunca desliga a verificação do certificado.
+x-pgbackrest-env: &pgbackrest-env
+  PGBACKREST_STANZA: zeny
+  PGBACKREST_PG1_PATH: /var/lib/postgresql/18/docker
+  PGBACKREST_PG1_SOCKET_PATH: /var/run/postgresql
+  # O superusuário do cluster é o POSTGRES_USER (ZENY_DB_ADMIN_*); o papel postgres não existe.
+  PGBACKREST_PG1_USER: ${ZENY_DB_ADMIN_USERNAME:?defina ZENY_DB_ADMIN_USERNAME no docker/.env}
+  PGBACKREST_PG1_DATABASE: ${ZENY_DB_NAME:-zeny}
+  PGBACKREST_REPO1_TYPE: s3
+  PGBACKREST_REPO1_PATH: /pgbackrest
+  PGBACKREST_REPO1_S3_ENDPOINT: ${ZENY_BACKUP_S3_ENDPOINT:-backup-target}
+  PGBACKREST_REPO1_STORAGE_PORT: ${ZENY_BACKUP_S3_PORT:-9000}
+  PGBACKREST_REPO1_S3_BUCKET: ${ZENY_BACKUP_S3_BUCKET:-zeny-backup}
+  PGBACKREST_REPO1_S3_REGION: ${ZENY_BACKUP_S3_REGION:-us-east-1}
+  # path (MinIO, padrão) ou host (S3 virtual-hosted da nuvem).
+  PGBACKREST_REPO1_S3_URI_STYLE: ${ZENY_BACKUP_S3_URI_STYLE:-path}
+  PGBACKREST_REPO1_S3_KEY: ${ZENY_BACKUP_S3_ACCESS_KEY:?defina ZENY_BACKUP_S3_ACCESS_KEY no docker/.env}
+  PGBACKREST_REPO1_S3_KEY_SECRET: ${ZENY_BACKUP_S3_SECRET_KEY:?defina ZENY_BACKUP_S3_SECRET_KEY no docker/.env}
+  # O pgBackRest recusa a variável vazia: sem ZENY_BACKUP_S3_CA_FILE, valem as CAs do sistema (o pacote do Debian).
+  PGBACKREST_REPO1_STORAGE_CA_FILE: ${ZENY_BACKUP_S3_CA_FILE:-/etc/ssl/certs/ca-certificates.crt}
+  PGBACKREST_REPO1_CIPHER_TYPE: aes-256-cbc
+  PGBACKREST_REPO1_CIPHER_PASS: ${ZENY_BACKUP_CIPHER_PASS:?defina ZENY_BACKUP_CIPHER_PASS no docker/.env (e guarde-a fora do servidor, sem ela o backup não restaura)}
+  PGBACKREST_REPO1_RETENTION_FULL: ${ZENY_BACKUP_RETENTION_FULL:-7}
+  PGBACKREST_LOG_LEVEL_CONSOLE: info
+  PGBACKREST_LOG_LEVEL_FILE: "off"
+  PGBACKREST_LOCK_PATH: /tmp/pgbackrest
 
 services:
   api:
@@ -22,12 +58,12 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: ${ZENY_PROFILE:-prod}
       ZENY_DB_URL: jdbc:postgresql://db:5432/${ZENY_DB_NAME:-zeny}
-      # Dois papéis (H4, ARCHITECTURE §11): a aplicação conecta com o papel restrito (só DML; sem
-      # UPDATE/DELETE na trilha de auditoria) e o Flyway com o dono dos schemas.
+      # A aplicação conecta com o papel restrito (H4, ARCHITECTURE §11: só DML; sem UPDATE/DELETE na trilha de
+      # auditoria). As migrações rodam no container migrate, com o dono dos schemas: a api nunca recebe
+      # ZENY_DB_MIGRATION_* e só valida o histórico do Flyway.
+      ZENY_FLYWAY_MODE: validate
       ZENY_DB_USERNAME: ${ZENY_DB_USERNAME:?defina ZENY_DB_USERNAME no docker/.env}
       ZENY_DB_PASSWORD: ${ZENY_DB_PASSWORD:?defina ZENY_DB_PASSWORD no docker/.env}
-      ZENY_DB_MIGRATION_USERNAME: ${ZENY_DB_MIGRATION_USERNAME:?defina ZENY_DB_MIGRATION_USERNAME no docker/.env}
-      ZENY_DB_MIGRATION_PASSWORD: ${ZENY_DB_MIGRATION_PASSWORD:?defina ZENY_DB_MIGRATION_PASSWORD no docker/.env}
       ZENY_ENCRYPTION_KEYS: ${ZENY_ENCRYPTION_KEYS:?defina ZENY_ENCRYPTION_KEYS no docker/.env (README.md)}
       ZENY_ENCRYPTION_ACTIVE_KEY_ID: ${ZENY_ENCRYPTION_ACTIVE_KEY_ID:?defina ZENY_ENCRYPTION_ACTIVE_KEY_ID no docker/.env}
       # Chaves RSA de assinatura do access token JWT (ARCHITECTURE §8.1).
@@ -49,38 +85,90 @@ services:
       # Firebase em base64. Opcional: vazia, o push fica desligado e só o painel é entregue.
       ZENY_FCM_CREDENTIALS: ${ZENY_FCM_CREDENTIALS:-}
     # Sem porta publicada: o acesso de fora passa pelo proxy. Na rede do compose, a API fica em
-    # http://api:8080 (o Prometheus raspa http://api:8080/actuator/prometheus).
+    # http://api:8080 (o serviço prometheus raspa http://api:8080/actuator/prometheus, que o proxy não repassa).
     expose:
       - "8080"
     # O HEALTHCHECK (readiness) vem da imagem.
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       storage-init:
         condition: service_completed_successfully
     stop_grace_period: 40s
 
-  # O POSTGRES_USER da imagem é o dono dos schemas, usado só pelo Flyway (ZENY_DB_MIGRATION_*). Na
-  # primeira inicialização (volume vazio), o script de docker/postgres/initdb/ cria o papel da
-  # aplicação (ZENY_DB_USERNAME/ZENY_DB_PASSWORD); num volume antigo, recrie-o (down -v) ou crie o
-  # papel à mão (README.md).
+  # Aplica as migrações do Flyway e termina (M8 E14): entra pela MigrationMain da mesma imagem da api, com o dono dos
+  # schemas (ZENY_DB_MIGRATION_*, sem superusuário; a MigrationMain recusa um dono superusuário). Só ele tem a senha do
+  # dono: a api não a recebe. A cada `up` roda de novo (sem pendências, não muda nada); com falha, sai com 1, o erro fica
+  # no `docker compose logs migrate` (sem a senha) e a api não sobe. Sem chaves, JWT nem storage: nada além do banco.
+  migrate:
+    image: zeny-hotel-manager:dev
+    pull_policy: never
+    restart: "no"
+    entrypoint: ["java", "-XX:MaxRAMPercentage=75.0", "-cp", "/app/app.jar", "com.zeny.hotel.shared.infrastructure.persistence.MigrationMain"]
+    environment:
+      ZENY_DB_URL: jdbc:postgresql://db:5432/${ZENY_DB_NAME:-zeny}
+      ZENY_DB_MIGRATION_USERNAME: ${ZENY_DB_MIGRATION_USERNAME:?defina ZENY_DB_MIGRATION_USERNAME no docker/.env}
+      ZENY_DB_MIGRATION_PASSWORD: ${ZENY_DB_MIGRATION_PASSWORD:?defina ZENY_DB_MIGRATION_PASSWORD no docker/.env}
+      # Só o nome do papel da aplicação (o placeholder app_role das migrações); a senha dele não entra aqui.
+      ZENY_DB_USERNAME: ${ZENY_DB_USERNAME:?defina ZENY_DB_USERNAME no docker/.env}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Três papéis, todos distintos (M8 E14): o POSTGRES_USER da imagem é o superusuário do cluster
+  # (ZENY_DB_ADMIN_*), que só prepara o banco, e o pgBackRest usa; o dono dos schemas (ZENY_DB_MIGRATION_*), sem
+  # superusuário, só roda as migrações no container migrate; a aplicação (ZENY_DB_USERNAME/ZENY_DB_PASSWORD) só tem DML.
+  # Na primeira inicialização (volume vazio), os scripts de docker/postgres/initdb/ criam o dono e a aplicação; um
+  # volume antigo precisa ser recriado (down -v; README.md, "Banco de dados").
+  # A imagem é a do docker/postgres/Dockerfile (postgres:18 + pgBackRest): o db arquiva o WAL no repositório
+  # (archive_command) e, com archive_timeout, troca o segmento de WAL no máximo a cada ZENY_BACKUP_ARCHIVE_TIMEOUT
+  # segundos (padrão 300), o que limita o RPO (RNF-07: ≤ 1h; a imagem recusa um valor fora de 1..3600). Destino fora do
+  # ar: o db não para, o WAL acumula em pg_wal e o archive_command repete.
   db:
-    image: postgres:18
+    build:
+      context: ./postgres
+    image: zeny-postgres:dev
     restart: unless-stopped
     # O log do servidor não leva valores das linhas (ARCHITECTURE §16): sem DETAIL, HINT e CONTEXT
     # nos erros (numa violação de unicidade, o DETAIL traz "Key (login)=(…)") e sem o STATEMENT
     # que falhou, com os parâmetros. O erro continua no log, com a mensagem e a constraint.
-    command: ["postgres", "-c", "log_error_verbosity=terse", "-c", "log_min_error_statement=panic"]
+    command:
+      - postgres
+      - -c
+      - log_error_verbosity=terse
+      - -c
+      - log_min_error_statement=panic
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=pgbackrest --stanza=zeny archive-push %p
+      - -c
+      - archive_timeout=${ZENY_BACKUP_ARCHIVE_TIMEOUT:-300}
     environment:
+      <<: *pgbackrest-env
+      ZENY_BACKUP_ARCHIVE_TIMEOUT: ${ZENY_BACKUP_ARCHIVE_TIMEOUT:-300}
       POSTGRES_DB: ${ZENY_DB_NAME:-zeny}
-      POSTGRES_USER: ${ZENY_DB_MIGRATION_USERNAME:?defina ZENY_DB_MIGRATION_USERNAME no docker/.env}
-      POSTGRES_PASSWORD: ${ZENY_DB_MIGRATION_PASSWORD:?defina ZENY_DB_MIGRATION_PASSWORD no docker/.env}
+      POSTGRES_USER: ${ZENY_DB_ADMIN_USERNAME:?defina ZENY_DB_ADMIN_USERNAME no docker/.env}
+      POSTGRES_PASSWORD: ${ZENY_DB_ADMIN_PASSWORD:?defina ZENY_DB_ADMIN_PASSWORD no docker/.env}
+      # Lidas só pelos scripts de inicialização (05 e 10), que criam o dono e a aplicação.
+      ZENY_DB_MIGRATION_USERNAME: ${ZENY_DB_MIGRATION_USERNAME:?defina ZENY_DB_MIGRATION_USERNAME no docker/.env}
+      ZENY_DB_MIGRATION_PASSWORD: ${ZENY_DB_MIGRATION_PASSWORD:?defina ZENY_DB_MIGRATION_PASSWORD no docker/.env}
       ZENY_DB_USERNAME: ${ZENY_DB_USERNAME:?defina ZENY_DB_USERNAME no docker/.env}
       ZENY_DB_PASSWORD: ${ZENY_DB_PASSWORD:?defina ZENY_DB_PASSWORD no docker/.env}
     volumes:
       # O postgres:18 guarda os dados em /var/lib/postgresql/18/docker; o volume fica um nível acima.
       - db-data:/var/lib/postgresql
       - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
+      # O socket compartilhado com o backup (o pgBackRest do backup conecta por ele).
+      - db-socket:/var/run/postgresql
+      # A CA do backup-target (só desenvolvimento; em produção o volume fica vazio).
+      - backup-target-certs:/zeny/certs:ro
+    depends_on:
+      backup-target-certs:
+        condition: service_completed_successfully
+        required: false
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 5s
@@ -120,6 +208,9 @@ services:
       ZENY_STORAGE_BUCKET: ${ZENY_STORAGE_BUCKET:-zeny-files}
       ZENY_STORAGE_ACCESS_KEY: ${ZENY_STORAGE_ACCESS_KEY:?defina ZENY_STORAGE_ACCESS_KEY no docker/.env}
       ZENY_STORAGE_SECRET_KEY: ${ZENY_STORAGE_SECRET_KEY:?defina ZENY_STORAGE_SECRET_KEY no docker/.env}
+      # O usuário de só leitura do espelho dos anexos (storage-mirror).
+      ZENY_STORAGE_MIRROR_ACCESS_KEY: ${ZENY_STORAGE_MIRROR_ACCESS_KEY:?defina ZENY_STORAGE_MIRROR_ACCESS_KEY no docker/.env}
+      ZENY_STORAGE_MIRROR_SECRET_KEY: ${ZENY_STORAGE_MIRROR_SECRET_KEY:?defina ZENY_STORAGE_MIRROR_SECRET_KEY no docker/.env}
     volumes:
       - ./storage/init-storage.sh:/zeny/init-storage.sh:ro
     depends_on:
@@ -138,19 +229,222 @@ services:
       ZENY_STORAGE_BUCKET: ${ZENY_STORAGE_BUCKET:-zeny-files}
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/routes.caddy:/etc/caddy/routes.caddy:ro
       - proxy-data:/data
       - proxy-config:/config
     depends_on:
       - api
       - storage
 
-  # backup (pgBackRest ou WAL-G, ARCHITECTURE §15.3): entra no M8, junto com o TLS público.
-  # backup:
-  #   image: ...
-  #   depends_on: [db]
+  # backup (pgBackRest, H7; ARCHITECTURE §15.3): sidecar do db (mesma imagem, usuário postgres). Lê o volume de dados
+  # (somente leitura) e o socket do db, cria o stanza, faz a base completa na subida (se o repositório não tiver
+  # nenhuma) e depois uma por dia, às ZENY_BACKUP_FULL_HOUR (UTC), com retenção de ZENY_BACKUP_RETENTION_FULL bases
+  # completas. Falha: registra (sem segredo) e tenta de novo em 15 min.
+  backup:
+    image: zeny-postgres:dev
+    pull_policy: never
+    restart: unless-stopped
+    user: postgres
+    entrypoint: ["/bin/sh", "/zeny/backup-entrypoint.sh"]
+    command: []
+    # Métricas do backup (E18 do M8): o Prometheus raspa backup:9188/metrics na rede interna; nada é publicado no host.
+    expose: ["9188"]
+    environment:
+      <<: *pgbackrest-env
+      ZENY_BACKUP_ARCHIVE_TIMEOUT: ${ZENY_BACKUP_ARCHIVE_TIMEOUT:-300}
+      ZENY_BACKUP_FULL_HOUR: ${ZENY_BACKUP_FULL_HOUR:-3}
+      ZENY_BACKUP_RETENTION_FULL: ${ZENY_BACKUP_RETENTION_FULL:-7}
+    volumes:
+      - db-data:/var/lib/postgresql:ro
+      - db-socket:/var/run/postgresql
+      - backup-target-certs:/zeny/certs:ro
+      - ./backup/backup-entrypoint.sh:/zeny/backup-entrypoint.sh:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      backup-target-init:
+        condition: service_completed_successfully
+        required: false
+    healthcheck:
+      # Saudável quando o repositório já tem uma base completa (o entrypoint grava o marcador).
+      test: ["CMD-SHELL", "test -f /tmp/backup-ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  # storage-mirror (RNF-07, ARCHITECTURE §15.3): espelha o bucket dos anexos no bucket de espelho do destino externo
+  # (mc mirror --watch --overwrite --remove; docker/backup/mirror-entrypoint.sh). Lê a origem com o usuário de só leitura
+  # do storage-init e escreve no destino com o usuário ZENY_BACKUP_S3_*, por HTTPS com o certificado verificado (a CA do
+  # backup-target em desenvolvimento; vazia, as CAs do sistema). Recusa o --remove com a origem vazia e o destino não.
+  storage-mirror:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    restart: unless-stopped
+    init: true
+    entrypoint: ["/bin/sh", "/zeny/mirror-entrypoint.sh"]
+    environment:
+      ZENY_STORAGE_MIRROR_ENDPOINT: http://storage:9000
+      ZENY_STORAGE_BUCKET: ${ZENY_STORAGE_BUCKET:-zeny-files}
+      ZENY_STORAGE_MIRROR_ACCESS_KEY: ${ZENY_STORAGE_MIRROR_ACCESS_KEY:?defina ZENY_STORAGE_MIRROR_ACCESS_KEY no docker/.env}
+      ZENY_STORAGE_MIRROR_SECRET_KEY: ${ZENY_STORAGE_MIRROR_SECRET_KEY:?defina ZENY_STORAGE_MIRROR_SECRET_KEY no docker/.env}
+      ZENY_BACKUP_S3_ENDPOINT: ${ZENY_BACKUP_S3_ENDPOINT:-backup-target}
+      ZENY_BACKUP_S3_PORT: ${ZENY_BACKUP_S3_PORT:-9000}
+      ZENY_BACKUP_FILES_BUCKET: ${ZENY_BACKUP_FILES_BUCKET:-zeny-files-mirror}
+      ZENY_BACKUP_S3_URI_STYLE: ${ZENY_BACKUP_S3_URI_STYLE:-path}
+      # Credencial do espelho no destino: ZENY_BACKUP_FILES_S3_* ou, vazias, a do repositório do pgBackRest.
+      ZENY_BACKUP_FILES_S3_ACCESS_KEY: ${ZENY_BACKUP_FILES_S3_ACCESS_KEY:-${ZENY_BACKUP_S3_ACCESS_KEY:?defina ZENY_BACKUP_S3_ACCESS_KEY no docker/.env}}
+      ZENY_BACKUP_FILES_S3_SECRET_KEY: ${ZENY_BACKUP_FILES_S3_SECRET_KEY:-${ZENY_BACKUP_S3_SECRET_KEY:?defina ZENY_BACKUP_S3_SECRET_KEY no docker/.env}}
+      ZENY_BACKUP_S3_CA_FILE: ${ZENY_BACKUP_S3_CA_FILE:-}
+    volumes:
+      - backup-target-certs:/zeny/certs:ro
+      - ./backup/mirror-entrypoint.sh:/zeny/mirror-entrypoint.sh:ro
+    depends_on:
+      storage-init:
+        condition: service_completed_successfully
+      backup-target-init:
+        condition: service_completed_successfully
+        required: false
+
+  # prometheus (E18 do M8): raspa a api e o backup a cada 30 s e avalia as regras (docker/prometheus/alerts.yaml). Sem porta
+  # publicada (a consulta é por `docker compose exec prometheus wget -qO- http://localhost:9090/api/v1/...`). Sem depends_on
+  # de saúde da api ou do backup: um destino S3 fora na primeira subida não pode calar os alertas (o ZenyApiDown e o
+  # ZenyBackupDown cobrem o alvo parado). Retenção de 15 dias no volume prometheus-data.
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    expose: ["9090"]
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yaml:/etc/prometheus/alerts.yaml:ro
+      - prometheus-data:/prometheus
+    networks:
+      - default
+      - alerting
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  # alertmanager (E18 do M8): entrega os alertas por e-mail. A configuração é gerada na partida por
+  # docker/alertmanager/alertmanager-entrypoint.sh a partir das ZENY_ALERT_* (validadas; a senha SMTP só no arquivo 600
+  # do tmpfs /run/zeny-alert, nunca no volume alertmanager-data). Só na rede alerting (com o prometheus): a api não alcança
+  # a API do Alertmanager, e uma instância só (sem cluster). O destino é opcional aqui e obrigatório no compose.prod.yaml.
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/zeny/alertmanager-entrypoint.sh"]
+    expose: ["9093"]
+    environment:
+      ZENY_ALERT_EMAIL_TO: ${ZENY_ALERT_EMAIL_TO:-}
+      ZENY_ALERT_EMAIL_FROM: ${ZENY_ALERT_EMAIL_FROM:-}
+      ZENY_ALERT_SMTP_HOST: ${ZENY_ALERT_SMTP_HOST:-}
+      ZENY_ALERT_SMTP_USERNAME: ${ZENY_ALERT_SMTP_USERNAME:-}
+      ZENY_ALERT_SMTP_PASSWORD: ${ZENY_ALERT_SMTP_PASSWORD:-}
+      ZENY_ALERT_SMTP_REQUIRE_TLS: ${ZENY_ALERT_SMTP_REQUIRE_TLS:-true}
+    volumes:
+      - ./alertmanager/alertmanager-entrypoint.sh:/zeny/alertmanager-entrypoint.sh:ro
+      - alertmanager-data:/alertmanager
+    # A senha SMTP em RAM, só do processo (o entrypoint recusa um diretório que não seja tmpfs).
+    tmpfs:
+      - /run/zeny-alert:mode=700,uid=65534,gid=65534
+    networks:
+      - alerting
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9093/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  # --- Destino externo simulado (só desenvolvimento, profile backup-target-local) -------------------------------------
+  # Em produção, o repositório é o storage S3 da nuvem (ZENY_BACKUP_S3_*) e o profile fica desligado.
+
+  # Gera uma vez a CA própria e o certificado do backup-target (o pgBackRest só fala S3 por HTTPS e confere o
+  # certificado); reaproveita o que já existe e ainda vale (docker/backup/backup-target-certs.sh).
+  backup-target-certs:
+    image: zeny-postgres:dev
+    pull_policy: never
+    profiles: [backup-target-local]
+    user: root
+    entrypoint: ["/bin/sh", "/zeny/backup-target-certs.sh"]
+    command: []
+    volumes:
+      - backup-target-certs:/certs
+      - ./backup/backup-target-certs.sh:/zeny/backup-target-certs.sh:ro
+    restart: "no"
+
+  # O segundo MinIO (mesma versão do storage), só na rede do compose e com TLS. A senha do root é conferida na
+  # partida: vazia, o MinIO usaria o root padrão publicado.
+  backup-target:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    profiles: [backup-target-local]
+    restart: unless-stopped
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ -z "$$MINIO_ROOT_USER" ] || [ -z "$$MINIO_ROOT_PASSWORD" ]; then
+          echo "defina ZENY_BACKUP_TARGET_ROOT_USER e ZENY_BACKUP_TARGET_ROOT_PASSWORD no docker/.env" >&2
+          exit 1
+        fi
+        exec minio server /data --certs-dir /certs --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${ZENY_BACKUP_TARGET_ROOT_USER:-}
+      MINIO_ROOT_PASSWORD: ${ZENY_BACKUP_TARGET_ROOT_PASSWORD:-}
+    volumes:
+      - backup-target-data:/data
+      - backup-target-certs:/certs:ro
+    depends_on:
+      backup-target-certs:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--cacert", "/certs/ca.crt", "-o", "/dev/null", "https://backup-target:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # Cria os buckets (zeny-backup e o do espelho dos anexos) e o usuário de serviço do destino, com política só
+  # desses dois buckets (docker/backup/init-backup-target.sh; idempotente) e termina.
+  backup-target-init:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    profiles: [backup-target-local]
+    entrypoint: ["/bin/sh", "/zeny/init-backup-target.sh"]
+    environment:
+      ZENY_BACKUP_INIT_ENDPOINT: https://backup-target:9000
+      MINIO_ROOT_USER: ${ZENY_BACKUP_TARGET_ROOT_USER:-}
+      MINIO_ROOT_PASSWORD: ${ZENY_BACKUP_TARGET_ROOT_PASSWORD:-}
+      ZENY_BACKUP_S3_BUCKET: ${ZENY_BACKUP_S3_BUCKET:-zeny-backup}
+      ZENY_BACKUP_FILES_BUCKET: ${ZENY_BACKUP_FILES_BUCKET:-zeny-files-mirror}
+      ZENY_BACKUP_FILES_NONCURRENT_DAYS: ${ZENY_BACKUP_FILES_NONCURRENT_DAYS:-30}
+      ZENY_BACKUP_S3_ACCESS_KEY: ${ZENY_BACKUP_S3_ACCESS_KEY:-}
+      ZENY_BACKUP_S3_SECRET_KEY: ${ZENY_BACKUP_S3_SECRET_KEY:-}
+    volumes:
+      - backup-target-certs:/certs:ro
+      - ./backup/init-backup-target.sh:/zeny/init-backup-target.sh:ro
+    depends_on:
+      backup-target:
+        condition: service_healthy
+    restart: "no"
+
+# Rede só do prometheus e do alertmanager (e do mailpit, no harness de alertas). Não é `internal`: o alertmanager precisa
+# alcançar o servidor SMTP externo; o que a isola é a api e os demais serviços não estarem nela.
+networks:
+  alerting:
 
 volumes:
+  prometheus-data:
+  alertmanager-data:
   db-data:
+  db-socket:
+  backup-target-data:
+  backup-target-certs:
   storage-data:
   proxy-data:
   proxy-config:

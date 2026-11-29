@@ -874,7 +874,7 @@ Na LGPD, o MTur é o controlador e o hotel é o operador. O pré-requisito é te
   - ficam cifrados;
   - só a integração FNRH tem acesso;
   - não aparecem em telas de consulta nem relatórios;
-  - são expurgados após o checkout, no prazo da Q-07.
+  - são expurgados após o checkout, no prazo da Q-07 (30 dias depois da última estadia, junto com a descrição do gênero), por um job semanal do `guests` (M8 E16), salvo estadia em curso e submissão da FNRH ainda por enviar; o expurgo começa em modo de simulação em produção até o usuário revisar as contagens e ligá-lo.
 - **RN-20 Retenção** — Contas e documentos fiscais são mantidos por 5 anos. Perfis de hóspedes inativos são anonimizados após um prazo configurável (sugestão: 5 anos da última estadia), preservando os registros fiscais.
 - **RN-24 Menores** — O check-in de menor é bloqueado sem uma das comprovações de RF-REC-08.
 
@@ -2928,7 +2928,7 @@ Não há data definida. As fases seguem a ordem de dependência. **Para a inaugu
 |---|---|---|
 | **0 — Fundação** | Infraestrutura (repositório, CI, Docker compose, contrato OpenAPI); núcleo compartilhado; ACS (usuários, roles, escopo, aprovação, auditoria); CFG; PES (escala); UHs, áreas e status; motor de checklists (sem ações de estoque e enxoval); notificações internas; tempo real; base da sincronização offline | Base sobre a qual todos os módulos são construídos |
 | **1 — Hospedagem** | Hóspedes; tarifas (planos, restrições, pacotes, políticas); reservas, grupos e bloqueios; recepção; FNRH; contas e caixa com pagamento manual; fechamento do dia; governança completa; manutenção corretiva e OOO/OOS; painel e relatórios operacionais; agente de impressão | O hotel opera a hospedagem. Notas emitidas manualmente no portal da prefeitura até a Fase 2. |
-| **2 — Receita e fiscal** | Channel manager; Pix integrado; cartão integrado e caução; fiscal (NFS-e, NFC-e, IBS/CBS); PDV do restaurante e bar (comandas, produção, café da manhã, lançamento no quarto, taxa de serviço); expurgo automático dos dados sensíveis da FNRH (RN-19) | **Pronto para inaugurar** |
+| **2 — Receita e fiscal** | Channel manager; Pix integrado; cartão integrado e caução; fiscal (NFS-e, NFC-e, IBS/CBS); PDV do restaurante e bar (comandas, produção, café da manhã, lançamento no quarto, taxa de serviço); expurgo automático dos dados sensíveis da FNRH (RN-19; implementado na E16 do M8, em simulação até o usuário ligá-lo) | **Pronto para inaugurar** |
 | **3 — Suprimentos** | Estoque e compras; NF-e XML; fichas técnicas com baixa automática; ações de checklist (baixa de insumos, troca de enxoval); rouparia e lavanderia terceirizada; lavanderia do hóspede; itens de empréstimo | Custos e insumos sob controle |
 | **4 — Comercial e gestão** | Eventos completos e locação de espaços; contas a receber; manutenção preventiva e ativos; KPIs e relatórios gerenciais; exportação contábil; anonimização automática de perfis por prazo (RN-20) | Gestão completa |
 | **Futuro** | Interface do hóspede (pré-check-in pela FNRH, notificações, portal); financeiro administrativo (se confirmado); fechaduras; PABX; RMS; ponto eletrônico; multi-idioma | — |
@@ -2944,7 +2944,7 @@ Não há data definida. As fases seguem a ordem de dependência. **Para a inaugu
 | Q-03 | Município do hotel: usa o emissor nacional de NFS-e ou sistema próprio? Qual a alíquota de ISS? Existe taxa municipal de turismo? | Middleware abstrai; taxa de turismo configurável e desligada |
 | Q-04 | Consumo de A&B lançado no quarto: NFC-e no consumo ou no check-out? Café incluso na diária entra na NFS-e (regime de hotelaria)? Validar com o contador. | NFC-e no check-out, agrupada; café incluso na NFS-e da hospedagem |
 | Q-05 | Fornecedores: channel manager (HotelRunner, Omnibees, outro), PSP Pix, adquirente (TEF ou Smart POS), middleware fiscal | Interfaces neutras; decidir antes da Fase 2 |
-| Q-06 | Onde roda o servidor: nuvem ou local? | Suportar ambos; decidir antes da Fase 2 |
+| Q-06 | Onde roda o servidor: nuvem ou local? | **Decidida em 2026-11-27: VPS na nuvem, com HTTPS pelo Caddy e Let's Encrypt (D20 da ARCHITECTURE §2).** O código segue suportando o servidor no hotel (ARCHITECTURE §15.2) |
 | Q-07 | Retenção local dos dados sensíveis da FNRH (raça/cor, deficiência) e prazo de anonimização dos perfis | Expurgar 30 dias após o checkout; perfis anonimizados 5 anos após a última estadia |
 | Q-08 | Taxa de serviço: em quais pontos de venda? Incide sobre a diária? Qual % de retenção para encargos (até 20% no Simples, 33% nos demais)? | Apenas A&B; retenção configurável |
 | Q-09 | Política de overbooking | Proibido |

@@ -1,52 +1,11 @@
 # Proxy do ambiente em compose (ARCHITECTURE §15.1): só HTTP local, na porta 80 do container.
-# O TLS público (Let's Encrypt) e o domínio entram no M8.
+# O TLS público (Let's Encrypt) e o domínio ficam no Caddyfile.prod, do override docker/compose.prod.yaml.
 {
 	auto_https off
 	admin off
 }
 
 :80 {
-	# As métricas ficam na rede interna do compose (o Prometheus raspa http://api:8080).
-	@metrics path /actuator/prometheus /actuator/prometheus/*
-	handle @metrics {
-		respond 404
-	}
-
-	# URLs assinadas dos anexos comuns (módulo files, D14): vão ao MinIO só as que têm a cara de uma URL
-	# pré-assinada de objeto, com o Host original (a assinatura SigV4 o inclui; ZENY_STORAGE_PUBLIC_ENDPOINT
-	# precisa ser o endereço que o cliente usa). Todas as condições valem juntas:
-	# - GET ou HEAD;
-	# - caminho /<bucket>/<chave>, com a chave não vazia e sem começar por "/" (a raiz do bucket e a
-	#   listagem, /<bucket>/?list-type=2, ficam de fora);
-	# - parâmetro X-Amz-Signature na query (assinatura na URL);
-	# - sem o cabeçalho Authorization (a assinatura por cabeçalho, de quem tem a credencial, fica de fora).
-	# O resto do caminho do bucket cai na api, que responde 401. É defesa em profundidade: quem tem o
-	# segredo do usuário de serviço ainda pré-assina a leitura de um objeto, então o segredo nunca pode
-	# ser um valor conhecido (docker/.env.example). O bucket é privado: com a assinatura adulterada ou
-	# vencida, o MinIO recusa (403). Anexos sensíveis nunca saem por aqui: o servidor os decifra
-	# (/api/v1/files/{id}/content).
-	@storage {
-		method GET HEAD
-		path /{$ZENY_STORAGE_BUCKET}/*
-		path_regexp ^/[^/]+/[^/]
-		query X-Amz-Signature=*
-		not header Authorization *
-	}
-	handle @storage {
-		reverse_proxy storage:9000
-	}
-
-	# Canal de tempo real por SSE (ARCHITECTURE §10, RNF-04): cada evento sai na hora, sem buffer no proxy
-	# (o Caddy já não bufferiza text/event-stream; fica explícito). A conexão longa não tem tempo limite
-	# aqui: a api a encerra no vencimento do access token, e o heartbeat a mantém ativa.
-	@stream path /api/v1/stream
-	handle @stream {
-		reverse_proxy api:8080 {
-			flush_interval -1
-		}
-	}
-
-	handle {
-		reverse_proxy api:8080
-	}
+	# As rotas (métricas, anexos assinados, SSE e a api) ficam em routes.caddy, as mesmas do Caddyfile.prod.
+	import routes.caddy
 }

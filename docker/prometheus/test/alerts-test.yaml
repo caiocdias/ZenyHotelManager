@@ -1,0 +1,504 @@
+# Testes de unidade das regras de docker/prometheus/alerts.yaml (promtool test rules). Os jobs do Prometheus se chamam
+# `api` e `backup` (docker/prometheus/prometheus.yaml). Cada regra nova tem um caso que dispara e outro que não.
+rule_files:
+  - ../alerts.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # ---- ZenyBackupDown ----
+  - name: ZenyBackupDown dispara com o alvo fora há 2 minutos
+    interval: 1m
+    input_series:
+      - series: 'up{job="backup", instance="backup:9188"}'
+        values: "1 1 0x10"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ZenyBackupDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: ZenyBackupDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: backup
+              instance: "backup:9188"
+            exp_annotations:
+              summary: "O serviço de backup não responde ao Prometheus"
+              description: "O Prometheus não raspa o backup há mais de 2 minutos: sem as métricas, uma base completa atrasada ou um WAL parado passam sem alerta. Veja docker compose logs backup."
+  - name: ZenyBackupDown dispara com o alvo ausente
+    interval: 1m
+    input_series:
+      - series: 'up{job="api", instance="api:8080"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ZenyBackupDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: backup
+            exp_annotations:
+              summary: "O serviço de backup não responde ao Prometheus"
+              description: "O Prometheus não raspa o backup há mais de 2 minutos: sem as métricas, uma base completa atrasada ou um WAL parado passam sem alerta. Veja docker compose logs backup."
+  - name: ZenyBackupDown não dispara com o alvo de pé
+    interval: 1m
+    input_series:
+      - series: 'up{job="backup", instance="backup:9188"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: ZenyBackupDown
+        exp_alerts: []
+
+  # ---- ZenyBackupFullTooOld (a idade passa de 26 h = 93600 s) e ZenyBackupFullMissing ----
+  - name: ZenyBackupFullTooOld dispara com a base completa de mais de 26 h
+    interval: 1h
+    input_series:
+      - series: 'zeny_backup_last_full_completion_timestamp_seconds{job="backup", instance="backup:9188"}'
+        values: "3600x40"
+    alert_rule_test:
+      - eval_time: 27h # idade 93600 s: ainda não passa de 26 h
+        alertname: ZenyBackupFullTooOld
+        exp_alerts: []
+      - eval_time: 28h
+        alertname: ZenyBackupFullTooOld
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: backup
+              instance: "backup:9188"
+            exp_annotations:
+              summary: "A última base completa do backup tem mais de 26 horas"
+              description: "A base completa mais nova do pgBackRest tem 1d 3h 0m 0s (o esperado é uma por dia). Veja docker compose logs backup e o destino do backup."
+  - name: ZenyBackupFullMissing dispara sem base completa com o backup de pé por 2 horas
+    interval: 1m
+    input_series:
+      - series: 'up{job="backup", instance="backup:9188"}'
+        values: "1x200"
+    alert_rule_test:
+      - eval_time: 100m
+        alertname: ZenyBackupFullMissing
+        exp_alerts: []
+      - eval_time: 121m
+        alertname: ZenyBackupFullMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: backup
+              instance: "backup:9188"
+            exp_annotations:
+              summary: "O backup está de pé há 2 horas e o repositório não tem base completa"
+              description: "O pgBackRest não lista nenhuma base completa: o primeiro backup não terminou (destino fora ou configuração errada). Veja docker compose logs backup."
+  - name: ZenyBackupFullMissing não dispara com a base completa presente
+    interval: 1m
+    input_series:
+      - series: 'up{job="backup", instance="backup:9188"}'
+        values: "1x200"
+      - series: 'zeny_backup_last_full_completion_timestamp_seconds{job="backup", instance="backup:9188"}'
+        values: "60x200"
+    alert_rule_test:
+      - eval_time: 150m
+        alertname: ZenyBackupFullMissing
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: ZenyBackupFullTooOld
+        exp_alerts: []
+
+  # ---- ZenyBackupWalArchiveFailing ----
+  - name: ZenyBackupWalArchiveFailing dispara com a falha mais nova que o arquivamento por 10 minutos
+    interval: 1m
+    input_series:
+      - series: 'zeny_backup_wal_last_failed_timestamp_seconds{job="backup", instance="backup:9188"}'
+        values: "200x20"
+      - series: 'zeny_backup_wal_last_archived_timestamp_seconds{job="backup", instance="backup:9188"}'
+        values: "100x20"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ZenyBackupWalArchiveFailing
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: ZenyBackupWalArchiveFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: backup
+              instance: "backup:9188"
+            exp_annotations:
+              summary: "O arquivamento do WAL está falhando há mais de 10 minutos"
+              description: "A última falha do archive_command é mais nova que o último WAL arquivado: o RPO (RNF-07) está em risco. Veja pg_stat_archiver e os logs do db."
+  - name: ZenyBackupWalArchiveFailing dispara com falha e nenhum WAL arquivado
+    interval: 1m
+    input_series:
+      - series: 'zeny_backup_wal_last_failed_timestamp_seconds{job="backup", instance="backup:9188"}'
+        values: "200x20"
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: ZenyBackupWalArchiveFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: backup
+              instance: "backup:9188"
+            exp_annotations:
+              summary: "O arquivamento do WAL está falhando há mais de 10 minutos"
+              description: "A última falha do archive_command é mais nova que o último WAL arquivado: o RPO (RNF-07) está em risco. Veja pg_stat_archiver e os logs do db."
+  - name: ZenyBackupWalArchiveFailing não dispara com a falha já superada por um arquivamento
+    interval: 1m
+    input_series:
+      - series: 'zeny_backup_wal_last_failed_timestamp_seconds{job="backup", instance="backup:9188"}'
+        values: "100x20"
+      - series: 'zeny_backup_wal_last_archived_timestamp_seconds{job="backup", instance="backup:9188"}'
+        values: "200x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ZenyBackupWalArchiveFailing
+        exp_alerts: []
+
+  # ---- ZenyBackupWalArchiveStuck (segmento .ready mais velho que 3600 s) ----
+  - name: ZenyBackupWalArchiveStuck dispara com o segmento pendente há mais de 1 hora
+    interval: 1m
+    input_series:
+      - series: 'zeny_backup_wal_oldest_ready_timestamp_seconds{job="backup", instance="backup:9188"}'
+        values: "0x80"
+    alert_rule_test:
+      - eval_time: 70m # pendente: a idade passou de 3600 s só aos 61 min, e o `for` é de 10 min
+        alertname: ZenyBackupWalArchiveStuck
+        exp_alerts: []
+      - eval_time: 72m
+        alertname: ZenyBackupWalArchiveStuck
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: backup
+              instance: "backup:9188"
+            exp_annotations:
+              summary: "Há segmento de WAL esperando arquivamento há mais de 1 hora"
+              description: "O segmento .ready mais velho espera há 1h 12m 0s; o RPO (RNF-07) é de 1 hora. Veja pg_stat_archiver e o destino do backup."
+  - name: ZenyBackupWalArchiveStuck não dispara com o banco ocioso (último WAL antigo, nenhum .ready)
+    interval: 1m
+    input_series:
+      - series: 'zeny_backup_wal_last_archived_timestamp_seconds{job="backup", instance="backup:9188"}'
+        values: "0x400"
+      - series: 'zeny_backup_wal_ready_count{job="backup", instance="backup:9188"}'
+        values: "0x400"
+    alert_rule_test:
+      - eval_time: 300m
+        alertname: ZenyBackupWalArchiveStuck
+        exp_alerts: []
+      - eval_time: 300m
+        alertname: ZenyBackupWalArchiveFailing
+        exp_alerts: []
+    promql_expr_test:
+      - expr: zeny:backup_wal_last_archived_age_seconds
+        eval_time: 300m
+        exp_samples:
+          - labels: 'zeny:backup_wal_last_archived_age_seconds{job="backup", instance="backup:9188"}'
+            value: 18000
+
+  # ---- Regras de gravação (idade da última base completa) ----
+  - name: a idade da base completa é gravada
+    interval: 1m
+    input_series:
+      - series: 'zeny_backup_last_full_completion_timestamp_seconds{job="backup", instance="backup:9188"}'
+        values: "600x100"
+    promql_expr_test:
+      - expr: zeny:backup_last_full_age_seconds
+        eval_time: 30m
+        exp_samples:
+          - labels: 'zeny:backup_last_full_age_seconds{job="backup", instance="backup:9188"}'
+            value: 1200
+
+  # ---- ZenyBackupMetricsStale ----
+  - name: ZenyBackupMetricsStale dispara com a coleta parada há mais de 15 minutos
+    interval: 1m
+    input_series:
+      - series: 'zeny_backup_metrics_collected_timestamp_seconds{job="backup", instance="backup:9188"}'
+        values: "0x30"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: ZenyBackupMetricsStale
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: ZenyBackupMetricsStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              cause: collection_stalled
+              job: backup
+              instance: "backup:9188"
+            exp_annotations:
+              summary: "O coletor de métricas do backup parou há mais de 15 minutos"
+              description: "A última coleta do coletor do backup tem mais de 15 minutos: os alertas do backup estão cegos. Veja docker compose logs backup."
+  - name: ZenyBackupMetricsStale dispara com a leitura falhando por 15 minutos
+    interval: 1m
+    input_series:
+      - series: 'zeny_backup_metrics_collected_timestamp_seconds{job="backup", instance="backup:9188"}'
+        values: "0+60x30"
+      - series: 'zeny_backup_collect_success{job="backup", instance="backup:9188"}'
+        values: "0x30"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: ZenyBackupMetricsStale
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: ZenyBackupMetricsStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              cause: read_failing
+              job: backup
+              instance: "backup:9188"
+            exp_annotations:
+              summary: "O coletor do backup não consegue ler o pgBackRest ou o banco há 15 minutos"
+              description: "zeny_backup_collect_success está em 0: o destino do backup ou o banco estão fora. O instante da última base completa mostrado é o da última leitura boa."
+  - name: ZenyBackupMetricsStale não dispara com coleta recente e leitura boa
+    interval: 1m
+    input_series:
+      - series: 'zeny_backup_metrics_collected_timestamp_seconds{job="backup", instance="backup:9188"}'
+        values: "0+60x30"
+      - series: 'zeny_backup_collect_success{job="backup", instance="backup:9188"}'
+        values: "1x30"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: ZenyBackupMetricsStale
+        exp_alerts: []
+
+  # ---- ZenyApiDown ----
+  - name: ZenyApiDown dispara com a api fora há 5 minutos
+    interval: 1m
+    input_series:
+      - series: 'up{job="api", instance="api:8080"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ZenyApiDown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: ZenyApiDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: api
+              instance: "api:8080"
+            exp_annotations:
+              summary: "O Prometheus não consegue raspar a api há mais de 5 minutos"
+              description: "Sem a raspagem da api, os alertas do outbox e do fechamento do dia calam. Veja docker compose ps e os logs da api."
+  - name: ZenyApiDown dispara com o alvo ausente
+    interval: 1m
+    input_series:
+      - series: 'up{job="backup", instance="backup:9188"}'
+        values: "1x20"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: ZenyApiDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: api
+            exp_annotations:
+              summary: "O Prometheus não consegue raspar a api há mais de 5 minutos"
+              description: "Sem a raspagem da api, os alertas do outbox e do fechamento do dia calam. Veja docker compose ps e os logs da api."
+  - name: ZenyApiDown não dispara com a api de pé
+    interval: 1m
+    input_series:
+      - series: 'up{job="api", instance="api:8080"}'
+        values: "1x20"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ZenyApiDown
+        exp_alerts: []
+
+  # ---- As regras existentes seguem válidas ----
+  - name: ZenyOutboxAbandonedPublications segue disparando
+    interval: 1m
+    input_series:
+      - series: 'zeny_outbox_publications{state="abandoned", job="api", instance="api:8080"}'
+        values: "2x20"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ZenyOutboxAbandonedPublications
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              state: abandoned
+              job: api
+              instance: "api:8080"
+            exp_annotations:
+              summary: "Há publicações abandonadas no outbox"
+              description: "2 publicação(ões) abandonada(s) em shared.event_publication: o efeito do evento não aconteceu. Corrija o listener e faça o reenvio manual (CLAUDE.md)."
+  - name: ZenyEndOfDayNotRun segue disparando
+    interval: 1m
+    input_series:
+      - series: 'zeny_endofday_overdue_seconds{job="api", instance="api:8080"}'
+        values: "4000x20"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ZenyEndOfDayNotRun
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: api
+              instance: "api:8080"
+            exp_annotations:
+              summary: "O fechamento do dia não rodou até 1 hora depois do horário"
+              description: "A data operacional corrente segue sem fechamento 1h 6m 40s depois do horário; execute o fechamento ou retome a execução (o automático só age até 24 h depois do horário)."
+
+  # ---- ZenyGuestSensitiveDataPurgeHeldByFnrh (M8 E16): retido por submissão da FNRH por 1 h ----
+  - name: ZenyGuestSensitiveDataPurgeHeldByFnrh dispara com expurgo retido pela FNRH há 1 hora
+    interval: 1m
+    input_series:
+      - series: 'zeny_guests_sensitive_data_purge_held{reason="fnrh_capped", job="api", instance="api:8080"}'
+        values: "2x200"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ZenyGuestSensitiveDataPurgeHeldByFnrh
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ZenyGuestSensitiveDataPurgeHeldByFnrh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              reason: fnrh_capped
+              job: api
+              instance: "api:8080"
+            exp_annotations:
+              summary: "O expurgo dos dados sensíveis está retido por submissão da FNRH"
+              description: "2 titular(es) com o prazo do expurgo vencido seguem retidos por uma submissão da FNRH ainda não enviada (fnrh_capped). Resolva a pendência em GET /api/v1/fnrh/submissions; a retenção \"fnrh_capped\" vale só até o teto (fnrh-hold-cap), depois o dado é expurgado."
+  - name: ZenyGuestSensitiveDataPurgeHeldByFnrh dispara com a retenção sem teto
+    interval: 1m
+    input_series:
+      - series: 'zeny_guests_sensitive_data_purge_held{reason="fnrh_blocking", job="api", instance="api:8080"}'
+        values: "1x200"
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: ZenyGuestSensitiveDataPurgeHeldByFnrh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              reason: fnrh_blocking
+              job: api
+              instance: "api:8080"
+            exp_annotations:
+              summary: "O expurgo dos dados sensíveis está retido por submissão da FNRH"
+              description: "1 titular(es) com o prazo do expurgo vencido seguem retidos por uma submissão da FNRH ainda não enviada (fnrh_blocking). Resolva a pendência em GET /api/v1/fnrh/submissions; a retenção \"fnrh_capped\" vale só até o teto (fnrh-hold-cap), depois o dado é expurgado."
+  - name: ZenyGuestSensitiveDataPurgeHeldByFnrh não dispara com hóspede em casa
+    interval: 1m
+    input_series:
+      - series: 'zeny_guests_sensitive_data_purge_held{reason="in_house", job="api", instance="api:8080"}'
+        values: "3x200"
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: ZenyGuestSensitiveDataPurgeHeldByFnrh
+        exp_alerts: []
+  - name: ZenyGuestSensitiveDataPurgeHeldByFnrh não dispara com 0
+    interval: 1m
+    input_series:
+      - series: 'zeny_guests_sensitive_data_purge_held{reason="fnrh_capped", job="api", instance="api:8080"}'
+        values: "0x200"
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: ZenyGuestSensitiveDataPurgeHeldByFnrh
+        exp_alerts: []
+  - name: ZenyGuestSensitiveDataPurgeHeldByFnrh não dispara com NaN
+    interval: 1m
+    input_series:
+      - series: 'zeny_guests_sensitive_data_purge_held{reason="fnrh_blocking", job="api", instance="api:8080"}'
+        values: "NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN"
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: ZenyGuestSensitiveDataPurgeHeldByFnrh
+        exp_alerts: []
+  - name: ZenyGuestSensitiveDataPurgeHeldByFnrh não dispara se a retenção dura menos de 1 hora
+    interval: 1m
+    input_series:
+      - series: 'zeny_guests_sensitive_data_purge_held{reason="fnrh_capped", job="api", instance="api:8080"}'
+        values: "1x30 0x170"
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: ZenyGuestSensitiveDataPurgeHeldByFnrh
+        exp_alerts: []
+
+  # ---- ZenyGuestSensitiveDataPurgedPastCap (M8 E16): expurgado depois do teto, com a FNRH ainda pendente ----
+  - name: ZenyGuestSensitiveDataPurgedPastCap dispara com expurgo depois do teto
+    interval: 1m
+    input_series:
+      - series: 'zeny_guests_sensitive_data_purge_past_cap{job="api", instance="api:8080"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ZenyGuestSensitiveDataPurgedPastCap
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: api
+              instance: "api:8080"
+            exp_annotations:
+              summary: "Dados sensíveis foram expurgados com a submissão da FNRH ainda pendente"
+              description: "1 titular(es) tiveram o dado sensível expurgado depois do teto da retenção, com a submissão da FNRH ainda sem envio. Confira a pendência em GET /api/v1/fnrh/submissions e no fechamento do dia: o reenvio pode ser recusado por falta do dado."
+  - name: ZenyGuestSensitiveDataPurgedPastCap não dispara com 0 nem com NaN
+    interval: 1m
+    input_series:
+      - series: 'zeny_guests_sensitive_data_purge_past_cap{job="api", instance="api:8080"}'
+        values: "0 0 0 0 0 NaN NaN NaN NaN NaN"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ZenyGuestSensitiveDataPurgedPastCap
+        exp_alerts: []
+
+  # ---- ZenyGuestSensitiveDataPurgeFailed (M8 E16) ----
+  - name: ZenyGuestSensitiveDataPurgeFailed dispara com titular que falhou
+    interval: 1m
+    input_series:
+      - series: 'zeny_guests_sensitive_data_purge_failed{job="api", instance="api:8080"}'
+        values: "2x10"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ZenyGuestSensitiveDataPurgeFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: api
+              instance: "api:8080"
+            exp_annotations:
+              summary: "O expurgo dos dados sensíveis falhou para algum titular"
+              description: "2 titular(es) falharam na última execução do expurgo dos dados sensíveis da FNRH e seguem com o dado. Veja os logs da api (só a classe do erro) e a entrada guests.sensitive-data-purge.run da trilha; a próxima execução tenta de novo."
+  - name: ZenyGuestSensitiveDataPurgeFailed não dispara com 0 nem com NaN
+    interval: 1m
+    input_series:
+      - series: 'zeny_guests_sensitive_data_purge_failed{job="api", instance="api:8080"}'
+        values: "0 0 0 0 0 NaN NaN NaN NaN NaN"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: ZenyGuestSensitiveDataPurgeFailed
+        exp_alerts: []
+
+  # ---- ZenyGuestSensitiveDataPurgeNotRunning (M8 E16): a última execução tem mais de 8 dias = 691200 s ----
+  - name: ZenyGuestSensitiveDataPurgeNotRunning dispara com a última execução de mais de 8 dias
+    interval: 1d
+    input_series:
+      - series: 'zeny_guests_sensitive_data_purge_last_run{job="api", instance="api:8080"}'
+        values: "0x12"
+    alert_rule_test:
+      - eval_time: 7d
+        alertname: ZenyGuestSensitiveDataPurgeNotRunning
+        exp_alerts: []
+      - eval_time: 10d
+        alertname: ZenyGuestSensitiveDataPurgeNotRunning
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: api
+              instance: "api:8080"
+            exp_annotations:
+              summary: "O job do expurgo dos dados sensíveis não conclui uma execução há mais de 8 dias"
+              description: "A última execução concluída do expurgo tem 10d 0h 0m 0s; o job é semanal. Veja os logs da api e a trava guests-sensitive-data-purge do ShedLock."
+  - name: ZenyGuestSensitiveDataPurgeNotRunning não dispara com NaN
+    interval: 1d
+    input_series:
+      - series: 'zeny_guests_sensitive_data_purge_last_run{job="api", instance="api:8080"}'
+        values: "NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN"
+    alert_rule_test:
+      - eval_time: 10d
+        alertname: ZenyGuestSensitiveDataPurgeNotRunning
+        exp_alerts: []

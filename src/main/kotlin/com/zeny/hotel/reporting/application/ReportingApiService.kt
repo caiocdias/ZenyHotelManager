@@ -21,6 +21,7 @@ class ReportingApiService(
     private val snapshots: DailyStatisticsService,
     private val archive: DayReportsArchive,
     private val pending: EndOfDayPendingService,
+    private val queries: ReportingQueries,
     transactionManager: PlatformTransactionManager,
 ) : ReportingApi {
     private val required = TransactionTemplate(transactionManager)
@@ -46,13 +47,7 @@ class ReportingApiService(
                     "caixa ${it.shiftNumber} aberto em ${it.openedOn}",
                 )
             } +
-            current.fnrhSubmissions.map {
-                EndOfDayPendingItem(
-                    EndOfDayPendingKind.FNRH_SUBMISSION_PENDING,
-                    it.reservationId,
-                    "FNRH ${it.operation} ${it.status}",
-                )
-            } +
+            fnrhItems(current.fnrhSubmissions) +
             current.receiptRequests.map {
                 EndOfDayPendingItem(
                     EndOfDayPendingKind.RECEIPT_UNALLOCATED,
@@ -67,5 +62,43 @@ class ReportingApiService(
                     "reembolso ${it.method} a alocar da conta ${it.folioNumber}",
                 )
             }
+    }
+
+    /**
+     * Um item por submissão com a integração da FNRH configurada; sem ela, um único item agrupado (M8 E19), só com
+     * número e status (RN-13): nenhum id nem código de reserva.
+     */
+    private fun fnrhItems(submissions: List<PendingFnrhSubmission>): List<EndOfDayPendingItem> =
+        when {
+            queries.fnrhIntegrationConfigured() -> {
+                submissions.map {
+                    EndOfDayPendingItem(
+                        EndOfDayPendingKind.FNRH_SUBMISSION_PENDING,
+                        it.reservationId,
+                        "FNRH ${it.operation} ${it.status}",
+                    )
+                }
+            }
+
+            submissions.isEmpty() -> {
+                emptyList()
+            }
+
+            else -> {
+                val byStatus = submissions.groupingBy { it.status }.eachCount()
+                val counts = GROUPED_STATUSES.filter { (byStatus[it] ?: 0) > 0 }.joinToString { "$it ${byStatus[it]}" }
+                listOf(
+                    EndOfDayPendingItem(
+                        EndOfDayPendingKind.FNRH_SUBMISSION_PENDING,
+                        EndOfDayPendingItem.FNRH_NOT_CONFIGURED_REFERENCE,
+                        "FNRH sem integração configurada: ${submissions.size} submissões ($counts)",
+                    ),
+                )
+            }
+        }
+
+    private companion object {
+        /** A ordem fixa dos status no detalhe do item agrupado. */
+        val GROUPED_STATUSES = listOf("PENDING", "FAILED", "INVALID")
     }
 }

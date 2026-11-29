@@ -34,6 +34,7 @@ import java.sql.DriverManager
         OUTBOX_PURGE_DEFERRED,
         FILES_PURGE_DEFERRED,
         GUESTS_REKEY_DEFERRED,
+        GUESTS_SENSITIVE_PURGE_DEFERRED,
         INVENTORY_HORIZON_DEFERRED,
         PROVISIONAL_EXPIRY_DEFERRED,
         FNRH_SEND_DEFERRED,
@@ -97,6 +98,7 @@ class EndOfDayDatabaseInitializer : ApplicationContextInitializer<ConfigurableAp
                 "spring.datasource.password=${PostgresContainer.appPassword}",
                 "spring.flyway.user=${PostgresContainer.ownerUsername}",
                 "spring.flyway.password=${PostgresContainer.ownerPassword}",
+                "zeny.flyway.mode=migrate",
             ).applyTo(context)
     }
 }

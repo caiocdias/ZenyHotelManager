@@ -26,6 +26,8 @@ import com.zeny.hotel.shared.TemplateGrant
  *   (RF-HOS-08; finalidades sensíveis em [GuestsFilePurposes], com cada acesso na trilha).
  * - [DATA_EXPORT]: exportar os dados pessoais do titular (RF-HOS-07), **sensível**.
  * - [DATA_ANONYMIZE]: anonimizar o perfil a pedido do titular (RF-HOS-07), **sensível**.
+ * - [SENSITIVE_DATA_PURGE_SIMULATE]: simular o expurgo dos dados sensíveis da FNRH (M8 E16): só contagens, sem
+ *   escrever em nenhum perfil; a revisão que antecede ligar o modo `PURGE`.
  *
  * Sugestões aos modelos (SPEC §3.1): a Recepcionista consulta e mantém perfis, revela documentos, consulta
  * empresas e cuida dos anexos (sem exportar nem anonimizar: com a aprovação de um superior); o Gerente tudo (só ele
@@ -67,6 +69,9 @@ object GuestsPermissions : ModulePermissions {
 
     /** Anonimizar um perfil a pedido do titular (sensível: sem ela, aprovação de superior). */
     val DATA_ANONYMIZE = PermissionCode("guests.data.anonymize")
+
+    /** Simular o expurgo dos dados sensíveis da FNRH (só contagens; nada é escrito). */
+    val SENSITIVE_DATA_PURGE_SIMULATE = PermissionCode("guests.purge.simulate")
 
     private val all = TemplateGrant(ALL)
 
@@ -149,6 +154,12 @@ object GuestsPermissions : ModulePermissions {
                 "Anonimizar o perfil de um hóspede a pedido do titular (LGPD; irreversível)",
                 setOf(ALL),
                 sensitive = true,
+                templates = mapOf(RoleTemplate.MANAGER to all),
+            ),
+            PermissionDefinition(
+                SENSITIVE_DATA_PURGE_SIMULATE,
+                "Simular o expurgo dos dados sensíveis da FNRH (só contagens, sem escrever em nenhum perfil)",
+                setOf(ALL),
                 templates = mapOf(RoleTemplate.MANAGER to all),
             ),
         )

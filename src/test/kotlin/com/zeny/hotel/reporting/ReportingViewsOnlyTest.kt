@@ -61,6 +61,7 @@ class ReportingViewsOnlyTest(
         queries.openFolioBalances()
         queries.openCashierShifts()
         queries.pendingFnrhSubmissions()
+        queries.fnrhIntegrationConfigured()
         queries.unallocatedReceiptRequests()
         queries.unallocatedRefundRequests()
         queries.workOrdersByStatus(now, now.plusSeconds(1))
@@ -113,7 +114,7 @@ class ReportingViewsOnlyTest(
                         "report_receipt_requests",
                         "report_refund_requests",
                     ),
-                "fnrh" to listOf("report_submissions"),
+                "fnrh" to listOf("report_submissions", "report_integration_status"),
                 "maintenance" to listOf("report_work_orders"),
             )
 
@@ -130,6 +131,7 @@ class ReportingViewsOnlyTest(
                 "openFolioBalances",
                 "openCashierShifts",
                 "pendingFnrhSubmissions",
+                "fnrhIntegrationConfigured",
                 "unallocatedReceiptRequests",
                 "unallocatedRefundRequests",
                 "workOrdersByStatus",

@@ -1,0 +1,26 @@
+# Complemento do compose.restore.yaml para o destino SIMULADO (backup-target, só desenvolvimento e o teste
+# docker/backup/run-backup-test.sh): o projeto restaurado é outro projeto Compose, sem o backup-target, então ele entra
+# na rede do projeto de origem (ZENY_RESTORE_SOURCE_PROJECT) só com o db restaurado e os serviços de uso único, e lê a CA
+# do volume de certificados de lá. O storage restaurado fica de fora dessa rede: nenhum nome que ele responda
+# alcança o backup-target. Em produção o destino é o S3 da nuvem (alcançável de qualquer rede): não use este arquivo.
+#
+#   ZENY_RESTORE_SOURCE_PROJECT=<projeto de origem> docker compose -p <projeto-novo> --env-file <env> \
+#       -f docker/compose.yaml -f docker/backup/compose.restore.yaml -f docker/backup/compose.restore-local.yaml ...
+
+services:
+  db:
+    networks: [default, source]
+  restore-db:
+    networks: [default, source]
+  restore-files:
+    networks: [default, source]
+
+networks:
+  source:
+    external: true
+    name: ${ZENY_RESTORE_SOURCE_PROJECT:?defina ZENY_RESTORE_SOURCE_PROJECT (o projeto Compose de origem)}_default
+
+volumes:
+  backup-target-certs:
+    external: true
+    name: ${ZENY_RESTORE_SOURCE_PROJECT:?defina ZENY_RESTORE_SOURCE_PROJECT (o projeto Compose de origem)}_backup-target-certs

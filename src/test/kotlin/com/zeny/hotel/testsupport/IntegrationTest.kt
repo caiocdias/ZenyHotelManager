@@ -33,6 +33,7 @@ import org.springframework.test.context.ContextConfiguration
         OUTBOX_PURGE_DEFERRED,
         FILES_PURGE_DEFERRED,
         GUESTS_REKEY_DEFERRED,
+        GUESTS_SENSITIVE_PURGE_DEFERRED,
         INVENTORY_HORIZON_DEFERRED,
         PROVISIONAL_EXPIRY_DEFERRED,
         FNRH_SEND_DEFERRED,
@@ -76,6 +77,12 @@ const val FILES_PURGE_DEFERRED = "zeny.files.orphan-purge.initial-delay=PT24H"
  * documentos com a chave anterior (e um com o número ilegível) e conferem o que acontece com eles.
  */
 const val GUESTS_REKEY_DEFERRED = "zeny.guests.document-rekey.initial-delay=PT24H"
+
+/**
+ * O expurgo dos dados sensíveis da FNRH só roda quando o teste o chama: com o relógio adiantado ([MutableClock]) ele
+ * apagaria, no banco compartilhado, os dados sensíveis que outro teste espera ler.
+ */
+const val GUESTS_SENSITIVE_PURGE_DEFERRED = "zeny.guests.sensitive-data-purge.initial-delay=PT24H"
 
 /**
  * O job do horizonte do inventário só roda quando o teste o chama: ele refaz o total e o OOO de todos os tipos de UH do

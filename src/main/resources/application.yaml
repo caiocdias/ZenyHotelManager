@@ -35,9 +35,10 @@ spring:
     locale-resolver: fixed
 
   # Banco (ARCHITECTURE §11), com dois papéis (H4 do roadmap do M1): a aplicação conecta com o
-  # papel restrito (ZENY_DB_*: só DML, sem DDL e sem UPDATE/DELETE nas tabelas append-only) e o
-  # Flyway com o dono dos schemas (ZENY_DB_MIGRATION_*, abaixo). Sem valor padrão: em `prod` a
-  # aplicação não sobe sem as variáveis, e o DatabaseRoleGuard recusa a partida com o papel dono.
+  # papel restrito (ZENY_DB_*: só DML, sem DDL e sem UPDATE/DELETE nas tabelas append-only); as
+  # migrações rodam com o dono dos schemas no container de migração (MigrationMain, M8 E14), e a
+  # aplicação não recebe as credenciais dele. Sem valor padrão: em `prod` a aplicação não sobe sem
+  # as variáveis, e o DatabaseRoleGuard recusa a partida com o papel dono.
   datasource:
     url: ${ZENY_DB_URL}
     username: ${ZENY_DB_USERNAME}
@@ -57,7 +58,12 @@ spring:
         # Espera máxima por uma trava (ARCHITECTURE §11, D1 da M6 E21): toda sessão do pool abre com
         # lock_timeout de 10 s (parâmetro de partida, que um RESET não desfaz). Esgotado, o 55P03 vira
         # 409 CONCURRENT_UPDATE; um SET LOCAL vale por cima na transação. O Flyway não herda (conexão própria).
-        options: "-c lock_timeout=10s"
+        # idle_in_transaction_session_timeout de 60 s (M8 E11): transação aberta e ociosa além disso derruba a sessão,
+        # liberando travas e linhas; nenhuma chamada externa nem long-poll (30 s) fica dentro de transação.
+        # Exceção (M8 E20): a transação de cada etapa do fechamento (EndOfDayRunTransitions.complete) sobe o limite para
+        # 30 min com SET LOCAL (só nela), porque fica ociosa enquanto os itens rodam em REQUIRES_NEW; com xid desde o
+        # FOR NO KEY UPDATE de endofday.run, ela segura o download offline de todas as fontes enquanto dura, até o teto.
+        options: "-c lock_timeout=10s -c idle_in_transaction_session_timeout=60s"
 
   jpa:
     open-in-view: false
@@ -73,17 +79,14 @@ spring:
       hibernate.type.java_time_use_direct_jdbc: true
 
   # Migrações: uma pasta por módulo em db/migration/<módulo>/, versão por timestamp. O schema
-  # de cada módulo é o nome da pasta e o Flyway o cria (ModuleSchemasFlywayCustomizer). O
-  # histórico fica em shared.flyway_schema_history. Passo a passo no CLAUDE.md.
+  # de cada módulo é o nome da pasta e o Flyway o cria; o histórico fica em
+  # shared.flyway_schema_history; as migrações concedem os privilégios ao papel da aplicação, cujo
+  # nome chega pelo placeholder ${app_role} (spring.datasource.username). Schemas, histórico e
+  # placeholder vêm do ZenyFlywayConfiguration, o mesmo do ponto de entrada de migração.
+  # Sem spring.flyway.user/password aqui: no modo `validate` (zeny.flyway.mode, abaixo) o Flyway só
+  # confere o banco, com o DataSource da aplicação.
   flyway:
     locations: classpath:db/migration
-    default-schema: shared
-    # O Flyway usa o dono dos schemas, com conexão própria na mesma URL; as migrações concedem os
-    # privilégios ao papel da aplicação, cujo nome chega pelo placeholder ${app_role}.
-    user: ${ZENY_DB_MIGRATION_USERNAME}
-    password: ${ZENY_DB_MIGRATION_PASSWORD}
-    placeholders:
-      "[app_role]": ${spring.datasource.username}
 
   modulith:
     events:
@@ -177,6 +180,12 @@ logging:
     org.hibernate.orm.jdbc.error: ERROR
 
 zeny:
+  # O que o Flyway faz na partida (M8 E14, FlywayModeStrategy; variável ZENY_FLYWAY_MODE): `validate` só confere o banco
+  # (migração pendente impede a partida; uma aditiva mais nova já aplicada, não) e `migrate` migra com o dono dos schemas
+  # de spring.flyway.user/password (só o profile `local` e os testes). As migrações da implantação rodam antes, no
+  # container de migração (MigrationMain).
+  flyway:
+    mode: validate
   events:
     resubmission:
       # Reprocessamento das publicações com falha (ARCHITECTURE §13, H13 do roadmap do M2): o job roda a
@@ -306,6 +315,16 @@ zeny:
     document-rekey:
       interval: PT1H
       initial-delay: PT10M
+    # Expurgo dos dados sensíveis da FNRH (M8 E16, Q-07): o GuestSensitiveDataPurgeJob, sob trava do ShedLock, apaga a
+    # raça/cor, a deficiência e a descrição do gênero `retention` depois do último check-out ou da gravação do dado,
+    # salvo estadia em curso e retenção da FNRH (esta até `fnrh-hold-cap` depois do prazo). Durações em dias inteiros.
+    # mode: OFF (nada) | SIMULATE (só conta na trilha, sem escrever) | PURGE (apaga). Base e produção: SIMULATE.
+    sensitive-data-purge:
+      mode: SIMULATE
+      retention: P30D
+      fnrh-hold-cap: P30D
+      interval: P7D
+      initial-delay: PT15M
   # Inventário por tipo de UH e data (módulo reservations, H3 do M4): o InventoryHorizonJob, sob trava do ShedLock, cria
   # as datas que faltam até 730 dias da data operacional e refaz o total e o OOO pela RoomsApi.
   reservations:
@@ -492,6 +511,8 @@ spring:
     url: ${ZENY_DB_URL:jdbc:postgresql://localhost:5432/zeny}
     username: ${ZENY_DB_USERNAME:zeny_app}
     password: ${ZENY_DB_PASSWORD:zeny_app}
+  # No `local` (bootRun) a aplicação migra na partida (zeny.flyway.mode: migrate, abaixo), com o
+  # dono dos schemas do banco de desenvolvimento (o POSTGRES_USER do container, zeny/zeny).
   flyway:
     user: ${ZENY_DB_MIGRATION_USERNAME:zeny}
     password: ${ZENY_DB_MIGRATION_PASSWORD:zeny}
@@ -499,6 +520,11 @@ spring:
 # MinIO local em localhost:9000, com o usuário de serviço do docker/storage/init-storage.sh; valores
 # só de desenvolvimento, não são segredos (README.md).
 zeny:
+  flyway:
+    mode: migrate
+  guests:
+    sensitive-data-purge:
+      mode: PURGE
   payments:
     tef:
       enabled: true
@@ -521,6 +547,13 @@ spring:
   main:
     banner-mode: off
 
+# Atrás do proxy (Caddy, ARCHITECTURE §15): o Caddy está na rede do compose, com IP privado, e o
+# RemoteIpValve do Tomcat (native) só confia nos X-Forwarded-* vindos de IP privado. A api não
+# publica porta, e o Caddy sobrescreve os X-Forwarded-* do cliente. Com isso a URL de download que
+# o FilesController monta (serverUrl) sai em https://<domínio>, não em http://.
+server:
+  forward-headers-strategy: native
+
 # Sem Swagger UI nem /v3/api-docs em produção (ARCHITECTURE §7): o contrato publicado é o
 # api/openapi.yaml do repositório.
 springdoc:
@@ -537,3 +570,10 @@ logging:
       console: ecs
   level:
     root: INFO
+
+# O expurgo dos dados sensíveis da FNRH nasce só simulando (M8 E16, D-E16-7): conta na trilha sem escrever em perfil
+# nenhum, até o usuário trocar ZENY_GUESTS_SENSITIVE_DATA_PURGE_MODE para PURGE no host.
+zeny:
+  guests:
+    sensitive-data-purge:
+      mode: ${ZENY_GUESTS_SENSITIVE_DATA_PURGE_MODE:SIMULATE}
