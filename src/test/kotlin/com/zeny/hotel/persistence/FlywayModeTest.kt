@@ -32,6 +32,9 @@ import org.flywaydb.core.api.FlywayException
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.springframework.boot.builder.SpringApplicationBuilder
+import org.springframework.boot.logging.LoggingSystem
+import org.springframework.boot.logging.LoggingSystemProperty
+import org.springframework.boot.logging.logback.RollingPolicySystemProperty
 import org.springframework.boot.test.util.TestPropertyValues
 import org.springframework.context.ApplicationContextInitializer
 import org.springframework.context.ConfigurableApplicationContext
@@ -160,8 +163,43 @@ class FlywayModeTest {
         /**
          * O contexto completo sobre o banco [url], com o papel da aplicação no datasource, as migrações de
          * [locations] e nenhuma credencial do Flyway: só o profile e os [extraArgs] decidem o modo.
+         *
+         * Sobe sem mexer no logging da JVM ([withoutSpringLogging]): o logback é um só por JVM e o Spring Boot o
+         * configura só no primeiro contexto, a partir de propriedades do sistema que ele grava e nunca apaga. Um
+         * contexto `prod` daqui deixaria o console em JSON (ECS) para os contextos dos testes seguintes, que leem o log
+         * em texto (`CapturedOutput`).
          */
         private fun startContext(
+            url: String,
+            profile: String,
+            locations: List<String>,
+            vararg extraArgs: String,
+        ): ConfigurableApplicationContext = withoutSpringLogging { buildContext(url, profile, locations, *extraArgs) }
+
+        /**
+         * Roda [block] com o `LoggingSystem` do Spring Boot desligado (`none`), para o contexto criado nele não
+         * configurar nem limpar o logback da JVM, e devolve no fim as propriedades do sistema do logging do Spring
+         * Boot (`CONSOLE_LOG_STRUCTURED_FORMAT` e as demais de [LoggingSystemProperty] e
+         * [RollingPolicySystemProperty]), que o contexto grava mesmo assim e que valeriam para o próximo contexto que
+         * configurar o logback. Os testes da JVM rodam em sequência.
+         */
+        private fun <T> withoutSpringLogging(block: () -> T): T {
+            val names =
+                listOf(LoggingSystem.SYSTEM_PROPERTY) +
+                    LoggingSystemProperty.entries.map { it.environmentVariableName } +
+                    RollingPolicySystemProperty.entries.map { it.environmentVariableName }
+            val previous = names.associateWith { System.getProperty(it) }
+            System.setProperty(LoggingSystem.SYSTEM_PROPERTY, LoggingSystem.NONE)
+            try {
+                return block()
+            } finally {
+                previous.forEach { (name, value) ->
+                    if (value == null) System.clearProperty(name) else System.setProperty(name, value)
+                }
+            }
+        }
+
+        private fun buildContext(
             url: String,
             profile: String,
             locations: List<String>,
