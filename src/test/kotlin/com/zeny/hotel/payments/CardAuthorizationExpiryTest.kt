@@ -34,15 +34,15 @@ class CardAuthorizationExpiryTest(
     fun `a PENDING authorization past its report window expires, one inside it stays PENDING`() {
         val overdue = support.start(expiresIn = Duration.ofMinutes(1))
         val alive = support.start(expiresIn = Duration.ofMinutes(30))
-        clock.advance(Duration.ofMinutes(2))
+        clock.ahead(Duration.ofMinutes(2)) {
+            job.run()
 
-        job.run()
-
-        support.statusOf(overdue) shouldBe "EXPIRED"
-        support.statusOf(alive) shouldBe "PENDING"
-        payments.cardAuthorization(overdue)?.status shouldBe CardAuthorizationStatus.EXPIRED
-        job.run()
-        support.statusOf(overdue) shouldBe "EXPIRED"
+            support.statusOf(overdue) shouldBe "EXPIRED"
+            support.statusOf(alive) shouldBe "PENDING"
+            payments.cardAuthorization(overdue)?.status shouldBe CardAuthorizationStatus.EXPIRED
+            job.run()
+            support.statusOf(overdue) shouldBe "EXPIRED"
+        }
     }
 
     @Test
@@ -51,38 +51,45 @@ class CardAuthorizationExpiryTest(
         payments.reportCardAuthorizationResult(approved, support.reports.approved())
         val declined = support.start(expiresIn = Duration.ofMinutes(1))
         payments.reportCardAuthorizationResult(declined, support.reports.declined())
-        clock.advance(Duration.ofMinutes(2))
+        clock.ahead(Duration.ofMinutes(2)) {
+            job.run()
 
-        job.run()
-
-        support.statusOf(approved) shouldBe "AUTHORIZED"
-        support.statusOf(declined) shouldBe "DECLINED"
+            support.statusOf(approved) shouldBe "AUTHORIZED"
+            support.statusOf(declined) shouldBe "DECLINED"
+        }
     }
 
     @Test
     fun `an authorization approved between the selection and the expiration does not expire`() {
         val id = support.start(expiresIn = Duration.ofMinutes(1))
-        clock.advance(Duration.ofMinutes(2))
-        val selected = transactions.execute { store.overdue(clock.instant(), SELECTION) }
-        selected.contains(id) shouldBe true
-        payments.reportCardAuthorizationResult(id, support.reports.approved()) shouldBe CardReportOutcome.RECORDED
+        clock.ahead(Duration.ofMinutes(2)) {
+            val selected = transactions.execute { store.overdue(clock.instant(), SELECTION) }
+            selected.contains(id) shouldBe true
+            payments.reportCardAuthorizationResult(id, support.reports.approved()) shouldBe CardReportOutcome.RECORDED
 
-        job.run()
+            job.run()
 
-        support.statusOf(id) shouldBe "AUTHORIZED"
+            support.statusOf(id) shouldBe "AUTHORIZED"
+        }
     }
 
     @Test
     fun `an approved report after the job expired the authorization is a DISCREPANCY and it stays EXPIRED`() {
         val id = support.start(expiresIn = Duration.ofMinutes(1))
-        clock.advance(Duration.ofMinutes(2))
-        job.run()
+        clock.ahead(Duration.ofMinutes(2)) {
+            job.run()
 
-        payments.reportCardAuthorizationResult(id, support.reports.approved()) shouldBe CardReportOutcome.DISCREPANCY
+            payments.reportCardAuthorizationResult(id, support.reports.approved()) shouldBe
+                CardReportOutcome.DISCREPANCY
 
-        support.statusOf(id) shouldBe "EXPIRED"
-        support.outcomes(id) shouldBe listOf("DISCREPANCY")
-        payments.cardAuthorization(id)?.validUntil shouldBe null
+            support.statusOf(id) shouldBe "EXPIRED"
+            support.outcomes(id) shouldBe listOf("DISCREPANCY")
+            payments.cardAuthorization(id)?.validUntil shouldBe null
+            // A liberação aprovada de uma pré-autorização que o job venceu de PENDING também é a divergência.
+            payments.reportCardAuthorizationRelease(id, support.reports.approved()) shouldBe
+                CardReportOutcome.DISCREPANCY
+            support.statusOf(id) shouldBe "EXPIRED"
+        }
     }
 
     private companion object {

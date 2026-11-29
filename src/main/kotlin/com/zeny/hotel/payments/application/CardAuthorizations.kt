@@ -8,6 +8,7 @@ import com.zeny.hotel.payments.CardIntentView
 import com.zeny.hotel.payments.CardMode
 import com.zeny.hotel.payments.CardReport
 import com.zeny.hotel.payments.CardReportOutcome
+import com.zeny.hotel.payments.CardTransactionKind
 import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentPurpose
@@ -83,6 +84,7 @@ interface CardAuthorizationReportStore {
 class CardAuthorizations(
     private val authorizations: CardAuthorizationStore,
     private val reports: CardAuthorizationReportStore,
+    private val transactions: CardTransactionStore,
     private val intents: PaymentIntentStore,
     private val providers: PaymentProviders,
     private val properties: PaymentsProperties,
@@ -131,8 +133,8 @@ class CardAuthorizations(
      * Aplica o [report] do terminal à pré-autorização [authorizationId] (ver
      * [com.zeny.hotel.payments.PaymentsApi.reportCardAuthorizationResult]). Trava a pré-autorização; confere o valor;
      * com o terminal e o NSU já gravados, repete o resultado (mesma pré-autorização, mesmos dados) ou recusa com `409
-     * CARD_REPORT_CONFLICT`; senão aplica pela situação dela. O `23505` da corrida entre dois reportes do mesmo par
-     * também é o `409`, nunca um `500`.
+     * CARD_REPORT_CONFLICT` (também o par já gravado em outro tipo); senão aplica pela situação dela. O `23505` da
+     * corrida entre dois reportes do mesmo par também é o `409`, nunca um `500`.
      */
     @Audited(PaymentsAudit.CARD_AUTHORIZATION_REPORT)
     @Transactional
@@ -144,6 +146,7 @@ class CardAuthorizations(
         // O par já gravado vem antes do valor: o replay de um reporte gravado nunca manda desfazê-lo.
         val known =
             report.nsu?.let { reports.find(report.terminalId, it, CardAuthorizationReportKind.PRE_AUTHORIZATION) }
+        if (known == null) requireNotInAnotherKind(report, PRE_AUTHORIZATION)
         if (known == null && report.amount != authorization.amount) {
             throw BusinessRuleException(
                 PaymentsErrorCodes.CARD_AMOUNT_MISMATCH,
@@ -289,6 +292,7 @@ class CardAuthorizations(
         val authorization = locked(authorizationId)
         // O par já gravado vem antes do valor: o replay de uma liberação gravada nunca manda desfazê-la.
         val known = report.nsu?.let { reports.find(report.terminalId, it, CardAuthorizationReportKind.RELEASE) }
+        if (known == null) requireNotInAnotherKind(report, CardAuthorizationReportKind.RELEASE)
         if (known == null && report.amount != authorization.amount) {
             throw BusinessRuleException(
                 PaymentsErrorCodes.CARD_AMOUNT_MISMATCH,
@@ -321,6 +325,23 @@ class CardAuthorizations(
                 CardReportOutcome.RECORDED
             }
         }
+    }
+
+    /**
+     * Um terminal e um NSU são uma operação só no terminal: o par do [report] já gravado como transação de cartão
+     * (venda ou captura) ou no outro tipo de reporte que não [kind] é `409 CARD_REPORT_CONFLICT`, sem gravar nada.
+     */
+    private fun requireNotInAnotherKind(
+        report: CardReport,
+        kind: CardAuthorizationReportKind,
+    ) {
+        val nsu = report.nsu ?: return
+        val elsewhere =
+            CardTransactionKind.entries.any { transactions.find(report.terminalId, nsu, it) != null } ||
+                CardAuthorizationReportKind.entries.any {
+                    it != kind && reports.find(report.terminalId, nsu, it) != null
+                }
+        if (elsewhere) throw conflict()
     }
 
     private fun captureInProgress(authorization: CardAuthorization): Boolean =

@@ -3,9 +3,27 @@ package com.zeny.hotel.payments
 import com.zeny.hotel.payments.CardPaymentsTestSupport.Companion.AMOUNT
 import com.zeny.hotel.shared.Money
 import com.zeny.hotel.shared.UuidV7
+import com.zeny.hotel.testsupport.MutableClock
 import org.springframework.jdbc.core.simple.JdbcClient
 import java.time.Duration
 import java.util.UUID
+
+/**
+ * Roda [block] com o relógio [by] à frente e o devolve no fim: o contexto e o banco são compartilhados, então nada fica
+ * à frente da hora real (como o `FilesApiTest` e o `ReservationSearchApiTest`).
+ */
+fun MutableClock.ahead(
+    by: Duration,
+    block: () -> Unit,
+) {
+    val start = instant()
+    advance(by)
+    try {
+        block()
+    } finally {
+        advance(Duration.between(instant(), start))
+    }
+}
 
 /**
  * Apoio dos testes da pré-autorização TEF (E19 do M7): pré-autorizações novas pela [PaymentsApi], o reporte do

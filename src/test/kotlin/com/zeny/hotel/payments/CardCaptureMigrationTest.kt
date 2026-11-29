@@ -20,7 +20,7 @@ import java.util.UUID
  * A migração `V2026_11_29_1300` da E19 do M7 (a captura da pré-autorização) sobre linhas que já existiam: as intenções
  * e as transações de cartão gravadas antes seguem as mesmas, sem reescrita (mesmo `xmin` e mesmo conteúdo), com
  * `card_authorization_id` nulo; o `CHECK` do tipo aceita `CAPTURE`; a coluna nova aponta para uma pré-autorização que
- * existe e é fixa como as outras colunas fixas da intenção.
+ * existe e é fixa como as outras colunas fixas da intenção; uma só captura em curso ou feita por pré-autorização.
  */
 @IntegrationTest
 class CardCaptureMigrationTest(
@@ -52,6 +52,10 @@ class CardCaptureMigrationTest(
             sale(database, capture, "NSUCAPTURE01", kind = "CAPTURE")
             shouldThrow<DataAccessException> { sale(database, capture, "NSUREFUND01", kind = "REFUND") }
                 .message shouldContain "card_transaction_kind_ck"
+            // Uma captura em curso (ou feita) por pré-autorização, também para quem escreve direto no banco.
+            shouldThrow<DataAccessException> { intent(database, "TEF", authorization) }
+                .message shouldContain "payment_intent_card_capture_open_uk"
+            intent(database, "TEF", authorization(database))
             shouldThrow<DataAccessException> { intent(database, "TEF", UuidV7.generate()) }
                 .message shouldContain "payment_intent_card_authorization_fk"
             val changes = listOf(pending to authorization, capture to null, capture to authorization(database))

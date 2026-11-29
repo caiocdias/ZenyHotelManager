@@ -149,9 +149,11 @@ interface PaymentsApi {
      * Recusas, sem gravar nada: valor diferente do da intenção, `422 CARD_AMOUNT_MISMATCH`; o terminal e o NSU já
      * gravados com outros dados ou para outra intenção (inclusive a corrida entre dois reportes), `409
      * CARD_REPORT_CONFLICT`. Intenção inexistente ou que não é do `TEF`: `IllegalArgumentException` (erro de
-     * programação). Na intenção de captura de [startCardCapture] (E19 do M7), a transação é a `CAPTURE` (o par terminal
-     * e NSU é idempotente nesse tipo, à parte da venda) e o aprovado numa intenção `PENDING` também deixa a
-     * pré-autorização `CAPTURED`, com a sobra liberada.
+     * programação). Na intenção de captura de [startCardCapture] (E19 do M7), a transação é a `CAPTURE` e o aprovado
+     * numa intenção `PENDING` também deixa a pré-autorização `CAPTURED`, com a sobra liberada. Um terminal e um NSU são
+     * uma operação só no terminal: o par já gravado em outro tipo (a venda na captura e vice-versa, ou um reporte de
+     * [reportCardAuthorizationResult] ou [reportCardAuthorizationRelease]) também é `409 CARD_REPORT_CONFLICT`, sem
+     * gravar nada.
      */
     fun reportCardResult(
         intentId: PaymentIntentId,
@@ -178,8 +180,8 @@ interface PaymentsApi {
      * com ela já final ou já aprovada por outro NSU: o reporte fica gravado e a pré-autorização não muda
      * ([CardReportOutcome.DISCREPANCY]). Recusado com ela final: nada gravado ([CardReportOutcome.DECLINED]).
      * Recusas: valor diferente sem o par gravado, `422 CARD_AMOUNT_MISMATCH`; o par já gravado com outros dados ou
-     * para outra pré-autorização (inclusive a corrida), `409 CARD_REPORT_CONFLICT`.
-     * Pré-autorização inexistente: `IllegalArgumentException`.
+     * para outra pré-autorização (inclusive a corrida), ou já gravado em outro tipo (uma venda, uma captura ou uma
+     * liberação), `409 CARD_REPORT_CONFLICT`, sem gravar nada. Pré-autorização inexistente: `IllegalArgumentException`.
      */
     fun reportCardAuthorizationResult(
         authorizationId: CardAuthorizationId,
@@ -202,8 +204,9 @@ interface PaymentsApi {
      * intenção falha e a pré-autorização segue `AUTHORIZED` (nova captura possível). Uma captura só por
      * pré-autorização. Recusas, nesta ordem e sem gravar nada: pré-autorização inexistente, `IllegalArgumentException`
      * (erro de programação); TEF desligado, `422 PAYMENT_TEF_NOT_ENABLED`; valor não positivo, `400
-     * PAYMENT_INTENT_INVALID`; vencida em agora (a janela do reporte ou a validade), `422 CARD_AUTHORIZATION_EXPIRED`;
-     * em outra situação que não `AUTHORIZED`, `409 CARD_AUTHORIZATION_NOT_ACTIVE`; com uma captura pendente, `409
+     * PAYMENT_INTENT_INVALID`; vencida (a `AUTHORIZED` de validade passada, ou a `PENDING` que o job já venceu), `422
+     * CARD_AUTHORIZATION_EXPIRED`; em outra situação que não `AUTHORIZED` (inclusive a `PENDING` de janela do reporte
+     * passada que o job ainda não venceu), `409 CARD_AUTHORIZATION_NOT_ACTIVE`; com uma captura pendente, `409
      * CARD_CAPTURE_IN_PROGRESS`; valor acima do pré-autorizado, `422 CARD_CAPTURE_EXCEEDS_AUTHORIZED`.
      */
     fun startCardCapture(
@@ -214,14 +217,15 @@ interface PaymentsApi {
 
     /**
      * Aplica a liberação da pré-autorização [authorizationId] que o terminal TEF reportou ([report]; E19 do M7), no
-     * contrato de duas fases, idempotente por terminal, NSU e o tipo `RELEASE` (o par da pré-autorização é outro).
-     * Aprovada numa `AUTHORIZED` (também a vencida pela validade) sem captura pendente: a pré-autorização passa a
+     * contrato de duas fases, idempotente por terminal, NSU e o tipo `RELEASE`. Aprovada numa `AUTHORIZED` (também a
+     * vencida pela validade; não a `PENDING` que o job venceu, que fica `DISCREPANCY`) sem captura pendente: passa a
      * `RELEASED`, com o pré-autorizado todo liberado ([CardReportOutcome.RECORDED]). Aprovada com uma captura pendente
      * ou com a pré-autorização fora de `AUTHORIZED`: o terminal já liberou, então o reporte fica gravado e a
      * pré-autorização não muda ([CardReportOutcome.DISCREPANCY], nunca `409`). Recusada: o reporte fica gravado e a
      * pré-autorização não muda ([CardReportOutcome.DECLINED]). Recusas: valor diferente do pré-autorizado sem o par
      * gravado, `422 CARD_AMOUNT_MISMATCH`; o par já gravado com outros dados ou para outra pré-autorização (inclusive a
-     * corrida), `409 CARD_REPORT_CONFLICT`. Pré-autorização inexistente: `IllegalArgumentException`.
+     * corrida), ou já gravado em outro tipo (uma venda, uma captura ou uma pré-autorização), `409
+     * CARD_REPORT_CONFLICT`, sem gravar nada. Pré-autorização inexistente: `IllegalArgumentException`.
      */
     fun reportCardAuthorizationRelease(
         authorizationId: CardAuthorizationId,

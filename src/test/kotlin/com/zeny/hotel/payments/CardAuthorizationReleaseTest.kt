@@ -111,18 +111,6 @@ class CardAuthorizationReleaseTest(
     }
 
     @Test
-    fun `the release pair is apart from the pre-authorization pair`() {
-        val id = support.start("500.00")
-        val nsu = terminal.newNsu()
-        payments.reportCardAuthorizationResult(id, terminal.approved(nsu = nsu, amount = "500.00"))
-
-        payments.reportCardAuthorizationRelease(id, terminal.approved(nsu = nsu, amount = "500.00")) shouldBe
-            CardReportOutcome.RECORDED
-
-        support.statusOf(id) shouldBe "RELEASED"
-    }
-
-    @Test
     fun `an approved release with a pending capture is a DISCREPANCY and the capture still goes through`() {
         val id = support.authorized("500.00")
         val capture = support.capture(id, "300.00")

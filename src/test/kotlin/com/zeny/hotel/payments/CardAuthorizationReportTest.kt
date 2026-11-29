@@ -129,7 +129,7 @@ class CardAuthorizationReportTest(
     }
 
     @Test
-    fun `a declined report on a final authorization is DECLINED and writes nothing`() {
+    fun `a declined report on an already approved authorization is DECLINED and writes nothing`() {
         val id = support.start()
         payments.reportCardAuthorizationResult(id, terminal.approved())
         val trail = support.trail().size

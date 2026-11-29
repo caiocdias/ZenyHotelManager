@@ -120,7 +120,7 @@ class CardCaptureTest(
     fun `an authorization past its validity or expired by the job is CARD_AUTHORIZATION_EXPIRED`() {
         val stale = support.authorized("500.00")
         val unreported = support.start("500.00", Duration.ofMinutes(1))
-        ahead(properties.tef.preAuthorizationValidity + Duration.ofMinutes(1)) {
+        clock.ahead(properties.tef.preAuthorizationValidity + Duration.ofMinutes(1)) {
             job.run()
 
             payments.cardAuthorization(stale)?.status shouldBe CardAuthorizationStatus.EXPIRED
@@ -156,7 +156,7 @@ class CardCaptureTest(
     fun `an approved capture after its intent expired is a discrepancy and the authorization stays intact`() {
         val id = support.authorized("500.00")
         val late = support.capture(id, "300.00")
-        ahead(properties.tef.intentValidity + Duration.ofMinutes(1)) {
+        clock.ahead(properties.tef.intentValidity + Duration.ofMinutes(1)) {
             job.run()
             payments.intent(late)?.status shouldBe PaymentIntentStatus.EXPIRED
 
@@ -174,13 +174,10 @@ class CardCaptureTest(
     }
 
     @Test
-    fun `the capture report is idempotent by terminal, NSU and CAPTURE, apart from a sale with the same pair`() {
-        val sale = terminal.intent("300.00")
-        val nsu = terminal.newNsu()
-        payments.reportCardResult(sale, terminal.approved(nsu = nsu, amount = "300.00")) shouldBe
-            CardReportOutcome.RECORDED
+    fun `the capture report is idempotent by terminal, NSU and CAPTURE, and other data is a conflict`() {
         val id = support.authorized("500.00")
         val intent = support.capture(id, "300.00")
+        val nsu = terminal.newNsu()
         val report = terminal.approved(nsu = nsu, amount = "300.00")
 
         repeat(2) { payments.reportCardResult(intent, report) shouldBe CardReportOutcome.RECORDED }
@@ -191,6 +188,24 @@ class CardCaptureTest(
             payments.reportCardResult(intent, terminal.approved(nsu = nsu, amount = "300.00", authorization = "OTHER1"))
         }.code shouldBe PaymentsErrorCodes.CARD_REPORT_CONFLICT
         support.capturedAndReleased(id) shouldBe ("300.00" to "200.00")
+    }
+
+    @Test
+    fun `an approved capture after the authorization validity, with its intent still pending, captures`() {
+        val id = support.authorized("500.00")
+        clock.ahead(properties.tef.preAuthorizationValidity - Duration.ofMinutes(5)) {
+            val intent = support.capture(id, "300.00")
+            clock.ahead(Duration.ofMinutes(6)) {
+                payments.cardAuthorization(id)?.status shouldBe CardAuthorizationStatus.EXPIRED
+                payments.intent(intent)?.status shouldBe PaymentIntentStatus.PENDING
+
+                payments.reportCardResult(intent, terminal.approved(amount = "300.00")) shouldBe
+                    CardReportOutcome.RECORDED
+
+                support.statusOf(id) shouldBe "CAPTURED"
+                support.capturedAndReleased(id) shouldBe ("300.00" to "200.00")
+            }
+        }
     }
 
     @Test
@@ -212,23 +227,6 @@ class CardCaptureTest(
         val trail = cardTrail().joinToString("\n")
         trail shouldNotContain checkNotNull(report.nsu)
         trail shouldNotContain "SECRETAUTH"
-    }
-
-    /**
-     * Roda [block] com o relógio [by] à frente e o devolve no fim: o contexto e o banco são compartilhados, então nada
-     * fica à frente da hora real.
-     */
-    private fun ahead(
-        by: Duration,
-        block: () -> Unit,
-    ) {
-        val start = clock.instant()
-        clock.advance(by)
-        try {
-            block()
-        } finally {
-            clock.advance(Duration.between(clock.instant(), start))
-        }
     }
 
     /** A trilha das ações de cartão (o início da captura, o reporte e a pré-autorização), com os retratos. */
