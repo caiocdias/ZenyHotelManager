@@ -4,6 +4,8 @@ import com.zeny.hotel.guests.GuestActiveStayCheck
 import com.zeny.hotel.guests.GuestId
 import com.zeny.hotel.guests.GuestPersonalDataContributor
 import com.zeny.hotel.guests.GuestStatus
+import com.zeny.hotel.guests.GuestStayHistory
+import com.zeny.hotel.guests.GuestStayStatus
 import com.zeny.hotel.guests.GuestsApi
 import com.zeny.hotel.guests.GuestsMerged
 import com.zeny.hotel.guests.RestrictionAlert
@@ -261,6 +263,27 @@ class ReservationsActiveStayCheck(
         if (guestIds.isEmpty()) return false
         store.lockGuests(guestIds, exclusive = true)
         return store.hasActiveStay(guestIds)
+    }
+}
+
+/**
+ * A estadia dos hóspedes para o prazo do expurgo dos dados sensíveis da FNRH (M8 E16, porta `GuestStayHistory` do
+ * `guests`): hospedado (`IN_HOUSE` sem check-out próprio) e o último check-out em qualquer reserva. Com [forUpdate],
+ * toma a trava exclusiva dos perfis como a [ReservationsActiveStayCheck] (um check-in ou uma reserva em criação com o
+ * perfil termina antes e conta); sem ele, só lê.
+ */
+@Component
+class ReservationsGuestStayHistory(
+    private val store: BookingStore,
+) : GuestStayHistory {
+    override fun stayStatus(
+        guestIds: List<GuestId>,
+        forUpdate: Boolean,
+    ): GuestStayStatus {
+        if (guestIds.isEmpty()) return GuestStayStatus(inHouse = false, lastCheckOutAt = null)
+        if (forUpdate) store.lockGuests(guestIds, exclusive = true)
+        val stays = store.guestStays(guestIds)
+        return GuestStayStatus(stays.inHouse, stays.lastCheckOutAt)
     }
 }
 

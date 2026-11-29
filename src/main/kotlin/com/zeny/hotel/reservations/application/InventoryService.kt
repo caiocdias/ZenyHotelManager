@@ -1,5 +1,6 @@
 package com.zeny.hotel.reservations.application
 
+import com.zeny.hotel.guests.GuestId
 import com.zeny.hotel.hotel.HotelApi
 import com.zeny.hotel.reservations.BookingId
 import com.zeny.hotel.reservations.BookingSummary
@@ -288,6 +289,10 @@ class ReservationsApiService(
         from: Instant?,
         to: Instant,
     ): List<PendingGuarantee> = pendingGuarantees.listAuthorized(from, to)
+
+    @Transactional(readOnly = true)
+    override fun reservationIdsOfGuests(guestIds: Collection<GuestId>): Set<ReservationId> =
+        if (guestIds.isEmpty()) emptySet() else bookingStore.reservationsOfGuests(guestIds).toSet()
 
     @Transactional(readOnly = true)
     override fun booking(id: BookingId): BookingSummary? = bookingStore.booking(id)

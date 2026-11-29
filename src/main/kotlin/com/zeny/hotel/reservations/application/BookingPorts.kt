@@ -124,6 +124,12 @@ interface BookingStore {
     /** Se algum dos hóspedes é titular ou hóspede de uma reserva ativa (H12: pré-reserva, confirmada ou hospedada). */
     fun hasActiveStay(guestIds: Collection<GuestId>): Boolean
 
+    /**
+     * A estadia dos hóspedes para o expurgo dos dados sensíveis (M8 E16): se algum é hóspede de uma reserva `IN_HOUSE`
+     * sem `checked_out_at` próprio, e o maior `checked_out_at` deles em qualquer reserva. Só lê.
+     */
+    fun guestStays(guestIds: Collection<GuestId>): GuestStays
+
     /** As reservas em que algum dos hóspedes é titular do booking ou hóspede da estadia, em ordem de criação. */
     fun reservationsOfGuests(guestIds: Collection<GuestId>): List<ReservationId>
 
@@ -168,4 +174,10 @@ data class PendingGuaranteeRow(
     val total: Money,
     val guaranteeTerms: GuaranteeTerms,
     val folioId: FolioId,
+)
+
+/** O resultado de [BookingStore.guestStays]. */
+data class GuestStays(
+    val inHouse: Boolean,
+    val lastCheckOutAt: Instant?,
 )

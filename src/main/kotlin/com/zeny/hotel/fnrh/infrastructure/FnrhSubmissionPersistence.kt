@@ -189,6 +189,22 @@ class JpaFnrhSubmissionStore(
         }
     }
 
+    override fun unresolvedHeadStatuses(reservationIds: Collection<UUID>): List<FnrhSubmissionStatus> =
+        if (reservationIds.isEmpty()) {
+            emptyList()
+        } else {
+            jdbc
+                .sql(
+                    """
+                    SELECT DISTINCT ON (reservation_id) status FROM fnrh.submission
+                    WHERE reservation_id IN (:ids) AND status IN ('PENDING', 'FAILED', 'INVALID')
+                    ORDER BY reservation_id, causal_version, operation_rank, sequence
+                    """.trimIndent(),
+                ).param("ids", reservationIds)
+                .query { rs, _ -> FnrhSubmissionStatus.valueOf(rs.getString("status")) }
+                .list()
+        }
+
     override fun countByStatus(): Map<FnrhSubmissionStatus, Long> =
         jdbc
             .sql("SELECT status, count(*) FROM fnrh.submission GROUP BY status")

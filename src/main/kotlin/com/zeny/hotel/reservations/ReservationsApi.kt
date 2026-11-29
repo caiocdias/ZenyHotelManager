@@ -1,5 +1,6 @@
 package com.zeny.hotel.reservations
 
+import com.zeny.hotel.guests.GuestId
 import com.zeny.hotel.rooms.RoomId
 import com.zeny.hotel.rooms.RoomTypeId
 import java.time.Instant
@@ -199,6 +200,12 @@ interface ReservationsApi {
         move: RoomMove,
         expectedVersion: Long? = null,
     ): ReservationSummary
+
+    /**
+     * As reservas em que algum dos [guestIds] é titular ou hóspede, em qualquer situação (M8 E16: a retenção do
+     * expurgo dos dados sensíveis pela fila da FNRH). Sem conferir permissão e sem trava; devolve só ids.
+     */
+    fun reservationIdsOfGuests(guestIds: Collection<GuestId>): Set<ReservationId>
 
     /** A reserva agrupadora com as reservas; `null` se não existe. */
     fun booking(id: BookingId): BookingSummary?
