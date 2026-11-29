@@ -108,6 +108,7 @@ class EndOfDayDatabaseHardeningTest(
                 "spring.datasource.password",
                 "spring.flyway.user",
                 "spring.flyway.password",
+                "zeny.flyway.mode",
             )
 
         fun propertiesOf(initializer: ApplicationContextInitializer<ConfigurableApplicationContext>) =
@@ -119,6 +120,8 @@ class EndOfDayDatabaseHardeningTest(
         isolated.filterKeys { it != "spring.datasource.url" } shouldBe
             shared.filterKeys { it != "spring.datasource.url" }
         isolated.getValue("spring.datasource.url").shouldNotBeNull() shouldEndWith "/${EndOfDayDatabase.NAME}"
+        // M8 E14: os dois migram na partida, inclusive nos testes com o profile `prod`, cujo padrão é só conferir.
+        shared.getValue("zeny.flyway.mode") shouldBe "migrate"
     }
 
     @Test
