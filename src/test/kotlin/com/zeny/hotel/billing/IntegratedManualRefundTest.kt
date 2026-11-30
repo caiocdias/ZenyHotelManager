@@ -3,14 +3,17 @@ package com.zeny.hotel.billing
 import com.zeny.hotel.billing.application.PaymentSucceededListener
 import com.zeny.hotel.iam.IamTestConfiguration
 import com.zeny.hotel.iam.IamTestSupport
+import com.zeny.hotel.payments.CARD_PROVIDER_FAKE_PSP
 import com.zeny.hotel.payments.FakePspIntegrationTest
 import com.zeny.hotel.payments.FakePspServed
 import com.zeny.hotel.payments.FakePspTestServer
 import com.zeny.hotel.payments.IntegratedProvidersTestConfiguration
 import com.zeny.hotel.payments.PaymentsApi
+import com.zeny.hotel.payments.SMART_POS_TERMINALS
 import com.zeny.hotel.payments.SynchronousPixChecks
 import com.zeny.hotel.payments.enableFakePsp
 import com.zeny.hotel.payments.generateWebhookSecret
+import com.zeny.hotel.payments.infrastructure.TerminalChecksJob
 import com.zeny.hotel.payments.resetFakePspSettings
 import com.zeny.hotel.payments.resetWebhookSecrets
 import com.zeny.hotel.testsupport.IntegrationTest
@@ -40,9 +43,12 @@ import java.util.concurrent.Executor
  */
 @IntegrationTest
 @Import(IamTestConfiguration::class, MutableClockConfiguration::class, IntegratedProvidersTestConfiguration::class)
-@TestPropertySource(properties = ["zeny.payments.pix-provider=FAKE_PSP"])
+@TestPropertySource(
+    properties = ["zeny.payments.pix-provider=FAKE_PSP", CARD_PROVIDER_FAKE_PSP, SMART_POS_TERMINALS],
+)
 @Suppress("LongParameterList") // os beans do apoio
 class IntegratedManualRefundTest(
+    @Autowired private val job: TerminalChecksJob,
     @Autowired private val iam: IamTestSupport,
     @Autowired private val jdbc: JdbcClient,
     @Autowired mockMvc: MockMvc,
@@ -140,10 +146,8 @@ class IntegratedManualRefundTest(
         withClue(response.getContentAsString(Charsets.UTF_8)) { response.status shouldBe 201 }
     }
 
-    @Test
-    fun `a TEF card payment is refunded manually as before`() {
+    private fun tefPayment(): Pair<UUID, UUID> {
         val folio = billing.openFolio()
-        val manager = refunds.manager()
         val payer = receipts.cashier()
         billing.openShift(payer.auth)
         val request =
@@ -173,10 +177,41 @@ class IntegratedManualRefundTest(
             ).expect(200)
         }
         receipts.awaitListener(receipts.intentOf(request)) shouldBe "COMPLETED"
-        val payment = receipts.paymentsOf(folio).single().id
+        return folio to receipts.paymentsOf(folio).single().id
+    }
+
+    @Test
+    fun `a TEF card payment is refunded manually as before`() {
+        val (folio, payment) = tefPayment()
+        val manager = refunds.manager()
 
         val response = manual(folio, payment, manager)
 
         withClue(response.getContentAsString(Charsets.UTF_8)) { response.status shouldBe 201 }
+    }
+
+    @Test
+    fun `an integrated refund request of a TEF card payment keeps the answer of today`() {
+        val (folio, payment) = tefPayment()
+        val manager = refunds.manager()
+
+        with(billing) {
+            refunds
+                .request(folio, payment, ReceiptRequestFixtures.AMOUNT, manager.auth)
+                .problem(422, "PAYMENT_REFUND_NOT_SUPPORTED")
+        }
+        refunds.requestRows(folio) shouldBe 0L
+    }
+
+    @Test
+    fun `a Smart POS card payment is refused for the manual refund and points to the refund requests`() {
+        val paid = SmartPosRefundFixtures(receipts, SmartPosReceiptFixtures(receipts, jdbc), job, jdbc).paid()
+        val manager = refunds.manager()
+
+        val problem =
+            with(billing) { manual(paid.folio, paid.payment, manager).problem(422, "REFUND_REQUIRES_PROVIDER") }
+
+        problem["detail"].asString().contains("/refund-requests") shouldBe true
+        refunds.refundRows(paid.payment) shouldBe 0L
     }
 }

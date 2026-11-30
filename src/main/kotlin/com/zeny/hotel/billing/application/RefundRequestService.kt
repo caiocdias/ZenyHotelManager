@@ -25,6 +25,7 @@ import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentRefundFailed
 import com.zeny.hotel.payments.PaymentRefunded
 import com.zeny.hotel.payments.PaymentsApi
+import com.zeny.hotel.payments.RefundSupport
 import com.zeny.hotel.payments.RefundView
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
@@ -88,7 +89,7 @@ data class RefundRequestProvider(
  * `billing.folios.read`; o pedido de outra conta é `404`.
  */
 @Service
-@Suppress("LongParameterList") // as portas do pedido
+@Suppress("LongParameterList", "TooManyFunctions") // as portas do pedido; um passo por caminho
 class RefundRequestService(
     private val store: BillingStore,
     private val requests: RefundRequestStore,
@@ -128,6 +129,7 @@ class RefundRequestService(
         refunds.requireReceipt()
         val intentId = PaymentIntentId(checkNotNull(original.paymentIntentId) { "Recebimento $paymentId sem intenção" })
         requireIntegrated(intentId)
+        requireWholeCardRefund(original, refunds, amount, intentId)
         val cumulative = refunds.requireRefundable(amount)
         val approval = authorization.authorizeRefund(paymentId, cumulative, approvalToken)
         val refund = payments.requestRefund(intentId, amount)
@@ -145,6 +147,27 @@ class RefundRequestService(
         audit.created(BillingAudit.REFUND_REQUEST, request.id.value) { request.auditState() }
         requests.add(request)
         return request.view(refund)
+    }
+
+    /**
+     * O estorno de cartão que o `payments` devolve (Smart POS, `refundSupport = SUPPORTED`) é só total (E24 do M7):
+     * valor diferente do recebimento, ou com reembolso registrado ou em andamento, é
+     * `422 REFUND_PARTIAL_NOT_SUPPORTED`, antes da aprovação. O cartão TEF segue com a resposta do `payments`.
+     */
+    private fun requireWholeCardRefund(
+        original: Payment,
+        refunds: PaymentRefunds,
+        amount: Money,
+        intentId: PaymentIntentId,
+    ) {
+        if (original.method !in PaymentReferences.CARD_METHODS) return
+        if (payments.refundSupport(intentId) != RefundSupport.SUPPORTED) return
+        if (amount != original.amount || refunds.refunded.isPositive() || refunds.pending.isPositive()) {
+            throw BusinessRuleException(
+                BillingErrorCodes.REFUND_PARTIAL_NOT_SUPPORTED,
+                "O estorno do cartão é só total: peça o valor inteiro do recebimento, sem reembolso anterior.",
+            )
+        }
     }
 
     /** O recebimento do provedor `MANUAL` não tem devolução integrada: `422 REFUND_REQUEST_NOT_INTEGRATED`. */

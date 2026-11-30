@@ -152,19 +152,45 @@ class PaymentRefundOrders(
 
     /**
      * Se o provedor da intenção [intentId] devolve o recebimento (D5 da E03 do M7), sem gravar nada: as mesmas provas
-     * do pedido, na mesma ordem, mas a resposta é o motivo e não a recusa. Só o Pix confirmado com `endToEndId` é
-     * devolvido pelo provedor; falta conexão dele, `PROVIDER_NOT_CONFIGURED`.
+     * do pedido, na mesma ordem, mas a resposta é o motivo e não a recusa. Só o Pix confirmado com `endToEndId` e a
+     * venda Smart POS confirmada, não segura e com a order enviada (E24 do M7) são devolvidos pelo provedor; falta
+     * conexão dele, `PROVIDER_NOT_CONFIGURED`. O TEF e o `MANUAL` não são.
      */
     @Transactional(readOnly = true)
     fun support(intentId: PaymentIntentId): RefundSupport {
         val intent = requireNotNull(intents.intent(intentId)) { "Intenção de pagamento $intentId inexistente" }
+        val terminalOrder = intents.terminalOrder(intentId)
         return when {
+            terminalOrder != null -> cardSupport(intent, terminalOrder)
             providers.refunds(intent.provider) == null -> RefundSupport.NOT_SUPPORTED
             intent.status != PaymentIntentStatus.SUCCEEDED || intent.endToEndId == null -> RefundSupport.NOT_SUPPORTED
             connections.current(intent.provider) == null -> RefundSupport.PROVIDER_NOT_CONFIGURED
             else -> RefundSupport.SUPPORTED
         }
     }
+
+    /** O [RefundSupport] da venda Smart POS: as provas de [requireCardRefundable] sem o valor, como motivo. */
+    private fun cardSupport(
+        intent: PaymentIntent,
+        order: IntentTerminalOrder,
+    ): RefundSupport =
+        when {
+            providers.terminals(intent.provider) == null -> {
+                RefundSupport.NOT_SUPPORTED
+            }
+
+            intent.status != PaymentIntentStatus.SUCCEEDED || order.held || order.orderId == null -> {
+                RefundSupport.NOT_SUPPORTED
+            }
+
+            connections.current(intent.provider) == null -> {
+                RefundSupport.PROVIDER_NOT_CONFIGURED
+            }
+
+            else -> {
+                RefundSupport.SUPPORTED
+            }
+        }
 
     /** As recusas antes de gravar, na ordem da D1; a do disponível fica com o [PaymentRefunds.request]. */
     private fun requireRefundable(

@@ -230,6 +230,12 @@ object BillingErrorCodes {
      */
     val REFUND_REQUIRES_PROVIDER = ErrorCode("REFUND_REQUIRES_PROVIDER")
 
+    /**
+     * 422: o estorno de cartão integrado (Smart POS) é só total: o valor pedido difere do recebimento, ou o recebimento
+     * já tem reembolso registrado ou em andamento (E24 do M7).
+     */
+    val REFUND_PARTIAL_NOT_SUPPORTED = ErrorCode("REFUND_PARTIAL_NOT_SUPPORTED")
+
     /** 409: o `card-result` é só de um pedido de recebimento por cartão. */
     val RECEIPT_REQUEST_NOT_CARD = ErrorCode("RECEIPT_REQUEST_NOT_CARD")
 
