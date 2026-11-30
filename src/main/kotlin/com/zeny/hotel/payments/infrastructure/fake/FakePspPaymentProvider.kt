@@ -5,6 +5,7 @@ import com.zeny.hotel.payments.application.IntegratedPaymentProvider
 import com.zeny.hotel.payments.application.NewPixCharge
 import com.zeny.hotel.payments.application.NewProviderRefund
 import com.zeny.hotel.payments.application.NewTerminalOperation
+import com.zeny.hotel.payments.application.NewTerminalRefund
 import com.zeny.hotel.payments.application.PaymentIntegrationLog
 import com.zeny.hotel.payments.application.PaymentProviderConnection
 import com.zeny.hotel.payments.application.PaymentProviderConnectionSource
@@ -12,6 +13,7 @@ import com.zeny.hotel.payments.application.PaymentProviderException
 import com.zeny.hotel.payments.application.PixChargeProvider
 import com.zeny.hotel.payments.application.PixChargeStatus
 import com.zeny.hotel.payments.application.ProviderFailure
+import com.zeny.hotel.payments.application.ProviderRefundState
 import com.zeny.hotel.payments.application.ProviderRefundStatus
 import com.zeny.hotel.payments.application.RefundProvider
 import com.zeny.hotel.payments.application.TerminalCancelResult
@@ -20,6 +22,7 @@ import com.zeny.hotel.payments.application.TerminalCancelResult.Canceled
 import com.zeny.hotel.payments.application.TerminalOperationCancel
 import com.zeny.hotel.payments.application.TerminalOperationStatus
 import com.zeny.hotel.payments.application.TerminalProvider
+import com.zeny.hotel.payments.application.TerminalRefund
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
@@ -175,6 +178,31 @@ class FakePspPaymentProvider(
                 HTTP_ACCEPTED -> orderOf(tree)?.takeIf { it.orderId == cancel.orderId }?.let { Accepted(it) }
 
                 else -> orderOf(tree)?.takeIf { it.orderId == cancel.orderId }?.let { Canceled(it) }
+            }
+        }
+
+    override fun refundOperation(refund: NewTerminalRefund): TerminalRefund =
+        call(
+            operation = "refundOperation",
+            correlationRef = refund.correlationRef,
+            method = HttpMethod.POST,
+            segments = listOf("v1", "orders", refund.orderId, "refund"),
+            headers = mapOf("X-Idempotency-Key" to refund.refundId),
+            acceptedStatuses = HTTP_OK_RANGE + HTTP_CONFLICT,
+            knownRemoteRef = refund.orderId,
+            remoteRefOf = { it.providerRefundId },
+        ) { status, tree ->
+            when (status) {
+                // A order fora da janela ou já reembolsada: o corpo nunca é interpretado.
+                HTTP_CONFLICT -> {
+                    TerminalRefund(null, refund.amount, ProviderRefundState.NOT_DONE)
+                }
+
+                else -> {
+                    orderOf(
+                        tree,
+                    )?.takeIf { it.orderId == refund.orderId }?.refund?.takeIf { it.amount == refund.amount }
+                }
             }
         }
 

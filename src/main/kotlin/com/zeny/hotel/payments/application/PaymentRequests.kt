@@ -172,7 +172,10 @@ class PaymentRequests(
         return enqueue(PaymentProviderRequest.terminalCancel(intent.id, intent.provider, reference, now())).id
     }
 
-    /** Enfileira a devolução [refundId] (pedida), contra a intenção dela, com a referência da devolução. */
+    /**
+     * Enfileira a devolução [refundId] (pedida), contra a intenção dela, com a referência da devolução: um Pix recebido
+     * (com `endToEndId`) ou uma venda Smart POS com a order enviada (E24 do M7).
+     */
     @Audited(PaymentsAudit.ENQUEUE_REQUEST)
     @Transactional
     fun enqueueRefund(refundId: UUID): ProviderRequestSummary {
@@ -180,7 +183,9 @@ class PaymentRequests(
         require(refund.status == PaymentRefundStatus.REQUESTED) { "Só uma devolução pedida vai ao provedor" }
         val intent =
             checkNotNull(intents.intent(refund.intentId)) { "Intenção de pagamento ${refund.intentId} inexistente" }
-        requireNotNull(intent.endToEndId) { "Devolução só de intenção com endToEndId" }
+        require(intent.endToEndId != null || intents.terminalOrder(intent.id)?.orderId != null) {
+            "Devolução só de intenção com endToEndId ou com a order Smart POS enviada"
+        }
         return enqueue(PaymentProviderRequest.refund(intent.id, refund.id, intent.provider, refund.reference, now()))
     }
 

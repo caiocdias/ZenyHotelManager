@@ -23,8 +23,9 @@ object PaymentsErrorCodes {
     val PAYMENT_REFUND_EXCEEDS_CONFIRMED = ErrorCode("PAYMENT_REFUND_EXCEEDS_CONFIRMED")
 
     /**
-     * 422: a intenção não é um Pix recebido que o provedor dela devolve: provedor sem devolução de Pix (o `MANUAL`), ou
-     * intenção confirmada sem `endToEndId`.
+     * 422: a intenção não é um Pix recebido nem uma venda Smart POS que o provedor dela devolve: provedor sem devolução
+     * de Pix (o `MANUAL`), intenção confirmada sem `endToEndId` (o cartão TEF), ou venda Smart POS segura ou sem order
+     * enviada.
      */
     val PAYMENT_REFUND_NOT_SUPPORTED = ErrorCode("PAYMENT_REFUND_NOT_SUPPORTED")
 
@@ -33,6 +34,12 @@ object PaymentsErrorCodes {
 
     /** 422: o provedor da intenção está sem conexão (desligado ou sem credencial) para devolver. */
     val PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED = ErrorCode("PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED")
+
+    /**
+     * 422: estorno da venda de cartão Smart POS (E24 do M7) que não é o total: valor diferente do confirmado da
+     * intenção, ou já há devolução não recusada nela (o adquirente só reembolsa a order por inteiro, uma vez).
+     */
+    val PAYMENT_REFUND_PARTIAL_NOT_SUPPORTED = ErrorCode("PAYMENT_REFUND_PARTIAL_NOT_SUPPORTED")
 
     /** 404: o código não tem adaptador integrado registrado (o `MANUAL` não tem configuração). */
     val PAYMENT_PROVIDER_NOT_FOUND = ErrorCode("PAYMENT_PROVIDER_NOT_FOUND")

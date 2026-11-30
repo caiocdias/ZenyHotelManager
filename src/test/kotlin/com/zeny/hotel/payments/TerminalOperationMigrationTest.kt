@@ -60,7 +60,7 @@ class TerminalOperationMigrationTest(
                                 insertOperation(
                                     client,
                                     insertIntent(),
-                                    born = "last_state = 'REFUNDED', last_final = true",
+                                    born = "last_state = 'UNKNOWN', last_final = true",
                                 )
                             },
                         "situação sem final" to

@@ -82,12 +82,22 @@ data class ConfirmationDiscrepancy(
     init {
         require(observedAmount.isPositive()) { "Valor observado não positivo" }
         require(
-            if (kind in ConfirmationDiscrepancyKind.OF_CARD) {
-                observedEndToEndId == null
-            } else {
-                observedEndToEndId != null && PaymentIdentifiers.isEndToEndId(observedEndToEndId)
+            when (kind) {
+                in ConfirmationDiscrepancyKind.OF_CARD -> {
+                    observedEndToEndId == null
+                }
+
+                // A devolução da venda Smart POS (E24 do M7) não tem `endToEndId`; a do Pix tem.
+                in ConfirmationDiscrepancyKind.OF_REFUND -> {
+                    observedEndToEndId?.let(PaymentIdentifiers::isEndToEndId)
+                        ?: true
+                }
+
+                else -> {
+                    observedEndToEndId != null && PaymentIdentifiers.isEndToEndId(observedEndToEndId)
+                }
             },
-        ) { "endToEndId observado ausente ou fora do padrão (só o cartão não tem)" }
+        ) { "endToEndId observado ausente ou fora do padrão (só o cartão e a devolução de cartão não têm)" }
         require((kind in ConfirmationDiscrepancyKind.OF_REFUND) == (refundId != null)) {
             "Divergência de devolução sem a devolução, ou de confirmação com uma"
         }
@@ -105,6 +115,28 @@ data class ConfirmationDiscrepancy(
             observedEndToEndId: String,
             observedAt: Instant,
             refundId: UUID? = null,
+        ) = ConfirmationDiscrepancy(
+            UuidV7.generate(),
+            intentId,
+            kind,
+            observedAmount,
+            observedEndToEndId,
+            observedAt,
+            refundId,
+        )
+
+        /**
+         * A divergência [kind] ([ConfirmationDiscrepancyKind.OF_REFUND]) da devolução [refundId], com o valor dela e o
+         * `endToEndId` da intenção: nulo só na devolução da venda Smart POS (E24 do M7).
+         */
+        @Suppress("LongParameterList") // os campos observados da divergência
+        fun ofRefund(
+            intentId: PaymentIntentId,
+            kind: ConfirmationDiscrepancyKind,
+            observedAmount: Money,
+            observedEndToEndId: String?,
+            observedAt: Instant,
+            refundId: UUID,
         ) = ConfirmationDiscrepancy(
             UuidV7.generate(),
             intentId,

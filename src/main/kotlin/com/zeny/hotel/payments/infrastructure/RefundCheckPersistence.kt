@@ -40,7 +40,8 @@ class JdbcRefundCheckStore(
                 """
                 SELECT f.id, f.intent_id, f.amount, f.status, f.failure_code, f.requested_at,
                        COALESCE(f.succeeded_at, f.failed_at) AS settled_at, c.next_check_at, c.checks,
-                       r.id AS request_id, r.status AS request_status, r.in_flight, r.claimed_environment
+                       r.id AS request_id, r.status AS request_status, r.in_flight, r.claimed_environment,
+                       r.remote_ref
                   FROM payments.refund f
                   JOIN payments.refund_check c ON c.refund_id = f.id
                   JOIN payments.provider_request r ON r.refund_id = f.id AND r.operation = 'REFUND'
@@ -62,6 +63,7 @@ class JdbcRefundCheckStore(
                     requestStatus = ProviderRequestStatus.valueOf(rs.getString("request_status")),
                     requestInFlight = rs.getBoolean("in_flight"),
                     requestEnvironment = rs.getString("claimed_environment")?.let(PaymentProviderEnvironment::valueOf),
+                    requestRemoteRef = rs.getString("remote_ref"),
                 )
             }.optional()
             .orElse(null)

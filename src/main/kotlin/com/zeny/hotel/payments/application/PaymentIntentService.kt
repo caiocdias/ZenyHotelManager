@@ -86,10 +86,25 @@ interface PaymentIntentStore {
     /** A soma das devoluções confirmadas da intenção (zero se nenhuma). */
     fun refundedAmount(id: PaymentIntentId): Money
 
+    /**
+     * A order Smart POS da intenção [id] (E24 do M7), sem trava; `null` se a intenção não é Smart POS (não tem operação
+     * de terminal).
+     */
+    fun terminalOrder(id: PaymentIntentId): IntentTerminalOrder?
+
     fun add(intent: PaymentIntent)
 
     fun flush()
 }
+
+/**
+ * A order Smart POS de uma intenção: o id dela no adquirente, se a order foi enviada ([orderId], o id remoto do pedido
+ * `START_TERMINAL_OPERATION` `SENT`), e se a intenção está segura pela verificação da order ([held]).
+ */
+data class IntentTerminalOrder(
+    val orderId: String?,
+    val held: Boolean,
+)
 
 /**
  * A prova de que uma intenção pendente venceu sem pagamento (D4 da E02 do M7): sem ela, nada vence. A margem

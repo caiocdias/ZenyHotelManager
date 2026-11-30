@@ -59,16 +59,25 @@ interface PaymentsApi {
     fun pixCharge(intentId: PaymentIntentId): PixChargeView?
 
     /**
-     * Pede a devolução de [amount] (positivo) de um Pix recebido, a intenção [intentId] (D1 da E16 do M7): grava a
-     * devolução, a verificação dela pela consulta ao provedor e o pedido ao provedor **da intenção** (nunca o Pix
-     * escolhido agora). Nada sai para o provedor aqui: chame dentro da transação de escrita do caso de uso e, depois
-     * que ela retorna (nunca num `afterCommit`), [sendRefund]. Devolve a devolução pedida. Recusas, nesta ordem, sem
-     * gravar nada: intenção inexistente, `IllegalArgumentException` (erro de programação); provedor sem devolução de
-     * Pix (o `MANUAL`), `422 PAYMENT_REFUND_NOT_SUPPORTED`; intenção não confirmada (pendente, recusada ou vencida),
+     * Pede a devolução de [amount] (positivo) de um Pix recebido, ou o estorno de uma venda Smart POS, a intenção
+     * [intentId] (D1 da E16 do M7): grava a devolução, a verificação dela pela consulta ao provedor e o pedido ao
+     * provedor **da intenção** (nunca o Pix escolhido agora). Nada sai para o provedor aqui: chame dentro da
+     * transação de escrita do caso de uso e, depois que ela retorna (nunca num `afterCommit`), [sendRefund]. Devolve a
+     * devolução pedida. Recusas do Pix, nesta ordem, sem gravar nada: intenção inexistente,
+     * `IllegalArgumentException` (erro de programação); provedor sem devolução de Pix (o `MANUAL`),
+     * `422 PAYMENT_REFUND_NOT_SUPPORTED`; intenção não confirmada (pendente, recusada ou vencida),
      * `422 PAYMENT_REFUND_INTENT_NOT_CONFIRMED`; confirmada sem `endToEndId` (não é um Pix recebido),
      * `422 PAYMENT_REFUND_NOT_SUPPORTED`; provedor da intenção sem conexão (desligado ou sem credencial),
      * `422 PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`; acima do disponível (o confirmado menos as devoluções pedidas ou
      * confirmadas), `422 PAYMENT_REFUND_EXCEEDS_CONFIRMED`.
+     *
+     * **Venda de cartão Smart POS** (E24 do M7): o estorno é o reembolso total da order da intenção no adquirente,
+     * enviado e verificado como a devolução do Pix (os mesmos `PaymentRefunded` e `PaymentRefundFailed`). Recusas,
+     * nesta ordem, sem gravar nada: provedor sem terminal, `422 PAYMENT_REFUND_NOT_SUPPORTED`; intenção não confirmada
+     * (inclusive a pendente segura), `422 PAYMENT_REFUND_INTENT_NOT_CONFIRMED`; confirmada e segura, ou sem order
+     * enviada, `422 PAYMENT_REFUND_NOT_SUPPORTED`; provedor sem conexão, `422 PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`;
+     * valor diferente do confirmado, ou já com devolução não recusada, `422 PAYMENT_REFUND_PARTIAL_NOT_SUPPORTED` (na
+     * corrida de dois pedidos, o segundo pode receber `422 PAYMENT_REFUND_EXCEEDS_CONFIRMED`).
      */
     fun requestRefund(
         intentId: PaymentIntentId,

@@ -107,6 +107,11 @@ data class TerminalCheckRun(
  *   mesma order, que vira divergência, sem segundo evento; o mesmo pagamento é
  *   [TerminalCheckOutcome.AlreadyConfirmed]. A intenção nunca muda. Depois da janela, para.
  * - Intenção `FAILED` com a order enviada: só a verificação pedida consulta (o job não a escolhe).
+ * - Order com reembolso (E24 do M7): na intenção confirmada, a order `REFUNDED` com uma devolução nossa (pedida ou
+ *   confirmada) do mesmo valor do reembolso segue como a aprovada (o mesmo pagamento é
+ *   [TerminalCheckOutcome.AlreadyConfirmed]); sem ela (reembolso feito fora do servidor), a intenção fica segura
+ *   ([TerminalHoldReason.UNKNOWN_STATE]), para a conciliação. Na intenção não confirmada, qualquer order com reembolso
+ *   é a resposta que não se entende: nunca confirma, e nada é gravado.
  *
  * Depois de cada passo a cadência anda: `checks + 1`, a próxima em `max(30 s, min(idade / 10, 30 min))` (30 min depois
  * de uma resposta que não se entende e na intenção já confirmada), e o aviso pendente limpo se a consulta respondeu.
@@ -127,6 +132,7 @@ class TerminalOperationChecks(
     private val properties: PaymentsProperties,
     private val clock: Clock,
     transactionManager: PlatformTransactionManager,
+    private val refunds: PaymentRefundStore,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private val reads = TransactionTemplate(transactionManager).apply { isReadOnly = true }
@@ -495,7 +501,11 @@ class TerminalOperationChecks(
         }
     }
 
-    /** Aplica a order que a consulta devolveu; a que não casa segura a intenção sem gravar mais nada. */
+    /**
+     * Aplica a order que a consulta devolveu; a que não casa segura a intenção sem gravar mais nada, e a com reembolso
+     * numa intenção não confirmada não grava nada.
+     */
+    @Suppress("ReturnCount") // a order que não casa e a com reembolso fora da venda confirmada são saídas
     private fun observed(
         state: OperationState,
         order: TerminalOperationStatus,
@@ -504,13 +514,32 @@ class TerminalOperationChecks(
         if (order.orderId != state.remoteRef || !matchesIntent(state, order)) {
             return held(state, TerminalHoldReason.MISMATCH)
         }
+        // Um reembolso só se entende numa venda já confirmada: na pendente, vencida ou recusada, nunca a confirma.
+        if (order.refund != null && state.status != PaymentIntentStatus.SUCCEEDED) {
+            return queryFailed(state, ProviderFailure.UNKNOWN_OUTCOME, now())
+        }
         writes.executeWithoutResult { operations.recordState(state.intentId, order.state, order.final) }
         return when (order.state) {
             TerminalOperationState.APPROVED -> approved(state, checkNotNull(order.payment))
             TerminalOperationState.PENDING -> stillPending(state, expiryDue)
             TerminalOperationState.DECLINED -> finalWithoutPayment(state, DECLINED_CODE)
             TerminalOperationState.CANCELED -> finalWithoutPayment(state, CANCELED_CODE)
+            TerminalOperationState.REFUNDED -> refunded(state, order)
         }
+    }
+
+    /**
+     * A order reembolsada de uma intenção confirmada: com uma devolução nossa (pedida ou confirmada) do valor do
+     * reembolso, lida depois da consulta (a devolução é gravada antes de o reembolso sair), é a venda estornada pelo
+     * servidor e segue como a aprovada; sem ela, a intenção fica segura ([TerminalHoldReason.UNKNOWN_STATE]).
+     */
+    private fun refunded(
+        state: OperationState,
+        order: TerminalOperationStatus,
+    ): TerminalCheckOutcome {
+        val refund = checkNotNull(order.refund)
+        val ours = reads.execute { refunds.committedAmount(state.intentId) } == refund.amount
+        return if (ours) approved(state, checkNotNull(order.payment)) else held(state, TerminalHoldReason.UNKNOWN_STATE)
     }
 
     /** A order é a da intenção: a nossa referência, o terminal gravado e o valor dela na order e no pagamento. */

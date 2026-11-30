@@ -1,15 +1,19 @@
 package com.zeny.hotel.payments.infrastructure.fake
 
+import com.zeny.hotel.payments.application.ProviderIds
+import com.zeny.hotel.payments.application.ProviderRefundState
 import com.zeny.hotel.payments.application.TerminalOperationState
 import com.zeny.hotel.payments.application.TerminalOperationStatus
 import com.zeny.hotel.payments.application.TerminalPayment
+import com.zeny.hotel.payments.application.TerminalRefund
 import tools.jackson.databind.JsonNode
 import java.time.Instant
 
 // O protocolo de orders do FAKE_PSP para o terminal (D3 da E18 do M7), no molde da API Orders de um adquirente Smart
-// POS (docs/payments/provider-port-matrix.md): `POST /v1/orders`, `GET /v1/orders/{id}` e
-// `GET /v1/orders?external_reference=`. Resposta ambígua, fora do formato ou incoerente é `null` (ou exceção dos
-// tipos da porta), e o adaptador falha fechado (`UNKNOWN_OUTCOME`). O `card.first_digits` nunca é lido.
+// POS (docs/payments/provider-port-matrix.md): `POST /v1/orders`, `GET /v1/orders/{id}`,
+// `GET /v1/orders?external_reference=`, `POST /v1/orders/{id}/cancel` e `POST /v1/orders/{id}/refund` (E24).
+// Resposta ambígua, fora do formato ou incoerente é `null` (ou exceção dos tipos da porta), e o adaptador falha fechado
+// (`UNKNOWN_OUTCOME`). O `card.first_digits` nunca é lido.
 
 private val BRAND = Regex("^[A-Z][A-Z ]{0,19}$")
 private val LAST4 = Regex("^[0-9]{4}$")
@@ -25,14 +29,58 @@ internal fun ordersOf(tree: JsonNode?): List<TerminalOperationStatus>? {
  * A order da resposta, pela situação dela (mapeamento fechado): `created` e `at_terminal` são `PENDING` (um pagamento
  * recusado dentro dela não decide nada, mas um pagamento `processed` numa order não `processed` é ambíguo);
  * `processed` com exatamente um pagamento `processed` (tentativas anteriores recusadas ou falhas não contam; qualquer
- * outra situação de pagamento a torna ambígua) é `APPROVED`; `failed` é `DECLINED`; `canceled` e `expired`
- * são `CANCELED`. Qualquer outra situação (inclusive `refunded` e `action_required`), campo fora do formato,
- * aprovada sem pagamento ou pagamento sem aprovada: `null`.
+ * outra situação de pagamento a torna ambígua) é `APPROVED`; `refunded` com exatamente um pagamento `processed` ou
+ * `refunded` e o reembolso dele processado, do valor inteiro do pagamento, é `REFUNDED` (E24 do M7); `failed` é
+ * `DECLINED`; `canceled` e `expired` são `CANCELED`. Os reembolsos (`transactions.refunds[]`): nenhum ou um, só com
+ * pagamento (em andamento ou recusado na `processed`; processado na `refunded`). Qualquer outra situação (inclusive
+ * `action_required`), campo fora do formato, aprovada sem pagamento, pagamento sem aprovada, mais de um reembolso ou
+ * reembolso fora do formato: `null`.
  */
+@Suppress("ComplexCondition") // cada parte ambígua derruba a order
 internal fun orderOf(tree: JsonNode?): TerminalOperationStatus? {
     val state = tree?.let { orderStateOf(it.text("status")) }
     val approval = if (tree != null && state != null) approvalOf(tree, state) else null
-    return if (tree != null && state != null && approval != null) statusOf(tree, state, approval.payment) else null
+    val refunds = tree?.let(::refundsOf)
+    return if (tree != null && state != null && approval != null && refunds != null) {
+        statusOf(tree, state, approval.payment, refunds.refund)
+    } else {
+        null
+    }
+}
+
+/** O reembolso da order, se houver; o que é `null` aqui (e não [Refunds]) é ambíguo. */
+private class Refunds(
+    val refund: TerminalRefund?,
+)
+
+/** `transactions.refunds[]`: ausente ou vazio é nenhum; exatamente um que se entende; o resto é ambíguo. */
+@Suppress("ReturnCount") // cada parte ambígua é uma saída
+private fun refundsOf(tree: JsonNode): Refunds? {
+    val refunds = tree.get("transactions")?.get("refunds")?.takeUnless { it.isNull } ?: return Refunds(null)
+    val items = refunds.takeIf { it.isArray }?.values()?.toList() ?: return null
+    return when (items.size) {
+        0 -> Refunds(null)
+        1 -> terminalRefundOf(items.single())?.let(::Refunds)
+        else -> null
+    }
+}
+
+/**
+ * Um reembolso da order: o id (no formato de [ProviderIds.isTerminalRefundId], nunca com cara de número de cartão), o
+ * `amount` e a situação (`processed` é devolvido; `in_process` e `pending`, em andamento; `failed` e `rejected`, não
+ * feito); qualquer outra coisa é `null`.
+ */
+internal fun terminalRefundOf(item: JsonNode): TerminalRefund? {
+    val id = item.text("id")?.takeIf(ProviderIds::isTerminalRefundId)
+    val amount = money(item.text("amount"))
+    val state =
+        when (item.text("status")) {
+            "processed" -> ProviderRefundState.REFUNDED
+            "in_process", "pending" -> ProviderRefundState.PROCESSING
+            "failed", "rejected" -> ProviderRefundState.NOT_DONE
+            else -> null
+        }
+    return if (id == null || amount == null || state == null) null else TerminalRefund(id, amount, state)
 }
 
 /** O pagamento da order, quando aprovada; o que é `null` aqui (e não [Approval]) é ambíguo. */
@@ -45,31 +93,43 @@ private fun approvalOf(
     state: TerminalOperationState,
 ): Approval? {
     val payments = paymentsOf(tree) ?: return null
-    val processed = payments.filter { it.text("status") == "processed" }
+    val refunded = state == TerminalOperationState.REFUNDED
+    // Na order reembolsada, o pagamento aprovado pode já vir `refunded`.
+    val paidStates = if (refunded) REFUNDED_ORDER_PAID_STATES else APPROVED_ORDER_PAID_STATES
+    val paid = payments.filter { it.text("status") in paidStates }
     // Numa order aprovada, além do único pagamento `processed`, só tentativas recusadas ou falhas não contam; qualquer
     // outra situação de pagamento (`in_process`, `refunded`, `action_required`, texto qualquer) é ambígua.
-    val othersSettled = payments.all { it.text("status") in APPROVED_ORDER_PAYMENT_STATES }
-    val approved = state == TerminalOperationState.APPROVED
+    val othersSettled = payments.all { it.text("status") in paidStates || it.text("status") in UNPAID_STATES }
+    val withPayment = state == TerminalOperationState.APPROVED || refunded
     return when {
-        approved && processed.size == 1 && othersSettled -> paymentOf(processed.single())?.let(::Approval)
-        approved || processed.isNotEmpty() -> null
+        withPayment && paid.size == 1 && othersSettled -> paymentOf(paid.single())?.let(::Approval)
+        withPayment || paid.isNotEmpty() -> null
         else -> Approval(null)
     }
 }
 
-/** As situações de pagamento aceitas numa order `processed`: o único aprovado e as tentativas recusadas ou falhas. */
-private val APPROVED_ORDER_PAYMENT_STATES = setOf("processed", "rejected", "failed")
+/** A situação do pagamento aprovado numa order `processed`. */
+private val APPROVED_ORDER_PAID_STATES = setOf("processed")
+
+/** A situação do pagamento aprovado numa order `refunded`: ainda `processed`, ou já `refunded`. */
+private val REFUNDED_ORDER_PAID_STATES = setOf("processed", "refunded")
+
+/** As tentativas que não contam numa order com pagamento: recusadas ou falhas. */
+private val UNPAID_STATES = setOf("rejected", "failed")
 
 @Suppress("ReturnCount") // cada campo ausente é uma saída
 private fun statusOf(
     tree: JsonNode,
     state: TerminalOperationState,
     payment: TerminalPayment?,
+    refund: TerminalRefund?,
 ): TerminalOperationStatus? {
     val id = tree.text("id") ?: return null
     val externalReference = tree.text("external_reference") ?: return null
     val terminalRef = tree.get("config")?.get("point")?.text("terminal_id") ?: return null
     val amount = money(tree.text("total_amount")) ?: return null
+    // A order reembolsada devolveu o pagamento por inteiro: um reembolso de outro valor é ambíguo.
+    if (state == TerminalOperationState.REFUNDED && refund?.amount != payment?.amount) return null
     return TerminalOperationStatus(
         orderId = id,
         externalReference = externalReference,
@@ -78,6 +138,7 @@ private fun statusOf(
         final = state != TerminalOperationState.PENDING,
         amount = amount,
         payment = payment,
+        refund = refund,
     )
 }
 
@@ -87,6 +148,7 @@ private fun orderStateOf(status: String?): TerminalOperationState? =
         "processed" -> TerminalOperationState.APPROVED
         "failed" -> TerminalOperationState.DECLINED
         "canceled", "expired" -> TerminalOperationState.CANCELED
+        "refunded" -> TerminalOperationState.REFUNDED
         else -> null
     }
 
