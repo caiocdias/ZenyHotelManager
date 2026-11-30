@@ -200,7 +200,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E22 | Smart POS: webhook do terminal e recebimento na conta | #concluida | E18 | Aviso do terminal por webhook e Smart POS na conta, pagamento uma única vez (H17) |
 | E20 | Token de cartão para garantia | #concluida | E03 | Token do provedor para garantia de reserva, sem PAN (RF-PAG-04, H14 d) |
 | E19 | Pré-autorização e captura de cartão no TEF | #concluida | E03, E18, E22 | Pré-autorização TEF reportada pelo cliente, captura total ou parcial com liberação da sobra e liberação sem captura, no `payments` (H13, H18) |
-| E24 | Cancelamento e estorno de cartão Smart POS com aprovação | #em-andamento | E17, E22 | Estorno da venda Smart POS pela conta, com aprovação; cancelamento da order vencida no terminal; `refundSupport` do Smart POS (H18, H19) |
+| E24 | Cancelamento e estorno de cartão Smart POS com aprovação | #concluida | E17, E22 | Estorno da venda Smart POS pela conta, com aprovação; cancelamento da order vencida no terminal; `refundSupport` do Smart POS (H18, H19) |
 | E25 | Estorno de cartão TEF com aprovação | #pendente | E24 | Estorno da venda TEF reportado pelo cliente em duas fases, pela conta com aprovação; `refundSupport` do TEF (H19) |
 | E23 | Pré-autorização e captura no Smart POS | #pendente | E19, E24 | Pré-autorização, captura e liberação pela porta do terminal e pelo `FAKE_PSP` (H18) |
 | E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16, E17, E18, E19, E22, E23, E24, E25 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
@@ -1232,7 +1232,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E24 — Cancelamento e estorno de cartão Smart POS com aprovação — #em-andamento
+## E24 — Cancelamento e estorno de cartão Smart POS com aprovação — #concluida
 
 **Objetivo:** cancelar (estornar) a venda Smart POS a partir da conta, como ação sensível com aprovação, pela operação do adquirente, e cancelar no terminal a order Smart POS da intenção vencida (H13, H18, H19).
 
@@ -1250,9 +1250,9 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Critérios de aceite:**
 
-- [ ] Cancelamento (estorno Smart POS) sem aprovação → `403 APPROVAL_REQUIRED`; com aprovação, auditado com solicitante e aprovador.
-- [ ] A order Smart POS da intenção vencida é cancelada no terminal pelo adaptador falso, e um aprovado nela continua virando divergência.
-- [ ] Build, testes e verificação do contrato oficiais passam.
+- [x] Cancelamento (estorno Smart POS) sem aprovação → `403 APPROVAL_REQUIRED`; com aprovação, auditado com solicitante e aprovador.
+- [x] A order Smart POS da intenção vencida é cancelada no terminal pelo adaptador falso, e um aprovado nela continua virando divergência.
+- [x] Build, testes e verificação do contrato oficiais passam.
 
 **Validação obrigatória:**
 
@@ -1274,12 +1274,34 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- **Estado em 2026-11-30:** `#concluida` no nono lote do M7 (cadeia automática, sessão não interativa).
+- Plano: `docs/superpowers/plans/2026-11-30-m7-pagamentos-fiscal-e24.md`, 3 fatias. Revisão de arquitetura (`revisor-arquitetura`, opus): **aprovado com notas** na rodada 0, sem Crítico; 10 Importantes e 9 Menores aplicados no plano sem re-revisão (o `CHECK` de `last_state` com `REFUNDED`; o rollback da `api` com linhas novas como custo; a conciliação das duas escritas novas; o `409` do reembolso com o marcador no `remote_ref`; `REFUNDED` coerente só com devolução nossa; áreas tocadas completas e a virada do `refundSupport` na Task 3; contrato do `/refund` manual; alternativas e textos desatualizados pela H19).
+- Commits (`db424c5..1628d0c` e o commit de fechamento; H19 e plano em `40620b9`, `74db691`, `e5c7c9f`):
+  - Task 1 (porta `cancelOperation`, `FAKE_PSP`, pedido `CANCEL_TERMINAL_OPERATION` gravado no vencimento e enviado depois do commit, conciliação pela order, contrato de `chargeStatus`/`held`): `2b9bdcb`, `a2d4e4a`;
+  - Task 2 (estorno Smart POS pela `refundOperation`, só total, verificação pelo `refunds[]` da order, marcador do `409`, `REFUNDED` na consulta pós-confirmação, §12.2 e matriz): `af7f957`, `05fabdd`;
+  - Task 3 (`refundSupport` do Smart POS `SUPPORTED`, pedido de reembolso de cartão pela conta com aprovação, `REFUND_PARTIAL_NOT_SUPPORTED`, H14 c no `/refund` manual): `cb4f0d1`, `49ba4f9`;
+  - fim da etapa: `5321305` (testador), `1628d0c` (correção da revisão final).
+- Revisão final (`db424c5..49ba4f9`, `revisor-seguranca`, opus): **aprovado com ressalvas, pronto para merge**, 0 Crítico, 1 Importante (sem teste o `DISMISSED` com marca + order aprovada sem reembolso e a corrida de dois estornos: coberto pelo testador em `5321305`) e 6 Menores; M-1, M-2 (as recusas do provedor sem conexão e da intenção segura passam a vir antes da aprovação, como o contrato diz), M-4 e M-5 corrigidos em `1628d0c`; M-3 e M-6 na "Dívida". Sem Crítico, sem re-revisão: o orquestrador conferiu no diff. Testador de etapa (opus): 13 testes de ataque (`TerminalRefundAttackTest`, `CardRefundRequestAttackTest`), nenhum defeito de produção.
+- Critérios verificados:
+  - estorno Smart POS sem aprovação → `403 APPROVAL_REQUIRED`; com aprovação, auditado com solicitante e aprovador; aprovação de outro recebimento, aprovador sem permissão e solicitante como aprovador recusados; parcial → `422 REFUND_PARTIAL_NOT_SUPPORTED` antes da aprovação: `CardRefundRequestTest`, `CardRefundRequestAttackTest`, `TerminalRefundOrdersTest`, `TerminalRefundAttackTest`, `IntegratedManualRefundTest`, `TerminalRefundSupportTest`;
+  - a order da intenção Smart POS vencida é cancelada no terminal pelo `FAKE_PSP` (um `POST …/cancel`, mesma chave nas repetições, `409` sem alerta, falha definitiva com alerta) e a aprovação achada depois vira divergência uma vez: `TerminalCancelTest`, `FakePspTerminalCancelWireTest`, `TerminalCancelMigrationTest`;
+  - estorno confirmado e recusado pela verificação da order, `REFUNDED` na consulta pós-confirmação e migrações sobre linhas existentes: `TerminalRefundChecksTest`, `TerminalRefundStateTest`, `TerminalRefundMigrationTest`, `CardRefundRequestMigrationTest`;
+  - gate `./gradlew build` no `49ba4f9`: BUILD SUCCESSFUL in 24m 22s, 5975 testes, 0 falhas; gate do fechamento: ver a última linha deste handoff; `check-api-breaking.sh main` sem `ERR` (descrições e o valor `CANCEL_TERMINAL_OPERATION` num `x-extensible-enum`); `check_test_integrity.py --base db424c5` sem apontamento; `osv-scanner` 2.7.1 (`-L` nos dois lockfiles): 430 + 74 pacotes, "No issues found", lockfiles sem mudança.
+- Decisões para o usuário (tomadas pela opção recomendada e revisáveis):
+  - **H19:** a E24 foi dividida por modo; a E25 (estorno TEF) criada. Custo se errada: só organização.
+  - **Estorno de cartão só total, uma devolução por venda** (`PAYMENT_REFUND_PARTIAL_NOT_SUPPORTED` no `payments`, `REFUND_PARTIAL_NOT_SUPPORTED` na conta, antes da aprovação). Custo: o estorno parcial espera a E10.
+  - **Estorno Smart POS pela porta do terminal** (`refundOperation`), reaproveitando a devolução da E16; alternativas descartadas: capacidade própria `CardRefundProvider`; estender `RefundProvider` pelo id da order. Custo (D8): um adquirente sem API de reembolso implementaria o `TerminalProvider` pela metade.
+  - **`/refund` manual de recebimento Smart POS** passa a `422 REFUND_REQUIRES_PROVIDER` (H14 c, decidida pelo usuário); o TEF segue manual até a E25.
+  - **Recusas do provedor antes da aprovação** também no Pix (M-2): `PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED` e `PAYMENT_REFUND_NOT_SUPPORTED` antes do `403`.
+  - **`chargeStatus = SUCCEEDED` mantido** no pagamento estornado (o estorno é o pedido de reembolso e a linha de reembolso).
+  - **Estorno recusado pelo adquirente (fora dos 90 dias) sem caminho manual na conta** (o `refundSupport` segue `SUPPORTED`, H14 c): mesmo beco do Pix desde a E17; proposta: a E04 ou a E05 abre o reembolso manual com prova da recusa. Custo até lá: uma devolução feita por outro meio não se registra na conta.
+  - **Custos aceitos** (§12.2, E24): a versão anterior da `api` não lê `CANCEL_TERMINAL_OPERATION`, `REFUNDED` nem o método de cartão no pedido de reembolso (rollback); a order achada pela conciliação depois de um vencimento `NotFound` não é cancelada; um reembolso feito fora do servidor é tomado como o nosso na conciliação do pedido; a order `REFUNDED` sem devolução nossa segura a intenção na hora (`UNKNOWN_STATE`); o `404` da order na conciliação do cancelamento é `Ambiguous`.
+- Dívida: M-3 (a intenção `EXPIRED` aprovada tarde e reembolsada no terminal antes de a verificação ver a aprovação vira `UNKNOWN_OUTCOME`, sem `CARD_APPROVED_AFTER_FINAL`; E05); M-6 (o `CHECK` de `remote_ref` livre do `REFUND` não recusa PAN no banco, só na aplicação). Não atacado pelo testador: vencimento × aprovação × cancelamento; estorno × verificação pós-confirmação; dois `POST /refund-requests` simultâneos; estorno depois de um reembolso manual anterior; token de aprovação expirado ou reusado; corpo malformado no cancelamento.
+- Notas para a próxima etapa:
+  - **E25:** o pedido de reembolso já aceita `CREDIT_CARD`/`DEBIT_CARD` (`refund_request_method_ck`); o TEF ainda dá `PAYMENT_REFUND_NOT_SUPPORTED` no pedido integrado (agora antes da aprovação) e o `/refund` manual o aceita; a virada é o `refundSupport` do TEF e o reporte em duas fases do estorno.
+  - **E23:** a porta `cancelOperation(orderId)` serve à liberação da pré-autorização Smart POS; o pedido `CANCEL_TERMINAL_OPERATION` é por intenção (`provider_request.payment_intent_id NOT NULL`), então a pré-autorização precisa do próprio pedido.
+  - **E05:** M-3; as intenções seguras pela order `REFUNDED` sem devolução nossa; o estorno recusado sem caminho manual.
+  - **E10:** a semântica real da API Orders (cancelar, reembolsar, `refunds[]`, pagamento `refunded`, janela de 90 dias, reembolso parcial) não foi conferida na fonte.
 
 ---
 
@@ -1924,3 +1946,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-11-29 (orquestrador, oitavo lote, cadeia automática): H18 decidida por delegação do usuário: a E19 foi dividida (fica com a pré-autorização e a captura no TEF, no `payments`) e as etapas novas E24 (cancelamento e estorno de cartão com aprovação) e E23 (pré-autorização e captura no Smart POS) foram criadas; a E04 e a E10 passam a depender delas. O M7 passa a ter 24 etapas. E19 `#em-andamento`. Nenhuma tag de etapa não executada mudou.
 - 2026-11-29 (orquestrador, oitavo lote, cadeia automática): E19 `#concluida` (pré-autorização e captura de cartão no TEF, no `payments`); heap dos testes em 3g.
 - 2026-11-30 (orquestrador, nono lote, cadeia automática): H19 decidida por delegação do usuário: a E24 foi dividida por modo (fica com o Smart POS) e a etapa nova E25 (estorno de cartão TEF com aprovação) criada; a E04 e a E10 passam a depender dela. O M7 passa a ter 25 etapas. E24 `#em-andamento`. Nenhuma tag de etapa não executada mudou.
+- 2026-11-30 (orquestrador, nono lote, cadeia automática): E24 `#concluida` (cancelamento da order vencida e estorno de cartão Smart POS com aprovação).
