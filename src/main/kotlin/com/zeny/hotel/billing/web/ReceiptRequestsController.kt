@@ -118,8 +118,11 @@ class ReceiptRequestsController(
                 "segurada por divergência (`held`). No cartão, `card.chargeStatus` diz a situação da cobrança (a " +
                 "recusa ou o vencimento no terminal deixam o pedido `AWAITING_PAYMENT`), e no Smart POS " +
                 "`card.requestStatus` e `card.held` dizem o envio da order e se a intenção está segura à espera da " +
-                "conciliação. Exige `billing.folios.read`. Inexistente nesta conta: 404 " +
-                "`RECEIPT_REQUEST_NOT_FOUND`.",
+                "conciliação. No Smart POS, com `EXPIRED` sem `held`, se a order chegou ao terminal o servidor pediu " +
+                "o cancelamento dela; uma aprovação que ainda aconteça vira divergência e vai à conciliação (E05), " +
+                "e vale conferir no terminal antes de cobrar de novo. O `chargeStatus` de um pagamento registrado " +
+                "é a situação da cobrança e fica `SUCCEEDED` mesmo depois de um estorno. " +
+                "Exige `billing.folios.read`. Inexistente nesta conta: 404 `RECEIPT_REQUEST_NOT_FOUND`.",
     )
     fun get(
         @PathVariable folioId: UUID,

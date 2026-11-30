@@ -5251,8 +5251,12 @@ paths:
         o, `card.chargeStatus` diz a situação da cobrança (a recusa ou o vencimento\
         \ no terminal deixam o pedido `AWAITING_PAYMENT`), e no Smart POS `card.requestStatus`\
         \ e `card.held` dizem o envio da order e se a intenção está segura à espera\
-        \ da conciliação. Exige `billing.folios.read`. Inexistente nesta conta: 404\
-        \ `RECEIPT_REQUEST_NOT_FOUND`."
+        \ da conciliação. No Smart POS, com `EXPIRED` sem `held`, se a order chegou\
+        \ ao terminal o servidor pediu o cancelamento dela; uma aprovação que ainda\
+        \ aconteça vira divergência e vai à conciliação (E05), e vale conferir no\
+        \ terminal antes de cobrar de novo. O `chargeStatus` de um pagamento registrado\
+        \ é a situação da cobrança e fica `SUCCEEDED` mesmo depois de um estorno.\
+        \ Exige `billing.folios.read`. Inexistente nesta conta: 404 `RECEIPT_REQUEST_NOT_FOUND`."
       operationId: getReceiptRequest
       parameters:
       - in: path
@@ -19020,7 +19024,13 @@ components:
           description: "A situação da cobrança no `payments`: `PENDING`, `SUCCEEDED`,\
             \ `FAILED` (recusada ou cancelada no terminal) ou `EXPIRED`. A recusa\
             \ e o vencimento não mudam o pedido (`AWAITING_PAYMENT`): lê-se aqui,\
-            \ para esperar ou abrir outro pedido. A lista pode crescer (`x-extensible-enum`):\
+            \ para esperar ou abrir outro pedido. No Smart POS, `EXPIRED` sem `held`\
+            \ quer dizer que a intenção venceu: se a order chegou ao terminal, o servidor\
+            \ pediu o cancelamento dela, e uma aprovação que ainda aconteça vira divergê\
+            ncia e vai à conciliação (E05); confira no terminal antes de cobrar de\
+            \ novo. Num pagamento registrado, `chargeStatus` é a situação da cobranç\
+            a e fica `SUCCEEDED` mesmo depois de um estorno (o estorno é o pedido\
+            \ de reembolso e a linha de reembolso). A lista pode crescer (`x-extensible-enum`):\
             \ trate um valor desconhecido sem falhar."
           x-extensible-enum:
           - PENDING
@@ -19035,7 +19045,10 @@ components:
             \ e `held`, não cobre de novo, espere a conciliação; `EXPIRED` ou `FAILED`\
             \ e `held`, o dinheiro pode ter saído: um novo pedido só depois de conferir;\
             \ `SUCCEEDED` e `held`, o pagamento vale, e a conciliação confere o que\
-            \ o adquirente mostrou depois."
+            \ o adquirente mostrou depois. `EXPIRED` sem `held`: se a order chegou\
+            \ ao terminal, o servidor pediu o cancelamento dela; uma aprovação que\
+            \ ainda aconteça vira divergência e vai à conciliação (E05), então confira\
+            \ no terminal antes de cobrar de novo."
           nullable: true
         mode:
           type: string
@@ -27150,6 +27163,7 @@ components:
           - CREATE_PIX_CHARGE
           - REFUND
           - START_TERMINAL_OPERATION
+          - CANCEL_TERMINAL_OPERATION
         provider:
           type: string
           description: Código do provedor integrado.
