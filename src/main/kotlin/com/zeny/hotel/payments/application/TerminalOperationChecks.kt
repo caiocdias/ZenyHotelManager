@@ -4,6 +4,7 @@ import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentProviderEnvironment
+import com.zeny.hotel.payments.domain.ProviderRequestOperation
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import com.zeny.hotel.shared.ExceptionClasses
@@ -600,10 +601,19 @@ class TerminalOperationChecks(
         proof: ExpiryProof,
     ): TerminalCheckOutcome =
         if (expirations.expire(state.intentId, proof)) {
+            sendCancellation(state.intentId)
             TerminalCheckOutcome.Expired
         } else {
             TerminalCheckOutcome.NotApplicable
         }
+
+    /**
+     * O cancelamento da order, pedido na transação do vencimento (E24 do M7), sai agora, fora de transação; se não
+     * sair, o job dos pedidos o repete com a mesma chave. Sem pedido (a order nunca foi enviada), nada.
+     */
+    private fun sendCancellation(intentId: PaymentIntentId) {
+        requests.findByIntent(intentId, ProviderRequestOperation.CANCEL_TERMINAL_OPERATION)?.let { sender.send(it.id) }
+    }
 
     private fun record(
         state: OperationState,

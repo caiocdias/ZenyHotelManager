@@ -1,5 +1,6 @@
 package com.zeny.hotel.payments.infrastructure
 
+import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentProviderEnvironment
 import com.zeny.hotel.payments.application.PaymentProviderRequestStore
@@ -35,6 +36,14 @@ interface PaymentProviderRequestJpaRepository : JpaRepository<PaymentProviderReq
         reference: String,
     ): PaymentProviderRequest?
 
+    @Query(
+        "SELECT r FROM PaymentProviderRequest r WHERE r.paymentIntentIdValue = :intent AND r.operation = :operation",
+    )
+    fun findByIntent(
+        intent: UUID,
+        operation: ProviderRequestOperation,
+    ): PaymentProviderRequest?
+
     @Query("SELECT r FROM PaymentProviderRequest r WHERE r.id > :after ORDER BY r.id")
     fun after(
         after: UUID,
@@ -56,6 +65,7 @@ interface PaymentProviderRequestJpaRepository : JpaRepository<PaymentProviderReq
  * lida antes da tomada não grava por cima dela.
  */
 @Component
+@Suppress("TooManyFunctions") // um método por consulta ou compare-and-set do pedido
 class JpaPaymentProviderRequestStore(
     private val requests: PaymentProviderRequestJpaRepository,
     private val entityManager: EntityManager,
@@ -99,6 +109,12 @@ class JpaPaymentProviderRequestStore(
 
     @Transactional(readOnly = true)
     override fun find(id: UUID): PaymentProviderRequest? = requests.findById(id).orElse(null)
+
+    @Transactional(readOnly = true)
+    override fun findByIntent(
+        intentId: PaymentIntentId,
+        operation: ProviderRequestOperation,
+    ): PaymentProviderRequest? = requests.findByIntent(intentId.value, operation)
 
     override fun page(
         status: ProviderRequestStatus?,

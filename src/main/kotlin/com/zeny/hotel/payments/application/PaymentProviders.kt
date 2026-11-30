@@ -128,6 +128,14 @@ interface TerminalProvider : ProviderCapability {
         externalReference: String,
         correlationRef: String,
     ): List<TerminalOperationStatus>
+
+    /**
+     * Cancela no terminal a order [cancel] (`POST /v1/orders/{orderId}/cancel`, chave idempotente = `cancelId`, com o
+     * cancelamento permitido também da order já no terminal): repetir com o mesmo `cancelId` nunca cancela duas vezes.
+     * Segue o contrato das escritas de [ProviderCapability]. A order já final (`409`) é
+     * [TerminalCancelResult.NotCancelable], nunca falha; a resposta que não é a order pedida é `UNKNOWN_OUTCOME`.
+     */
+    fun cancelOperation(cancel: TerminalOperationCancel): TerminalCancelResult
 }
 
 /** As transações do provedor num período, para a conciliação (o provedor falso a implementa na E05). */
@@ -293,6 +301,39 @@ data class NewTerminalOperation(
         require(ProviderIds.isRemoteTerminalId(terminalRef)) { "Id do terminal fora do padrão" }
         require(amount.isPositive()) { "Valor do pedido não positivo" }
     }
+}
+
+/**
+ * O cancelamento de uma order no terminal: o id da order ([orderId], nunca com cara de número de cartão), a referência
+ * do pedido de cancelamento ([cancelId], gerada pelo servidor: é a chave idempotente) e a de correlação do registro.
+ */
+data class TerminalOperationCancel(
+    val orderId: String,
+    val cancelId: String,
+    val correlationRef: String,
+) {
+    init {
+        require(ProviderIds.isOrderId(orderId) && !CardNumbers.looksLikeCardNumber(orderId)) {
+            "Id da order fora do padrão"
+        }
+        require(ProviderIds.isServerReference(cancelId)) { "Id do cancelamento fora do padrão do servidor" }
+    }
+}
+
+/** O que o adquirente respondeu ao cancelamento da order. */
+sealed interface TerminalCancelResult {
+    /** `200`: a order foi cancelada. */
+    data class Canceled(
+        val status: TerminalOperationStatus,
+    ) : TerminalCancelResult
+
+    /** `202`: o cancelamento foi aceito com a order já no terminal (o terminal a retira). */
+    data class Accepted(
+        val status: TerminalOperationStatus,
+    ) : TerminalCancelResult
+
+    /** `409`: a order já está final (processada, por exemplo): não há o que cancelar. */
+    data object NotCancelable : TerminalCancelResult
 }
 
 /** A situação de um pedido ao terminal (a da order, fechada; o que não se mapeia é `UNKNOWN_OUTCOME`). */

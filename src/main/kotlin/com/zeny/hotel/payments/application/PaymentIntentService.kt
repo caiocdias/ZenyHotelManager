@@ -148,6 +148,7 @@ class PaymentIntentService(
     private val terminalOperations: TerminalOperations,
     private val tokens: CardTokens,
     private val cardAuthorizations: CardAuthorizations,
+    private val providerRequests: PaymentRequests,
 ) : PaymentsApi {
     @Audited(PaymentsAudit.START_INTENT)
     @Transactional
@@ -210,6 +211,9 @@ class PaymentIntentService(
         audit.track(PaymentsAudit.PAYMENT_INTENT, intent.id.value) { intent.auditState() }
         intent.expire(now)
         store.flush()
+        // A order Smart POS que a consulta ainda viu pendente é cancelada no terminal (E24 do M7): o pedido entra na
+        // mesma transação e quem verifica o envia depois do commit. Sem order enviada (Pix, ou nunca enviada), nada.
+        if (proof == ExpiryProof.NotPaid) providerRequests.enqueueTerminalCancel(intentId)
         return true
     }
 
