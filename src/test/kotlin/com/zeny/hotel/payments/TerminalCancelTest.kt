@@ -7,6 +7,7 @@ import com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor
 import com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo
 import com.zeny.hotel.iam.IamTestConfiguration
 import com.zeny.hotel.iam.IamTestSupport
+import com.zeny.hotel.iam.TestGrant
 import com.zeny.hotel.payments.TerminalCheckTestSupport.Companion.order
 import com.zeny.hotel.payments.TerminalCheckTestSupport.Companion.payment
 import com.zeny.hotel.payments.application.PaymentProviderRequestStore
@@ -15,6 +16,7 @@ import com.zeny.hotel.payments.application.RequestSendOutcome
 import com.zeny.hotel.payments.application.TerminalCheckOutcome
 import com.zeny.hotel.payments.application.TerminalOperationChecks
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
+import com.zeny.hotel.shared.PermissionScope.ALL
 import com.zeny.hotel.testsupport.IntegrationTest
 import com.zeny.hotel.testsupport.MutableClock
 import com.zeny.hotel.testsupport.MutableClockConfiguration
@@ -218,6 +220,13 @@ class TerminalCancelTest(
 
     @Test
     fun `a definitive refusal fails the request`() {
+        val manager =
+            iam.createUserWith(
+                TestGrant(
+                    PaymentsPermissions.permissions.single { it.code == PaymentsPermissions.INTEGRATION_MANAGE },
+                    ALL,
+                ),
+            )
         val sent = pendingOrder()
         stubCancel(sent.orderId, 400)
 
@@ -226,6 +235,13 @@ class TerminalCancelTest(
         val row = cancelRows(sent.intentId).single()
         row.status shouldBe ProviderRequestStatus.FAILED
         row.lastFailure.shouldNotBeNull() shouldBe "VALIDATION"
+        jdbc
+            .sql(
+                "SELECT body FROM notifications.notification " +
+                    "WHERE type = 'notifications.integration-failure' AND recipient_id = :user",
+            ).param("user", manager.id.value)
+            .query(String::class.java)
+            .list() shouldBe listOf("Provedor FAKE_PSP: cancelamento da operação no terminal — falhou (VALIDATION)")
     }
 
     @Test

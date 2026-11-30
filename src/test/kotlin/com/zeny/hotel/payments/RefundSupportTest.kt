@@ -85,7 +85,7 @@ class RefundSupportTest(
     }
 
     @Test
-    fun `a card sold on the Smart POS terminal is not supported until the card refund`() {
+    fun `a terminal card intent without a terminal operation is not supported`() {
         // A venda que a verificação pela consulta grava (E18): a intenção do provedor de cartão confirmada sem
         // endToEndId, com a transação de cartão SMART_POS do provedor.
         val intent = fakePspIntent(PaymentIntentStatus.SUCCEEDED, endToEndId = null)

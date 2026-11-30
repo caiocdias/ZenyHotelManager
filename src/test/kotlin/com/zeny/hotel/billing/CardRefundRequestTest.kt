@@ -174,4 +174,28 @@ class CardRefundRequestTest(
         results.view(paid.folio, paid.payment)["refundableAmount"].asString() shouldBe total
         refunds.request(paid.folio, paid.payment, total, manager.auth).status shouldBe 201
     }
+
+    @Test
+    fun `a held sale or a provider without a connection is refused before the approval`() {
+        val held = sales.paid()
+        val open = sales.paid()
+        val clerk = refunds.clerk()
+        jdbc
+            .sql("UPDATE payments.terminal_operation SET held_reason = 'UNKNOWN_STATE' WHERE intent_id = :id")
+            .param("id", held.requested.intentId.value)
+            .update() shouldBe 1
+
+        with(billing) {
+            refunds.request(held.folio, held.payment, total, clerk.auth).problem(422, "PAYMENT_REFUND_NOT_SUPPORTED")
+        }
+        jdbc.resetFakePspSettings()
+        with(billing) {
+            refunds
+                .request(open.folio, open.payment, total, clerk.auth)
+                .problem(422, "PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED")
+        }
+
+        refunds.requestRows(held.folio) shouldBe 0L
+        refunds.requestRows(open.folio) shouldBe 0L
+    }
 }

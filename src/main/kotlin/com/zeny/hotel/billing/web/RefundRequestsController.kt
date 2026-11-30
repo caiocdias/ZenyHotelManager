@@ -29,6 +29,7 @@ import java.net.URI
 import java.util.UUID
 
 /**
+ * Pedidos de reembolso integrado na conta (E17 do M7): pedir a devolução de um recebimento que entrou pelo provedor
  * (Pix ou cartão Smart POS, só total) e ler o pedido com a situação da devolução. Pedir é ação **sensível** (a do
  * reembolso manual: step-up por aprovação de superior, RN-12) e exige o turno de caixa aberto do próprio usuário;
  * ler, `billing.folios.read`. O
