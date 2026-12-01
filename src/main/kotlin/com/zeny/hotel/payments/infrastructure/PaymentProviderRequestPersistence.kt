@@ -1,5 +1,6 @@
 package com.zeny.hotel.payments.infrastructure
 
+import com.zeny.hotel.payments.CardAuthorizationId
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentProviderEnvironment
@@ -44,13 +45,29 @@ interface PaymentProviderRequestJpaRepository : JpaRepository<PaymentProviderReq
         operation: ProviderRequestOperation,
     ): PaymentProviderRequest?
 
-    @Query("SELECT r FROM PaymentProviderRequest r WHERE r.id > :after ORDER BY r.id")
+    @Query(
+        "SELECT r FROM PaymentProviderRequest r WHERE r.cardAuthorizationIdValue = :authorization " +
+            "AND r.operation = :operation",
+    )
+    fun findByAuthorization(
+        authorization: UUID,
+        operation: ProviderRequestOperation,
+    ): PaymentProviderRequest?
+
+    // Só os pedidos de intenção: os da pré-autorização não aparecem na API de pedidos (D5 da E23 do M7).
+    @Query(
+        "SELECT r FROM PaymentProviderRequest r WHERE r.paymentIntentIdValue IS NOT NULL AND r.id > :after " +
+            "ORDER BY r.id",
+    )
     fun after(
         after: UUID,
         pageable: Pageable,
     ): List<PaymentProviderRequest>
 
-    @Query("SELECT r FROM PaymentProviderRequest r WHERE r.status = :status AND r.id > :after ORDER BY r.id")
+    @Query(
+        "SELECT r FROM PaymentProviderRequest r WHERE r.paymentIntentIdValue IS NOT NULL AND r.status = :status " +
+            "AND r.id > :after ORDER BY r.id",
+    )
     fun afterWithStatus(
         status: ProviderRequestStatus,
         after: UUID,
@@ -85,16 +102,17 @@ class JpaPaymentProviderRequestStore(
             .sql(
                 """
                 INSERT INTO payments.provider_request
-                    (id, operation, provider, payment_intent_id, refund_id, idempotency_reference, status, attempts,
-                     next_attempt_at, in_flight, created_at, updated_at, version)
-                VALUES (:id, :operation, :provider, :intent, :refund, :reference, :status, 0, :nextAttemptAt, false,
-                        :createdAt, :updatedAt, 0)
+                    (id, operation, provider, payment_intent_id, card_authorization_id, refund_id,
+                     idempotency_reference, status, attempts, next_attempt_at, in_flight, created_at, updated_at, version)
+                VALUES (:id, :operation, :provider, :intent, :authorization, :refund, :reference, :status, 0,
+                        :nextAttemptAt, false, :createdAt, :updatedAt, 0)
                 ON CONFLICT DO NOTHING
                 """.trimIndent(),
             ).param("id", request.id)
             .param("operation", request.operation.name)
             .param("provider", request.provider.value)
-            .param("intent", request.paymentIntentId.value)
+            .param("intent", request.paymentIntentId?.value)
+            .param("authorization", request.cardAuthorizationId?.value)
             .param("refund", request.refundId)
             .param("reference", request.idempotencyReference)
             .param("status", request.status.name)
@@ -115,6 +133,12 @@ class JpaPaymentProviderRequestStore(
         intentId: PaymentIntentId,
         operation: ProviderRequestOperation,
     ): PaymentProviderRequest? = requests.findByIntent(intentId.value, operation)
+
+    @Transactional(readOnly = true)
+    override fun findByAuthorization(
+        authorizationId: CardAuthorizationId,
+        operation: ProviderRequestOperation,
+    ): PaymentProviderRequest? = requests.findByAuthorization(authorizationId.value, operation)
 
     override fun page(
         status: ProviderRequestStatus?,

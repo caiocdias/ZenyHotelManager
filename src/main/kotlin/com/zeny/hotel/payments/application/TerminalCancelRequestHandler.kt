@@ -51,7 +51,7 @@ class TerminalCancelRequestHandler(
     /** O id da order que o pedido de início gravou; sem ele (pedido não enviado), nada sai. */
     private fun orderIdOf(request: PaymentProviderRequest): String =
         requests
-            .findByIntent(request.paymentIntentId, ProviderRequestOperation.START_TERMINAL_OPERATION)
+            .findByIntent(request.requireIntent(), ProviderRequestOperation.START_TERMINAL_OPERATION)
             ?.takeIf { it.status == ProviderRequestStatus.SENT }
             ?.remoteRef
             ?: throw LocalRequestFailure(LocalRequestFailure.REQUEST_INVALID)

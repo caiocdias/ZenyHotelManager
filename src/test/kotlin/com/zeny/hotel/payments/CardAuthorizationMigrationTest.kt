@@ -46,7 +46,7 @@ class CardAuthorizationMigrationTest(
         val rejected =
             mapOf(
                 "status" to { c: JdbcClient -> authorization(c, status = "OPEN") },
-                "mode" to { c: JdbcClient -> authorization(c, mode = "SMART_POS") },
+                "mode" to { c: JdbcClient -> authorization(c, mode = "ANY") },
                 "zero amount" to { c: JdbcClient -> authorization(c, amount = "0.00") },
                 "negative captured" to { c: JdbcClient -> authorization(c, captured = "-1.00") },
                 "pending with a captured amount" to { c: JdbcClient -> authorization(c, captured = "1.00") },

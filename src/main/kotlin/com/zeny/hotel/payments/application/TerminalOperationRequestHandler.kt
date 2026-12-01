@@ -87,11 +87,11 @@ class TerminalOperationRequestHandler(
     }
 
     private fun intentOf(request: PaymentProviderRequest) =
-        intents.intent(request.paymentIntentId) ?: throw LocalRequestFailure(LocalRequestFailure.REQUEST_INVALID)
+        intents.intent(request.requireIntent()) ?: throw LocalRequestFailure(LocalRequestFailure.REQUEST_INVALID)
 
     /** O id do terminal gravado na criação da intenção. */
     private fun terminalRefOf(request: PaymentProviderRequest): String =
-        operations.find(request.paymentIntentId)?.terminalRef
+        operations.find(request.requireIntent())?.terminalRef
             ?: throw LocalRequestFailure(LocalRequestFailure.REQUEST_INVALID)
 
     private fun capability(request: PaymentProviderRequest): TerminalProvider =

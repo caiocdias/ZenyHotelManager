@@ -132,7 +132,10 @@ class FakePspPaymentProvider(
             remoteRefOf = { it.orderId },
         ) { _, tree ->
             orderOf(tree)?.takeIf {
-                it.externalReference == op.operationId && it.terminalRef == op.terminalRef && it.amount == op.amount
+                it.externalReference == op.operationId &&
+                    it.terminalRef == op.terminalRef &&
+                    it.amount == op.amount &&
+                    it.capture == op.capture
             }
         }
 

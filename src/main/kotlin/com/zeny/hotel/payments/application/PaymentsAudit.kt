@@ -33,6 +33,10 @@ object PaymentsAudit {
     const val CARD_AUTHORIZATION_REPORT = "payments.card-authorization.report"
     const val EXPIRE_CARD_AUTHORIZATION = "payments.card-authorization.expire"
 
+    /** A pré-autorização Smart POS aprovada ou recusada pela consulta ao provedor (E23 do M7; ator: o sistema). */
+    const val AUTHORIZE_CARD_AUTHORIZATION = "payments.card-authorization.authorize"
+    const val DECLINE_CARD_AUTHORIZATION = "payments.card-authorization.decline"
+
     /** O início da captura (a intenção de captura) e a liberação reportada pelo terminal (E19 do M7). */
     const val START_CARD_CAPTURE = "payments.card-authorization.capture"
     const val RELEASE_CARD_AUTHORIZATION = "payments.card-authorization.release"

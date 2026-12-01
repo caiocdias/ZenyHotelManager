@@ -212,10 +212,33 @@ interface PaymentsApi {
      * Inicia a pré-autorização de cartão no terminal TEF [request] (E19 do M7): um agregado próprio, que não é intenção
      * de pagamento e nunca publica [PaymentSucceeded]. Grava-a `PENDING`, com a janela do reporte de agora mais
      * [CardAuthorizationRequest.expiresIn] (padrão `zeny.payments.tef.intent-validity`). Recusas, sem gravar nada:
-     * Smart POS, `422 CARD_AUTHORIZATION_MODE_NOT_SUPPORTED`; TEF desligado, `422 PAYMENT_TEF_NOT_ENABLED`; valor fora
-     * de 0,01 a 1.000.000,00 ou janela fora de 1 a 60 minutos, `400 PAYMENT_INTENT_INVALID`.
+     * TEF desligado, `422 PAYMENT_TEF_NOT_ENABLED`; valor fora de 0,01 a 1.000.000,00 ou janela fora de 1 a 60 minutos,
+     * `400 PAYMENT_INTENT_INVALID`; terminal no TEF, ou Smart POS sem terminal, `400 PAYMENT_INTENT_INVALID`.
+     *
+     * **Smart POS** (E23 do M7): [CardAuthorizationRequest.terminal] é o apelido de `zeny.payments.smart-
+     * pos.terminals`; grava a pré-autorização `PENDING` com a janela do pedido de agora mais
+     * [CardAuthorizationRequest.expiresIn] (padrão `zeny.payments.smart-pos.intent-validity`), a linha do terminal
+     * (apelido e id do terminal no adquirente resolvido agora) e o pedido da order `MANUAL`, na transação de quem
+     * chama; nada sai para o provedor aqui: depois que ela retorna (nunca num `afterCommit`), [sendCardAuthorization].
+     * Sem provedor de cartão escolhido, ou ele sem conexão: `422 PAYMENT_CARD_PROVIDER_NOT_CONFIGURED`; apelido fora da
+     * configuração: `400 CARD_TERMINAL_UNKNOWN`. O resultado do terminal não é reportável:
+     * [reportCardAuthorizationResult], [reportCardAuthorizationRelease] e [startCardCapture] numa pré-autorização Smart
+     * POS são `422 CARD_AUTHORIZATION_MODE_NOT_SUPPORTED`, antes de qualquer outra conferência (a captura e a liberação
+     * do Smart POS são da E26).
      */
     fun startCardAuthorization(request: CardAuthorizationRequest): CardAuthorizationView
+
+    /**
+     * Envia ao terminal a order de pré-autorização [authorizationId] iniciada por [startCardAuthorization] no modo
+     * Smart POS (E23 do M7) e devolve a leitura do terminal: o pedido enviado, ainda pendente (o envio é repetido
+     * depois pelo job, com conciliação pela busca) ou recusado. Só leva a order `MANUAL`: quem confirma a pré-
+     * autorização é a verificação pela consulta. **Fora de transação** (dentro de uma: `IllegalStateException`). Pré-
+     * autorização que não é do Smart POS ou inexistente: `IllegalArgumentException` (erro de programação).
+     */
+    fun sendCardAuthorization(authorizationId: CardAuthorizationId): CardAuthorizationTerminalView
+
+    /** A leitura do terminal da pré-autorização [authorizationId]; `null` se ela não existe ou é do TEF. */
+    fun cardAuthorizationTerminal(authorizationId: CardAuthorizationId): CardAuthorizationTerminalView?
 
     /**
      * Aplica o [report] do terminal à pré-autorização [authorizationId], no contrato de duas fases do TEF (como
@@ -549,9 +572,10 @@ enum class CardAuthorizationStatus {
 }
 
 /**
- * Uma pré-autorização de cartão nova (E19 do M7): a finalidade e o destino opacos (o destino é também o da captura), o
- * valor de 0,01 a 1.000.000,00, o modo (só o TEF) e a janela do reporte de 1 a 60 minutos ([expiresIn]; nula, a padrão
- * `zeny.payments.tef.intent-validity`).
+ * Uma pré-autorização de cartão nova (E19 e E23 do M7): a finalidade e o destino opacos (o destino é também o da
+ * captura), o valor de 0,01 a 1.000.000,00, o modo (TEF ou Smart POS) e a janela de 1 a 60 minutos ([expiresIn]; nula,
+ * a padrão do modo: `zeny.payments.tef.intent-validity` ou `zeny.payments.smart-pos.intent-validity`). [terminal] é o
+ * apelido do terminal Smart POS: obrigatório no Smart POS e proibido no TEF.
  */
 data class CardAuthorizationRequest(
     val purpose: PaymentPurpose,
@@ -559,6 +583,20 @@ data class CardAuthorizationRequest(
     val amount: Money,
     val mode: CardMode = CardMode.TEF,
     val expiresIn: Duration? = null,
+    val terminal: String? = null,
+)
+
+/**
+ * A pré-autorização Smart POS no terminal (E23 do M7), como a [TerminalOperationView] da venda: o apelido do terminal
+ * ([terminal], nunca o id dele no adquirente), a situação do envio do pedido de início da order ([requestStatus]) e se
+ * a pré-autorização está segura ([held]: a order achada não casa, ou a situação seguiu desconhecida, e ela espera a
+ * conciliação). Quem a segura é a busca do pedido e a verificação pela consulta.
+ */
+data class CardAuthorizationTerminalView(
+    val authorizationId: CardAuthorizationId,
+    val terminal: String,
+    val requestStatus: TerminalOperationRequestStatus,
+    val held: Boolean,
 )
 
 /**

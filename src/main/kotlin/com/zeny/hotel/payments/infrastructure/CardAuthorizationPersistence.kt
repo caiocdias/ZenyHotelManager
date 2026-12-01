@@ -12,6 +12,7 @@ import com.zeny.hotel.payments.application.CardAuthorizationStore
 import com.zeny.hotel.payments.domain.CardAuthorization
 import com.zeny.hotel.payments.domain.CardAuthorizationReport
 import com.zeny.hotel.payments.domain.CardAuthorizationReportKind
+import com.zeny.hotel.payments.domain.CardAuthorizationReportSource
 import com.zeny.hotel.shared.Money
 import com.zeny.hotel.shared.UserId
 import org.springframework.jdbc.core.simple.JdbcClient
@@ -67,7 +68,7 @@ class JdbcCardAuthorizationStore(
                     UPDATE payments.card_authorization SET status = :status, valid_until = :validUntil,
                         terminal_id = :terminal, acquirer = :acquirer, nsu = :nsu,
                         authorization_code = :authorization, brand = :brand, last4 = :last4,
-                        captured_amount = :captured, released_amount = :released, updated_at = :updatedAt,
+                        provider_payment_id = :providerPayment, captured_amount = :captured, released_amount = :released, updated_at = :updatedAt,
                         version = version + 1
                     WHERE id = :id
                     """.trimIndent(),
@@ -80,6 +81,7 @@ class JdbcCardAuthorizationStore(
                 .param("authorization", authorization.authorizationCode, Types.VARCHAR)
                 .param("brand", authorization.brand, Types.VARCHAR)
                 .param("last4", authorization.last4, Types.CHAR)
+                .param("providerPayment", authorization.providerPaymentId, Types.VARCHAR)
                 .param("captured", authorization.capturedAmount.amount)
                 .param("released", authorization.releasedAmount.amount)
                 .param("updatedAt", authorization.updatedAt.utc())
@@ -94,8 +96,8 @@ class JdbcCardAuthorizationStore(
     ): List<CardAuthorizationId> =
         jdbc
             .sql(
-                "SELECT id FROM payments.card_authorization WHERE status = 'PENDING' AND report_expires_at <= :now " +
-                    "ORDER BY report_expires_at, id LIMIT :limit",
+                "SELECT id FROM payments.card_authorization WHERE mode = 'TEF' AND status = 'PENDING' " +
+                    "AND report_expires_at <= :now ORDER BY report_expires_at, id LIMIT :limit",
             ).param("now", now.utc())
             .param("limit", limit)
             .query { rs, _ -> CardAuthorizationId(checkNotNull(rs.getObject("id", UUID::class.java))) }
@@ -128,6 +130,7 @@ class JdbcCardAuthorizationStore(
             getString("authorization_code"),
             getString("brand"),
             getString("last4"),
+            getString("provider_payment_id"),
             Money.of(getBigDecimal("captured_amount")),
             Money.of(getBigDecimal("released_amount")),
             checkNotNull(instant("created_at")),
@@ -141,7 +144,8 @@ class JdbcCardAuthorizationStore(
     private companion object {
         const val SELECT =
             "SELECT id, purpose, target_type, target_id, amount, mode, status, report_expires_at, valid_until, " +
-                "terminal_id, acquirer, nsu, authorization_code, brand, last4, captured_amount, released_amount, " +
+                "terminal_id, acquirer, nsu, authorization_code, brand, last4, provider_payment_id, captured_amount, " +
+                "released_amount, " +
                 "created_at, created_by, updated_at, version FROM payments.card_authorization"
     }
 }
@@ -156,9 +160,10 @@ class JdbcCardAuthorizationReportStore(
             .sql(
                 """
                 INSERT INTO payments.card_authorization_report (id, authorization_id, kind, terminal_id, acquirer, nsu,
-                    authorization_code, brand, last4, amount, result, outcome, decline_code, reported_by, reported_at)
+                    authorization_code, brand, last4, amount, result, outcome, decline_code, reported_by, reported_at,
+                    source)
                 VALUES (:id, :authorizationId, :kind, :terminal, :acquirer, :nsu, :authorization, :brand, :last4,
-                    :amount, :result, :outcome, :declineCode, :reportedBy, :reportedAt)
+                    :amount, :result, :outcome, :declineCode, :reportedBy, :reportedAt, :source)
                 """.trimIndent(),
             ).param("id", report.id)
             .param("authorizationId", report.authorizationId.value)
@@ -175,8 +180,18 @@ class JdbcCardAuthorizationReportStore(
             .param("declineCode", report.declineCode, Types.VARCHAR)
             .param("reportedBy", report.reportedBy?.value, Types.OTHER)
             .param("reportedAt", report.reportedAt.atOffset(ZoneOffset.UTC))
+            .param("source", report.source.name)
             .update()
     }
+
+    override fun providerReportExists(authorizationId: CardAuthorizationId): Boolean =
+        jdbc
+            .sql(
+                "SELECT EXISTS (SELECT 1 FROM payments.card_authorization_report " +
+                    "WHERE authorization_id = :authorization AND source = 'PROVIDER' AND kind = 'PRE_AUTHORIZATION')",
+            ).param("authorization", authorizationId.value)
+            .query(Boolean::class.java)
+            .single()
 
     override fun find(
         terminalId: String,
@@ -186,7 +201,7 @@ class JdbcCardAuthorizationReportStore(
         jdbc
             .sql(
                 "SELECT id, authorization_id, kind, terminal_id, acquirer, nsu, authorization_code, brand, last4, " +
-                    "amount, result, outcome, decline_code, reported_by, reported_at " +
+                    "amount, result, outcome, decline_code, reported_by, reported_at, source " +
                     "FROM payments.card_authorization_report " +
                     "WHERE terminal_id = :terminal AND nsu = :nsu AND kind = :kind",
             ).param("terminal", terminalId)
@@ -209,6 +224,7 @@ class JdbcCardAuthorizationReportStore(
                     rs.getString("decline_code"),
                     rs.getObject("reported_by", UUID::class.java)?.let(::UserId),
                     checkNotNull(rs.getObject("reported_at", OffsetDateTime::class.java)).toInstant(),
+                    CardAuthorizationReportSource.valueOf(rs.getString("source")),
                 )
             }.optional()
             .orElse(null)

@@ -72,6 +72,8 @@ class PaymentRequestAlerts(
             ProviderRequestOperation.REFUND -> "devolução"
             ProviderRequestOperation.START_TERMINAL_OPERATION -> "operação no terminal"
             ProviderRequestOperation.CANCEL_TERMINAL_OPERATION -> "cancelamento da operação no terminal"
+            ProviderRequestOperation.START_TERMINAL_AUTHORIZATION -> "pré-autorização no terminal"
+            ProviderRequestOperation.CANCEL_TERMINAL_AUTHORIZATION -> "cancelamento da pré-autorização no terminal"
         }
 
     private companion object {

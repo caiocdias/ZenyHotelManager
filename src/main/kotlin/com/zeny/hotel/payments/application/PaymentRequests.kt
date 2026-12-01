@@ -1,5 +1,8 @@
 package com.zeny.hotel.payments.application
 
+import com.zeny.hotel.payments.CardAuthorizationId
+import com.zeny.hotel.payments.CardAuthorizationStatus
+import com.zeny.hotel.payments.CardMode
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.PaymentProviderCode
@@ -108,10 +111,12 @@ fun ProviderRequestSummary.view() =
  * execução concilia antes de qualquer reenvio.
  */
 @Service
+@Suppress("TooManyFunctions", "LongParameterList") // um enfileiramento por operação; as portas dos pedidos
 class PaymentRequests(
     private val requests: PaymentProviderRequestStore,
     private val intents: PaymentIntentStore,
     private val refunds: PaymentRefundStore,
+    private val cardAuthorizations: CardAuthorizationStore,
     private val authorization: Authorization,
     private val audit: AuditContext,
     private val clock: Clock,
@@ -151,6 +156,34 @@ class PaymentRequests(
     }
 
     /**
+     * Enfileira o início da order de pré-autorização no terminal da pré-autorização [authorizationId] (E23 do M7), do
+     * [provider] de cartão escolhido: um pedido por pré-autorização (o repetido devolve o mesmo), com uma referência
+     * idempotente nova do servidor (o `external_reference` e a chave da order). Só da pré-autorização Smart POS ainda
+     * `PENDING`; senão, erro de programação (`IllegalArgumentException`). Não é da API de pedidos (D5 da E23): devolve
+     * o id para quem chama enviá-lo depois do commit, fora da transação.
+     */
+    @Audited(PaymentsAudit.ENQUEUE_REQUEST)
+    @Transactional
+    fun enqueueTerminalAuthorization(
+        authorizationId: CardAuthorizationId,
+        provider: PaymentProviderCode,
+    ): UUID {
+        val authorization =
+            requireNotNull(cardAuthorizations.find(authorizationId)) { "Pré-autorização $authorizationId inexistente" }
+        require(authorization.mode == CardMode.SMART_POS) { "O TEF não tem order de pré-autorização" }
+        require(authorization.status == CardAuthorizationStatus.PENDING) {
+            "Order de pré-autorização só de pré-autorização pendente"
+        }
+        require(provider != PaymentProviderCode.MANUAL) { "O MANUAL não tem operação no terminal" }
+        requests.findByAuthorization(authorization.id, ProviderRequestOperation.START_TERMINAL_AUTHORIZATION)?.let {
+            audit.noChanges()
+            return it.id
+        }
+        val reference = PaymentIdentifiers.newServerReference()
+        return record(PaymentProviderRequest.terminalAuthorization(authorization.id, provider, reference, now())).id
+    }
+
+    /**
      * Enfileira o cancelamento, no terminal, da order da intenção [intentId] (E24 do M7): um por intenção, com uma
      * referência idempotente nova do servidor, e só quando o pedido da order já foi enviado (`SENT`). Devolve o id do
      * pedido novo, para quem chama enviá-lo logo depois do commit, fora da transação; `null` se a intenção não tem
@@ -170,6 +203,28 @@ class PaymentRequests(
         }
         val reference = PaymentIdentifiers.newServerReference()
         return enqueue(PaymentProviderRequest.terminalCancel(intent.id, intent.provider, reference, now())).id
+    }
+
+    /**
+     * Enfileira o cancelamento, no terminal, da order da pré-autorização [authorizationId] (E23 do M7, D8): um por
+     * pré-autorização, com uma referência idempotente nova do servidor, e só quando o pedido de início já foi enviado
+     * (`SENT`). Devolve o id do pedido novo, para quem chama enviá-lo logo depois do commit, fora da transação; `null`
+     * se a pré-autorização não tem order enviada ou o cancelamento já foi pedido (o repetido é no-op).
+     */
+    @Audited(PaymentsAudit.ENQUEUE_REQUEST)
+    @Transactional
+    fun enqueueTerminalAuthorizationCancel(authorizationId: CardAuthorizationId): UUID? {
+        val start = requests.findByAuthorization(authorizationId, ProviderRequestOperation.START_TERMINAL_AUTHORIZATION)
+        val asked =
+            requests.findByAuthorization(authorizationId, ProviderRequestOperation.CANCEL_TERMINAL_AUTHORIZATION)
+        if (start == null || start.status != ProviderRequestStatus.SENT || asked != null) {
+            audit.noChanges()
+            return null
+        }
+        val reference = PaymentIdentifiers.newServerReference()
+        return record(
+            PaymentProviderRequest.terminalAuthorizationCancel(authorizationId, start.provider, reference, now()),
+        ).id
     }
 
     /**
@@ -216,14 +271,16 @@ class PaymentRequests(
     @Transactional
     fun dismiss(id: UUID): ProviderRequestSummary = change(id) { dismiss(now()) }
 
-    private fun enqueue(candidate: PaymentProviderRequest): ProviderRequestSummary {
+    private fun enqueue(candidate: PaymentProviderRequest): ProviderRequestSummary = record(candidate).summary()
+
+    private fun record(candidate: PaymentProviderRequest): PaymentProviderRequest {
         val stored = requests.recordIfAbsent(candidate)
         if (stored.id == candidate.id) {
             audit.created(PaymentsAudit.PROVIDER_REQUEST, stored.id) { stored.auditState() }
         } else {
             audit.noChanges()
         }
-        return stored.summary()
+        return stored
     }
 
     private fun change(
@@ -232,7 +289,8 @@ class PaymentRequests(
     ): ProviderRequestSummary {
         authorization.require(PaymentsPermissions.INTEGRATION_MANAGE)
         val request =
-            requests.findForUpdate(id)
+            // O pedido da pré-autorização não é desta API (D5 da E23 do M7): responde como inexistente.
+            requests.findForUpdate(id)?.takeIf { it.paymentIntentId != null }
                 ?: throw NotFoundException(
                     PaymentsErrorCodes.PAYMENT_REQUEST_NOT_FOUND,
                     "Pedido ao provedor de pagamento não encontrado.",
@@ -250,7 +308,7 @@ class PaymentRequests(
             id = id,
             operation = operation,
             provider = provider,
-            intentId = paymentIntentId,
+            intentId = checkNotNull(paymentIntentId) { "Pedido $id sem intenção" },
             refundId = refundId,
             status = status,
             attempts = attempts,
@@ -272,6 +330,7 @@ class PaymentRequests(
  * [tryClaimReconciliation], [renewForResend]) rodam cada um em transação própria e devolvem o `claim_token` novo, ou
  * `null` se o pedido não estava nas condições; os demais entram na transação de quem chama.
  */
+@Suppress("TooManyFunctions") // uma consulta ou compare-and-set por método
 interface PaymentProviderRequestStore {
     /**
      * Grava o pedido se o recurso ainda não tem um (`INSERT … ON CONFLICT DO NOTHING`) e devolve o gravado: o novo ou o
@@ -289,7 +348,16 @@ interface PaymentProviderRequestStore {
         operation: ProviderRequestOperation,
     ): PaymentProviderRequest?
 
-    /** Até [limit] pedidos com id maior que [after] (todos, sem ele), por id; com [status], só os nessa situação. */
+    /** O pedido da [operation] da pré-autorização [authorizationId], sem trava; `null` se não há (E23 do M7). */
+    fun findByAuthorization(
+        authorizationId: CardAuthorizationId,
+        operation: ProviderRequestOperation,
+    ): PaymentProviderRequest?
+
+    /**
+     * Até [limit] pedidos com id maior que [after] (todos, sem ele), por id; com [status], só os nessa situação. Só os
+     * pedidos de intenção: os da pré-autorização ficam fora (D5 da E23 do M7).
+     */
     fun page(
         status: ProviderRequestStatus?,
         after: UUID?,

@@ -1,6 +1,7 @@
 package com.zeny.hotel.payments
 
 import com.zeny.hotel.payments.application.PaymentProviderSettingsStore
+import com.zeny.hotel.payments.application.TerminalAuthorizationNotices
 import com.zeny.hotel.payments.application.TerminalCheckOutcome
 import com.zeny.hotel.payments.application.TerminalOperationChecks
 import com.zeny.hotel.payments.application.TerminalOperationStore
@@ -117,6 +118,7 @@ class TerminalWebhooksDispatchTest {
             executor,
             Clock.fixed(now, ZoneOffset.UTC),
             mockk<PlatformTransactionManager>(relaxed = true),
+            mockk<TerminalAuthorizationNotices>(relaxed = true),
         )
 
     private companion object {

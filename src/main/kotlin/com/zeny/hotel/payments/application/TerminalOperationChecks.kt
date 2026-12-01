@@ -72,7 +72,18 @@ data class TerminalCheckRun(
     val held: Int = 0,
     val queryFailed: Int = 0,
     val errors: Int = 0,
-)
+) {
+    /** A soma de duas execuções (o job verifica as vendas e as pré-autorizações). */
+    operator fun plus(other: TerminalCheckRun) =
+        TerminalCheckRun(
+            checked + other.checked,
+            confirmed + other.confirmed,
+            expired + other.expired,
+            held + other.held,
+            queryFailed + other.queryFailed,
+            errors + other.errors,
+        )
+}
 
 /**
  * A verificação da operação de terminal Smart POS pela consulta ao provedor (D5 a D8 da E18 do M7), **o único caminho
@@ -521,10 +532,17 @@ class TerminalOperationChecks(
         writes.executeWithoutResult { operations.recordState(state.intentId, order.state, order.final) }
         return when (order.state) {
             TerminalOperationState.APPROVED -> approved(state, checkNotNull(order.payment))
+
             TerminalOperationState.PENDING -> stillPending(state, expiryDue)
+
             TerminalOperationState.DECLINED -> finalWithoutPayment(state, DECLINED_CODE)
+
             TerminalOperationState.CANCELED -> finalWithoutPayment(state, CANCELED_CODE)
+
             TerminalOperationState.REFUNDED -> refunded(state, order)
+
+            // A pré-autorização nunca casa com uma venda (matchesIntent); segura por garantia.
+            TerminalOperationState.AUTHORIZED -> held(state, TerminalHoldReason.MISMATCH)
         }
     }
 
@@ -542,7 +560,10 @@ class TerminalOperationChecks(
         return if (ours) approved(state, checkNotNull(order.payment)) else held(state, TerminalHoldReason.UNKNOWN_STATE)
     }
 
-    /** A order é a da intenção: a nossa referência, o terminal gravado e o valor dela na order e no pagamento. */
+    /**
+     * A order é a da intenção: a nossa referência, o terminal gravado, o valor dela na order e no pagamento e a venda
+     * (captura automática): a order de pré-autorização (`MANUAL` ou `AUTHORIZED`) nunca casa (D3 da E23 do M7).
+     */
     private fun matchesIntent(
         state: OperationState,
         order: TerminalOperationStatus,
@@ -550,6 +571,8 @@ class TerminalOperationChecks(
         order.externalReference == state.reference &&
             order.terminalRef == state.operation.terminalRef &&
             order.amount == state.amount &&
+            order.capture == TerminalCaptureMode.AUTOMATIC &&
+            order.state != TerminalOperationState.AUTHORIZED &&
             (order.payment?.amount ?: state.amount) == state.amount
 
     private fun approved(
