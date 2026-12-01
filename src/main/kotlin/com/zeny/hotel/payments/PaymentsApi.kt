@@ -222,9 +222,9 @@ interface PaymentsApi {
      * chama; nada sai para o provedor aqui: depois que ela retorna (nunca num `afterCommit`), [sendCardAuthorization].
      * Sem provedor de cartão escolhido, ou ele sem conexão: `422 PAYMENT_CARD_PROVIDER_NOT_CONFIGURED`; apelido fora da
      * configuração: `400 CARD_TERMINAL_UNKNOWN`. O resultado do terminal não é reportável:
-     * [reportCardAuthorizationResult], [reportCardAuthorizationRelease] e [startCardCapture] numa pré-autorização Smart
-     * POS são `422 CARD_AUTHORIZATION_MODE_NOT_SUPPORTED`, antes de qualquer outra conferência (a captura e a liberação
-     * do Smart POS são da E26).
+     * [reportCardAuthorizationResult] e [reportCardAuthorizationRelease] numa pré-autorização Smart POS são `422
+     * CARD_AUTHORIZATION_MODE_NOT_SUPPORTED`, antes de qualquer outra conferência; a captura dela é a de
+     * [startCardCapture] (E26 do M7).
      */
     fun startCardAuthorization(request: CardAuthorizationRequest): CardAuthorizationView
 
@@ -277,12 +277,31 @@ interface PaymentsApi {
      * CARD_AUTHORIZATION_EXPIRED`; em outra situação que não `AUTHORIZED` (inclusive a `PENDING` de janela do reporte
      * passada que o job ainda não venceu), `409 CARD_AUTHORIZATION_NOT_ACTIVE`; com uma captura pendente, `409
      * CARD_CAPTURE_IN_PROGRESS`; valor acima do pré-autorizado, `422 CARD_CAPTURE_EXCEEDS_AUTHORIZED`.
+     *
+     * **Smart POS** (E26 do M7): a intenção `PENDING` ([CardIntentView.mode] `SMART_POS`) é do provedor da
+     * pré-autorização (o do pedido da order, não a seleção atual de `zeny.payments.card-provider`), com a referência do
+     * servidor e a validade de agora mais `zeny.payments.smart-pos.intent-validity`; grava também o pedido da captura
+     * da order e põe a verificação da pré-autorização devida agora; nada sai para o provedor aqui: depois que a
+     * transação de quem chama termina, [sendCardCapture]. A captura só se confirma pela consulta à order (polling ou
+     * webhook do terminal): capturada com o valor da intenção e o pagamento da pré-autorização, a intenção confirma o
+     * capturado ([PaymentSucceeded]), a transação `CAPTURE` do provedor é gravada e a pré-autorização passa a
+     * `CAPTURED`, com a sobra liberada. No lugar do `PAYMENT_TEF_NOT_ENABLED`: o provedor da pré-autorização sem
+     * terminal ou sem conexão, `422 PAYMENT_CARD_PROVIDER_NOT_CONFIGURED`; a pré-autorização segura pela verificação da
+     * order também é `409 CARD_AUTHORIZATION_NOT_ACTIVE`.
      */
     fun startCardCapture(
         authorizationId: CardAuthorizationId,
         amount: Money,
         purpose: PaymentPurpose,
     ): CardIntentView
+
+    /**
+     * Envia ao terminal a captura Smart POS da intenção [intentId] iniciada por [startCardCapture] (E26 do M7) e
+     * devolve a intenção relida (segue `PENDING`: quem a confirma é a verificação pela consulta); se não sair, o job
+     * dos pedidos a repete com a mesma chave. **Fora de transação** (dentro de uma: `IllegalStateException`). Intenção
+     * inexistente ou sem o pedido da captura Smart POS: `IllegalArgumentException` (erro de programação).
+     */
+    fun sendCardCapture(intentId: PaymentIntentId): CardIntentView
 
     /**
      * Aplica a liberação da pré-autorização [authorizationId] que o terminal TEF reportou ([report]; E19 do M7), no

@@ -253,18 +253,66 @@ class CardPayments(
         }
     }
 
-    /** A venda do provedor ainda não gravada: `RECORDED` e a confirmação, ou `DISCREPANCY` e a divergência. */
+    /**
+     * Aplica a captura da pré-autorização Smart POS que a consulta à order achou (D5 da E26 do M7; ator: o sistema), em
+     * transação própria, com a intenção de captura [intentId] travada e depois a pré-autorização dela (a ordem do
+     * módulo). Idempotente pelo id do pagamento e o tipo `CAPTURE`, como [recordProviderApproval]. Com a intenção
+     * `PENDING`: grava a transação `CAPTURE` `RECORDED` do provedor no terminal [terminalAlias], confirma a intenção
+     * ([PaymentSucceeded] do capturado, o valor dela) e passa a pré-autorização a `CAPTURED`, com a sobra (o
+     * pré-autorizado menos o capturado, sem arredondar) liberada. Com a intenção já final: a transação `DISCREPANCY` e
+     * a divergência `CARD_APPROVED_AFTER_FINAL`, sem pagamento nem evento, e a pré-autorização não muda. Quem chama já
+     * conferiu que a order casa com a pré-autorização e que o pagamento capturado é o valor da intenção.
+     */
+    @Audited(PaymentsAudit.CONFIRM_INTENT)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    fun recordProviderCapture(
+        intentId: PaymentIntentId,
+        terminalAlias: String,
+        payment: TerminalPayment,
+    ): ProviderApprovalOutcome {
+        val intent = requireNotNull(intents.intentForUpdate(intentId)) { "Intenção $intentId inexistente" }
+        val authorizationId =
+            requireNotNull(intent.cardAuthorizationId) { "A intenção $intentId não é de captura" }
+        require(payment.amount == intent.amount) { "O capturado na order não é o valor da intenção $intentId" }
+        val known = transactions.findByProviderPayment(payment.paymentId, CardTransactionKind.CAPTURE)
+        if (known != null) {
+            audit.noChanges()
+            return when {
+                known.intentId != intent.id -> ProviderApprovalOutcome.OTHER_INTENT
+                known.outcome == CardReportOutcome.RECORDED -> ProviderApprovalOutcome.ALREADY_RECORDED
+                else -> ProviderApprovalOutcome.DISCREPANCY
+            }
+        }
+        val outcome = newProviderSale(intent, terminalAlias, payment, CardTransactionKind.CAPTURE)
+        if (outcome == ProviderApprovalOutcome.RECORDED) capture(authorizationId, intent, now())
+        return outcome
+    }
+
+    /**
+     * A venda (ou a captura, [kind]) do provedor ainda não gravada: `RECORDED` e a confirmação, ou `DISCREPANCY` e a
+     * divergência.
+     */
     private fun newProviderSale(
         intent: PaymentIntent,
         terminalAlias: String,
         payment: TerminalPayment,
+        kind: CardTransactionKind = CardTransactionKind.SALE,
     ): ProviderApprovalOutcome {
         val now = now()
         val pending = intent.status == PaymentIntentStatus.PENDING
         val outcome = if (pending) CardReportOutcome.RECORDED else CardReportOutcome.DISCREPANCY
         val sale = ProviderCardSale(payment.amount, payment.brand, payment.last4, payment.authorizationCode)
         val transaction =
-            CardTransaction.ofProvider(intent.id, terminalAlias, intent.provider, payment.paymentId, sale, outcome, now)
+            CardTransaction.ofProvider(
+                intent.id,
+                terminalAlias,
+                intent.provider,
+                payment.paymentId,
+                sale,
+                outcome,
+                now,
+                kind,
+            )
         transactions.add(transaction)
         audit.created(PaymentsAudit.CARD_TRANSACTION, transaction.id) { transaction.auditState() }
         if (!pending) {

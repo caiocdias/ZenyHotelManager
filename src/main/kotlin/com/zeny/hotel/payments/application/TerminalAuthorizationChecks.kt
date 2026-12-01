@@ -3,7 +3,9 @@ package com.zeny.hotel.payments.application
 import com.zeny.hotel.payments.CardAuthorizationId
 import com.zeny.hotel.payments.CardAuthorizationStatus
 import com.zeny.hotel.payments.CardMode
+import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.domain.CardAuthorization
+import com.zeny.hotel.payments.domain.PaymentIntent
 import com.zeny.hotel.payments.domain.PaymentProviderRequest
 import com.zeny.hotel.payments.domain.ProviderRequestOperation
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
@@ -65,6 +67,10 @@ class TerminalAuthorizationChecks(
     private val properties: PaymentsProperties,
     private val clock: Clock,
     transactionManager: PlatformTransactionManager,
+    private val intents: PaymentIntentStore,
+    private val cards: CardPayments,
+    private val confirmations: PaymentConfirmations,
+    private val expirations: PaymentIntentService,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private val reads = TransactionTemplate(transactionManager).apply { isReadOnly = true }
@@ -102,6 +108,8 @@ class TerminalAuthorizationChecks(
             Step.ExpireUnsent -> expireUnsent(state, startedAt)
             Step.Search -> search(state, startedAt)
             is Step.Consult -> consult(state, step.expiryDue, startedAt)
+            is Step.ExpireCaptureUnsent -> expireCaptureUnsent(state, step.capture, startedAt)
+            is Step.ConsultCapture -> consultCapture(state, step.capture, step.expiryDue, startedAt)
         }
     }
 
@@ -140,11 +148,21 @@ class TerminalAuthorizationChecks(
         }
     }
 
-    /** O que a verificação precisa da pré-autorização, do terminal e do pedido de início da order. */
+    /** A captura pendente da pré-autorização (E26 do M7): a intenção de captura e o pedido dela. */
+    private data class PendingCapture(
+        val intent: PaymentIntent,
+        val request: PaymentProviderRequest,
+    )
+
+    /**
+     * O que a verificação precisa da pré-autorização, do terminal, do pedido de início da order e, na `AUTHORIZED`, da
+     * captura pendente ([capture]).
+     */
     private data class AuthorizationState(
         val authorization: CardAuthorization,
         val terminal: TerminalAuthorizationRecord,
         val request: PaymentProviderRequest,
+        val capture: PendingCapture? = null,
     ) {
         val id: CardAuthorizationId get() = authorization.id
 
@@ -157,7 +175,19 @@ class TerminalAuthorizationChecks(
         val terminal = authorization?.let { terminals.find(authorizationId) }
         val request = terminal?.let { requests.find(it.requestId) }
         if (authorization == null || terminal == null || request == null) return null
-        return AuthorizationState(authorization, terminal, request)
+        return AuthorizationState(authorization, terminal, request, pendingCaptureOf(authorization))
+    }
+
+    /** A captura pendente da pré-autorização `AUTHORIZED`, com o pedido dela; `null` sem captura pendente. */
+    private fun pendingCaptureOf(authorization: CardAuthorization): PendingCapture? {
+        val intent =
+            authorization
+                .takeIf { it.status == CardAuthorizationStatus.AUTHORIZED }
+                ?.let { intents.latestCaptureOf(it.id) }
+                ?.takeIf { it.status == PaymentIntentStatus.PENDING }
+        val request =
+            intent?.let { requests.findByIntent(it.id, ProviderRequestOperation.CAPTURE_TERMINAL_AUTHORIZATION) }
+        return if (intent != null && request != null) PendingCapture(intent, request) else null
     }
 
     /** O passo da verificação. */
@@ -178,6 +208,17 @@ class TerminalAuthorizationChecks(
         data class Consult(
             val expiryDue: Boolean,
         ) : Step
+
+        /** Vence a intenção de [capture] sem consultar: o pedido dela nunca saiu e a validade mais a margem passou. */
+        data class ExpireCaptureUnsent(
+            val capture: PendingCapture,
+        ) : Step
+
+        /** Consulta a order pela [capture] pendente; [expiryDue]: a validade dela mais a margem passou. */
+        data class ConsultCapture(
+            val capture: PendingCapture,
+            val expiryDue: Boolean,
+        ) : Step
     }
 
     private fun stepOf(
@@ -186,15 +227,46 @@ class TerminalAuthorizationChecks(
     ): Step =
         when {
             // Segura (a order não casou, ou seguiu desconhecida): nem consulta nem vence, à espera da conciliação.
-            state.terminal.heldReason != null -> Step.Skip(clearNotice = true, postpone = false)
+            state.terminal.heldReason != null -> {
+                Step.Skip(clearNotice = true, postpone = false)
+            }
 
-            state.authorization.status == CardAuthorizationStatus.PENDING -> pendingStepOf(state, now)
+            state.authorization.status == CardAuthorizationStatus.PENDING -> {
+                pendingStepOf(state, now)
+            }
 
-            state.authorization.status == CardAuthorizationStatus.EXPIRED -> lateStepOf(state, now)
+            state.authorization.status == CardAuthorizationStatus.EXPIRED -> {
+                lateStepOf(state, now)
+            }
 
-            // Aprovada ou recusada: a verificação para (a E26 retoma para a captura e a liberação).
-            else -> Step.Skip(clearNotice = true, postpone = false)
+            // A aprovada retoma a verificação pela captura pendente (E26 do M7; a liberação pedida entra aqui).
+            state.authorization.status == CardAuthorizationStatus.AUTHORIZED && state.capture != null -> {
+                captureStepOf(state.capture, now)
+            }
+
+            // Aprovada sem nada pedido, recusada ou concluída: a verificação para.
+            else -> {
+                Step.Skip(clearNotice = true, postpone = false)
+            }
         }
+
+    /**
+     * A captura pendente (D5 da E26 do M7): o pedido que nunca saiu (nem `SENT` nem com a marca de escrita) vence a
+     * intenção sem consultar depois da validade dela mais `zeny.payments.smart-pos.expiry-grace`; senão, consulta.
+     */
+    private fun captureStepOf(
+        capture: PendingCapture,
+        now: Instant,
+    ): Step {
+        val expiresAt = checkNotNull(capture.intent.expiresAt) { "Intenção de captura sem validade" }
+        val beyondGrace = now >= expiresAt + properties.smartPos.expiryGrace
+        val neverWritten = capture.request.status != ProviderRequestStatus.SENT && !capture.request.inFlight
+        return if (beyondGrace && neverWritten) {
+            Step.ExpireCaptureUnsent(capture)
+        } else {
+            Step.ConsultCapture(capture, beyondGrace)
+        }
+    }
 
     private fun pendingStepOf(
         state: AuthorizationState,
@@ -255,6 +327,162 @@ class TerminalAuthorizationChecks(
         val outcome = expired(state, ExpiryProof.NeverSent(state.request.id))
         record(state, startedAt, outcome, served = outcome == TerminalCheckOutcome.Expired)
         return outcome
+    }
+
+    /** Vence a intenção de captura cujo pedido nunca saiu; a pré-autorização segue `AUTHORIZED` (nova captura). */
+    private fun expireCaptureUnsent(
+        state: AuthorizationState,
+        capture: PendingCapture,
+        startedAt: Instant,
+    ): TerminalCheckOutcome {
+        val outcome =
+            if (expirations.expire(capture.intent.id, ExpiryProof.NeverSent(capture.request.id))) {
+                TerminalCheckOutcome.Expired
+            } else {
+                TerminalCheckOutcome.NotApplicable
+            }
+        record(state, startedAt, outcome, served = outcome == TerminalCheckOutcome.Expired)
+        return outcome
+    }
+
+    /** Consulta a order pela captura pendente, aplica o que ela diz e faz a cadência andar. */
+    private fun consultCapture(
+        state: AuthorizationState,
+        capture: PendingCapture,
+        expiryDue: Boolean,
+        startedAt: Instant,
+    ): TerminalCheckOutcome {
+        val terminal = providers.terminals(state.request.provider)
+        val orderId = state.request.remoteRef
+        if (terminal == null || orderId == null) {
+            record(state, startedAt, TerminalCheckOutcome.NotApplicable, served = false)
+            return TerminalCheckOutcome.NotApplicable
+        }
+        val outcome =
+            try {
+                observedCapture(state, capture, terminal.operation(orderId, capture.request.id.toString()), expiryDue)
+            } catch (e: PaymentProviderException) {
+                queryFailed(state, e.failure, startedAt)
+            }
+        record(state, startedAt, outcome, served = outcome !is TerminalCheckOutcome.QueryFailed)
+        return outcome
+    }
+
+    /**
+     * Aplica a order consultada pela captura pendente (D5 da E26 do M7). A order que não é a da pré-autorização (o id,
+     * a referência, o terminal, o pré-autorizado e a captura manual) a segura ([TerminalHoldReason.MISMATCH]).
+     * Capturada com o pagamento da pré-autorização e o valor da intenção: [CardPayments.recordProviderCapture]; com
+     * outro pagamento ou outro valor, segura ([TerminalHoldReason.MISMATCH]) e nada é pago. Ainda autorizada: pendente,
+     * até a validade mais a margem. Cancelada ou recusada: a intenção falha e a pré-autorização fica segura
+     * ([TerminalHoldReason.UNKNOWN_STATE]: ninguém pediu o cancelamento).
+     */
+    private fun observedCapture(
+        state: AuthorizationState,
+        capture: PendingCapture,
+        order: TerminalOperationStatus,
+        expiryDue: Boolean,
+    ): TerminalCheckOutcome {
+        if (order.orderId != state.request.remoteRef || !sameOrder(state, order)) {
+            return held(state, TerminalHoldReason.MISMATCH)
+        }
+        writes.executeWithoutResult { terminals.recordState(state.id, order.state, order.final) }
+        return when (order.state) {
+            TerminalOperationState.APPROVED -> captured(state, capture, order)
+            TerminalOperationState.AUTHORIZED -> captureStillPending(state, capture, expiryDue)
+            TerminalOperationState.CANCELED, TerminalOperationState.DECLINED -> captureCanceled(state, capture)
+            TerminalOperationState.PENDING, TerminalOperationState.REFUNDED -> held(state, TerminalHoldReason.MISMATCH)
+        }
+    }
+
+    /** A order capturada: só a nossa captura (o pagamento da pré-autorização e o valor da intenção) é confirmada. */
+    private fun captured(
+        state: AuthorizationState,
+        capture: PendingCapture,
+        order: TerminalOperationStatus,
+    ): TerminalCheckOutcome {
+        val payment = order.payment
+        val ours =
+            payment != null &&
+                payment.paymentId == state.authorization.providerPaymentId &&
+                payment.amount == capture.intent.amount
+        if (!ours) return held(state, TerminalHoldReason.MISMATCH)
+        return when (
+            cards.recordProviderCapture(
+                capture.intent.id,
+                state.terminal.terminalAlias,
+                checkNotNull(payment),
+            )
+        ) {
+            ProviderApprovalOutcome.RECORDED -> {
+                TerminalCheckOutcome.Confirmed
+            }
+
+            ProviderApprovalOutcome.ALREADY_RECORDED -> {
+                TerminalCheckOutcome.AlreadyConfirmed
+            }
+
+            ProviderApprovalOutcome.DISCREPANCY -> {
+                // A captura achada com a intenção já final: a order está capturada e a intenção não, até a conciliação.
+                held(state, TerminalHoldReason.UNKNOWN_STATE)
+                TerminalCheckOutcome.Discrepancy
+            }
+
+            ProviderApprovalOutcome.OTHER_INTENT -> {
+                held(state, TerminalHoldReason.MISMATCH)
+            }
+        }
+    }
+
+    /**
+     * A order segue autorizada (à espera da captura). Depois da validade da intenção mais a margem: com o pedido `SENT`
+     * (o provedor aceitou a captura e a order não mostra), a pré-autorização fica segura
+     * ([TerminalHoldReason.UNKNOWN_STATE]) e a intenção pendente; com o pedido esgotado ou dispensado, a consulta prova
+     * que nada foi capturado e a intenção vence; com o pedido ainda na fila, o envio decide.
+     */
+    private fun captureStillPending(
+        state: AuthorizationState,
+        capture: PendingCapture,
+        expiryDue: Boolean,
+    ): TerminalCheckOutcome {
+        val request = if (expiryDue) requests.find(capture.request.id) else null
+        return when {
+            request == null -> {
+                TerminalCheckOutcome.StillPending
+            }
+
+            request.status == ProviderRequestStatus.SENT -> {
+                held(state, TerminalHoldReason.UNKNOWN_STATE)
+            }
+
+            request.status in EXHAUSTED -> {
+                if (expirations.expire(capture.intent.id, ExpiryProof.NotPaid)) {
+                    TerminalCheckOutcome.Expired
+                } else {
+                    TerminalCheckOutcome.NotApplicable
+                }
+            }
+
+            else -> {
+                TerminalCheckOutcome.StillPending
+            }
+        }
+    }
+
+    /** A order cancelada ou recusada com a captura pendente: a intenção falha e a pré-autorização fica segura. */
+    private fun captureCanceled(
+        state: AuthorizationState,
+        capture: PendingCapture,
+    ): TerminalCheckOutcome {
+        val reference = capture.intent.providerReference
+        val failed =
+            reference != null &&
+                confirmations.confirm(
+                    capture.intent.provider,
+                    reference,
+                    ProviderObservation.Failed(CAPTURE_CANCELED_CODE),
+                ) == ConfirmationOutcome.Failed
+        held(state, TerminalHoldReason.UNKNOWN_STATE)
+        return if (failed) TerminalCheckOutcome.Failed else TerminalCheckOutcome.NotApplicable
     }
 
     /** Consulta a order, aplica o que ela diz e faz a cadência andar. */
@@ -382,13 +610,20 @@ class TerminalAuthorizationChecks(
         state: AuthorizationState,
         order: TerminalOperationStatus,
     ): Boolean =
-        order.externalReference == state.request.idempotencyReference &&
-            order.terminalRef == state.terminal.terminalRef &&
-            order.amount == state.authorization.amount &&
-            order.capture == TerminalCaptureMode.MANUAL &&
+        sameOrder(state, order) &&
             order.state != TerminalOperationState.APPROVED &&
             order.state != TerminalOperationState.REFUNDED &&
             (order.payment?.amount ?: state.authorization.amount) == state.authorization.amount
+
+    /** A order é a da pré-autorização: a nossa referência, o terminal gravado, o pré-autorizado e a captura manual. */
+    private fun sameOrder(
+        state: AuthorizationState,
+        order: TerminalOperationStatus,
+    ): Boolean =
+        order.externalReference == state.request.idempotencyReference &&
+            order.terminalRef == state.terminal.terminalRef &&
+            order.amount == state.authorization.amount &&
+            order.capture == TerminalCaptureMode.MANUAL
 
     private fun approved(
         state: AuthorizationState,
@@ -537,5 +772,8 @@ class TerminalAuthorizationChecks(
 
         /** O pedido que nenhuma conciliação toma mais (ela só toma o pendente). */
         val EXHAUSTED = setOf(ProviderRequestStatus.FAILED, ProviderRequestStatus.DISMISSED)
+
+        /** O código estável da falha da intenção de captura cuja order foi cancelada ou recusada (E26 do M7). */
+        const val CAPTURE_CANCELED_CODE = "SMART_POS_CAPTURE_CANCELED"
     }
 }

@@ -9,6 +9,7 @@ import com.zeny.hotel.payments.CardMode
 import com.zeny.hotel.payments.CardReport
 import com.zeny.hotel.payments.CardReportOutcome
 import com.zeny.hotel.payments.CardTransactionKind
+import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentPurpose
@@ -16,6 +17,7 @@ import com.zeny.hotel.payments.PaymentsErrorCodes
 import com.zeny.hotel.payments.domain.CardAuthorization
 import com.zeny.hotel.payments.domain.CardAuthorizationReport
 import com.zeny.hotel.payments.domain.CardAuthorizationReportKind
+import com.zeny.hotel.payments.domain.PaymentIdentifiers
 import com.zeny.hotel.payments.domain.PaymentIntent
 import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import com.zeny.hotel.shared.AuditContext
@@ -76,8 +78,8 @@ interface CardAuthorizationReportStore {
 }
 
 /**
- * A pré-autorização de cartão no terminal TEF (E19 do M7) e o início da do Smart POS (E23), atrás da
- * [com.zeny.hotel.payments.PaymentsApi]: [start] a grava `PENDING`, [report] aplica o resultado do terminal em duas
+ * A pré-autorização de cartão no terminal TEF (E19 do M7), o início da do Smart POS (E23) e a captura dela (E26), atrás
+ * da [com.zeny.hotel.payments.PaymentsApi]: [start] a grava `PENDING`, [report] aplica o resultado do terminal em duas
  * fases (idempotente por terminal e NSU), [expire] a vence sem reporte, [startCapture] cria a intenção de captura (o
  * reporte dela é o do [CardPayments]), [release] aplica a liberação reportada e [authorization] a lê. Não é intenção de
  * pagamento: só a captura cria uma, e nunca publica `PaymentSucceeded` por conta própria. Quem só mexe na pré-
@@ -210,8 +212,12 @@ class CardAuthorizations(
     /**
      * Inicia a captura da pré-autorização [authorizationId] (ver
      * [com.zeny.hotel.payments.PaymentsApi.startCardCapture]): trava só a pré-autorização (o início não toca intenção
-     * existente), recusa na ordem do contrato ([captureRefusal]) e cria a intenção TEF `PENDING` ligada a ela. A trava
-     * enfileira duas capturas ao mesmo tempo: a segunda vê a primeira pendente.
+     * existente), recusa na ordem do contrato ([captureRefusal]) e cria a intenção `PENDING` ligada a ela. A trava
+     * enfileira duas capturas ao mesmo tempo: a segunda vê a primeira pendente. TEF: a intenção do provedor `TEF`, que
+     * o terminal reporta. Smart POS (D4 da E26 do M7): antes de tudo, o provedor da pré-autorização com terminal e
+     * conexão; a intenção é desse provedor, com a referência do servidor e a validade
+     * `zeny.payments.smart-pos.intent-validity`, e o pedido da captura e a verificação devida agora entram na mesma
+     * transação ([TerminalAuthorizations.openCapture]).
      */
     @Audited(PaymentsAudit.START_CARD_CAPTURE)
     @Transactional
@@ -220,45 +226,76 @@ class CardAuthorizations(
         amount: Money,
         purpose: PaymentPurpose,
     ): CardIntentView {
-        val authorization = locked(authorizationId).also(::requireTef)
+        val authorization = locked(authorizationId)
+        val smartPos = authorization.mode == CardMode.SMART_POS
+        // O provedor da pré-autorização vem antes de tudo, no lugar do TEF desligado.
+        val provider =
+            if (smartPos) {
+                terminalAuthorizations.captureProvider(
+                    authorization.id,
+                )
+            } else {
+                PaymentProviderCode.TEF
+            }
         val now = now()
-        captureRefusal(authorization, amount, now)?.let { throw it }
+        val held = smartPos && terminalAuthorizations.held(authorization.id)
+        captureRefusal(authorization, amount, now, held)?.let { throw it }
+        val validity = if (smartPos) properties.smartPos.intentValidity else properties.tef.intentValidity
         val intent =
             PaymentIntent.start(
                 purpose,
                 authorization.target,
                 amount,
-                PaymentProviderCode.TEF,
+                provider,
                 currentActor.currentOrNull()?.userId,
                 now,
-                now + properties.tef.intentValidity,
+                now + validity,
                 authorization.id,
             )
+        if (smartPos) intent.markPending(PaymentIdentifiers.newServerReference())
         audit.created(PaymentsAudit.PAYMENT_INTENT, intent.id.value) { intent.auditState() }
         intents.add(intent)
-        when (val outcome = providers.of(PaymentProviderCode.TEF).start(intent, null)) {
-            is ProviderOutcome.Pending -> intent.markPending(outcome.reference)
-            else -> error("O provedor TEF só deixa a intenção pendente")
+        if (!smartPos) {
+            when (val outcome = providers.of(PaymentProviderCode.TEF).start(intent, null)) {
+                is ProviderOutcome.Pending -> intent.markPending(outcome.reference)
+                else -> error("O provedor TEF só deixa a intenção pendente")
+            }
         }
         intents.flush()
-        return CardIntentView(intent.id, intent.amount, CardMode.TEF, intent.status, checkNotNull(intent.expiresAt))
+        if (smartPos) terminalAuthorizations.openCapture(intent.id, authorization.id, now)
+        return CardIntentView(
+            intent.id,
+            intent.amount,
+            authorization.mode,
+            intent.status,
+            checkNotNull(intent.expiresAt),
+        )
+    }
+
+    /** A intenção de captura [intentId] relida (a de uma pré-autorização); `null` se não existe ou não é de captura. */
+    @Transactional(readOnly = true)
+    fun captureIntent(intentId: PaymentIntentId): CardIntentView? {
+        val intent = intents.intent(intentId)?.takeIf { it.cardAuthorizationId != null } ?: return null
+        val mode = if (intent.provider == PaymentProviderCode.TEF) CardMode.TEF else CardMode.SMART_POS
+        return CardIntentView(intent.id, intent.amount, mode, intent.status, checkNotNull(intent.expiresAt))
     }
 
     /**
      * A recusa da captura da pré-autorização já travada, na ordem do contrato: o TEF desligado (`422
-     * PAYMENT_TEF_NOT_ENABLED`), [amount] não positivo (`400 PAYMENT_INTENT_INVALID`), vencida em [now] (`422
-     * CARD_AUTHORIZATION_EXPIRED`), fora de `AUTHORIZED` (`409 CARD_AUTHORIZATION_NOT_ACTIVE`), com captura pendente
-     * (`409 CARD_CAPTURE_IN_PROGRESS`) e [amount] acima do pré-autorizado (`422 CARD_CAPTURE_EXCEEDS_AUTHORIZED`);
-     * `null` se a captura pode começar.
+     * PAYMENT_TEF_NOT_ENABLED`, só no TEF), [amount] não positivo (`400 PAYMENT_INTENT_INVALID`), vencida em [now]
+     * (`422 CARD_AUTHORIZATION_EXPIRED`), fora de `AUTHORIZED` ou [held] pela verificação da order (`409
+     * CARD_AUTHORIZATION_NOT_ACTIVE`), com captura pendente (`409 CARD_CAPTURE_IN_PROGRESS`) e [amount] acima do
+     * pré-autorizado (`422 CARD_CAPTURE_EXCEEDS_AUTHORIZED`); `null` se a captura pode começar.
      */
     private fun captureRefusal(
         authorization: CardAuthorization,
         amount: Money,
         now: Instant,
+        held: Boolean,
     ): DomainException? {
         val status = authorization.statusAt(now)
         return when {
-            !properties.tef.enabled -> {
+            authorization.mode == CardMode.TEF && !properties.tef.enabled -> {
                 BusinessRuleException(
                     PaymentsErrorCodes.PAYMENT_TEF_NOT_ENABLED,
                     "O cartão no terminal TEF não está ligado.",
@@ -276,7 +313,7 @@ class CardAuthorizations(
                 )
             }
 
-            status != CardAuthorizationStatus.AUTHORIZED -> {
+            status != CardAuthorizationStatus.AUTHORIZED || held -> {
                 ConflictException(
                     PaymentsErrorCodes.CARD_AUTHORIZATION_NOT_ACTIVE,
                     "A pré-autorização não está autorizada para captura.",
@@ -375,14 +412,14 @@ class CardAuthorizations(
     }
 
     /**
-     * O resultado, a liberação e a captura são do terminal TEF: o Smart POS é `422
+     * O resultado e a liberação reportados são do terminal TEF: o Smart POS é `422
      * CARD_AUTHORIZATION_MODE_NOT_SUPPORTED`.
      */
     private fun requireTef(authorization: CardAuthorization) {
         if (authorization.mode != CardMode.TEF) {
             throw BusinessRuleException(
                 PaymentsErrorCodes.CARD_AUTHORIZATION_MODE_NOT_SUPPORTED,
-                "O resultado, a liberação e a captura da pré-autorização do Smart POS não são reportados ao servidor.",
+                "O resultado e a liberação da pré-autorização do Smart POS não são reportados ao servidor.",
             )
         }
     }

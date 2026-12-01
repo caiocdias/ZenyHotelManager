@@ -185,6 +185,30 @@ class PaymentRequests(
     }
 
     /**
+     * Enfileira a captura, no terminal, da order de pré-autorização pela intenção de captura [intentId] (D3 da E26 do
+     * M7), com a referência dela (gerada pelo servidor, a chave idempotente da captura): um pedido por intenção, e o
+     * repetido devolve o mesmo. Só da intenção `PENDING`, com validade, ligada a uma pré-autorização e de um provedor
+     * integrado que não é o `TEF`; senão, erro de programação (`IllegalArgumentException`). Não é da API de pedidos da
+     * pré-autorização: devolve o id para quem chama enviá-lo depois do commit, fora da transação.
+     */
+    @Audited(PaymentsAudit.ENQUEUE_REQUEST)
+    @Transactional
+    fun enqueueTerminalCapture(intentId: PaymentIntentId): UUID {
+        val intent = requireNotNull(intents.intent(intentId)) { "Intenção de pagamento $intentId inexistente" }
+        requireNotNull(intent.cardAuthorizationId) { "Captura no terminal só de intenção ligada a pré-autorização" }
+        require(intent.provider != PaymentProviderCode.MANUAL && intent.provider != PaymentProviderCode.TEF) {
+            "Captura no terminal só de provedor integrado"
+        }
+        require(intent.status == PaymentIntentStatus.PENDING) { "Captura no terminal só de intenção pendente" }
+        requireNotNull(intent.expiresAt) { "Captura no terminal só de intenção com validade" }
+        val reference = intent.providerReference
+        require(reference != null && SERVER_REFERENCE.matches(reference)) {
+            "Captura no terminal só com a referência gerada pelo servidor"
+        }
+        return record(PaymentProviderRequest.terminalCapture(intent.id, intent.provider, reference, now())).id
+    }
+
+    /**
      * Enfileira o cancelamento, no terminal, da order da intenção [intentId] (E24 do M7): um por intenção, com uma
      * referência idempotente nova do servidor, e só quando o pedido da order já foi enviado (`SENT`). Devolve o id do
      * pedido novo, para quem chama enviá-lo logo depois do commit, fora da transação; `null` se a intenção não tem
