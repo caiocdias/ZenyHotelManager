@@ -60,4 +60,18 @@ class JdbcTefRefundStore(
             .map { checkNotNull(it) }
 
     private fun Instant.utc(): OffsetDateTime = atOffset(ZoneOffset.UTC)
+
+    override fun approvedAfterFailure(intentId: UUID): Boolean =
+        jdbc
+            .sql(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                      FROM payments.tef_refund_report r
+                      JOIN payments.refund f ON f.id = r.refund_id
+                     WHERE f.intent_id = :intent AND f.status = 'FAILED' AND r.result = 'APPROVED')
+                """.trimIndent(),
+            ).param("intent", intentId)
+            .query(Boolean::class.java)
+            .single()
 }

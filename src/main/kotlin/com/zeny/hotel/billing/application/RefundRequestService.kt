@@ -337,12 +337,14 @@ class RefundRequestService(
 
     /**
      * Aplica o resultado do estorno do cartão TEF que o terminal reportou para o pedido [id] da conta [folioId] (E25 do
-     * M7, o contrato de duas fases da E03): `billing.payments.refund` **ou** ser quem pediu este estorno (a aprovação
-     * do superior já cobriu a ação, sem nova aprovação; a trilha registra quem reportou). O pedido é desta conta (`404
+     * M7, o contrato de duas fases da E03): `billing.folios.read` e depois `billing.payments.refund` **ou** ser quem
+     * pediu este estorno (a aprovação do superior já cobriu a ação, sem nova aprovação). O pedido é desta conta (`404
      * REFUND_REQUEST_NOT_FOUND`) e de cartão TEF, sem operação de terminal (`409 REFUND_REQUEST_NOT_TEF`: o Pix e o
      * Smart POS são confirmados pelo provedor), sem reportar nada ao `payments`. A situação do pedido não é conferida:
      * o `payments` decide, pelo terminal e o NSU, o replay, a divergência ou o `409 CARD_REPORT_CONFLICT`. Nada é
-     * gravado no `billing` aqui: o reembolso aprovado entra na conta pelo `PaymentRefunded` ([confirm]).
+     * gravado no `billing` aqui, que, como na E03, não grava entrada própria na trilha (`noChanges`): quem reportou
+     * fica na trilha `payments.refund.card-report` do `payments`. O reembolso aprovado entra na conta pelo
+     * `PaymentRefunded` ([confirm]).
      */
     @Audited(BillingAudit.REPORT_REFUND_CARD_RESULT)
     @Transactional
@@ -351,6 +353,7 @@ class RefundRequestService(
         id: RefundRequestId,
         report: CardReport,
     ): CardReportOutcome {
+        authorization.require(BillingPermissions.FOLIOS_READ)
         val request = requests.find(id)?.takeIf { it.folioId == folioId } ?: throw refundRequestNotFound()
         if (currentActor.current().userId !=
             request.requestedBy

@@ -4,6 +4,7 @@ import com.zeny.hotel.billing.application.PaymentSucceededListener
 import com.zeny.hotel.billing.application.RefundRequestListeners
 import com.zeny.hotel.iam.IamTestConfiguration
 import com.zeny.hotel.iam.IamTestSupport
+import com.zeny.hotel.iam.TestGrant
 import com.zeny.hotel.payments.CARD_PROVIDER_FAKE_PSP
 import com.zeny.hotel.payments.FakePspIntegrationTest
 import com.zeny.hotel.payments.FakePspServed
@@ -21,6 +22,7 @@ import com.zeny.hotel.payments.infrastructure.TefExpiryJob
 import com.zeny.hotel.payments.infrastructure.TerminalChecksJob
 import com.zeny.hotel.payments.resetFakePspSettings
 import com.zeny.hotel.payments.resetWebhookSecrets
+import com.zeny.hotel.shared.PermissionScope
 import com.zeny.hotel.testsupport.IntegrationTest
 import com.zeny.hotel.testsupport.MutableClock
 import com.zeny.hotel.testsupport.MutableClockConfiguration
@@ -317,6 +319,50 @@ class TefRefundRequestTest(
         with(billing) { own.expect(200)["outcome"].asString() } shouldBe "RECORDED"
         // A trilha do reporte registra quem reportou (o solicitante, sem `billing.payments.refund`).
         reportsAuditedBy(clerk.user.id.value) shouldBe 1L
+    }
+
+    @Test
+    fun `an approved report after the expiry blocks a new integrated request and frees the manual refund`() {
+        val (folio, payment) = tefPayment()
+        val manager = refunds.manager()
+        val request = results.ask(folio, payment, total, manager)
+        clock.advance(properties.tef.intentValidity + Duration.ofMinutes(1))
+        expiry.run()
+        results.awaitListener(PaymentRefundFailed::class.java, results.refundIdOf(request)) shouldBe "COMPLETED"
+        val late = cardResult(folio, request, manager.auth, approvedRefund())
+        with(billing) { late.expect(200)["outcome"].asString() } shouldBe "DISCREPANCY"
+
+        with(billing) {
+            refunds.request(folio, payment, total, manager.auth).problem(422, "PAYMENT_REFUND_NOT_SUPPORTED")
+        }
+        refunds.requestRows(folio) shouldBe 1L
+        val manual =
+            billing.call(
+                POST,
+                "/api/v1/folios/$folio/payments/$payment/refund",
+                manager.auth,
+                mapOf("amount" to total, "reason" to "Estornado no terminal"),
+            )
+        withClue(manual.getContentAsString(Charsets.UTF_8)) { manual.status shouldBe 201 }
+    }
+
+    @Test
+    fun `the report of an operator without folios read is 403 before the request is looked up`() {
+        val (folio, payment) = tefPayment()
+        val manager = refunds.manager()
+        val request = results.ask(folio, payment, total, manager)
+        val blind =
+            RefundRequestFixtures.Requester(
+                iam.createUserWith(
+                    TestGrant(BillingTestSupport.definition(BillingPermissions.PAYMENTS_REFUND), PermissionScope.ALL),
+                ),
+            )
+
+        with(billing) {
+            cardResult(folio, request, blind.auth, approvedRefund()).problem(403, "PERMISSION_DENIED")
+            cardResult(folio, UUID.randomUUID(), blind.auth, approvedRefund()).problem(403, "PERMISSION_DENIED")
+        }
+        reports(request) shouldBe 0L
     }
 
     @Test

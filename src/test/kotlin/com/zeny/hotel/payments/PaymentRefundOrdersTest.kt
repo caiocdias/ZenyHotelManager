@@ -16,6 +16,7 @@ import com.zeny.hotel.payments.application.PaymentRefunds
 import com.zeny.hotel.payments.application.PaymentRequestRecorder
 import com.zeny.hotel.payments.application.PaymentRequests
 import com.zeny.hotel.payments.application.RefundCheckStore
+import com.zeny.hotel.payments.application.TefRefundStore
 import com.zeny.hotel.payments.domain.PaymentIdentifiers
 import com.zeny.hotel.payments.domain.PaymentIntent
 import com.zeny.hotel.payments.infrastructure.PaymentsProperties
@@ -80,6 +81,7 @@ class PaymentRefundOrdersTest(
     @Autowired refundStore: PaymentRefundStore,
     @Autowired integrationLog: PaymentIntegrationLog,
     @Autowired private val properties: PaymentsProperties,
+    @Autowired private val tefRefunds: TefRefundStore,
 ) : FakePspIntegrationTest() {
     private val trails = PaymentIntentFixtures(intents, transactions, jdbc)
     private val senders =
@@ -262,6 +264,7 @@ class PaymentRefundOrdersTest(
                 providers,
                 connections,
                 properties,
+                tefRefunds,
                 audit,
             )
 

@@ -175,9 +175,10 @@ class RefundRequestsController(
                 "estorno. `409 REFUND_REQUEST_NOT_TEF` (o pedido é de Pix ou de cartão Smart POS, confirmados pelo " +
                 "provedor: nada foi reportado): não confirme e escale. Repetir o mesmo reporte, mesmo com o pedido " +
                 "já registrado, devolve o mesmo `outcome`. Qualquer outro código, ou um `outcome` desconhecido: não " +
-                "confirme; repita o mesmo reporte ou escale. Exige `billing.payments.refund` **ou** ser quem pediu " +
-                "este estorno (a aprovação do pedido já cobriu a ação, sem nova aprovação); a trilha registra quem " +
-                "reportou. Não depende de a conta estar aberta nem de haver turno: o reembolso aprovado fica " +
+                "confirme; repita o mesmo reporte ou escale. Exige `billing.folios.read` e `billing.payments.refund` " +
+                "**ou** ser quem pediu este estorno (a aprovação do pedido já cobriu a ação, sem nova aprovação); a " +
+                "trilha do `payments` registra quem reportou. Não depende de a conta estar aberta nem de haver " +
+                "turno: o reembolso aprovado fica " +
                 "\"a alocar\" se preciso. **Nunca** envie o número do cartão nem o CVV.",
     )
     @ApiResponse(responseCode = "200", description = "O reporte foi aplicado: veja o `outcome`.")

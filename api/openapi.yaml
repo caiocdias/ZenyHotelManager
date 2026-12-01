@@ -5693,11 +5693,11 @@ paths:
         \ foi reportado): não confirme e escale. Repetir o mesmo reporte, mesmo com\
         \ o pedido já registrado, devolve o mesmo `outcome`. Qualquer outro código,\
         \ ou um `outcome` desconhecido: não confirme; repita o mesmo reporte ou escale.\
-        \ Exige `billing.payments.refund` **ou** ser quem pediu este estorno (a aprovaç\
-        ão do pedido já cobriu a ação, sem nova aprovação); a trilha registra quem\
-        \ reportou. Não depende de a conta estar aberta nem de haver turno: o reembolso\
-        \ aprovado fica \"a alocar\" se preciso. **Nunca** envie o número do cartã\
-        o nem o CVV."
+        \ Exige `billing.folios.read` e `billing.payments.refund` **ou** ser quem\
+        \ pediu este estorno (a aprovação do pedido já cobriu a ação, sem nova aprovaç\
+        ão); a trilha do `payments` registra quem reportou. Não depende de a conta\
+        \ estar aberta nem de haver turno: o reembolso aprovado fica \"a alocar\"\
+        \ se preciso. **Nunca** envie o número do cartão nem o CVV."
       operationId: reportRefundCardResult
       parameters:
       - in: path
@@ -19190,11 +19190,12 @@ components:
       - mode
     CardResultRequest:
       type: object
-      description: "O resultado de uma venda de cartão no terminal TEF. Entrada estrita:\
-        \ campo desconhecido, número onde se espera texto e texto ou número onde se\
-        \ espera booleano são `400 VALIDATION_FAILED` com o campo. **Nunca** envie\
-        \ o número do cartão nem o CVV (PCI-DSS, RNF-10): só os dados da transaçã\
-        o."
+      description: "O resultado de uma operação de cartão no terminal TEF (a venda\
+        \ de um pedido de recebimento ou o estorno de um pedido de reembolso). Entrada\
+        \ estrita: campo desconhecido, número onde se espera texto e texto ou número\
+        \ onde se espera booleano são `400 VALIDATION_FAILED` com o campo. **Nunca**\
+        \ envie o número do cartão nem o CVV (PCI-DSS, RNF-10): só os dados da transaç\
+        ão."
       properties:
         acquirer:
           type: string
@@ -19209,7 +19210,7 @@ components:
           pattern: "^-?\\d+(\\.\\d{1,2})?$"
         approved:
           type: boolean
-          description: Se o terminal aprovou a venda.
+          description: Se o terminal aprovou a operação.
           nullable: true
         authorizationCode:
           type: string
@@ -19231,13 +19232,14 @@ components:
           nullable: true
         nsu:
           type: string
-          description: "NSU da venda: até 20 letras e dígitos, com no máximo 12 dí\
-            gitos. Obrigatório na venda aprovada."
+          description: "NSU da operação (no estorno, o NSU do estorno, não o da venda):\
+            \ até 20 letras e dígitos, com no máximo 12 dígitos. Obrigatório na operaç\
+            ão aprovada."
           nullable: true
         terminalId:
           type: string
-          description: "O terminal que passou a venda (`[A-Za-z0-9_-]`, até 32; guardado\
-            \ em maiúsculas)."
+          description: "O terminal que passou a operação (`[A-Za-z0-9_-]`, até 32;\
+            \ guardado em maiúsculas)."
           nullable: true
       required:
       - amount
@@ -19245,16 +19247,17 @@ components:
       - terminalId
     CardResultResponse:
       type: object
-      description: O que o reporte do terminal fez.
+      description: O que o reporte do terminal fez com a operação (a venda ou o estorno).
       properties:
         outcome:
           type: string
-          description: "`RECORDED`: a venda foi gravada e o pagamento será registrado\
-            \ na conta: o cliente pode confirmar a venda no terminal. `DISCREPANCY`:\
-            \ aprovada depois de a cobrança já estar final: gravada para a conciliaç\
-            ão, sem pagamento: desfaça a venda no terminal se ainda puder. `DECLINED`:\
-            \ recusa, nada a confirmar. A lista pode crescer (`x-extensible-enum`):\
-            \ trate um valor desconhecido como não confirmar."
+          description: "`RECORDED`: a operação (a venda ou o estorno) foi gravada\
+            \ e será registrada na conta: o cliente pode confirmá-la no terminal.\
+            \ `DISCREPANCY`: aprovada depois de a cobrança ou o estorno já estar final:\
+            \ gravada para a conciliação, sem registro na conta: desfaça a operaçã\
+            o no terminal se ainda puder. `DECLINED`: recusa, nada a confirmar. A\
+            \ lista pode crescer (`x-extensible-enum`): trate um valor desconhecido\
+            \ como não confirmar."
           x-extensible-enum:
           - RECORDED
           - DISCREPANCY

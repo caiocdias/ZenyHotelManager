@@ -106,6 +106,7 @@ class PaymentRefundOrders(
     private val providers: PaymentProviders,
     private val connections: PaymentProviderConnectionSource,
     private val properties: PaymentsProperties,
+    private val tefRefunds: TefRefundStore,
     private val audit: AuditContext,
 ) {
     /**
@@ -182,6 +183,7 @@ class PaymentRefundOrders(
     private fun tefSupport(intent: PaymentIntent): RefundSupport =
         when {
             intent.status != PaymentIntentStatus.SUCCEEDED -> RefundSupport.NOT_SUPPORTED
+            tefRefunds.approvedAfterFailure(intent.id.value) -> RefundSupport.NOT_SUPPORTED
             !properties.tef.enabled -> RefundSupport.PROVIDER_NOT_CONFIGURED
             else -> RefundSupport.SUPPORTED
         }

@@ -41,6 +41,12 @@ interface TefRefundStore {
         now: Instant,
         limit: Int,
     ): List<UUID>
+
+    /**
+     * Se a intenção [intentId] tem um estorno TEF que o terminal aprovou depois de a devolução falhar (vencida ou
+     * recusada): o dinheiro já saiu, e um novo estorno o devolveria duas vezes.
+     */
+    fun approvedAfterFailure(intentId: UUID): Boolean
 }
 
 /**
@@ -60,7 +66,8 @@ class TefRefunds(
 ) {
     /**
      * Pede o estorno de [amount] da intenção TEF [intentId] (ver `PaymentsApi.requestRefund`): confere, antes de
-     * gravar, as recusas na ordem do contrato (intenção não confirmada; TEF desligado; valor que não é o total do
+     * gravar, as recusas na ordem do contrato (intenção não confirmada; TEF desligado; estorno aprovado depois de a
+     * devolução falhar, `PAYMENT_REFUND_NOT_SUPPORTED`; valor que não é o total do
      * confirmado, ou devolução não recusada já pedida; a corrida de dois cai no disponível, sob a trava do
      * [PaymentRefunds.request]) e grava a devolução e o prazo do reporte, `zeny.payments.tef.intent-validity` depois
      * do pedido. Sem cadência de verificação e sem pedido ao provedor: o TEF não tem provedor.
@@ -82,6 +89,14 @@ class TefRefunds(
             refuse(
                 PaymentsErrorCodes.PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED,
                 "O cartão no terminal TEF não está ligado para estornar.",
+            )
+        }
+        // Sob a trava da intenção (a ordem do reporte e do job): o aprovado tardio não corre com este pedido.
+        checkNotNull(intents.intentForUpdate(intentId)) { "Intenção de pagamento $intentId inexistente" }
+        if (store.approvedAfterFailure(intentId.value)) {
+            refuse(
+                PaymentsErrorCodes.PAYMENT_REFUND_NOT_SUPPORTED,
+                "O terminal já estornou este pagamento depois de o pedido falhar: registre o reembolso manual.",
             )
         }
         if (amount != intent.amount || refunds.committedAmount(intent.id) != Money.ZERO) {
