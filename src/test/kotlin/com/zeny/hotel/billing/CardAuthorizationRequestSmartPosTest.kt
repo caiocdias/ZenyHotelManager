@@ -1,5 +1,8 @@
 package com.zeny.hotel.billing
 
+import com.github.tomakehurst.wiremock.client.WireMock.aResponse
+import com.github.tomakehurst.wiremock.client.WireMock.post
+import com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo
 import com.zeny.hotel.iam.IamTestConfiguration
 import com.zeny.hotel.iam.IamTestSupport
 import com.zeny.hotel.iam.TestGrant
@@ -15,6 +18,7 @@ import com.zeny.hotel.payments.SMART_POS_TERMINALS
 import com.zeny.hotel.payments.TerminalAuthorizationTestSupport
 import com.zeny.hotel.payments.TerminalAuthorizationTestSupport.Companion.authorizedOrder
 import com.zeny.hotel.payments.TerminalAuthorizationTestSupport.Companion.authorizedPayment
+import com.zeny.hotel.payments.TerminalOperationTestSupport
 import com.zeny.hotel.payments.application.TerminalAuthorizationChecks
 import com.zeny.hotel.payments.application.TerminalCheckOutcome
 import com.zeny.hotel.payments.enableFakePsp
@@ -55,7 +59,7 @@ import java.util.UUID
 class CardAuthorizationRequestSmartPosTest(
     @Autowired private val iam: IamTestSupport,
     @Autowired private val jdbc: JdbcClient,
-    @Autowired private val payments: PaymentsApi,
+    @Autowired payments: PaymentsApi,
     @Autowired private val checks: TerminalAuthorizationChecks,
     @Autowired mockMvc: MockMvc,
     @Autowired jsonMapper: JsonMapper,
@@ -97,12 +101,8 @@ class CardAuthorizationRequestSmartPosTest(
                 """"config":{"point":{"terminal_id":"{{jsonPath request.body '$.config.point.terminal_id'}}"}},""" +
                 """"transactions":{"payments":[]}}"""
         FakePspTestServer.server.stubFor(
-            com.github.tomakehurst.wiremock.client.WireMock.post(
-                com.github.tomakehurst.wiremock.client.WireMock
-                    .urlEqualTo(com.zeny.hotel.payments.TerminalOperationTestSupport.ORDERS),
-            ).willReturn(
-                com.github.tomakehurst.wiremock.client.WireMock
-                    .aResponse()
+            post(urlEqualTo(TerminalOperationTestSupport.ORDERS)).willReturn(
+                aResponse()
                     .withStatus(status)
                     .withHeader("Content-Type", "application/json")
                     .withTransformers("response-template")
@@ -140,7 +140,7 @@ class CardAuthorizationRequestSmartPosTest(
             created["releaseStatus"].isNull shouldBe true
             response.getContentAsString(Charsets.UTF_8) shouldNotContain ORDER_ID
             response.getContentAsString(Charsets.UTF_8) shouldNotContain
-                com.zeny.hotel.payments.TerminalOperationTestSupport.TERMINAL
+                TerminalOperationTestSupport.TERMINAL
 
             val authorization = authorizationOf(id)
             support.stubOrder(
@@ -179,6 +179,24 @@ class CardAuthorizationRequestSmartPosTest(
             call(GET, "/api/v1/folios/$folio/card-authorization-requests/$id", operator)
                 .expect(200)["requestStatus"]
                 .asString() shouldBe "PENDING"
+        }
+
+    @Test
+    fun `an unknown terminal alias is CARD_TERMINAL_UNKNOWN on card terminal and nothing is stored`(): Unit =
+        with(billing) {
+            val folio = openFolio()
+            val unknown = mapOf("amount" to AMOUNT, "card" to mapOf("mode" to "SMART_POS", "terminal" to "POS-9"))
+
+            val problem =
+                call(POST, "/api/v1/folios/$folio/card-authorization-requests", operator, unknown)
+                    .problem(400, "CARD_TERMINAL_UNKNOWN")
+
+            problem["errors"][0]["field"].asString() shouldBe "card.terminal"
+            jdbc
+                .sql("SELECT count(*) FROM billing.card_authorization_request WHERE folio_id = :id")
+                .param("id", folio)
+                .query(Long::class.java)
+                .single() shouldBe 0L
         }
 
     private companion object {

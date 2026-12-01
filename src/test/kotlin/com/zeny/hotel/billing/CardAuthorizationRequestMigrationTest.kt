@@ -20,7 +20,8 @@ import java.util.UUID
 
 /**
  * A tabela `billing.card_authorization_request` (E04 do M7, D1): o valor de 0,01 a 1.000.000,00, a conta existente, a
- * pré-autorização do `payments` única e a linha que nunca muda nem é apagada (nem pelo dono, nem pelo papel da aplicação).
+ * pré-autorização do `payments` única e a linha que nunca muda nem é apagada (nem pelo dono, nem pelo papel da
+ * aplicação).
  */
 @IntegrationTest
 @Import(IamTestConfiguration::class, MutableClockConfiguration::class)

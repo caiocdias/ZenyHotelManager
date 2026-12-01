@@ -250,4 +250,13 @@ object BillingErrorCodes {
      * adquirente (E22 do M7).
      */
     val RECEIPT_REQUEST_NOT_TEF = ErrorCode("RECEIPT_REQUEST_NOT_TEF")
+
+    /** 404: pedido de caução integrada inexistente nesta conta (E04 do M7). */
+    val CARD_AUTHORIZATION_REQUEST_NOT_FOUND = ErrorCode("CARD_AUTHORIZATION_REQUEST_NOT_FOUND")
+
+    /**
+     * 409: o reporte do terminal (`card-result` e `release-result`) só vale para o pedido de caução TEF; o do Smart
+     * POS é confirmado pela consulta ao provedor (E04 do M7).
+     */
+    val CARD_AUTHORIZATION_REQUEST_NOT_TEF = ErrorCode("CARD_AUTHORIZATION_REQUEST_NOT_TEF")
 }

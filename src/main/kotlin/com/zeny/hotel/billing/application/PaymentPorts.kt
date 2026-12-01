@@ -1,5 +1,6 @@
 package com.zeny.hotel.billing.application
 
+import com.zeny.hotel.billing.CardAuthorizationRequestId
 import com.zeny.hotel.billing.CardPreAuthorizationId
 import com.zeny.hotel.billing.CashierShiftId
 import com.zeny.hotel.billing.FolioId
@@ -9,6 +10,7 @@ import com.zeny.hotel.billing.ReceiptRequestId
 import com.zeny.hotel.billing.ReceiptRequestStatus
 import com.zeny.hotel.billing.RefundRequestId
 import com.zeny.hotel.billing.RefundRequestState
+import com.zeny.hotel.billing.domain.CardAuthorizationRequest
 import com.zeny.hotel.billing.domain.CardPreAuthorization
 import com.zeny.hotel.billing.domain.Payment
 import com.zeny.hotel.billing.domain.PreAuthorizationRelease
@@ -118,6 +120,24 @@ data class CardPreAuthorizationRow(
     val release: PreAuthorizationRelease?,
     val captureIds: List<PaymentId>,
 )
+
+/**
+ * Os pedidos de caução por cartão integrada na conta (E04 do M7, `billing.card_authorization_request`), na transação
+ * corrente: linhas imutáveis, nunca atualizadas nem apagadas.
+ */
+interface CardAuthorizationRequestStore {
+    fun add(request: CardAuthorizationRequest)
+
+    /** O pedido, sem trava; `null` se não existe. */
+    fun find(id: CardAuthorizationRequestId): CardAuthorizationRequest?
+
+    /** Os pedidos da conta em ordem de registro (id UUIDv7), depois de [afterId]. */
+    fun page(
+        folioId: FolioId,
+        afterId: UUID?,
+        limit: Int,
+    ): List<CardAuthorizationRequest>
+}
 
 /**
  * Os pedidos de recebimento na conta (E15 do M7, `billing.receipt_request`), na transação corrente: linhas de fluxo

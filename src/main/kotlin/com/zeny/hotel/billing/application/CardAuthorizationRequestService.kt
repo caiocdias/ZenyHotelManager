@@ -1,0 +1,207 @@
+package com.zeny.hotel.billing.application
+
+import com.zeny.hotel.billing.BillingErrorCodes
+import com.zeny.hotel.billing.BillingPermissions
+import com.zeny.hotel.billing.CardAuthorizationRequestId
+import com.zeny.hotel.billing.CardAuthorizationRequestStatus
+import com.zeny.hotel.billing.CardMode
+import com.zeny.hotel.billing.FolioId
+import com.zeny.hotel.billing.ReceiptChargeSending
+import com.zeny.hotel.billing.ReceiptRequestId
+import com.zeny.hotel.billing.domain.CardAuthorizationRequest
+import com.zeny.hotel.billing.domain.PaymentDraft
+import com.zeny.hotel.payments.CardAuthorizationId
+import com.zeny.hotel.payments.CardAuthorizationView
+import com.zeny.hotel.payments.PaymentTarget
+import com.zeny.hotel.payments.PaymentsApi
+import com.zeny.hotel.shared.AuditContext
+import com.zeny.hotel.shared.Audited
+import com.zeny.hotel.shared.Authorization
+import com.zeny.hotel.shared.CurrentActor
+import com.zeny.hotel.shared.CursorPage
+import com.zeny.hotel.shared.InvalidInputException
+import com.zeny.hotel.shared.Money
+import com.zeny.hotel.shared.NotFoundException
+import com.zeny.hotel.shared.PageCursor
+import com.zeny.hotel.shared.PageParams
+import com.zeny.hotel.shared.UserId
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+import java.util.UUID
+import com.zeny.hotel.payments.CardAuthorizationRequest as PaymentsCardAuthorizationRequest
+import com.zeny.hotel.payments.CardMode as PaymentsCardMode
+
+/**
+ * Um pedido de caução integrada lido: o vínculo do `billing` com a situação, a validade, o capturado, o liberado e o
+ * cartão lidos do `payments` ([authorizationId] é interno: nunca vai à resposta). No Smart POS, [requestStatus], [held]
+ * e [releaseStatus] vêm da linha do terminal; nulos no TEF. [captureReceiptRequestId] é o pedido de recebimento da
+ * captura mais recente (nulo até haver captura). O `toString` não mostra NSU nem autorização.
+ */
+data class CardAuthorizationRequestView(
+    val id: CardAuthorizationRequestId,
+    val folioId: FolioId,
+    val authorizationId: UUID,
+    val amount: Money,
+    val status: CardAuthorizationRequestStatus,
+    val mode: CardMode,
+    val terminal: String?,
+    val reportExpiresAt: Instant,
+    val validUntil: Instant?,
+    val capturedAmount: Money,
+    val releasedAmount: Money,
+    val captureReceiptRequestId: ReceiptRequestId?,
+    val acquirer: String?,
+    val nsu: String?,
+    val authorizationCode: String?,
+    val brand: String?,
+    val last4: String?,
+    val requestStatus: ReceiptChargeSending?,
+    val held: Boolean?,
+    val releaseStatus: ReceiptChargeSending?,
+    val requestedBy: UserId,
+    val requestedAt: Instant,
+) {
+    override fun toString(): String = "CardAuthorizationRequestView(id=$id, status=$status)"
+}
+
+/**
+ * Pedido de caução por cartão integrada na conta (E04 do M7, D1 e D2). **Pedir** (`billing.payments.receive`,
+ * [request], transacional) trava a conta aberta (`409 FOLIO_CLOSED`), inicia a pré-autorização no `payments`
+ * (`startCardAuthorization`, que só enfileira: nada sai para o provedor aqui) e grava o vínculo; não exige turno de
+ * caixa (como a caução manual). O envio da order do Smart POS é do [CardAuthorizationRequestSending], depois que a
+ * transação retorna. **Ler** (`billing.folios.read`): o pedido de outra conta é `404`.
+ */
+@Service
+@Suppress("LongParameterList") // as portas do pedido
+class CardAuthorizationRequestService(
+    private val store: BillingStore,
+    private val requests: CardAuthorizationRequestStore,
+    private val payments: PaymentsApi,
+    private val authorization: Authorization,
+    private val currentActor: CurrentActor,
+    private val audit: AuditContext,
+    private val clock: Clock,
+) {
+    /**
+     * Pede a caução de [amount] na conta [folioId], pelo [card] (o [terminal] é o apelido do Smart POS: obrigatório
+     * nele e proibido no TEF, `400 VALIDATION_FAILED` em `card.terminal`), com a janela do reporte de
+     * [expiresInMinutes] (de 1 a 60; padrão a do modo). As recusas do `payments` passam como estão.
+     */
+    @Audited(BillingAudit.CREATE_CARD_AUTHORIZATION_REQUEST)
+    @Transactional
+    fun request(
+        folioId: FolioId,
+        amount: Money,
+        card: CardMode,
+        terminal: String?,
+        expiresInMinutes: Int?,
+    ): CardAuthorizationRequestView {
+        authorization.require(BillingPermissions.PAYMENTS_RECEIVE)
+        requireTerminalFor(card, terminal)
+        PaymentDraft.requireAmount("amount", amount)
+        val userId = currentActor.current().userId
+        val folio = store.folioForUpdate(folioId) ?: throw folioNotFound()
+        folio.requireOpen()
+        val started =
+            startAuthorization(
+                PaymentsCardAuthorizationRequest(
+                    BillingPreAuthorizationIntents.FOLIO_PRE_AUTHORIZATION,
+                    PaymentTarget(BillingPaymentIntents.FOLIO_TARGET, folio.id.value),
+                    amount,
+                    PaymentsCardMode.valueOf(card.name),
+                    expiresInMinutes?.let { Duration.ofMinutes(it.toLong()) },
+                    terminal,
+                ),
+            )
+        val created =
+            CardAuthorizationRequest.request(
+                folio.id,
+                started.id.value,
+                amount,
+                userId,
+                clock.instant().truncatedTo(ChronoUnit.MICROS),
+            )
+        audit.created(BillingAudit.CARD_AUTHORIZATION_REQUEST, created.id.value) { created.auditState() }
+        requests.add(created)
+        return created.view()
+    }
+
+    /** O apelido desconhecido sobe com o campo do corpo, `card.terminal`. */
+    private fun startAuthorization(request: PaymentsCardAuthorizationRequest): CardAuthorizationView =
+        try {
+            payments.startCardAuthorization(request)
+        } catch (e: InvalidInputException) {
+            throw e.withCardTerminalField()
+        }
+
+    @Transactional(readOnly = true)
+    fun get(
+        folioId: FolioId,
+        id: CardAuthorizationRequestId,
+    ): CardAuthorizationRequestView {
+        authorization.require(BillingPermissions.FOLIOS_READ)
+        return (requests.find(id)?.takeIf { it.folioId == folioId } ?: throw cardAuthorizationRequestNotFound()).view()
+    }
+
+    @Transactional(readOnly = true)
+    fun list(
+        folioId: FolioId,
+        page: PageParams,
+    ): CursorPage<CardAuthorizationRequestView> {
+        authorization.require(BillingPermissions.FOLIOS_READ)
+        store.folio(folioId) ?: throw folioNotFound()
+        val rows = requests.page(folioId, page.decodedCursor()?.uuid(0), page.limit + 1)
+        return CursorPage
+            .fromRows(rows, page.limit) { PageCursor.of(it.id.toString()) }
+            .map { it.view() }
+    }
+
+    /**
+     * O pedido relido depois do envio da order, sem conferir permissão nem conta (quem chama acabou de pedir; o
+     * [CardAuthorizationRequestSending] só o usa com o id que recebeu).
+     */
+    @Transactional(readOnly = true)
+    fun reread(id: CardAuthorizationRequestId): CardAuthorizationRequestView =
+        (requests.find(id) ?: throw cardAuthorizationRequestNotFound()).view()
+
+    private fun CardAuthorizationRequest.view(): CardAuthorizationRequestView {
+        val id = CardAuthorizationId(cardAuthorizationId)
+        val read = checkNotNull(payments.cardAuthorization(id)) { "Pré-autorização $cardAuthorizationId ausente" }
+        val mode = CardMode.valueOf(read.mode.name)
+        val operation = if (mode == CardMode.SMART_POS) payments.cardAuthorizationTerminal(id) else null
+        return CardAuthorizationRequestView(
+            this.id,
+            folioId,
+            cardAuthorizationId,
+            amount,
+            CardAuthorizationRequestStatus.valueOf(read.status.name),
+            mode,
+            operation?.terminal ?: read.terminalId,
+            read.reportExpiresAt,
+            read.validUntil,
+            read.capturedAmount,
+            read.releasedAmount,
+            null,
+            read.acquirer,
+            read.nsu,
+            read.authorizationCode,
+            read.brand,
+            read.last4,
+            operation?.let { ReceiptChargeSending.valueOf(it.requestStatus.name) },
+            operation?.held,
+            operation?.releaseStatus?.let { ReceiptChargeSending.valueOf(it.name) },
+            requestedBy,
+            requestedAt,
+        )
+    }
+}
+
+internal fun cardAuthorizationRequestNotFound() =
+    NotFoundException(
+        BillingErrorCodes.CARD_AUTHORIZATION_REQUEST_NOT_FOUND,
+        "Pedido de caução integrada não encontrado nesta conta.",
+    )

@@ -81,6 +81,9 @@ data class PreAuthorizationCapture(
 /** A finalidade da intenção de pagamento de uma captura de caução (opaca para o `payments`). */
 object BillingPreAuthorizationIntents {
     val FOLIO_CAPTURE = PaymentPurpose("billing.folio-capture")
+
+    /** A finalidade da pré-autorização integrada da conta (E04 do M7); o destino é `FOLIO_TARGET` e a conta. */
+    val FOLIO_PRE_AUTHORIZATION = PaymentPurpose("billing.folio-pre-authorization")
 }
 
 /**

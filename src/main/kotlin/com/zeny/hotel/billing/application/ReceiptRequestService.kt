@@ -205,30 +205,6 @@ class ReceiptRequestService(
     }
 
     /**
-     * O apelido do terminal é obrigatório no Smart POS e proibido no TEF (`400 VALIDATION_FAILED` em `card.terminal`).
-     */
-    private fun requireTerminalFor(
-        card: CardMode?,
-        terminal: String?,
-    ) {
-        val violation =
-            when {
-                card == CardMode.SMART_POS && terminal == null -> {
-                    FieldViolation(TERMINAL_FIELD, FieldViolationCodes.REQUIRED, "Informe o terminal Smart POS.")
-                }
-
-                card != CardMode.SMART_POS && terminal != null -> {
-                    FieldViolation(TERMINAL_FIELD, FieldViolationCodes.INVALID_VALUE, "O terminal é só do Smart POS.")
-                }
-
-                else -> {
-                    return
-                }
-            }
-        throw InvalidInputException(ErrorCodes.VALIDATION_FAILED, violation.message, listOf(violation))
-    }
-
-    /**
      * A intenção de cartão no `payments`; o apelido desconhecido (`400 CARD_TERMINAL_UNKNOWN`, no campo `terminal` do
      * `payments`) sobe com o campo do corpo do pedido, `card.terminal`.
      */
@@ -236,13 +212,7 @@ class ReceiptRequestService(
         try {
             payments.startCardIntent(request)
         } catch (e: InvalidInputException) {
-            if (e.code != PaymentsErrorCodes.CARD_TERMINAL_UNKNOWN) throw e
-            throw InvalidInputException(
-                e.code,
-                e.message,
-                e.violations.map { it.copy(field = "card.${it.field}") },
-                e,
-            )
+            throw e.withCardTerminalField()
         }
 
     /**
@@ -505,8 +475,43 @@ class ReceiptRequestService(
 
     private companion object {
         const val DEFAULT_EXPIRES_IN_MINUTES = 30
-        const val TERMINAL_FIELD = "card.terminal"
     }
+}
+
+private const val TERMINAL_FIELD = "card.terminal"
+
+/**
+ * O apelido do terminal é obrigatório no Smart POS e proibido no TEF (`400 VALIDATION_FAILED` em `card.terminal`);
+ * [card] ausente (a forma sem cartão) não tem terminal a conferir contra o modo.
+ */
+internal fun requireTerminalFor(
+    card: CardMode?,
+    terminal: String?,
+) {
+    val violation =
+        when {
+            card == CardMode.SMART_POS && terminal == null -> {
+                FieldViolation(TERMINAL_FIELD, FieldViolationCodes.REQUIRED, "Informe o terminal Smart POS.")
+            }
+
+            card != CardMode.SMART_POS && terminal != null -> {
+                FieldViolation(TERMINAL_FIELD, FieldViolationCodes.INVALID_VALUE, "O terminal é só do Smart POS.")
+            }
+
+            else -> {
+                return
+            }
+        }
+    throw InvalidInputException(ErrorCodes.VALIDATION_FAILED, violation.message, listOf(violation))
+}
+
+/**
+ * O apelido desconhecido (`400 CARD_TERMINAL_UNKNOWN`, no campo `terminal` do `payments`) sobe com o campo do corpo do
+ * pedido, `card.terminal`; qualquer outra recusa segue como está.
+ */
+internal fun InvalidInputException.withCardTerminalField(): InvalidInputException {
+    if (code != PaymentsErrorCodes.CARD_TERMINAL_UNKNOWN) return this
+    return InvalidInputException(code, message, violations.map { it.copy(field = "card.${it.field}") }, this)
 }
 
 internal fun receiptRequestNotFound() =

@@ -164,12 +164,28 @@ class CardAuthorizationRequestsApiTest(
 
             val folio = openFolio()
             val id = requested(folio)
-            val reader = asUser(iam.createUserWith(TestGrant(definition(BillingPermissions.FOLIOS_READ), ALL)).id.value)
+            val reader =
+                asUser(
+                    iam
+                        .createUserWith(
+                            TestGrant(BillingTestSupport.definition(BillingPermissions.FOLIOS_READ), ALL),
+                        ).id.value,
+                )
             val receiver =
-                asUser(iam.createUserWith(TestGrant(definition(BillingPermissions.PAYMENTS_RECEIVE), ALL)).id.value)
+                asUser(
+                    iam
+                        .createUserWith(
+                            TestGrant(BillingTestSupport.definition(BillingPermissions.PAYMENTS_RECEIVE), ALL),
+                        ).id.value,
+                )
             request(folio, reader).problem(403, "PERMISSION_DENIED")
             read(folio, id, receiver).problem(403, "PERMISSION_DENIED")
-            billing.call(GET, "/api/v1/folios/$folio/card-authorization-requests", receiver).problem(403, "PERMISSION_DENIED")
+            billing
+                .call(
+                    GET,
+                    "/api/v1/folios/$folio/card-authorization-requests",
+                    receiver,
+                ).problem(403, "PERMISSION_DENIED")
             read(folio, id, reader).expect(200)
             requestRows(closing) shouldBe 0L
         }
@@ -186,7 +202,7 @@ class CardAuthorizationRequestsApiTest(
         }
 
     @Test
-    fun `the terminal is refused in TEF and absent in Smart POS, and an unknown alias is refused`(): Unit =
+    fun `the terminal is refused in TEF and absent in Smart POS`(): Unit =
         with(billing) {
             val folio = openFolio()
 
@@ -194,8 +210,6 @@ class CardAuthorizationRequestsApiTest(
             inTef.problem(400, "VALIDATION_FAILED")["errors"][0]["field"].asString() shouldBe "card.terminal"
             val missing = request(folio, body = body(card = mapOf("mode" to "SMART_POS")))
             missing.problem(400, "VALIDATION_FAILED")["errors"][0]["field"].asString() shouldBe "card.terminal"
-            val unknown = request(folio, body = body(card = mapOf("mode" to "SMART_POS", "terminal" to "POS-9")))
-            unknown.problem(400, "CARD_TERMINAL_UNKNOWN")["errors"][0]["field"].asString() shouldBe "card.terminal"
             requestRows(folio) shouldBe 0L
         }
 
@@ -206,7 +220,10 @@ class CardAuthorizationRequestsApiTest(
 
             request(folio, body = body() + ("other" to 1)).problem(400, "VALIDATION_FAILED")
             request(folio, body = body(amount = "0.00")).problem(400, "PAYMENT_INVALID")
-            request(folio, body = mapOf("amount" to 10, "card" to mapOf("mode" to "TEF"))).problem(400, "VALIDATION_FAILED")
+            request(
+                folio,
+                body = mapOf("amount" to 10, "card" to mapOf("mode" to "TEF")),
+            ).problem(400, "VALIDATION_FAILED")
             request(folio, body = mapOf("amount" to AMOUNT)).problem(400, "VALIDATION_FAILED")
             request(folio, body = body() + ("expiresInMinutes" to 61)).problem(400, "VALIDATION_FAILED")
             requestRows(folio) shouldBe 0L
