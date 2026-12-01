@@ -218,6 +218,24 @@ class CardAuthorizationRequestReportTest(
             reportRows() shouldBe before
         }
 
+    @Test
+    fun `a capture body with an unknown field is 400 VALIDATION_FAILED on that field`(): Unit =
+        with(billing) {
+            val folio = openFolio()
+            val cashier = receipts.cashier()
+            val id = requested(folio, cashier)
+
+            val problem =
+                call(
+                    POST,
+                    "/api/v1/folios/$folio/card-authorization-requests/$id/capture",
+                    cashier.auth,
+                    mapOf("amount" to "100.00", "extra" to "x"),
+                ).problem(400, "VALIDATION_FAILED")
+
+            problem.toString().contains("extra") shouldBe true
+        }
+
     private companion object {
         const val NSU = "AUTHNSU999"
         const val NSU_LENGTH = 14

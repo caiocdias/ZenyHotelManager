@@ -272,6 +272,7 @@ class CardAuthorizationCaptureRefundTest(
         line.refundOfId shouldBe payment
         receipts.paymentsOf(folio).first { it.id == payment }.amount shouldBe "300.00"
         balanceOf(folio) shouldBe "0.00"
+        results.auditActions("billing.payment.refund", line.id) shouldBe 1L
     }
 
     private companion object {

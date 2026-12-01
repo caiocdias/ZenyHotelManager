@@ -4,32 +4,40 @@ import com.zeny.hotel.billing.CardAuthorizationRequestId
 import com.zeny.hotel.billing.FolioId
 import com.zeny.hotel.payments.CardAuthorizationId
 import com.zeny.hotel.payments.CardAuthorizationStatus
+import com.zeny.hotel.payments.CardAuthorizationView
+import com.zeny.hotel.payments.CardMode
 import com.zeny.hotel.payments.PaymentsApi
 import org.springframework.stereotype.Component
-import java.time.Instant
 
 /**
  * Os pedidos de caução integrada de uma conta que ainda seguram valor no cartão (E04 do M7, D7b), para o encerramento:
- * a pré-autorização `AUTHORIZED` (a vencida sai `EXPIRED` na leitura do `payments`) ou `PENDING` ainda na janela do
- * reporte. Liberada, capturada, recusada ou vencida, não segura nada.
+ * **toda** pré-autorização `PENDING` (o `payments` ainda a aprova depois da janela do reporte: o reporte TEF antes do
+ * job, a consulta do Smart POS sem conferir a janela), a `AUTHORIZED` e, só no Smart POS, a vencida pela validade (lida
+ * `EXPIRED`, com `validUntil`) sem liberação pedida: a order ainda reserva o valor até ser liberada (E26 D6). No TEF, a
+ * vencida não bloqueia (regra do M3: o emissor já liberou). Liberada, capturada ou recusada, não segura nada.
  */
 @Component
 class ActiveCardAuthorizationRequests(
     private val requests: CardAuthorizationRequestStore,
     private val payments: PaymentsApi,
 ) {
-    fun of(
-        folioId: FolioId,
-        now: Instant,
-    ): List<CardAuthorizationRequestId> =
+    fun of(folioId: FolioId): List<CardAuthorizationRequestId> =
         requests
             .allOf(folioId)
             .filter {
-                val read = payments.cardAuthorization(CardAuthorizationId(it.cardAuthorizationId))
-                when (read?.status) {
-                    CardAuthorizationStatus.AUTHORIZED -> true
-                    CardAuthorizationStatus.PENDING -> read.reportExpiresAt.isAfter(now)
+                val id = CardAuthorizationId(it.cardAuthorizationId)
+                val read =
+                    checkNotNull(payments.cardAuthorization(id)) { "Pré-autorização ${it.cardAuthorizationId} ausente" }
+                when (read.status) {
+                    CardAuthorizationStatus.AUTHORIZED, CardAuthorizationStatus.PENDING -> true
+                    CardAuthorizationStatus.EXPIRED -> read.holdsTerminalOrder(id)
                     else -> false
                 }
             }.map { it.id }
+
+    /** A vencida do Smart POS (com `validUntil`) sem liberação pedida ainda reserva o valor na order. */
+    private fun CardAuthorizationView.holdsTerminalOrder(id: CardAuthorizationId): Boolean =
+        mode == CardMode.SMART_POS &&
+            validUntil != null &&
+            payments.cardAuthorizationTerminal(id)?.releaseStatus == null
 }

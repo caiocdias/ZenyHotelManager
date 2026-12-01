@@ -157,6 +157,7 @@ class CardAuthorizationRequestReleaseTest(
     private fun smartPos(
         folio: UUID,
         operator: ReceiptRequestFixtures.Operator,
+        approve: Boolean = true,
     ): Pair<UUID, CardCaptureSmartPosTestSupport.Authorized> =
         with(billing) {
             orderCreated()
@@ -181,7 +182,7 @@ class CardAuthorizationRequestReleaseTest(
                     payment = authorizedPayment(authorized.paymentId, amount = "500.00"),
                 ),
             )
-            checks.check(authorizationId) shouldBe TerminalCheckOutcome.Confirmed
+            if (approve) checks.check(authorizationId) shouldBe TerminalCheckOutcome.Confirmed
             id to authorized
         }
 
@@ -462,6 +463,52 @@ class CardAuthorizationRequestReleaseTest(
             clock.advance(properties.tef.preAuthorizationValidity + Duration.ofMinutes(1))
 
             close(folio).expect(200)["status"].asString() shouldBe "CLOSED"
+        }
+
+    @Test
+    fun `a pending TEF deposit with the report window gone still holds the folio`(): Unit =
+        with(billing) {
+            val folio = openFolio()
+            val cashier = receipts.cashier()
+            val pending = tef(folio, cashier, approve = false)
+
+            clock.advance(properties.tef.intentValidity + Duration.ofMinutes(1))
+
+            close(folio)
+                .problem(409, "FOLIO_HAS_ACTIVE_PRE_AUTHORIZATION")["cardAuthorizationRequestIds"]
+                .values()
+                .map { it.asString() } shouldContainExactly listOf(pending.toString())
+        }
+
+    @Test
+    fun `a pending Smart POS deposit with the window gone still holds the folio`(): Unit =
+        with(billing) {
+            val folio = openFolio()
+            val cashier = receipts.cashier()
+            val (id, _) = smartPos(folio, cashier, approve = false)
+
+            clock.advance(properties.smartPos.intentValidity + Duration.ofMinutes(1))
+
+            close(folio)
+                .problem(409, "FOLIO_HAS_ACTIVE_PRE_AUTHORIZATION")["cardAuthorizationRequestIds"]
+                .values()
+                .map { it.asString() } shouldContainExactly listOf(id.toString())
+        }
+
+    @Test
+    fun `an expired Smart POS deposit still reserves the amount and holds the folio until released`(): Unit =
+        with(billing) {
+            val folio = openFolio()
+            val cashier = receipts.cashier()
+            val (id, _) = smartPos(folio, cashier)
+
+            clock.advance(properties.smartPos.preAuthorizationValidity + Duration.ofMinutes(1))
+
+            read(folio, id, cashier)["status"].asString() shouldBe "EXPIRED"
+            close(folio)
+                .problem(409, "FOLIO_HAS_ACTIVE_PRE_AUTHORIZATION")["cardAuthorizationRequestIds"]
+                .values()
+                .map { it.asString() } shouldContainExactly listOf(id.toString())
         }
 
     private companion object {

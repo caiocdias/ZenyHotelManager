@@ -52,7 +52,12 @@ data class RequestCardAuthorizationRequest(
     val expiresInMinutes: Int? = null,
 )
 
-@Schema(description = "A captura, total ou parcial, de uma caução por cartão integrada (E04 do M7).")
+@Schema(
+    description =
+        "A captura, total ou parcial, de uma caução por cartão integrada (E04 do M7). Entrada estrita: campo " +
+            "desconhecido e `amount` que não é texto decimal são `400 VALIDATION_FAILED` com o campo.",
+)
+@JsonDeserialize(using = StrictCaptureCardAuthorizationBody::class)
 data class CaptureCardAuthorizationRequest(
     @field:Schema(
         description = "Valor a capturar (0,01 até o pré-autorizado), como texto decimal com até 2 casas.",
@@ -252,4 +257,41 @@ internal class StrictCardAuthorizationRequestBody : ValueDeserializer<RequestCar
         val FIELDS = setOf("amount", "card", "expiresInMinutes")
         val CARD_FIELDS = setOf("mode", "terminal")
     }
+}
+
+/** Lê o corpo da captura sem a leniência do Jackson do projeto, como [StrictCardAuthorizationRequestBody]. */
+internal class StrictCaptureCardAuthorizationBody : ValueDeserializer<CaptureCardAuthorizationRequest>() {
+    override fun deserialize(
+        parser: JsonParser,
+        context: DeserializationContext,
+    ): CaptureCardAuthorizationRequest {
+        val body = context.readTree(parser)
+        if (!body.isObject) {
+            return context.handleUnexpectedToken(
+                CaptureCardAuthorizationRequest::class.java,
+                parser,
+            ) as CaptureCardAuthorizationRequest
+        }
+        body.propertyNames().forEach { name ->
+            if (name != "amount") throw invalid(parser, name, "campo desconhecido")
+        }
+        val amount =
+            body.get("amount")?.takeUnless { it.isNull }?.let { node ->
+                try {
+                    if (node.isString) Money.of(node.asString()) else null
+                } catch (_: IllegalArgumentException) {
+                    null
+                } ?: throw invalid(parser, "amount", "valor monetário inválido")
+            }
+        return CaptureCardAuthorizationRequest(amount)
+    }
+
+    private fun invalid(
+        parser: JsonParser,
+        field: String,
+        reason: String,
+    ): MismatchedInputException =
+        MismatchedInputException
+            .from(parser, CaptureCardAuthorizationRequest::class.java, "Campo inválido ($reason)")
+            .also { it.prependPath(CaptureCardAuthorizationRequest::class.java, field) }
 }
