@@ -1440,6 +1440,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 **Escopo:**
 
 - `payments`: a operação de capturar na porta do terminal e no `FAKE_PSP`; a captura da pré-autorização Smart POS como intenção ligada a ela (`payment_intent.card_authorization_id`, E19), enviada pelos pedidos da E14 e confirmada pela consulta, com o `PaymentSucceeded` do valor capturado e a venda `CAPTURE` na `card_transaction`; a liberação sem captura pela operação de cancelar a order da E24, com o pedido da pré-autorização da E23, confirmada pela consulta.
+- `payments.web`: os pedidos ao provedor com dono pré-autorização (`START_TERMINAL_AUTHORIZATION`, `CANCEL_TERMINAL_AUTHORIZATION`, E23) listáveis, com reenvio e encerramento, por endpoint aditivo próprio (a resposta com `authorizationId` obrigatório), encerrando a exceção temporária à §12 da E23 (D5 do plano da E23).
 
 **Fora de escopo:** caução na conta (E04); adaptador real (E10).
 
@@ -1448,6 +1449,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - [ ] Pré-autorização Smart POS seguida de captura parcial registra o valor capturado e libera a sobra; captura acima do pré-autorizado → o mesmo erro da E19.
 - [ ] Pré-autorização Smart POS liberada sem captura fica `RELEASED`, com o pré-autorizado todo liberado, depois de a consulta mostrar a order cancelada.
 - [ ] O resultado incerto da captura e da liberação é conciliado pela consulta, sem repetir às cegas (ARCHITECTURE §12).
+- [ ] Os pedidos com dono pré-autorização aparecem numa listagem própria, com `retry` e `dismiss`, sem *breaking change* no `GET /api/v1/payment-provider-requests`.
 - [ ] Build, testes e verificação do contrato oficiais passam.
 
 **Validação obrigatória:**
