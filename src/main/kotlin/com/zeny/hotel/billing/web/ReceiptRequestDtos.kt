@@ -196,13 +196,15 @@ data class CardTerminalResponse(
 @JsonDeserialize(using = StrictCardResultBody::class)
 @Schema(
     description =
-        "O resultado de uma venda de cartão no terminal TEF. Entrada estrita: campo desconhecido, número onde se " +
+        "O resultado de uma operação de cartão no terminal TEF (a venda de um pedido de recebimento ou o estorno " +
+            "de um " +
+            "pedido de reembolso). Entrada estrita: campo desconhecido, número onde se " +
             "espera texto e texto ou número onde se espera booleano são `400 VALIDATION_FAILED` com o campo. " +
             "**Nunca** envie o número do cartão nem o CVV (PCI-DSS, " +
             "RNF-10): só os dados da transação.",
 )
 data class CardResultRequest(
-    @field:Schema(description = "O terminal que passou a venda (`[A-Za-z0-9_-]`, até 32; guardado em maiúsculas).")
+    @field:Schema(description = "O terminal que passou a operação (`[A-Za-z0-9_-]`, até 32; guardado em maiúsculas).")
     @field:NotNull
     @field:NoCardNumber
     val terminalId: String?,
@@ -211,7 +213,9 @@ data class CardResultRequest(
     val acquirer: String? = null,
     @field:Schema(
         description =
-            "NSU da venda: até 20 letras e dígitos, com no máximo 12 dígitos. Obrigatório na venda aprovada.",
+            "NSU da operação (no estorno, o NSU do estorno, não o da venda): até 20 letras e dígitos, com no " +
+                "máximo 12 " +
+                "dígitos. Obrigatório na operação aprovada.",
         nullable = true,
     )
     @field:NoCardNumber
@@ -228,10 +232,10 @@ data class CardResultRequest(
     @field:Schema(description = "Exatamente os 4 últimos dígitos (nunca o número completo).", nullable = true)
     @field:NoCardNumber
     val last4: String? = null,
-    @field:Schema(description = "O valor da venda: tem de ser o do pedido.", example = "150.00")
+    @field:Schema(description = "O valor da operação: tem de ser o do pedido.", example = "150.00")
     @field:NotNull
     val amount: Money?,
-    @field:Schema(description = "Se o terminal aprovou a venda.")
+    @field:Schema(description = "Se o terminal aprovou a operação.")
     @field:NotNull
     val approved: Boolean?,
     @field:Schema(
@@ -256,16 +260,15 @@ data class CardResultRequest(
         )
 }
 
-@Schema(description = "O que o reporte do terminal fez.")
+@Schema(description = "O que o reporte do terminal fez com a operação (a venda ou o estorno).")
 data class CardResultResponse(
     @field:Schema(
         description =
-            "`RECORDED`: a venda foi gravada e o pagamento será registrado na conta: o cliente pode confirmar a " +
-                "venda " +
-                "no terminal. `DISCREPANCY`: aprovada depois de a cobrança já estar final: gravada para a " +
-                "conciliação, " +
-                "sem pagamento: desfaça a venda no terminal se ainda puder. `DECLINED`: recusa, nada a confirmar. A " +
-                "lista pode crescer (`x-extensible-enum`): trate um valor desconhecido como não confirmar.",
+            "`RECORDED`: a operação (a venda ou o estorno) foi gravada e será registrada na conta: o cliente pode " +
+                "confirmá-la no terminal. `DISCREPANCY`: aprovada depois de a cobrança ou o estorno já estar final: " +
+                "gravada para a conciliação, sem registro na conta: desfaça a operação no terminal se ainda puder. " +
+                "`DECLINED`: recusa, nada a confirmar. A lista pode crescer (`x-extensible-enum`): trate um valor " +
+                "desconhecido como não confirmar.",
     )
     @field:ExtensibleEnum
     val outcome: CardReportOutcome,

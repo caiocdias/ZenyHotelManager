@@ -5043,10 +5043,10 @@ paths:
         \ de reembolso integrado em andamento; acima: 422 `REFUND_EXCEEDS_REFUNDABLE`);\
         \ reembolso de um reembolso: 422 `PAYMENT_NOT_REFUNDABLE`; inexistente nesta\
         \ conta: 404 `PAYMENT_NOT_FOUND`; conta encerrada: 409 `FOLIO_CLOSED`; recebimento\
-        \ com devolução integrada (Pix; cartão Smart POS desde a E24; o cartão TEF\
-        \ segue manual até a E25): 422 `REFUND_REQUIRES_PROVIDER`, e a devolução é\
-        \ pedida em `/refund-requests`. Essas regras vêm antes da aprovação. Ação\
-        \ **sensível** com o limite `maxAmount` sobre o total reembolsado e em andamento\
+        \ com devolução integrada (Pix; cartão Smart POS desde a E24; cartão TEF desde\
+        \ a E25, com o TEF ligado): 422 `REFUND_REQUIRES_PROVIDER`, e a devolução\
+        \ é pedida em `/refund-requests`. Essas regras vêm antes da aprovação. Açã\
+        o **sensível** com o limite `maxAmount` sobre o total reembolsado e em andamento\
         \ do pagamento (os anteriores mais este): sem `billing.payments.refund`, ou\
         \ acima do limite, 403 `APPROVAL_REQUIRED` (com `action`, `permission`, `resourceRef`\
         \ e `limit`); repita com o `X-Approval-Token` de `POST /api/v1/auth/approvals`\
@@ -5488,15 +5488,21 @@ paths:
       - billing
     post:
       description: "Pede ao provedor a devolução de um recebimento que entrou por\
-        \ ele (Pix ou cartão Smart POS), no turno de caixa aberto do próprio usuá\
-        rio (sem turno: 422 `CASHIER_SHIFT_REQUIRED`). **Nenhum reembolso nasce agora**:\
-        \ a linha de reembolso só é registrada depois, quando o provedor confirma\
-        \ a devolução. Se o provedor estiver fora do ar, a resposta é 201 com `provider.sending`\
-        \ `PENDING`: o envio é repetido depois. Exige antes `billing.folios.read`.\
-        \ Recebimento inexistente ou de outra conta: 400 `UNKNOWN_PAYMENT` (campo\
-        \ `paymentId`); que não entrou por um provedor integrado: 422 `REFUND_REQUEST_NOT_INTEGRATED`\
+        \ ele (Pix, cartão Smart POS ou cartão TEF), no turno de caixa aberto do pró\
+        prio usuário (sem turno: 422 `CASHIER_SHIFT_REQUIRED`). **Nenhum reembolso\
+        \ nasce agora**: a linha de reembolso só é registrada depois, quando o provedor\
+        \ confirma a devolução. Se o provedor estiver fora do ar, a resposta é 201\
+        \ com `provider.sending` `PENDING`: o envio é repetido depois. **Cartão TEF**\
+        \ (E25): não há provedor a chamar; a resposta é 201 com `provider.sending`\
+        \ `CLIENT_REPORT` e `provider.expiresAt` (o prazo do reporte): faça o estorno\
+        \ no terminal e reporte o resultado em `POST …/refund-requests/{id}/card-result`\
+        \ **antes do prazo**; sem reporte, o estorno é recusado (`FAILED`, `TEF_REFUND_EXPIRED`)\
+        \ e o valor volta ao reembolsável. O terminal e o NSU da venda original estã\
+        o no `card` do recebimento original. Exige antes `billing.folios.read`. Recebimento\
+        \ inexistente ou de outra conta: 400 `UNKNOWN_PAYMENT` (campo `paymentId`);\
+        \ que não entrou por um provedor integrado: 422 `REFUND_REQUEST_NOT_INTEGRATED`\
         \ (use o reembolso manual); reembolso de um reembolso: 422 `PAYMENT_NOT_REFUNDABLE`;\
-        \ o estorno de cartão Smart POS é só total (valor diferente do recebimento,\
+        \ o estorno de cartão (Smart POS ou TEF) é só total (valor diferente do recebimento,\
         \ ou recebimento com reembolso registrado ou em andamento): 422 `REFUND_PARTIAL_NOT_SUPPORTED`;\
         \ acima do reembolsável (o pago menos os reembolsos registrados e os pedidos\
         \ em andamento): 422 `REFUND_EXCEEDS_REFUNDABLE`; conta encerrada: 409 `FOLIO_CLOSED`;\
@@ -5528,7 +5534,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RefundRequestResponse"
-          description: Pedido criado; a devolução está pedida ao provedor.
+          description: "Pedido criado; a devolução está pedida ao provedor (no cartã\
+            o TEF, à espera do reporte)."
           headers:
             Idempotent-Replayed:
               $ref: "#/components/headers/IdempotentReplayed"
@@ -5656,6 +5663,93 @@ paths:
                 $ref: "#/components/schemas/Problem"
           description: "Erro no formato RFC 9457, com `code` estável."
       summary: Alocar um reembolso a alocar no próprio turno
+      tags:
+      - billing
+  /api/v1/folios/{folioId}/refund-requests/{refundRequestId}/card-result:
+    post:
+      description: "**Contrato de duas fases**, o da venda (`reportCardResult`): o\
+        \ cliente só confirma o estorno no terminal depois de a resposta dizer que\
+        \ ele foi gravado. Decida pelo `outcome` e pelo `code`, nunca só pelo status\
+        \ HTTP. O `nsu` é o NSU **do estorno** no terminal, não o da venda (um terminal\
+        \ e um NSU são uma operação só: o NSU da venda dá `409 CARD_REPORT_CONFLICT`);\
+        \ o terminal e o NSU da venda original estão no `card` do recebimento original.\
+        \ `200 RECORDED`: o estorno foi gravado e o reembolso será registrado na conta\
+        \ pela regra do turno: confirme no terminal. `200 DISCREPANCY`: aprovado depois\
+        \ de o estorno já estar vencido ou final (ou por outro NSU), gravado para\
+        \ a conciliação, sem reembolso: desfaça o estorno no terminal se ainda puder.\
+        \ `200 DECLINED`: recusa, nada a confirmar; o pedido fica `FAILED` e o valor\
+        \ volta ao reembolsável (um novo estorno é um pedido novo, com nova aprovaç\
+        ão). `422 CARD_AMOUNT_MISMATCH`, `400 VALIDATION_FAILED`, `400 PAYMENT_INTENT_INVALID`\
+        \ e `400 CARD_NUMBER_NOT_ACCEPTED`: nada foi gravado, desfaça o estorno. `409\
+        \ CARD_REPORT_CONFLICT`: o terminal e o NSU já estão gravados com outros dados\
+        \ ou para outra operação: **não desfaça**, repita o reporte original ou escale.\
+        \ `409 CONCURRENT_UPDATE`: repita o mesmo reporte (a mesma `Idempotency-Key`\
+        \ serve). `5xx` e timeout: repita o mesmo reporte com uma `Idempotency-Key`\
+        \ nova (o `5xx` fica guardado sob a chave; o NSU e o terminal tornam a repetiç\
+        ão segura). `403`: não confirme; peça a um operador com `billing.payments.refund`\
+        \ que repita o mesmo reporte, ou escale (o estorno pode já estar gravado).\
+        \ `404`: o pedido não é desta conta: desfaça o estorno. `409 REFUND_REQUEST_NOT_TEF`\
+        \ (o pedido é de Pix ou de cartão Smart POS, confirmados pelo provedor: nada\
+        \ foi reportado): não confirme e escale. Repetir o mesmo reporte, mesmo com\
+        \ o pedido já registrado, devolve o mesmo `outcome`. Qualquer outro código,\
+        \ ou um `outcome` desconhecido: não confirme; repita o mesmo reporte ou escale.\
+        \ Exige `billing.folios.read` e `billing.payments.refund` **ou** ser quem\
+        \ pediu este estorno (a aprovação do pedido já cobriu a ação, sem nova aprovaç\
+        ão); a trilha do `payments` registra quem reportou. Não depende de a conta\
+        \ estar aberta nem de haver turno: o reembolso aprovado fica \"a alocar\"\
+        \ se preciso. **Nunca** envie o número do cartão nem o CVV."
+      operationId: reportRefundCardResult
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: refundRequestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CardResultRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CardResultResponse"
+          description: "O reporte foi aplicado: veja o `outcome`."
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_IN_USE`: a requisição com esta chave ainda\
+            \ está em andamento."
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_REUSED`: a chave já foi usada com outra requisiç\
+            ão."
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Reportar o resultado de um estorno de cartão no terminal TEF
       tags:
       - billing
   /api/v1/folios/{id}:
@@ -19096,11 +19190,12 @@ components:
       - mode
     CardResultRequest:
       type: object
-      description: "O resultado de uma venda de cartão no terminal TEF. Entrada estrita:\
-        \ campo desconhecido, número onde se espera texto e texto ou número onde se\
-        \ espera booleano são `400 VALIDATION_FAILED` com o campo. **Nunca** envie\
-        \ o número do cartão nem o CVV (PCI-DSS, RNF-10): só os dados da transaçã\
-        o."
+      description: "O resultado de uma operação de cartão no terminal TEF (a venda\
+        \ de um pedido de recebimento ou o estorno de um pedido de reembolso). Entrada\
+        \ estrita: campo desconhecido, número onde se espera texto e texto ou número\
+        \ onde se espera booleano são `400 VALIDATION_FAILED` com o campo. **Nunca**\
+        \ envie o número do cartão nem o CVV (PCI-DSS, RNF-10): só os dados da transaç\
+        ão."
       properties:
         acquirer:
           type: string
@@ -19115,7 +19210,7 @@ components:
           pattern: "^-?\\d+(\\.\\d{1,2})?$"
         approved:
           type: boolean
-          description: Se o terminal aprovou a venda.
+          description: Se o terminal aprovou a operação.
           nullable: true
         authorizationCode:
           type: string
@@ -19137,13 +19232,14 @@ components:
           nullable: true
         nsu:
           type: string
-          description: "NSU da venda: até 20 letras e dígitos, com no máximo 12 dí\
-            gitos. Obrigatório na venda aprovada."
+          description: "NSU da operação (no estorno, o NSU do estorno, não o da venda):\
+            \ até 20 letras e dígitos, com no máximo 12 dígitos. Obrigatório na operaç\
+            ão aprovada."
           nullable: true
         terminalId:
           type: string
-          description: "O terminal que passou a venda (`[A-Za-z0-9_-]`, até 32; guardado\
-            \ em maiúsculas)."
+          description: "O terminal que passou a operação (`[A-Za-z0-9_-]`, até 32;\
+            \ guardado em maiúsculas)."
           nullable: true
       required:
       - amount
@@ -19151,16 +19247,17 @@ components:
       - terminalId
     CardResultResponse:
       type: object
-      description: O que o reporte do terminal fez.
+      description: O que o reporte do terminal fez com a operação (a venda ou o estorno).
       properties:
         outcome:
           type: string
-          description: "`RECORDED`: a venda foi gravada e o pagamento será registrado\
-            \ na conta: o cliente pode confirmar a venda no terminal. `DISCREPANCY`:\
-            \ aprovada depois de a cobrança já estar final: gravada para a conciliaç\
-            ão, sem pagamento: desfaça a venda no terminal se ainda puder. `DECLINED`:\
-            \ recusa, nada a confirmar. A lista pode crescer (`x-extensible-enum`):\
-            \ trate um valor desconhecido como não confirmar."
+          description: "`RECORDED`: a operação (a venda ou o estorno) foi gravada\
+            \ e será registrada na conta: o cliente pode confirmá-la no terminal.\
+            \ `DISCREPANCY`: aprovada depois de a cobrança ou o estorno já estar final:\
+            \ gravada para a conciliação, sem registro na conta: desfaça a operaçã\
+            o no terminal se ainda puder. `DECLINED`: recusa, nada a confirmar. A\
+            \ lista pode crescer (`x-extensible-enum`): trate um valor desconhecido\
+            \ como não confirmar."
           x-extensible-enum:
           - RECORDED
           - DISCREPANCY
@@ -29765,6 +29862,13 @@ components:
       description: A devolução do pedido no provedor (a situação dela e a do envio).
       nullable: true
       properties:
+        expiresAt:
+          type: string
+          format: date-time
+          description: "O prazo para reportar o resultado do estorno no terminal (só\
+            \ em `CLIENT_REPORT`); passado o prazo sem reporte, o estorno é recusado\
+            \ e o valor volta ao reembolsável."
+          nullable: true
         refundStatus:
           type: string
           description: "A situação da devolução no provedor: `REQUESTED` (pedida),\
@@ -29777,13 +29881,16 @@ components:
         sending:
           type: string
           description: "A situação do envio ao provedor: `PENDING` (o job repete o\
-            \ envio), `SENT`, `FAILED` ou `DISMISSED`. A lista pode crescer (`x-extensible-enum`):\
-            \ trate um valor desconhecido sem falhar."
+            \ envio), `SENT`, `FAILED`, `DISMISSED` ou `CLIENT_REPORT` (o estorno\
+            \ do cartão TEF: nada é enviado; o terminal estorna e o cliente reporta\
+            \ o resultado em `card-result` antes de `expiresAt`). A lista pode crescer\
+            \ (`x-extensible-enum`): trate um valor desconhecido sem falhar."
           x-extensible-enum:
           - PENDING
           - SENT
           - FAILED
           - DISMISSED
+          - CLIENT_REPORT
       required:
       - refundStatus
       - sending
@@ -30002,8 +30109,9 @@ components:
       - method
     RequestRefundRequest:
       type: object
-      description: O pedido de reembolso integrado de um recebimento que entrou pelo
-        provedor (Pix). Os três campos são exigidos.
+      description: "O pedido de reembolso integrado de um recebimento que entrou pelo\
+        \ provedor (Pix, cartão Smart POS ou cartão TEF). Os três campos são exigidos.\
+        \ O estorno de cartão é só total (`amount` igual ao recebimento)."
       properties:
         amount:
           type: string

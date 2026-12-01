@@ -20,7 +20,9 @@ import java.time.temporal.ChronoUnit
  * com a validade passada vence por [PaymentIntentService.expire] com [ExpiryProof.ValidityPassed], que trava a
  * intenção (a mesma trava do reporte do terminal) e confere de novo, então uma intenção paga entre a seleção e a
  * expiração não vence. O aprovado que chega depois vira divergência, nunca um pagamento. A mesma rodada vence a
- * pré-autorização `PENDING` de janela do reporte passada ([PaymentIntentService.expireCardAuthorization], E19 do M7).
+ * pré-autorização `PENDING` de janela do reporte passada ([PaymentIntentService.expireCardAuthorization], E19 do M7)
+ * e a
+ * devolução de estorno TEF `REQUESTED` de prazo do reporte passado ([PaymentIntentService.expireTefRefund], E25 do M7).
  *
  * Até `zeny.payments.tef.expiry.batch-size` intenções por rodada, as mais vencidas primeiro; cada uma é isolada: uma
  * exceção vai ao log só com as classes (nunca a mensagem) e não para as outras. Não é `@Transactional` (cada expiração
@@ -63,6 +65,7 @@ class TefExpiryJob(
             log.info("Expiração das intenções TEF: {} vencidas, {} com erro", expired, errors)
         }
         expireAuthorizations(now)
+        expireRefunds(now)
     }
 
     /** As pré-autorizações `PENDING` de janela do reporte vencida (E19 do M7), na mesma rodada e com o mesmo lote. */
@@ -82,6 +85,26 @@ class TefExpiryJob(
         }
         if (due.isNotEmpty()) {
             log.info("Expiração das pré-autorizações TEF: {} vencidas, {} com erro", expired, errors)
+        }
+    }
+
+    /** As devoluções de estorno TEF `REQUESTED` de prazo do reporte vencido (E25 do M7), na mesma rodada e lote. */
+    private fun expireRefunds(now: Instant) {
+        val due = reads.execute { expirations.overdueTefRefunds(now, properties.tef.expiry.batchSize) }
+        var expired = 0
+        var errors = 0
+        due.forEach { id ->
+            try {
+                if (expirations.expireTefRefund(id)) expired++
+            } catch (
+                @Suppress("TooGenericExceptionCaught") e: Exception,
+            ) {
+                errors++
+                log.warn("Vencimento do estorno TEF {} falhou: {}", id, ExceptionClasses.chain(e))
+            }
+        }
+        if (due.isNotEmpty()) {
+            log.info("Vencimento dos estornos TEF: {} vencidos, {} com erro", expired, errors)
         }
     }
 

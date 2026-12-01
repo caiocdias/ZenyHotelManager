@@ -108,7 +108,7 @@ O `CHECK` de `payments.integration_call.remote_ref` lista os quatro formatos. Na
 
 ## TEF (M7 E03)
 
-O TEF não é um provedor integrado: não está em nenhuma coluna da matriz acima, não tem linha em `payments.provider_settings` nem credencial, e nenhuma operação da porta o atende (`RefundProvider`, `TerminalProvider` e `TransactionSource` não o implementam; `refundSupport` do TEF, inclusive da intenção de captura da pré-autorização, é `NOT_SUPPORTED` até a E25). Ele é o provedor `TEF` de `PaymentProviderCode`, ligado por `zeny.payments.tef.enabled`: o cliente executa a venda no terminal e a reporta por `PaymentsApi.reportCardResult` (ARCHITECTURE §12.2, "Cartão TEF (M7 E03)").
+O TEF não é um provedor integrado: não está em nenhuma coluna da matriz acima, não tem linha em `payments.provider_settings` nem credencial, e nenhuma operação da porta o atende (`RefundProvider`, `TerminalProvider` e `TransactionSource` não o implementam; o estorno do TEF não tem linha na matriz: é a devolução da E16 sem provedor, com `refundSupport` `SUPPORTED` na venda e na captura confirmadas desde a E25). Ele é o provedor `TEF` de `PaymentProviderCode`, ligado por `zeny.payments.tef.enabled`: o cliente executa a venda no terminal e a reporta por `PaymentsApi.reportCardResult` (ARCHITECTURE §12.2, "Cartão TEF (M7 E03)"); o estorno é feito no terminal e reportado por `PaymentsApi.reportCardRefundResult`, no prazo `zeny.payments.tef.intent-validity` (ARCHITECTURE §12.2, "Estorno TEF (M7 E25)").
 
 ## O que entra depois
 

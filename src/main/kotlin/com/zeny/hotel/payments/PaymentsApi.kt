@@ -78,6 +78,15 @@ interface PaymentsApi {
      * enviada, `422 PAYMENT_REFUND_NOT_SUPPORTED`; provedor sem conexão, `422 PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`;
      * valor diferente do confirmado, ou já com devolução não recusada, `422 PAYMENT_REFUND_PARTIAL_NOT_SUPPORTED` (na
      * corrida de dois pedidos, o segundo pode receber `422 PAYMENT_REFUND_EXCEEDS_CONFIRMED`).
+     *
+     * **Venda ou captura de cartão TEF** (E25 do M7): o estorno é só total e não tem provedor a chamar: grava a
+     * devolução `REQUESTED` e o prazo do reporte do terminal (`zeny.payments.tef.intent-validity` depois do pedido,
+     * [RefundView.expiresAt]), sem verificação pela consulta e sem pedido ao provedor; o [RefundView.requestStatus] é
+     * [RefundRequestStatus.CLIENT_REPORT]. Passado o prazo sem reporte, o job do TEF recusa a devolução com
+     * `TEF_REFUND_EXPIRED` (`PaymentRefundFailed`). Recusas, nesta ordem, sem gravar nada: intenção não confirmada,
+     * `422 PAYMENT_REFUND_INTENT_NOT_CONFIRMED`; TEF desligado, `422 PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`; valor
+     * diferente do confirmado, ou já com devolução não recusada, `422 PAYMENT_REFUND_PARTIAL_NOT_SUPPORTED` (na
+     * corrida de dois pedidos, o segundo pode receber `422 PAYMENT_REFUND_EXCEEDS_CONFIRMED`).
      */
     fun requestRefund(
         intentId: PaymentIntentId,
@@ -88,7 +97,8 @@ interface PaymentsApi {
      * Envia ao provedor a devolução [refundId] pedida por [requestRefund] e a devolve relida: enviada, ainda pendente
      * (o envio é repetido depois pelo job, com conciliação; inclusive com o provedor fora do ar), ou com o pedido
      * recusado. Repetido, não envia de novo. **Fora de transação** (dentro de uma: `IllegalStateException`). Devolução
-     * sem pedido ao provedor: `IllegalArgumentException` (erro de programação).
+     * sem pedido ao provedor: `IllegalArgumentException` (erro de programação). O estorno TEF não envia nada (o
+     * terminal reporta o resultado): devolve a devolução relida e nunca lança por ser TEF.
      */
     fun sendRefund(refundId: UUID): RefundView
 
@@ -96,14 +106,39 @@ interface PaymentsApi {
     fun refund(refundId: UUID): RefundView?
 
     /**
+     * Aplica o [report] do terminal ao estorno TEF [refundId] pedido por [requestRefund] (E25 do M7), no contrato de
+     * duas fases (como [reportCardResult]: o cliente só dá o estorno por feito depois de a resposta dizer que ele foi
+     * gravado), idempotente por terminal e NSU normalizados: o mesmo reporte de novo devolve o mesmo resultado, sem
+     * segundo efeito nem evento. Trava a intenção e depois a devolução (a ordem do pedido e do vencimento pelo job).
+     * Aprovado com a devolução `REQUESTED` (também com o prazo do reporte passado e o job ainda não rodado): grava o
+     * reporte e confirma a devolução, com [PaymentRefunded] no outbox ([CardReportOutcome.RECORDED]). Aprovado com a
+     * devolução `FAILED` (vencida pelo job ou recusada): o terminal já devolveu, então o reporte fica gravado e a
+     * divergência `REFUNDED_AFTER_FAILURE` também (uma por devolução), sem evento ([CardReportOutcome.DISCREPANCY]);
+     * aprovado com ela já `SUCCEEDED` por outro NSU: o reporte fica gravado, sem outro efeito (a conciliação é da E05;
+     * [CardReportOutcome.DISCREPANCY]). Recusado com a devolução `REQUESTED`: grava o reporte e a devolução passa a
+     * `FAILED` com `TEF_REFUND_DECLINED` ([PaymentRefundFailed]; [CardReportOutcome.DECLINED]); recusado com ela já
+     * final, nada é gravado ([CardReportOutcome.DECLINED]). O TEF desligado depois do pedido não muda nada: o estorno
+     * pedido segue aceitando o reporte. Recusas, sem gravar nada: o par já gravado com outros dados ou para outra
+     * devolução (inclusive a corrida entre dois reportes), ou já gravado como venda, captura, pré-autorização ou
+     * liberação, `409 CARD_REPORT_CONFLICT`; valor diferente do da devolução (sem o par gravado), `422
+     * CARD_AMOUNT_MISMATCH`. Devolução inexistente ou que não é estorno TEF: `IllegalArgumentException` (erro de
+     * programação). Não confere permissão.
+     */
+    fun reportCardRefundResult(
+        refundId: UUID,
+        report: CardReport,
+    ): CardReportOutcome
+
+    /**
      * Se o `payments` devolve o recebimento da intenção [intentId] pelo provedor dela (D5 da E03 do M7), para o
      * `billing` decidir se o reembolso manual de um recebimento integrado passa: [RefundSupport.SUPPORTED] (um Pix
-     * confirmado, com `endToEndId`, ou uma venda Smart POS confirmada, não segura e com a order enviada, de um
-     * provedor com conexão (E24 do M7): a devolução vai por [requestRefund]), [RefundSupport.PROVIDER_NOT_CONFIGURED]
-     * (o mesmo recebimento, com o provedor desligado ou sem credencial: nada o devolve agora) e
-     * [RefundSupport.NOT_SUPPORTED] (o provedor não devolve: o `MANUAL`, o cartão TEF, a captura TEF, o Pix sem
-     * `endToEndId`, a venda Smart POS segura ou a intenção não confirmada). **Não grava nada** (nem trilha). Intenção
-     * inexistente: `IllegalArgumentException` (erro de programação).
+     * confirmado, com `endToEndId`, ou uma venda Smart POS confirmada, não segura e com a order enviada, de um provedor
+     * com conexão (E24 do M7), ou um cartão TEF confirmado, venda ou captura, com o TEF ligado (E25 do M7: o estorno é
+     * feito no terminal e reportado pelo cliente): a devolução vai por [requestRefund]),
+     * [RefundSupport.PROVIDER_NOT_CONFIGURED] (o mesmo recebimento, com o provedor desligado ou sem credencial, ou o
+     * TEF desligado: nada o devolve agora) e [RefundSupport.NOT_SUPPORTED] (não há devolução: o `MANUAL`, o cartão TEF
+     * não confirmado, o Pix sem `endToEndId`, a venda Smart POS segura ou a intenção não confirmada). **Não grava
+     * nada** (nem trilha). Intenção inexistente: `IllegalArgumentException` (erro de programação).
      */
     fun refundSupport(intentId: PaymentIntentId): RefundSupport
 
@@ -162,8 +197,8 @@ interface PaymentsApi {
      * programação). Na intenção de captura de [startCardCapture] (E19 do M7), a transação é a `CAPTURE` e o aprovado
      * numa intenção `PENDING` também deixa a pré-autorização `CAPTURED`, com a sobra liberada. Um terminal e um NSU são
      * uma operação só no terminal: o par já gravado em outro tipo (a venda na captura e vice-versa, ou um reporte de
-     * [reportCardAuthorizationResult] ou [reportCardAuthorizationRelease]) também é `409 CARD_REPORT_CONFLICT`, sem
-     * gravar nada.
+     * [reportCardAuthorizationResult], [reportCardAuthorizationRelease] ou [reportCardRefundResult]) também é `409
+     * CARD_REPORT_CONFLICT`, sem gravar nada.
      */
     fun reportCardResult(
         intentId: PaymentIntentId,
@@ -190,8 +225,9 @@ interface PaymentsApi {
      * com ela já final ou já aprovada por outro NSU: o reporte fica gravado e a pré-autorização não muda
      * ([CardReportOutcome.DISCREPANCY]). Recusado com ela final: nada gravado ([CardReportOutcome.DECLINED]).
      * Recusas: valor diferente sem o par gravado, `422 CARD_AMOUNT_MISMATCH`; o par já gravado com outros dados ou
-     * para outra pré-autorização (inclusive a corrida), ou já gravado em outro tipo (uma venda, uma captura ou uma
-     * liberação), `409 CARD_REPORT_CONFLICT`, sem gravar nada. Pré-autorização inexistente: `IllegalArgumentException`.
+     * para outra pré-autorização (inclusive a corrida), ou já gravado em outro tipo (uma venda, uma captura, uma
+     * liberação ou um estorno), `409 CARD_REPORT_CONFLICT`, sem gravar nada. Pré-autorização inexistente:
+     * `IllegalArgumentException`.
      */
     fun reportCardAuthorizationResult(
         authorizationId: CardAuthorizationId,
@@ -234,7 +270,7 @@ interface PaymentsApi {
      * pré-autorização não muda ([CardReportOutcome.DISCREPANCY], nunca `409`). Recusada: o reporte fica gravado e a
      * pré-autorização não muda ([CardReportOutcome.DECLINED]). Recusas: valor diferente do pré-autorizado sem o par
      * gravado, `422 CARD_AMOUNT_MISMATCH`; o par já gravado com outros dados ou para outra pré-autorização (inclusive a
-     * corrida), ou já gravado em outro tipo (uma venda, uma captura ou uma pré-autorização), `409
+     * corrida), ou já gravado em outro tipo (uma venda, uma captura, uma pré-autorização ou um estorno), `409
      * CARD_REPORT_CONFLICT`, sem gravar nada. Pré-autorização inexistente: `IllegalArgumentException`.
      */
     fun reportCardAuthorizationRelease(
@@ -807,12 +843,17 @@ enum class RefundRequestStatus {
     SENT,
     FAILED,
     DISMISSED,
+
+    /** O estorno TEF (E25 do M7), que nada envia: o terminal reporta o resultado. */
+    CLIENT_REPORT,
 }
 
 /**
- * Uma devolução de um Pix recebido: a devolução, a intenção, o valor, a situação dela ([status]) e a do envio ao
+ * Uma devolução de um Pix recebido, de uma venda Smart POS ou de um cartão TEF: a devolução, a intenção, o valor, a
+ * situação dela ([status]) e a do envio ao
  * provedor ([requestStatus]), o código estável da recusa ([failureCode], só na recusada), o instante do pedido e o da
- * confirmação ou da recusa ([settledAt]). Sem a referência enviada ao provedor.
+ * confirmação ou da recusa ([settledAt]) e, no estorno TEF, o prazo do reporte do terminal ([expiresAt]; nulo nas
+ * outras). Sem a referência enviada ao provedor.
  */
 data class RefundView(
     val refundId: UUID,
@@ -823,6 +864,7 @@ data class RefundView(
     val failureCode: String?,
     val requestedAt: Instant,
     val settledAt: Instant?,
+    val expiresAt: Instant? = null,
 )
 
 /**

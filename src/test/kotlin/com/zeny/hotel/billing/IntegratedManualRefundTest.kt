@@ -13,9 +13,11 @@ import com.zeny.hotel.payments.SMART_POS_TERMINALS
 import com.zeny.hotel.payments.SynchronousPixChecks
 import com.zeny.hotel.payments.enableFakePsp
 import com.zeny.hotel.payments.generateWebhookSecret
+import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import com.zeny.hotel.payments.infrastructure.TerminalChecksJob
 import com.zeny.hotel.payments.resetFakePspSettings
 import com.zeny.hotel.payments.resetWebhookSecrets
+import com.zeny.hotel.payments.withTef
 import com.zeny.hotel.testsupport.IntegrationTest
 import com.zeny.hotel.testsupport.MutableClock
 import com.zeny.hotel.testsupport.MutableClockConfiguration
@@ -39,7 +41,8 @@ import java.util.concurrent.Executor
 /**
  * O reembolso manual de um recebimento integrado (D5 da E03 do M7, H14 c): o Pix de um provedor com conexão só é
  * devolvido pelo pedido integrado (`422 REFUND_REQUIRES_PROVIDER`), também com pedido em andamento; com o provedor
- * desligado, o cartão TEF (que o provedor não devolve) e o dinheiro (`MANUAL`) passam como antes.
+ * desligado, o dinheiro (`MANUAL`) passa como antes; o cartão TEF segue a mesma regra desde a E25 (`422` com o TEF
+ * ligado, aceito com ele desligado).
  */
 @IntegrationTest
 @Import(IamTestConfiguration::class, MutableClockConfiguration::class, IntegratedProvidersTestConfiguration::class)
@@ -56,6 +59,7 @@ class IntegratedManualRefundTest(
     @Autowired payments: PaymentsApi,
     @Autowired clock: MutableClock,
     @Autowired listener: PaymentSucceededListener,
+    @Autowired private val properties: PaymentsProperties,
 ) : FakePspIntegrationTest() {
     @Suppress("VarCouldBeVal", "UnusedPrivateProperty") // o Spring troca o bean; o campo só declara a troca
     @TestBean(name = SynchronousPixChecks.BEAN, methodName = SynchronousPixChecks.FACTORY)
@@ -181,24 +185,37 @@ class IntegratedManualRefundTest(
     }
 
     @Test
-    fun `a TEF card payment is refunded manually as before`() {
+    fun `a TEF card payment is refused for the manual refund and points to the refund requests`() {
         val (folio, payment) = tefPayment()
         val manager = refunds.manager()
 
-        val response = manual(folio, payment, manager)
+        val problem = with(billing) { manual(folio, payment, manager).problem(422, "REFUND_REQUIRES_PROVIDER") }
+
+        problem["detail"].asString().contains("/refund-requests") shouldBe true
+        refunds.refundRows(payment) shouldBe 0L
+    }
+
+    @Test
+    fun `a TEF card payment is refunded manually when the TEF is switched off`() {
+        val (folio, payment) = tefPayment()
+        val manager = refunds.manager()
+
+        val response = properties.withTef(false) { manual(folio, payment, manager) }
 
         withClue(response.getContentAsString(Charsets.UTF_8)) { response.status shouldBe 201 }
     }
 
     @Test
-    fun `an integrated refund request of a TEF card payment keeps the answer of today`() {
+    fun `an integrated refund request of a TEF card payment with the TEF switched off is refused`() {
         val (folio, payment) = tefPayment()
         val manager = refunds.manager()
 
-        with(billing) {
-            refunds
-                .request(folio, payment, ReceiptRequestFixtures.AMOUNT, manager.auth)
-                .problem(422, "PAYMENT_REFUND_NOT_SUPPORTED")
+        properties.withTef(false) {
+            with(billing) {
+                refunds
+                    .request(folio, payment, ReceiptRequestFixtures.AMOUNT, manager.auth)
+                    .problem(422, "PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED")
+            }
         }
         refunds.requestRows(folio) shouldBe 0L
     }

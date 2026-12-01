@@ -227,9 +227,9 @@ class PaymentService(
 
     /**
      * O reembolso manual de um recebimento integrado (H14 c, D5 da E03 do M7): se a intenção não é `MANUAL`, só passa
-     * se o `payments` provar que não devolve por ela agora (`NOT_SUPPORTED`, como o cartão TEF, ou
-     * `PROVIDER_NOT_CONFIGURED`, o provedor desligado) e sem pedido de reembolso integrado em andamento; senão `422
-     * REFUND_REQUIRES_PROVIDER`. Vem antes do reembolsável: a forma é recusada antes do limite e da aprovação.
+     * se o `payments` provar que não devolve por ela agora (`NOT_SUPPORTED`, como a intenção não confirmada, ou
+     * `PROVIDER_NOT_CONFIGURED`, o provedor ou o TEF desligado) e sem pedido de reembolso integrado em andamento; senão
+     * `422 REFUND_REQUIRES_PROVIDER`. Vem antes do reembolsável: a forma é recusada antes do limite e da aprovação.
      */
     private fun requireManualRefundAllowed(
         original: Payment,

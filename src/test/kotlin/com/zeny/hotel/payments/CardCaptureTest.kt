@@ -209,12 +209,13 @@ class CardCaptureTest(
     }
 
     @Test
-    fun `a capture intent is not refundable by the provider`() {
+    fun `a confirmed capture intent is refundable through the TEF refund`() {
         val id = support.authorized("500.00")
         val intent = support.capture(id, "300.00")
+        payments.refundSupport(intent) shouldBe RefundSupport.NOT_SUPPORTED
         payments.reportCardResult(intent, terminal.approved(amount = "300.00"))
 
-        payments.refundSupport(intent) shouldBe RefundSupport.NOT_SUPPORTED
+        payments.refundSupport(intent) shouldBe RefundSupport.SUPPORTED
     }
 
     @Test
