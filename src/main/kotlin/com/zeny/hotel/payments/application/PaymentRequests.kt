@@ -1,6 +1,8 @@
 package com.zeny.hotel.payments.application
 
 import com.zeny.hotel.payments.CardAuthorizationId
+import com.zeny.hotel.payments.CardAuthorizationStatus
+import com.zeny.hotel.payments.CardMode
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.PaymentProviderCode
@@ -109,10 +111,12 @@ fun ProviderRequestSummary.view() =
  * execução concilia antes de qualquer reenvio.
  */
 @Service
+@Suppress("TooManyFunctions", "LongParameterList") // um enfileiramento por operação; as portas dos pedidos
 class PaymentRequests(
     private val requests: PaymentProviderRequestStore,
     private val intents: PaymentIntentStore,
     private val refunds: PaymentRefundStore,
+    private val cardAuthorizations: CardAuthorizationStore,
     private val authorization: Authorization,
     private val audit: AuditContext,
     private val clock: Clock,
@@ -149,6 +153,34 @@ class PaymentRequests(
             "Operação no terminal só com a referência gerada pelo servidor"
         }
         return enqueue(PaymentProviderRequest.terminalOperation(intent.id, intent.provider, reference, now()))
+    }
+
+    /**
+     * Enfileira o início da order de pré-autorização no terminal da pré-autorização [authorizationId] (E23 do M7), do
+     * [provider] de cartão escolhido: um pedido por pré-autorização (o repetido devolve o mesmo), com uma referência
+     * idempotente nova do servidor (o `external_reference` e a chave da order). Só da pré-autorização Smart POS ainda
+     * `PENDING`; senão, erro de programação (`IllegalArgumentException`). Não é da API de pedidos (D5 da E23): devolve
+     * o id para quem chama enviá-lo depois do commit, fora da transação.
+     */
+    @Audited(PaymentsAudit.ENQUEUE_REQUEST)
+    @Transactional
+    fun enqueueTerminalAuthorization(
+        authorizationId: CardAuthorizationId,
+        provider: PaymentProviderCode,
+    ): UUID {
+        val authorization =
+            requireNotNull(cardAuthorizations.find(authorizationId)) { "Pré-autorização $authorizationId inexistente" }
+        require(authorization.mode == CardMode.SMART_POS) { "O TEF não tem order de pré-autorização" }
+        require(authorization.status == CardAuthorizationStatus.PENDING) {
+            "Order de pré-autorização só de pré-autorização pendente"
+        }
+        require(provider != PaymentProviderCode.MANUAL) { "O MANUAL não tem operação no terminal" }
+        requests.findByAuthorization(authorization.id, ProviderRequestOperation.START_TERMINAL_AUTHORIZATION)?.let {
+            audit.noChanges()
+            return it.id
+        }
+        val reference = PaymentIdentifiers.newServerReference()
+        return record(PaymentProviderRequest.terminalAuthorization(authorization.id, provider, reference, now())).id
     }
 
     /**
@@ -217,14 +249,16 @@ class PaymentRequests(
     @Transactional
     fun dismiss(id: UUID): ProviderRequestSummary = change(id) { dismiss(now()) }
 
-    private fun enqueue(candidate: PaymentProviderRequest): ProviderRequestSummary {
+    private fun enqueue(candidate: PaymentProviderRequest): ProviderRequestSummary = record(candidate).summary()
+
+    private fun record(candidate: PaymentProviderRequest): PaymentProviderRequest {
         val stored = requests.recordIfAbsent(candidate)
         if (stored.id == candidate.id) {
             audit.created(PaymentsAudit.PROVIDER_REQUEST, stored.id) { stored.auditState() }
         } else {
             audit.noChanges()
         }
-        return stored.summary()
+        return stored
     }
 
     private fun change(

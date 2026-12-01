@@ -1,7 +1,6 @@
 package com.zeny.hotel.payments
 
 import com.zeny.hotel.payments.CardPaymentsTestSupport.Companion.AMOUNT
-import com.zeny.hotel.shared.BusinessRuleException
 import com.zeny.hotel.shared.InvalidInputException
 import com.zeny.hotel.shared.Money
 import com.zeny.hotel.shared.UuidV7
@@ -77,17 +76,6 @@ class CardAuthorizationStartTest(
         listOf("0.01", "1000000.00").forEach { payments.startCardAuthorization(request(amount = it)) }
 
         support.authorizationRows() shouldBe before + 2
-    }
-
-    @Test
-    fun `the Smart POS mode is refused with CARD_AUTHORIZATION_MODE_NOT_SUPPORTED and nothing is written`() {
-        val before = support.authorizationRows()
-
-        shouldThrow<BusinessRuleException> {
-            payments.startCardAuthorization(request(mode = CardMode.SMART_POS))
-        }.code shouldBe PaymentsErrorCodes.CARD_AUTHORIZATION_MODE_NOT_SUPPORTED
-
-        support.authorizationRows() shouldBe before
     }
 
     @Test

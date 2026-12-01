@@ -94,8 +94,8 @@ class JdbcCardAuthorizationStore(
     ): List<CardAuthorizationId> =
         jdbc
             .sql(
-                "SELECT id FROM payments.card_authorization WHERE status = 'PENDING' AND report_expires_at <= :now " +
-                    "ORDER BY report_expires_at, id LIMIT :limit",
+                "SELECT id FROM payments.card_authorization WHERE mode = 'TEF' AND status = 'PENDING' " +
+                    "AND report_expires_at <= :now ORDER BY report_expires_at, id LIMIT :limit",
             ).param("now", now.utc())
             .param("limit", limit)
             .query { rs, _ -> CardAuthorizationId(checkNotNull(rs.getObject("id", UUID::class.java))) }

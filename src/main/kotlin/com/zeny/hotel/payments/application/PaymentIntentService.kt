@@ -2,6 +2,7 @@ package com.zeny.hotel.payments.application
 
 import com.zeny.hotel.payments.CardAuthorizationId
 import com.zeny.hotel.payments.CardAuthorizationRequest
+import com.zeny.hotel.payments.CardAuthorizationTerminalView
 import com.zeny.hotel.payments.CardAuthorizationView
 import com.zeny.hotel.payments.CardIntentRequest
 import com.zeny.hotel.payments.CardIntentView
@@ -164,6 +165,7 @@ class PaymentIntentService(
     private val terminalOperations: TerminalOperations,
     private val tokens: CardTokens,
     private val cardAuthorizations: CardAuthorizations,
+    private val terminalAuthorizations: TerminalAuthorizations,
     private val providerRequests: PaymentRequests,
     private val tefRefunds: TefRefunds,
     private val tefRefundReports: TefRefundReports,
@@ -333,6 +335,12 @@ class PaymentIntentService(
 
     override fun startCardAuthorization(request: CardAuthorizationRequest): CardAuthorizationView =
         cardAuthorizations.start(request)
+
+    override fun sendCardAuthorization(authorizationId: CardAuthorizationId): CardAuthorizationTerminalView =
+        terminalAuthorizations.send(authorizationId)
+
+    override fun cardAuthorizationTerminal(authorizationId: CardAuthorizationId): CardAuthorizationTerminalView? =
+        terminalAuthorizations.terminal(authorizationId)
 
     override fun reportCardAuthorizationResult(
         authorizationId: CardAuthorizationId,

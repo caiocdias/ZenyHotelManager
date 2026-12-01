@@ -93,7 +93,10 @@ data class PaymentsProperties(
      *   tira o `_` de uma chave de mapa. Por variável de ambiente (`ZENY_PAYMENTS_SMARTPOS_TERMINALS_POS1`) o Spring
      *   minuscula a chave, e o apelido minúsculo derruba o boot (falha fechada, fora do formato): configure os
      *   terminais pelo arquivo ou por `SPRING_APPLICATION_JSON`.
-     * - [intentValidity]: a validade padrão da intenção, de 1 a 60 minutos.
+     * - [intentValidity]: a validade padrão da intenção, de 1 a 60 minutos (e a janela padrão do pedido da
+     *   pré-autorização, E23).
+     * - [preAuthorizationValidity]: a validade da pré-autorização aprovada no terminal (E23), de 1 a 30 dias, contada
+     *   do instante da aprovação.
      * - [expiryGrace]: a margem depois da validade antes de vencer a intenção que a consulta diz sem pagamento.
      * - [lateNoticeWindow]: até quanto depois do vencimento o job segue consultando a intenção vencida cuja última
      *   order vista não era final (o aprovado tardio).
@@ -104,6 +107,7 @@ data class PaymentsProperties(
     data class SmartPos(
         val terminals: Map<String, String> = emptyMap(),
         val intentValidity: Duration = DEFAULT_SMART_POS_VALIDITY,
+        val preAuthorizationValidity: Duration = DEFAULT_SMART_POS_PRE_AUTHORIZATION_VALIDITY,
         val expiryGrace: Duration = Duration.ofMinutes(2),
         val lateNoticeWindow: Duration = Duration.ofDays(1),
         val pollingEnabled: Boolean = true,
@@ -119,6 +123,9 @@ data class PaymentsProperties(
             require(intentValidity in MIN_TEF_VALIDITY..MAX_TEF_VALIDITY) {
                 "zeny.payments.smart-pos.intent-validity vai de 1 a 60 minutos"
             }
+            require(preAuthorizationValidity in MIN_PRE_AUTHORIZATION_VALIDITY..MAX_PRE_AUTHORIZATION_VALIDITY) {
+                "zeny.payments.smart-pos.pre-authorization-validity vai de 1 a 30 dias"
+            }
             require(!expiryGrace.isNegative) { "zeny.payments.smart-pos.expiry-grace não pode ser negativo" }
             require(!lateNoticeWindow.isNegative) {
                 "zeny.payments.smart-pos.late-notice-window não pode ser negativo"
@@ -130,6 +137,7 @@ data class PaymentsProperties(
             private val REMOTE_TERMINAL_ID = Regex("^[A-Za-z0-9_-]{1,64}$")
             private const val MAX_ALIAS_DIGITS = 12
             private val DEFAULT_SMART_POS_VALIDITY: Duration = Duration.ofMinutes(5)
+            private val DEFAULT_SMART_POS_PRE_AUTHORIZATION_VALIDITY: Duration = Duration.ofDays(7)
             private val POLL_INTERVAL: Duration = Duration.ofSeconds(30)
 
             /** Se [value] é um apelido de terminal: `^[A-Z0-9_-]{1,32}$` com no máximo 12 dígitos no total. */

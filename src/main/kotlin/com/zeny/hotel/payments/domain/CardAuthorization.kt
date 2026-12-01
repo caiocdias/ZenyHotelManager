@@ -80,8 +80,12 @@ class CardAuthorization(
             status
         }
 
-    /** Pendente e com a janela do reporte já passada em [now]: o job vence. */
-    fun expirableAt(now: Instant): Boolean = status == CardAuthorizationStatus.PENDING && now >= reportExpiresAt
+    /**
+     * Pendente, do TEF e com a janela do reporte já passada em [now]: o job vence. A do Smart POS só vence com a prova
+     * da consulta (E23 do M7).
+     */
+    fun expirableAt(now: Instant): Boolean =
+        mode == CardMode.TEF && status == CardAuthorizationStatus.PENDING && now >= reportExpiresAt
 
     /** O reporte aprovado numa `PENDING`: `AUTHORIZED` com os dados do terminal e a validade até [validUntil]. */
     fun authorize(
@@ -193,7 +197,10 @@ class CardAuthorization(
     override fun toString(): String = "CardAuthorization(id=$id, status=$status)"
 
     companion object {
-        /** Uma pré-autorização `PENDING` nova, com a janela do reporte até [reportExpiresAt]. */
+        /**
+         * Uma pré-autorização `PENDING` nova no [mode] (TEF ou Smart POS), com a janela do reporte (no Smart POS, a do
+         * pedido da order) até [reportExpiresAt].
+         */
         @Suppress("LongParameterList") // o pedido e o instante
         fun start(
             purpose: PaymentPurpose,
@@ -202,12 +209,13 @@ class CardAuthorization(
             createdBy: UserId?,
             now: Instant,
             reportExpiresAt: Instant,
+            mode: CardMode = CardMode.TEF,
         ) = CardAuthorization(
             CardAuthorizationId.new(),
             purpose,
             target,
             amount,
-            CardMode.TEF,
+            mode,
             CardAuthorizationStatus.PENDING,
             reportExpiresAt,
             null,

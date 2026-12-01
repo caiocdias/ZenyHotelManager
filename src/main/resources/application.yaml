@@ -409,6 +409,8 @@ zeny:
     smart-pos:
       terminals: {}
       intent-validity: PT5M
+      # Validade da pré-autorização de cartão aprovada no terminal (M7 E23), de P1D a P30D; fora disso o boot falha.
+      pre-authorization-validity: P7D
       expiry-grace: PT2M
       late-notice-window: P1D
       polling-enabled: true
