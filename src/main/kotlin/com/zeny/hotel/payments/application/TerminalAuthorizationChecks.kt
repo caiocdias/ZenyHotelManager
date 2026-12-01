@@ -396,9 +396,18 @@ class TerminalAuthorizationChecks(
     ): TerminalCheckOutcome {
         val payment = order.payment ?: return held(state, TerminalHoldReason.MISMATCH)
         return when (outcomes.approve(state.id, state.terminal.terminalAlias, payment)) {
-            ProviderApproval.AUTHORIZED -> TerminalCheckOutcome.Confirmed
-            ProviderApproval.DISCREPANCY -> TerminalCheckOutcome.Discrepancy
-            ProviderApproval.UNCHANGED -> TerminalCheckOutcome.AlreadyConfirmed
+            ProviderApproval.AUTHORIZED -> {
+                TerminalCheckOutcome.Confirmed
+            }
+
+            ProviderApproval.DISCREPANCY -> {
+                sendCancellation(state.id)
+                TerminalCheckOutcome.Discrepancy
+            }
+
+            ProviderApproval.UNCHANGED -> {
+                TerminalCheckOutcome.AlreadyConfirmed
+            }
         }
     }
 

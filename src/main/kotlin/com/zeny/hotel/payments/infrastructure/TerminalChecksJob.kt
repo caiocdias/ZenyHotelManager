@@ -1,7 +1,9 @@
 package com.zeny.hotel.payments.infrastructure
 
 import com.zeny.hotel.payments.application.TerminalAuthorizationChecks
+import com.zeny.hotel.payments.application.TerminalCheckRun
 import com.zeny.hotel.payments.application.TerminalOperationChecks
+import com.zeny.hotel.shared.ExceptionClasses
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock
 import org.slf4j.LoggerFactory
 import org.springframework.scheduling.annotation.Scheduled
@@ -32,7 +34,10 @@ class TerminalChecksJob(
     )
     @SchedulerLock(name = LOCK_NAME, lockAtMostFor = "PT10M")
     fun run() {
-        val run = checks.checkDue() + authorizationChecks.checkDue()
+        // Cada passagem é isolada: a exceção de uma não impede a outra.
+        val run =
+            isolated("das operações") { checks.checkDue() } +
+                isolated("das pré-autorizações") { authorizationChecks.checkDue() }
         if (run.checked > 0) {
             log.info(
                 "Verificação das operações de terminal: {} verificadas, {} confirmadas, {} vencidas, {} seguras, " +
@@ -46,6 +51,18 @@ class TerminalChecksJob(
             )
         }
     }
+
+    @Suppress("TooGenericExceptionCaught") // a falha de uma passagem só vai ao log, com as classes
+    private fun isolated(
+        what: String,
+        pass: () -> TerminalCheckRun,
+    ): TerminalCheckRun =
+        try {
+            pass()
+        } catch (e: RuntimeException) {
+            log.warn("Verificação {} de terminal falhou: {}", what, ExceptionClasses.chain(e))
+            TerminalCheckRun(errors = 1)
+        }
 
     companion object {
         const val LOCK_NAME = "payments-terminal-checks"

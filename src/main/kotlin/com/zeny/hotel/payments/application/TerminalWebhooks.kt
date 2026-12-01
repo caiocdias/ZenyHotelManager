@@ -50,8 +50,7 @@ class TerminalWebhooks(
     @Qualifier(PixWebhooks.CHECKS_EXECUTOR) private val executor: Executor,
     private val clock: Clock,
     transactionManager: PlatformTransactionManager,
-    // Opcional só para a construção direta dos testes unitários da E22; no Spring o bean sempre existe.
-    private val authorizations: TerminalAuthorizationNotices? = null,
+    private val authorizations: TerminalAuthorizationNotices,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private val transaction = TransactionTemplate(transactionManager)
@@ -80,7 +79,7 @@ class TerminalWebhooks(
             transaction.execute {
                 Marked(
                     unique.flatMap { orderId -> operations.markRequested(code, orderId, now) },
-                    unique.flatMap { orderId -> authorizations?.markRequested(code, orderId, now).orEmpty() },
+                    unique.flatMap { orderId -> authorizations.markRequested(code, orderId, now) },
                 )
             }
         marked.intents.distinct().forEach { dispatch(it.value, "da intenção") { checks.check(it) } }
@@ -88,7 +87,7 @@ class TerminalWebhooks(
             dispatch(
                 it.value,
                 "da pré-autorização",
-            ) { authorizations?.check(it) }
+            ) { authorizations.check(it) }
         }
     }
 

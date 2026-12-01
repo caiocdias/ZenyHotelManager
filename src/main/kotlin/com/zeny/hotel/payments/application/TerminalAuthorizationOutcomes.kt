@@ -173,6 +173,11 @@ class TerminalAuthorizationOutcomes(
             )
         reports.add(report)
         audit.created(PaymentsAudit.CARD_AUTHORIZATION_REPORT_ENTRY, report.id) { report.auditState() }
+        // A reserva achada depois de um vencimento sem cancelamento (prova NotFound) ainda está no cartão: o pedido de
+        // cancelamento entra na mesma transação (idempotente; exige o início SENT) e quem verifica o envia depois.
+        if (authorization.status == CardAuthorizationStatus.EXPIRED) {
+            paymentRequests.enqueueTerminalAuthorizationCancel(authorization.id)
+        }
         return ProviderApproval.DISCREPANCY
     }
 

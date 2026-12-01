@@ -182,6 +182,27 @@ class PaymentProviderRequestsApiTest(
         }
 
     @Test
+    fun authorizationRequestsHiddenWhenFailed(): Unit =
+        with(iam) {
+            val manager = manager()
+            val hidden = authorizationRequest("FAILED")
+
+            pages("$PATH?status=FAILED&limit=50", manager).map { UUID.fromString(it["id"].asString()) } shouldNotContain
+                hidden
+            listOf("retry", "dismiss").forEach { action ->
+                withClue(action) {
+                    call(POST, "$PATH/$hidden/$action", asUser(manager))
+                        .problem(NOT_FOUND, "PAYMENT_REQUEST_NOT_FOUND")
+                }
+            }
+            jdbcClient
+                .sql("SELECT status FROM payments.provider_request WHERE id = :id")
+                .param("id", hidden)
+                .query(String::class.java)
+                .single() shouldBe "FAILED"
+        }
+
+    @Test
     fun `an invalid status filter or cursor is 400`(): Unit =
         with(iam) {
             val manager = manager()
@@ -225,7 +246,7 @@ class PaymentProviderRequestsApiTest(
     }
 
     /** Um pedido da pré-autorização (sem intenção), gravado por SQL: nenhum caminho HTTP o cria. */
-    private fun authorizationRequest(): UUID {
+    private fun authorizationRequest(status: String = "PENDING"): UUID {
         val authorization = UuidV7.generate()
         jdbcClient
             .sql(
@@ -250,6 +271,14 @@ class PaymentProviderRequestsApiTest(
             .param("authorization", authorization)
             .param("reference", PaymentIdentifiers.newServerReference())
             .update()
+        if (status == "FAILED") {
+            jdbcClient
+                .sql(
+                    "UPDATE payments.provider_request SET status = 'FAILED', attempts = 1, " +
+                        "last_failure = 'VALIDATION' WHERE id = :id",
+                ).param("id", id)
+                .update()
+        }
         return id
     }
 

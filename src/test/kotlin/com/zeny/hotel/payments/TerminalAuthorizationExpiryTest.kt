@@ -292,6 +292,37 @@ class TerminalAuthorizationExpiryTest(
     }
 
     @Test
+    fun `an order authorized after an expiry by NotFound is cancelled once and recorded as one discrepancy`() {
+        val id = support.start(expiresIn = Duration.ofMinutes(1))
+        val reference = support.reference(id)
+        val before = FakePspServed.count("POST", ORDERS)
+        TerminalOperationTestSupport.stubCreate(reference, order(reference), delayMs = SLOW_MS)
+        sender.send(support.requestId(id)).javaClass shouldBe RequestSendOutcome.Retrying::class.java
+        FakePspServed.await("POST", ORDERS, before + 1)
+        clock.advance(Duration.ofMinutes(4))
+        TerminalOperationTestSupport.stubSearch(reference)
+        checks.check(id) shouldBe TerminalCheckOutcome.Expired
+        support.approval(id).status shouldBe "EXPIRED"
+        support.cancelRows(id) shouldBe emptyList()
+
+        // A conciliação grava depois a order que o provedor criou, e a consulta tardia a vê autorizada.
+        val orderId = TerminalOperationTestSupport.ORDER_ID
+        TerminalOperationTestSupport.stubSearch(reference, order(reference, id = orderId))
+        clock.advance(Duration.ofMinutes(2))
+        sender.send(support.requestId(id)) shouldBe RequestSendOutcome.Sent(orderId)
+        support.stubOrder(orderId, authorizedOrder(reference, orderId))
+        support.stubCancel(orderId, 200, order(reference, "canceled", orderId))
+
+        checks.check(id) shouldBe TerminalCheckOutcome.Discrepancy
+        checks.check(id) shouldBe TerminalCheckOutcome.AlreadyConfirmed
+
+        support.approval(id).status shouldBe "EXPIRED"
+        support.providerReports(id) shouldBe 1
+        support.cancelRows(id).single().status shouldBe "SENT"
+        support.cancels(orderId) shouldBe 1
+    }
+
+    @Test
     fun `after the late notice window the expired authorization is no longer queried`() {
         val sent = pendingPastWindow()
         support.stubCancel(sent.orderId, 409)

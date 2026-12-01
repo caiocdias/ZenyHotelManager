@@ -1,6 +1,7 @@
 package com.zeny.hotel.payments
 
 import com.zeny.hotel.payments.application.PaymentProviderSettingsStore
+import com.zeny.hotel.payments.application.TerminalAuthorizationNotices
 import com.zeny.hotel.payments.application.TerminalCheckOutcome
 import com.zeny.hotel.payments.application.TerminalOperationChecks
 import com.zeny.hotel.payments.application.TerminalOperationStore
@@ -32,6 +33,7 @@ class TerminalWebhooksOrderingTest {
     private val operations = mockk<TerminalOperationStore>()
     private val checks = mockk<TerminalOperationChecks>()
     private val transactions = mockk<PlatformTransactionManager>(relaxed = true)
+    private val notices = mockk<TerminalAuthorizationNotices>(relaxed = true)
 
     init {
         every { settings.webhookProviderOf(credential) } returns FAKE
@@ -66,7 +68,15 @@ class TerminalWebhooksOrderingTest {
     }
 
     private fun webhooks() =
-        TerminalWebhooks(settings, operations, checks, { it.run() }, Clock.fixed(now, ZoneOffset.UTC), transactions)
+        TerminalWebhooks(
+            settings,
+            operations,
+            checks,
+            { it.run() },
+            Clock.fixed(now, ZoneOffset.UTC),
+            transactions,
+            notices,
+        )
 
     private companion object {
         val FAKE = PaymentProviderCode("FAKE_PSP")
