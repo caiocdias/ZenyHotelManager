@@ -78,6 +78,15 @@ interface PaymentsApi {
      * enviada, `422 PAYMENT_REFUND_NOT_SUPPORTED`; provedor sem conexão, `422 PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`;
      * valor diferente do confirmado, ou já com devolução não recusada, `422 PAYMENT_REFUND_PARTIAL_NOT_SUPPORTED` (na
      * corrida de dois pedidos, o segundo pode receber `422 PAYMENT_REFUND_EXCEEDS_CONFIRMED`).
+     *
+     * **Venda ou captura de cartão TEF** (E25 do M7): o estorno é só total e não tem provedor a chamar: grava a
+     * devolução `REQUESTED` e o prazo do reporte do terminal (`zeny.payments.tef.intent-validity` depois do pedido,
+     * [RefundView.expiresAt]), sem verificação pela consulta e sem pedido ao provedor; o [RefundView.requestStatus] é
+     * [RefundRequestStatus.CLIENT_REPORT]. Passado o prazo sem reporte, o job do TEF recusa a devolução com
+     * `TEF_REFUND_EXPIRED` (`PaymentRefundFailed`). Recusas, nesta ordem, sem gravar nada: intenção não confirmada,
+     * `422 PAYMENT_REFUND_INTENT_NOT_CONFIRMED`; TEF desligado, `422 PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`; valor
+     * diferente do confirmado, ou já com devolução não recusada, `422 PAYMENT_REFUND_PARTIAL_NOT_SUPPORTED` (na
+     * corrida de dois pedidos, o segundo pode receber `422 PAYMENT_REFUND_EXCEEDS_CONFIRMED`).
      */
     fun requestRefund(
         intentId: PaymentIntentId,
@@ -88,7 +97,8 @@ interface PaymentsApi {
      * Envia ao provedor a devolução [refundId] pedida por [requestRefund] e a devolve relida: enviada, ainda pendente
      * (o envio é repetido depois pelo job, com conciliação; inclusive com o provedor fora do ar), ou com o pedido
      * recusado. Repetido, não envia de novo. **Fora de transação** (dentro de uma: `IllegalStateException`). Devolução
-     * sem pedido ao provedor: `IllegalArgumentException` (erro de programação).
+     * sem pedido ao provedor: `IllegalArgumentException` (erro de programação). O estorno TEF não envia nada (o
+     * terminal reporta o resultado): devolve a devolução relida e nunca lança por ser TEF.
      */
     fun sendRefund(refundId: UUID): RefundView
 
@@ -807,12 +817,17 @@ enum class RefundRequestStatus {
     SENT,
     FAILED,
     DISMISSED,
+
+    /** O estorno TEF (E25 do M7), que nada envia: o terminal reporta o resultado. */
+    CLIENT_REPORT,
 }
 
 /**
- * Uma devolução de um Pix recebido: a devolução, a intenção, o valor, a situação dela ([status]) e a do envio ao
+ * Uma devolução de um Pix recebido, de uma venda Smart POS ou de um cartão TEF: a devolução, a intenção, o valor, a
+ * situação dela ([status]) e a do envio ao
  * provedor ([requestStatus]), o código estável da recusa ([failureCode], só na recusada), o instante do pedido e o da
- * confirmação ou da recusa ([settledAt]). Sem a referência enviada ao provedor.
+ * confirmação ou da recusa ([settledAt]) e, no estorno TEF, o prazo do reporte do terminal ([expiresAt]; nulo nas
+ * outras). Sem a referência enviada ao provedor.
  */
 data class RefundView(
     val refundId: UUID,
@@ -823,6 +838,7 @@ data class RefundView(
     val failureCode: String?,
     val requestedAt: Instant,
     val settledAt: Instant?,
+    val expiresAt: Instant? = null,
 )
 
 /**

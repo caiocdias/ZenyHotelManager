@@ -37,6 +37,7 @@ import com.zeny.hotel.shared.Money
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.time.Clock
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -164,6 +165,7 @@ class PaymentIntentService(
     private val tokens: CardTokens,
     private val cardAuthorizations: CardAuthorizations,
     private val providerRequests: PaymentRequests,
+    private val tefRefunds: TefRefunds,
 ) : PaymentsApi {
     @Audited(PaymentsAudit.START_INTENT)
     @Transactional
@@ -285,11 +287,23 @@ class PaymentIntentService(
     override fun requestRefund(
         intentId: PaymentIntentId,
         amount: Money,
-    ): RefundView = refundOrders.request(intentId, amount)
+    ): RefundView =
+        // O estorno do cartão TEF (E25 do M7) não tem provedor: o `TefRefunds` o pede, sem cadência nem pedido.
+        if (store.intent(intentId)?.provider == PaymentProviderCode.TEF) {
+            tefRefunds.request(intentId, amount)
+        } else {
+            refundOrders.request(intentId, amount)
+        }
 
-    override fun sendRefund(refundId: UUID): RefundView = refundOrders.send(refundId)
+    override fun sendRefund(refundId: UUID): RefundView {
+        // O estorno TEF nada envia (o terminal reporta o resultado): só relê, sem lançar.
+        check(!TransactionSynchronizationManager.isActualTransactionActive()) {
+            "O envio da devolução não pode rodar dentro de uma transação."
+        }
+        return tefRefunds.find(refundId) ?: refundOrders.send(refundId)
+    }
 
-    override fun refund(refundId: UUID): RefundView? = refundOrders.refund(refundId)
+    override fun refund(refundId: UUID): RefundView? = tefRefunds.find(refundId) ?: refundOrders.refund(refundId)
 
     override fun refundSupport(intentId: PaymentIntentId): RefundSupport = refundOrders.support(intentId)
 
@@ -341,6 +355,15 @@ class PaymentIntentService(
 
     /** Vence a pré-autorização TEF sem reporte, sob a trava dela; devolve se venceu (E19 do M7). */
     fun expireCardAuthorization(id: CardAuthorizationId): Boolean = cardAuthorizations.expire(id)
+
+    /** As devoluções de estorno TEF `REQUESTED` de prazo do reporte passado (a seleção do job do TEF). */
+    fun overdueTefRefunds(
+        now: Instant,
+        limit: Int,
+    ): List<UUID> = tefRefunds.overdue(now, limit)
+
+    /** Vence o estorno TEF sem reporte, sob a trava da intenção e da devolução; devolve se venceu (E25 do M7). */
+    fun expireTefRefund(refundId: UUID): Boolean = tefRefunds.expire(refundId)
 
     override fun registerCardToken(token: NewCardToken): CardTokenView = tokens.register(token)
 
