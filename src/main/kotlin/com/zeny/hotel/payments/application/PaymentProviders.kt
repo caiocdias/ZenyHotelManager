@@ -139,6 +139,16 @@ interface TerminalProvider : ProviderCapability {
     fun cancelOperation(cancel: TerminalOperationCancel): TerminalCancelResult
 
     /**
+     * Captura, total ou parcialmente, a order de pré-autorização [capture] (`POST /v1/orders/{orderId}/capture`, chave
+     * idempotente = `captureId`, corpo com o valor capturado; E26 do M7): repetir com o mesmo `captureId` nunca captura
+     * duas vezes. Segue o contrato das escritas de [ProviderCapability]. O adaptador sem captura manual recusa antes do
+     * HTTP (`CAPABILITY_MISSING`). A order fora da espera da captura (`409`) é [TerminalCaptureResult.NotCapturable],
+     * nunca sucesso; a resposta que não é a captura pedida (outra order, situação que não aprovada, valor capturado
+     * diferente do pedido, captura automática) é `UNKNOWN_OUTCOME`.
+     */
+    fun captureOperation(capture: TerminalOperationCapture): TerminalCaptureResult
+
+    /**
      * Reembolsa por inteiro o pagamento da order [refund] (`POST /v1/orders/{orderId}/refund`, chave idempotente =
      * `refundId`, corpo vazio: só o reembolso total; E24 do M7): repetir com o mesmo `refundId` nunca reembolsa duas
      * vezes. Segue o contrato das escritas de [ProviderCapability]. A recusa do adquirente (`409`: a order fora da
@@ -362,6 +372,40 @@ sealed interface TerminalCancelResult {
 }
 
 /**
+ * A captura da order de pré-autorização [orderId] (E26 do M7): a referência da captura ([captureId], gerada pelo
+ * servidor: é a chave idempotente), o valor capturado ([amount], positivo; no máximo o pré-autorizado, o que o
+ * adquirente confere) e a referência de correlação do registro.
+ */
+data class TerminalOperationCapture(
+    val orderId: String,
+    val captureId: String,
+    val amount: Money,
+    val correlationRef: String,
+) {
+    init {
+        require(ProviderIds.isOrderId(orderId) && !CardNumbers.looksLikeCardNumber(orderId)) {
+            "Id da order fora do padrão"
+        }
+        require(ProviderIds.isServerReference(captureId)) { "Id da captura fora do padrão do servidor" }
+        require(amount.isPositive()) { "Valor da captura não positivo" }
+    }
+}
+
+/** O que o adquirente respondeu à captura da order. */
+sealed interface TerminalCaptureResult {
+    /**
+     * `200`: a order foi capturada: aprovada, captura manual, `amount` o pré-autorizado e o pagamento com o valor
+     * capturado.
+     */
+    data class Captured(
+        val status: TerminalOperationStatus,
+    ) : TerminalCaptureResult
+
+    /** `409`: a order não está esperando a captura (já capturada, cancelada ou vencida). */
+    data object NotCapturable : TerminalCaptureResult
+}
+
+/**
  * O reembolso total da order [orderId] (E24 do M7): o id do reembolso gerado pelo servidor ([refundId], `[a-z]{32}`: é
  * a chave idempotente), o valor (positivo, o da devolução) e a referência de correlação do registro.
  */
@@ -456,6 +500,7 @@ data class TerminalOperationStatus(
             "Autorizada sem captura manual"
         }
         require((state in WITH_PAYMENT) == (payment != null)) { "Pagamento incoerente com a situação" }
+        require(payment == null || payment.amount <= amount) { "Pagamento maior que o valor da order" }
         require(refund == null || payment != null) { "Reembolso sem pagamento" }
         require((state == TerminalOperationState.REFUNDED) == (refund?.state == ProviderRefundState.REFUNDED)) {
             "Reembolso incoerente com a situação"

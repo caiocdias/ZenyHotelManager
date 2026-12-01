@@ -21,7 +21,7 @@ import java.util.UUID
  * A escrita que um pedido leva ao provedor: criar a cobrança Pix, devolver um Pix, iniciar a operação (a order) no
  * terminal Smart POS da intenção (E18 do M7: um pedido por intenção, com a referência da intenção) ou cancelá-la, e,
  * da pré-autorização (E23 do M7, dono pré-autorização em vez de intenção), iniciar a order dela no terminal e
- * cancelá-la.
+ * cancelá-la, e capturá-la (E26 do M7: o dono é a intenção de captura).
  */
 enum class ProviderRequestOperation {
     CREATE_PIX_CHARGE,
@@ -30,6 +30,7 @@ enum class ProviderRequestOperation {
     CANCEL_TERMINAL_OPERATION,
     START_TERMINAL_AUTHORIZATION,
     CANCEL_TERMINAL_AUTHORIZATION,
+    CAPTURE_TERMINAL_AUTHORIZATION,
 }
 
 /** `SENT` e `DISMISSED` são finais; `FAILED` espera o `retry` ou o `dismiss` (D1 da E14 do M7). */
@@ -345,6 +346,26 @@ class PaymentProviderRequest private constructor(
                 ProviderRequestOperation.CANCEL_TERMINAL_AUTHORIZATION,
                 null,
                 authorizationId,
+                null,
+                provider,
+                reference,
+                now,
+            )
+
+        /**
+         * O pedido de capturar a order de pré-autorização no terminal (E26 do M7) pela intenção de captura [intentId],
+         * com a referência da captura ([reference], a chave idempotente: a `provider_reference` da intenção).
+         */
+        fun terminalCapture(
+            intentId: PaymentIntentId,
+            provider: PaymentProviderCode,
+            reference: String,
+            now: Instant,
+        ): PaymentProviderRequest =
+            create(
+                ProviderRequestOperation.CAPTURE_TERMINAL_AUTHORIZATION,
+                intentId,
+                null,
                 null,
                 provider,
                 reference,

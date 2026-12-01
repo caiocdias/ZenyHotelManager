@@ -60,6 +60,12 @@ class LocalRequestFailure(
 
         /** O provedor do pedido não tem a capacidade da operação. */
         const val CAPABILITY_MISSING = "CAPABILITY_MISSING"
+
+        /**
+         * O adquirente recusou a captura (`409`) e a order não mostra a nossa captura: nada foi capturado e não há o
+         * que repetir (E26 do M7). Falha definitiva do pedido.
+         */
+        const val TERMINAL_ORDER_NOT_CAPTURABLE = "TERMINAL_ORDER_NOT_CAPTURABLE"
     }
 }
 

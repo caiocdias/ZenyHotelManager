@@ -7,6 +7,7 @@ import com.zeny.hotel.payments.application.PaymentIntentStore
 import com.zeny.hotel.payments.application.PaymentProviderRequestStore
 import com.zeny.hotel.payments.application.PaymentRequests
 import com.zeny.hotel.payments.domain.PaymentIdentifiers
+import com.zeny.hotel.payments.domain.PaymentProviderRequest
 import com.zeny.hotel.payments.domain.PaymentRetryPolicy
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import com.zeny.hotel.shared.PermissionCode
@@ -76,6 +77,32 @@ class PaymentProviderRequestsApiTest(
             listOf("idempotencyReference", "remoteRef", "claimToken", "claimedEnvironment").forEach { field ->
                 withClue(field) { failedItem.has(field) shouldBe false }
             }
+        }
+
+    @Test
+    fun `the list shows the capture request of an authorization with the intent id (E26)`(): Unit =
+        with(iam) {
+            val intent = fixtures.pending("10.00")
+            val capture =
+                transactions.execute {
+                    store.recordIfAbsent(
+                        PaymentProviderRequest.terminalCapture(
+                            intent.id,
+                            intent.provider,
+                            PaymentIdentifiers.newServerReference(),
+                            fixtures.now(),
+                        ),
+                    )
+                }
+            val manager = manager()
+
+            val listed = pages("$PATH?status=PENDING&limit=50", manager)
+            val item = listed.single { it["id"].asString() == capture.id.toString() }
+
+            item["operation"].asString() shouldBe "CAPTURE_TERMINAL_AUTHORIZATION"
+            item["intentId"].asString() shouldBe intent.id.value.toString()
+            item["status"].asString() shouldBe "PENDING"
+            item.toString() shouldNotContain capture.idempotencyReference
         }
 
     @Test

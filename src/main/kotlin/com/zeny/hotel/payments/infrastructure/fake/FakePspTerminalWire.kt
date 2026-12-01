@@ -14,7 +14,8 @@ import java.time.Instant
 
 // O protocolo de orders do FAKE_PSP para o terminal (D3 da E18 do M7), no molde da API Orders de um adquirente Smart
 // POS (docs/payments/provider-port-matrix.md): `POST /v1/orders`, `GET /v1/orders/{id}`,
-// `GET /v1/orders?external_reference=`, `POST /v1/orders/{id}/cancel` e `POST /v1/orders/{id}/refund` (E24).
+// `GET /v1/orders?external_reference=`, `POST /v1/orders/{id}/cancel`, `POST /v1/orders/{id}/refund` (E24)
+// e `POST /v1/orders/{id}/capture` (E26).
 // Resposta ambígua, fora do formato ou incoerente é `null` (ou exceção dos tipos da porta), e o adaptador falha fechado
 // (`UNKNOWN_OUTCOME`). O `card.first_digits` nunca é lido.
 

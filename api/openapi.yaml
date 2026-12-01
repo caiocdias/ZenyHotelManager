@@ -27266,6 +27266,7 @@ components:
           - REFUND
           - START_TERMINAL_OPERATION
           - CANCEL_TERMINAL_OPERATION
+          - CAPTURE_TERMINAL_AUTHORIZATION
         provider:
           type: string
           description: Código do provedor integrado.

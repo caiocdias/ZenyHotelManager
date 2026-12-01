@@ -54,6 +54,7 @@ enum class PaymentRequestOperationView {
     REFUND,
     START_TERMINAL_OPERATION,
     CANCEL_TERMINAL_OPERATION,
+    CAPTURE_TERMINAL_AUTHORIZATION,
 }
 
 /** A situação de um pedido ao provedor, como a API a mostra (D7 da E02 do M7). A lista pode crescer. */

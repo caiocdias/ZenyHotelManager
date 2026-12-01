@@ -18,6 +18,7 @@ import com.zeny.hotel.payments.application.ProviderFailure
 import com.zeny.hotel.payments.application.ProviderRefundState
 import com.zeny.hotel.payments.application.ProviderRefundStatus
 import com.zeny.hotel.payments.application.TerminalCaptureMode
+import com.zeny.hotel.payments.application.TerminalOperationCapture
 import com.zeny.hotel.shared.Money
 import org.slf4j.Logger
 import org.springframework.http.HttpMethod
@@ -124,6 +125,16 @@ internal class OrderBody(
                 config = Config(Point(op.terminalRef)),
                 captureMode = "manual".takeIf { op.capture == TerminalCaptureMode.MANUAL },
             )
+    }
+}
+
+/** `POST /v1/orders/{id}/capture`: o valor capturado da pré-autorização, em texto (`"300.00"`). */
+internal class CaptureBody(
+    @get:JsonProperty("transactions") val transactions: OrderBody.Transactions,
+) {
+    companion object {
+        fun of(capture: TerminalOperationCapture): CaptureBody =
+            CaptureBody(OrderBody.Transactions(listOf(OrderBody.Payment(pixAmount(capture.amount)))))
     }
 }
 
