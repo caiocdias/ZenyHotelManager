@@ -204,7 +204,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E24 | Cancelamento e estorno de cartão Smart POS com aprovação | #concluida | E17, E22 | Estorno da venda Smart POS pela conta, com aprovação; cancelamento da order vencida no terminal; `refundSupport` do Smart POS (H18, H19) |
 | E25 | Estorno de cartão TEF com aprovação | #concluida | E24 | Estorno da venda TEF reportado pelo cliente em duas fases, pela conta com aprovação; `refundSupport` do TEF (H19) |
 | E23 | Pré-autorização no Smart POS | #concluida | E19, E24 | Pré-autorização pela porta do terminal e pelo `FAKE_PSP`, verificação pela consulta, vencimento com a order cancelada (H18, H20) |
-| E26 | Captura e liberação da pré-autorização no Smart POS | #em-andamento | E23 | Captura total ou parcial com a sobra liberada e liberação sem captura, pela porta do terminal e pelo `FAKE_PSP` (H20) |
+| E26 | Captura e liberação da pré-autorização no Smart POS | #concluida | E23 | Captura total ou parcial com a sobra liberada e liberação sem captura, pela porta do terminal e pelo `FAKE_PSP` (H20) |
 | E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16, E17, E18, E19, E22, E23, E24, E25, E26 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
 | E05 | Conciliação de pagamentos | #pendente | E02, E03, E18, E22 | Transações do provedor × pagamentos, com divergências destacadas |
 
@@ -1452,7 +1452,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E26 — Captura e liberação da pré-autorização no Smart POS — #em-andamento
+## E26 — Captura e liberação da pré-autorização no Smart POS — #concluida
 
 **Objetivo:** capturar total ou parcialmente, liberando a sobra, e liberar sem captura a pré-autorização Smart POS da E23 pela porta do terminal, com a captura como intenção ligada à pré-autorização, como na E19 (H20).
 
@@ -1469,11 +1469,11 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Critérios de aceite:**
 
-- [ ] Pré-autorização Smart POS seguida de captura parcial registra o valor capturado e libera a sobra; captura acima do pré-autorizado → o mesmo erro da E19.
-- [ ] Pré-autorização Smart POS liberada sem captura fica `RELEASED`, com o pré-autorizado todo liberado, depois de a consulta mostrar a order cancelada.
-- [ ] O resultado incerto da captura e da liberação é conciliado pela consulta, sem repetir às cegas (ARCHITECTURE §12).
-- [ ] Os pedidos com dono pré-autorização aparecem numa listagem própria, com `retry` e `dismiss`, sem *breaking change* no `GET /api/v1/payment-provider-requests`.
-- [ ] Build, testes e verificação do contrato oficiais passam.
+- [x] Pré-autorização Smart POS seguida de captura parcial registra o valor capturado e libera a sobra; captura acima do pré-autorizado → o mesmo erro da E19.
+- [x] Pré-autorização Smart POS liberada sem captura fica `RELEASED`, com o pré-autorizado todo liberado, depois de a consulta mostrar a order cancelada.
+- [x] O resultado incerto da captura e da liberação é conciliado pela consulta, sem repetir às cegas (ARCHITECTURE §12).
+- [x] Os pedidos com dono pré-autorização aparecem numa listagem própria, com `retry` e `dismiss`, sem *breaking change* no `GET /api/v1/payment-provider-requests`.
+- [x] Build, testes e verificação do contrato oficiais passam.
 
 **Validação obrigatória:**
 
@@ -1494,12 +1494,34 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- **Estado em 2026-12-01:** `#concluida` no décimo segundo lote do M7 (cadeia automática, sessão não interativa; retomada numa sessão nova depois da correção da revisão final).
+- Plano: `docs/superpowers/plans/2026-12-01-m7-pagamentos-fiscal-e26.md`, 3 fatias (Task 2 crítica, opus high). Revisão de arquitetura (`revisor-arquitetura`, opus): **aprovado com notas** na rodada 0, 0 Crítico; 5 Importantes e 5 Menores aplicados no plano sem re-revisão (I1: captura e liberação pelo provedor da pré-autorização, não pela seleção atual; I2: a captura só sai se ainda cabe; I3: webhook e `dueIds` pegam a `AUTHORIZED` com captura pendente ou liberação pedida; I4: cancelamento `SENT` com a order ainda `AUTHORIZED` depois da janela segura a pré-autorização; I5: `refundSupport` da captura Smart POS por ramo explícito).
+- Commits (`a232f00..e6543d9` e o commit de fechamento; plano e revisão em `a232f00`, `a4f511f`):
+  - Task 1 (`TerminalProvider.captureOperation`, fio `POST /v1/orders/{id}/capture` do `FAKE_PSP`, operação `CAPTURE_TERMINAL_AUTHORIZATION`, `TerminalCaptureRequestHandler`, migração `payments/V2026_12_01_1500__add_terminal_capture_requests.sql`): `8b9404a`;
+  - Task 2 (`startCardCapture`/`sendCardCapture` no Smart POS, confirmação pela consulta com `CardPayments.recordProviderCapture`, vencimento com prova, divergências, `refundSupport`): `d8e228d`;
+  - Task 3 (liberação `releaseCardAuthorization`/`sendCardAuthorizationRelease` → `RELEASED`, `releaseStatus`, `CARD_RELEASE_IN_PROGRESS`, `GET /api/v1/card-authorization-provider-requests` com `retry`/`dismiss`): `b80e483`;
+  - fim da etapa: `ba6443c` (correção do gate), `fec7cc3` (testador), `5f2faf0` e `e6543d9` (correção da revisão final).
+- Revisão final (`2f1b8bf..ba6443c`, `revisor-seguranca`, opus): **aprovado com ressalvas**, 0 Crítico, 1 Importante e 5 Menores, todos corrigidos. I1 (a cadência da verificação contava a idade da pré-autorização, e a captura ou a liberação feita dias depois esperava até 30 min pelo `PaymentSucceeded`) corrigido em `5f2faf0`: a idade passa a contar da intenção de captura ou do pedido de liberação, com teste da cadência tardia. M1 (teste do `refundSupport` que não distinguia o ramo) e M2 (valor exato do evento) em `5f2faf0`; M3 (relógio em `try/finally`), M4 (texto do custo (e) na §12.2) e M5 (troca de provedor ponta a ponta, `CardCaptureSmartPosProviderSwitchTest`) em `e6543d9`. Sem Crítico, sem re-revisão: o orquestrador conferiu I1 no diff. A preocupação do desenvolvedor sobre retry concorrente com o vencimento `NotPaid` foi refutada pela revisora e pelo testador (`stillFits` recusa). Testador de etapa (opus high): 6 testes de ataque (`CardCaptureSmartPosAttackTest`), nenhum defeito de produção.
+- Critérios verificados:
+  - captura parcial com a sobra liberada e o `PaymentSucceeded` do capturado; acima do pré-autorizado → `422 CARD_CAPTURE_EXCEEDS_AUTHORIZED`: `CardCaptureSmartPosTest` ("a partial capture confirms the captured amount by polling and releases the rest", "the captured plus the released is always the pre authorized amount"), `CardCaptureSmartPosAttackTest` (valor do evento nas bordas), `CardCaptureSmartPosWebhookTest`;
+  - liberação sem captura `RELEASED` com tudo liberado depois da order cancelada: `CardAuthorizationSmartPosReleaseTest` ("a release is sent and confirmed by polling as RELEASED…", webhook, idempotência, vencida liberável);
+  - resultado incerto conciliado pela consulta: `TerminalCaptureRequestHandlerTest` ("a read timeout followed by the captured order records sent and never posts the capture again", "…still authorized resends with the same key", "…neither captured nor authorized stays ambiguous"), `CardAuthorizationSmartPosReleaseTest` ("a cancel that timed out and a canceled order sends no second cancel and releases"), `CardCaptureSmartPosMismatchTest`, `CardCaptureSmartPosConcurrencyTest`, `CardCaptureReleaseConcurrencyTest`;
+  - listagem própria com `retry`/`dismiss` e a antiga sem mudança: `CardAuthorizationProviderRequestsApiTest`, `PaymentProviderRequestsApiTest` ("the old list stays without the authorization requests and without the new fields"); migração sobre linhas existentes: `ProviderRequestCaptureMigrationTest`;
+  - gate `./gradlew build` no `ba6443c`: BUILD SUCCESSFUL in 33m, 6206 testes, 0 falhas; no `e6543d9` (depois da correção): BUILD SUCCESSFUL in 28m 7s, 6214 testes, 0 falhas, 0 ignorados (uma rodada anterior no mesmo HEAD caiu por ambiente: 18 falhas `Connection refused` só nos testes de migração do `persistence`, com o stack Docker de outra sessão subindo; isolados, 19 testes verdes); `check-api-breaking.sh main`: "No breaking changes to report… Nenhuma mudança incompatível (nível ERR) em /api/v1"; `check_test_integrity.py --base 2f1b8bf` (HEAD `e6543d9`): exit 0, sem apontamento; `osv-scanner` 2.7.1 (`-L` nos dois lockfiles): 430 + 74 pacotes, "No issues found", lockfiles sem mudança.
+- Decisões para o usuário (tomadas pela opção recomendada e revisáveis):
+  - **`refundSupport` da captura Smart POS = `NOT_SUPPORTED`** por ramo explícito: o `billing` aceita o reembolso manual dela (H14 c) sem estorno no cartão até haver estorno da captura pela order (E04 ou E10). Alternativa descartada: estender o estorno da E24 à captura (escopo novo). Custo se errada: um reembolso manual sem devolução no cartão até lá.
+  - **`FAKE_PSP` aceita captura parcial** pelo padrão das Orders online (a documentação online só traz a total, e o Point não documenta captura); a porta fica neutra e a E10 confere.
+  - **Pedido da captura com dono a intenção** (`CAPTURE_TERMINAL_AUTHORIZATION`, um por intenção) e **endpoint próprio** `GET /api/v1/card-authorization-provider-requests` (com `retry`/`dismiss`) para os pedidos com dono pré-autorização, em vez de `intentId` anulável na resposta publicada (que quebraria o contrato). Encerra a exceção temporária à §12 da E23.
+  - **Liberação pedida bloqueia a captura** em qualquer situação do pedido (`409 CARD_RELEASE_IN_PROGRESS`): um pedido `DISMISSED` deixa a pré-autorização `AUTHORIZED` até a validade.
+  - **Custos aceitos (§12.2, E26):** a `api` anterior falha no `valueOf` de `CAPTURE_TERMINAL_AUTHORIZATION` (voltar a `api` com um desses pedidos aberto exige encerrá-lo antes); a intenção `PENDING` e a order reservada enquanto a pré-autorização está segura, até a E05; a captura feita por fora sem intenção nossa não é vista.
+- Dívida: nenhum Importante aberto. Notas do testador (não defeitos): o `CardCaptureReleaseConcurrencyTest` segue probabilístico (a técnica do diário do WireMock fixaria a ordem); o pedido `FAILED` pelo `409` vence com a prova gravada `NeverSent`, nome que não descreve o `409`. Não atacado pelo testador: migração além dos testes existentes; parsing malformado da captura no `FAKE_PSP` (`first_digits`, PAN no id, valores sem duas casas); webhook × polling e captura × liberação determinísticos; liberação sem `PaymentSucceeded` além dos testes da etapa.
+- Notas para a próxima etapa:
+  - **E04:** a caução no Smart POS consome `startCardAuthorization` (E23), `startCardCapture`/`sendCardCapture` (captura total ou parcial, `CardIntentView` com `mode = SMART_POS`) e `releaseCardAuthorization`/`sendCardAuthorizationRelease`; a leitura `cardAuthorizationTerminal` traz `releaseStatus`; a confirmação é assíncrona (o `PaymentSucceeded` do capturado chega pela verificação, com cadência curta a partir da intenção de captura). O estorno de uma captura Smart POS não existe ainda (`refundSupport = NOT_SUPPORTED`).
+  - **E05:** pré-autorizações seguras (`MISMATCH`, `UNKNOWN_STATE`) com captura ou liberação pendente, e a divergência `CARD_APPROVED_AFTER_FINAL` da captura achada depois da intenção final.
+  - **E10:** se o adquirente tem captura manual e parcial no terminal, o `409` do cancelamento da order autorizada e a matriz (`docs/payments/provider-port-matrix.md`, duas linhas novas).
+  - Maior migração da branch: `payments/V2026_12_01_1500` (acima da `V2026_12_01_1400` da `main`).
+  - Captura do brain: `00 Inbox/2026-12-01 - ZenyHotelManager - atualização m7-pagamentos-fiscal E26 - cdc24eb2.md`.
+- Gate do fechamento: o do `e6543d9` (BUILD SUCCESSFUL, 6214 testes, 0 falhas); o merge na `main` só acrescenta docs a ele (este commit e o roadmap do M8 que a `main` mudou desde `2f1b8bf`).
 
 ---
 
@@ -2051,3 +2073,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-12-01 (orquestrador, décimo lote, cadeia automática): a E24, concluída no nono lote, integrada na `main` (`64ed501`) depois do gate do fechamento interrompido; E25 `#concluida` (estorno de cartão TEF com aprovação, reportado pelo cliente em duas fases). Nenhuma tag de etapa não executada mudou.
 - 2026-12-01 (orquestrador, décimo primeiro lote, cadeia automática): H20 decidida por delegação do usuário: a E23 foi dividida (fica com a pré-autorização no Smart POS) e a etapa nova E26 (captura e liberação da pré-autorização no Smart POS) criada; a E04 e a E10 passam a depender dela. O M7 passa a ter 26 etapas. E23 `#em-andamento`. Nenhuma tag de etapa não executada mudou.
 - 2026-12-01 (orquestrador, décimo primeiro lote, cadeia automática): E23 `#concluida` (pré-autorização no Smart POS, no `payments`).
+- 2026-12-01 (orquestrador, décimo segundo lote, cadeia automática): E26 `#concluida` (captura e liberação da pré-autorização no Smart POS, no `payments`, e os pedidos com dono pré-autorização na API). Nenhuma tag de etapa não executada mudou.
