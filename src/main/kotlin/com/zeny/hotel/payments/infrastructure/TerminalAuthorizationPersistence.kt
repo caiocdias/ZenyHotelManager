@@ -122,6 +122,19 @@ class JdbcTerminalAuthorizationStore(
             .update()
     }
 
+    override fun scheduleCheck(
+        authorizationId: CardAuthorizationId,
+        at: Instant,
+    ) {
+        jdbc
+            .sql(
+                "UPDATE payments.terminal_authorization SET next_check_at = :at " +
+                    "WHERE authorization_id = :authorization",
+            ).param("at", at.atOffset(ZoneOffset.UTC))
+            .param("authorization", authorizationId.value)
+            .update()
+    }
+
     override fun hold(
         authorizationId: CardAuthorizationId,
         reason: TerminalHoldReason,
@@ -153,14 +166,29 @@ class JdbcTerminalAuthorizationStore(
                    AND ((a.status = 'PENDING'
                          AND (CAST(:polling AS boolean) OR t.requested_at IS NOT NULL OR a.report_expires_at <= :now))
                         OR (a.status = 'EXPIRED' AND r.status = 'SENT' AND t.last_final IS DISTINCT FROM TRUE
-                            AND a.updated_at >= :lateSince))
+                            AND a.updated_at >= :lateSince)
+                        OR (a.status = 'AUTHORIZED' AND EXISTS (
+                            SELECT 1 FROM payments.payment_intent i
+                             WHERE i.card_authorization_id = a.id AND i.status = 'PENDING'
+                               AND (CAST(:polling AS boolean) OR t.requested_at IS NOT NULL
+                                    OR i.expires_at <= :captureOverdueBefore)))
+                        OR (a.status = 'AUTHORIZED' AND EXISTS (
+                            SELECT 1 FROM payments.provider_request c
+                             WHERE c.card_authorization_id = a.id AND c.operation = 'CANCEL_TERMINAL_AUTHORIZATION'
+                               AND (t.requested_at IS NOT NULL
+                                    OR (c.status IN ('PENDING', 'SENT')
+                                        AND (CAST(:polling AS boolean) OR c.created_at <= :releaseOverdueBefore))))))
                  ORDER BY t.next_check_at, t.authorization_id
                  LIMIT :limit
                 """.trimIndent(),
             ).param("now", now.atOffset(ZoneOffset.UTC))
             .param("polling", polling)
             .param("lateSince", lateSince.atOffset(ZoneOffset.UTC))
-            .param("limit", limit)
+            .param("captureOverdueBefore", (now - properties.smartPos.expiryGrace).atOffset(ZoneOffset.UTC))
+            .param(
+                "releaseOverdueBefore",
+                (now - properties.smartPos.intentValidity - properties.smartPos.expiryGrace).atOffset(ZoneOffset.UTC),
+            ).param("limit", limit)
             .query(UUID::class.java)
             .list()
             .map { CardAuthorizationId(checkNotNull(it)) }
@@ -181,7 +209,13 @@ class JdbcTerminalAuthorizationStore(
                    AND r.provider = :provider
                    AND r.remote_ref = :orderId
                    AND t.held_reason IS NULL
-                   AND (a.status = 'PENDING' OR (a.status = 'EXPIRED' AND a.updated_at >= :expiredSince))
+                   AND (a.status = 'PENDING' OR (a.status = 'EXPIRED' AND a.updated_at >= :expiredSince)
+                        OR (a.status = 'AUTHORIZED' AND EXISTS (
+                            SELECT 1 FROM payments.payment_intent i
+                             WHERE i.card_authorization_id = a.id AND i.status = 'PENDING'))
+                        OR (a.status = 'AUTHORIZED' AND EXISTS (
+                            SELECT 1 FROM payments.provider_request c
+                             WHERE c.card_authorization_id = a.id AND c.operation = 'CANCEL_TERMINAL_AUTHORIZATION')))
                 RETURNING t.authorization_id
                 """.trimIndent(),
             ).param("now", now.atOffset(ZoneOffset.UTC))

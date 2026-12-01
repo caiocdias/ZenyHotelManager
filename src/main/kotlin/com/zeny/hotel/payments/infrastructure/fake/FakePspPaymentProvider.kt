@@ -19,7 +19,12 @@ import com.zeny.hotel.payments.application.RefundProvider
 import com.zeny.hotel.payments.application.TerminalCancelResult
 import com.zeny.hotel.payments.application.TerminalCancelResult.Accepted
 import com.zeny.hotel.payments.application.TerminalCancelResult.Canceled
+import com.zeny.hotel.payments.application.TerminalCaptureMode
+import com.zeny.hotel.payments.application.TerminalCaptureResult
+import com.zeny.hotel.payments.application.TerminalCaptureResult.Captured
 import com.zeny.hotel.payments.application.TerminalOperationCancel
+import com.zeny.hotel.payments.application.TerminalOperationCapture
+import com.zeny.hotel.payments.application.TerminalOperationState
 import com.zeny.hotel.payments.application.TerminalOperationStatus
 import com.zeny.hotel.payments.application.TerminalProvider
 import com.zeny.hotel.payments.application.TerminalRefund
@@ -53,6 +58,7 @@ import java.util.concurrent.ConcurrentHashMap
  * de 1 MiB é `UNKNOWN_OUTCOME`.
  */
 @Component
+@Suppress("TooManyFunctions") // uma função por operação da porta
 @ConditionalOnProperty(prefix = "zeny.payments", name = ["allow-fake-provider"], havingValue = "true")
 class FakePspPaymentProvider(
     private val connections: PaymentProviderConnectionSource,
@@ -184,6 +190,28 @@ class FakePspPaymentProvider(
             }
         }
 
+    override fun captureOperation(capture: TerminalOperationCapture): TerminalCaptureResult =
+        call(
+            operation = "captureOperation",
+            correlationRef = capture.correlationRef,
+            method = HttpMethod.POST,
+            segments = listOf("v1", "orders", capture.orderId, "capture"),
+            body = jsonBytes(CaptureBody.of(capture)),
+            headers = mapOf("X-Idempotency-Key" to capture.captureId),
+            acceptedStatuses = HTTP_OK_RANGE + HTTP_CONFLICT,
+            knownRemoteRef = capture.orderId,
+        ) { status, tree ->
+            when (status) {
+                // A order fora da espera da captura: o corpo nunca é interpretado.
+                HTTP_CONFLICT -> TerminalCaptureResult.NotCapturable
+
+                // Só o `200` com a order capturada que foi pedida: outra order, outro valor ou captura automática não.
+                HTTP_OK -> orderOf(tree)?.takeIf { it.isCaptureOf(capture) }?.let { Captured(it) }
+
+                else -> null
+            }
+        }
+
     override fun refundOperation(refund: NewTerminalRefund): TerminalRefund =
         call(
             operation = "refundOperation",
@@ -282,6 +310,12 @@ class FakePspPaymentProvider(
         return result
     }
 
+    private fun TerminalOperationStatus.isCaptureOf(capture: TerminalOperationCapture): Boolean =
+        orderId == capture.orderId &&
+            state == TerminalOperationState.APPROVED &&
+            this.capture == TerminalCaptureMode.MANUAL &&
+            payment?.amount == capture.amount
+
     private fun client(connection: PaymentProviderConnection): RestClient =
         clients.computeIfAbsent(connection.connectTimeout to connection.readTimeout) { (connect, read) ->
             RestClient
@@ -296,6 +330,7 @@ class FakePspPaymentProvider(
         val CODE = PaymentProviderCode("FAKE_PSP")
         private val log: Logger = LoggerFactory.getLogger(FakePspPaymentProvider::class.java)
         private val HTTP_OK_RANGE = 200..299
+        private const val HTTP_OK = 200
         private const val HTTP_ACCEPTED = 202
         private const val HTTP_CONFLICT = 409
     }

@@ -73,6 +73,25 @@ interface PaymentProviderRequestJpaRepository : JpaRepository<PaymentProviderReq
         after: UUID,
         pageable: Pageable,
     ): List<PaymentProviderRequest>
+
+    @Query(
+        "SELECT r FROM PaymentProviderRequest r WHERE r.cardAuthorizationIdValue IS NOT NULL AND r.id > :after " +
+            "ORDER BY r.id",
+    )
+    fun afterAuthorization(
+        after: UUID,
+        pageable: Pageable,
+    ): List<PaymentProviderRequest>
+
+    @Query(
+        "SELECT r FROM PaymentProviderRequest r WHERE r.cardAuthorizationIdValue IS NOT NULL " +
+            "AND r.status = :status AND r.id > :after ORDER BY r.id",
+    )
+    fun afterAuthorizationWithStatus(
+        status: ProviderRequestStatus,
+        after: UUID,
+        pageable: Pageable,
+    ): List<PaymentProviderRequest>
 }
 
 /**
@@ -150,6 +169,17 @@ class JpaPaymentProviderRequestStore(
         val cursor = after ?: UUID(0, 0)
         val byStatus = status ?: return requests.after(cursor, pageable)
         return requests.afterWithStatus(byStatus, cursor, pageable)
+    }
+
+    override fun pageByAuthorization(
+        status: ProviderRequestStatus?,
+        after: UUID?,
+        limit: Int,
+    ): List<PaymentProviderRequest> {
+        val pageable = PageRequest.of(0, limit)
+        val cursor = after ?: UUID(0, 0)
+        val byStatus = status ?: return requests.afterAuthorization(cursor, pageable)
+        return requests.afterAuthorizationWithStatus(byStatus, cursor, pageable)
     }
 
     override fun findForUpdate(id: UUID): PaymentProviderRequest? =

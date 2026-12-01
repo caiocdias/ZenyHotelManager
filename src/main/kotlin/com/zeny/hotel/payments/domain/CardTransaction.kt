@@ -136,7 +136,8 @@ data class CardTransaction(
          * A venda aprovada do Smart POS que a consulta ao provedor achou (D5 e D7 da E18 do M7): no terminal do
          * [terminalAlias], pelo provedor [acquirer], com o id do pagamento no adquirente ([providerPaymentId]), o
          * valor, a bandeira, os 4 últimos e a autorização da [sale] (já nos formatos do M3), sem NSU e sem quem
-         * reportou (é o sistema), com o [outcome] que a verificação teve (`RECORDED` ou `DISCREPANCY`).
+         * reportou (é o sistema), com o [outcome] que a verificação teve (`RECORDED` ou `DISCREPANCY`). O [kind] é a
+         * venda, ou a captura da pré-autorização Smart POS achada pela consulta (E26 do M7).
          */
         @Suppress("LongParameterList") // a venda do provedor e onde ela foi feita
         fun ofProvider(
@@ -147,13 +148,14 @@ data class CardTransaction(
             sale: ProviderCardSale,
             outcome: CardReportOutcome,
             reportedAt: Instant,
+            kind: CardTransactionKind = CardTransactionKind.SALE,
         ): CardTransaction {
             require(outcome != CardReportOutcome.DECLINED) { "A venda achada pelo provedor é sempre aprovada" }
             return CardTransaction(
                 UuidV7.generate(),
                 intentId,
                 CardMode.SMART_POS,
-                CardTransactionKind.SALE,
+                kind,
                 CardTransactionSource.PROVIDER,
                 terminalAlias,
                 acquirer.value,

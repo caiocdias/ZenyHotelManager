@@ -54,6 +54,7 @@ enum class PaymentRequestOperationView {
     REFUND,
     START_TERMINAL_OPERATION,
     CANCEL_TERMINAL_OPERATION,
+    CAPTURE_TERMINAL_AUTHORIZATION,
 }
 
 /** A situação de um pedido ao provedor, como a API a mostra (D7 da E02 do M7). A lista pode crescer. */
@@ -181,6 +182,30 @@ class PaymentRequests(
         }
         val reference = PaymentIdentifiers.newServerReference()
         return record(PaymentProviderRequest.terminalAuthorization(authorization.id, provider, reference, now())).id
+    }
+
+    /**
+     * Enfileira a captura, no terminal, da order de pré-autorização pela intenção de captura [intentId] (D3 da E26 do
+     * M7), com a referência dela (gerada pelo servidor, a chave idempotente da captura): um pedido por intenção, e o
+     * repetido devolve o mesmo. Só da intenção `PENDING`, com validade, ligada a uma pré-autorização e de um provedor
+     * integrado que não é o `TEF`; senão, erro de programação (`IllegalArgumentException`). Não é da API de pedidos da
+     * pré-autorização: devolve o id para quem chama enviá-lo depois do commit, fora da transação.
+     */
+    @Audited(PaymentsAudit.ENQUEUE_REQUEST)
+    @Transactional
+    fun enqueueTerminalCapture(intentId: PaymentIntentId): UUID {
+        val intent = requireNotNull(intents.intent(intentId)) { "Intenção de pagamento $intentId inexistente" }
+        requireNotNull(intent.cardAuthorizationId) { "Captura no terminal só de intenção ligada a pré-autorização" }
+        require(intent.provider != PaymentProviderCode.MANUAL && intent.provider != PaymentProviderCode.TEF) {
+            "Captura no terminal só de provedor integrado"
+        }
+        require(intent.status == PaymentIntentStatus.PENDING) { "Captura no terminal só de intenção pendente" }
+        requireNotNull(intent.expiresAt) { "Captura no terminal só de intenção com validade" }
+        val reference = intent.providerReference
+        require(reference != null && SERVER_REFERENCE.matches(reference)) {
+            "Captura no terminal só com a referência gerada pelo servidor"
+        }
+        return record(PaymentProviderRequest.terminalCapture(intent.id, intent.provider, reference, now())).id
     }
 
     /**
@@ -359,6 +384,16 @@ interface PaymentProviderRequestStore {
      * pedidos de intenção: os da pré-autorização ficam fora (D5 da E23 do M7).
      */
     fun page(
+        status: ProviderRequestStatus?,
+        after: UUID?,
+        limit: Int,
+    ): List<PaymentProviderRequest>
+
+    /**
+     * Até [limit] pedidos com dono pré-autorização e id maior que [after] (todos, sem ele), por id; com [status], só os
+     * nessa situação (D7 da E26 do M7).
+     */
+    fun pageByAuthorization(
         status: ProviderRequestStatus?,
         after: UUID?,
         limit: Int,

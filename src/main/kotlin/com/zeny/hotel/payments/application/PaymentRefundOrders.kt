@@ -159,7 +159,7 @@ class PaymentRefundOrders(
      * do pedido, na mesma ordem, mas a resposta é o motivo e não a recusa. Só o Pix confirmado com `endToEndId` e a
      * venda Smart POS confirmada, não segura e com a order enviada (E24 do M7) são devolvidos pelo provedor; falta
      * conexão dele, `PROVIDER_NOT_CONFIGURED`. O cartão TEF confirmado é estornado no terminal (E25 do M7,
-     * [tefSupport]); o `MANUAL` não é devolvido.
+     * [tefSupport]); a captura da pré-autorização Smart POS (E26 do M7) e o `MANUAL` não são devolvidos.
      */
     @Transactional(readOnly = true)
     fun support(intentId: PaymentIntentId): RefundSupport {
@@ -167,10 +167,19 @@ class PaymentRefundOrders(
         val terminalOrder = intents.terminalOrder(intentId)
         return when {
             intent.provider == PaymentProviderCode.TEF -> tefSupport(intent)
+
+            // A captura da pré-autorização Smart POS (E26 do M7) não tem estorno pela order: o `billing` aceita o
+            // reembolso manual (H14 c) até haver o estorno da captura (D8 da E26).
+            intent.cardAuthorizationId != null -> RefundSupport.NOT_SUPPORTED
+
             terminalOrder != null -> cardSupport(intent, terminalOrder)
+
             providers.refunds(intent.provider) == null -> RefundSupport.NOT_SUPPORTED
+
             intent.status != PaymentIntentStatus.SUCCEEDED || intent.endToEndId == null -> RefundSupport.NOT_SUPPORTED
+
             connections.current(intent.provider) == null -> RefundSupport.PROVIDER_NOT_CONFIGURED
+
             else -> RefundSupport.SUPPORTED
         }
     }

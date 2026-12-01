@@ -17,6 +17,7 @@ import com.zeny.hotel.payments.application.TerminalCheckOutcome
 import com.zeny.hotel.payments.application.TerminalHoldReason
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import com.zeny.hotel.shared.BusinessRuleException
+import com.zeny.hotel.shared.ConflictException
 import com.zeny.hotel.shared.Money
 import com.zeny.hotel.testsupport.IntegrationTest
 import com.zeny.hotel.testsupport.MutableClock
@@ -231,7 +232,7 @@ class TerminalAuthorizationRequestTest(
     }
 
     @Test
-    fun `the TEF report, release and capture refuse a Smart POS authorization before TEF is checked`() {
+    fun `the TEF report and release refuse a Smart POS authorization and the capture of a pending one is not active`() {
         val id = support.start()
         val report = CardPaymentsTestSupport(payments, jdbc).approved()
         val before = support.requests(id)
@@ -240,10 +241,10 @@ class TerminalAuthorizationRequestTest(
             PaymentsErrorCodes.CARD_AUTHORIZATION_MODE_NOT_SUPPORTED
         shouldThrow<BusinessRuleException> { payments.reportCardAuthorizationRelease(id, report) }.code shouldBe
             PaymentsErrorCodes.CARD_AUTHORIZATION_MODE_NOT_SUPPORTED
-        // Com o TEF desligado nesta classe, a captura só chega ao modo antes da chave do TEF.
-        shouldThrow<BusinessRuleException> {
+        // Desde a E26, a captura Smart POS existe: com o TEF desligado nesta classe, a pendente não está ativa.
+        shouldThrow<ConflictException> {
             payments.startCardCapture(id, Money.of("10.00"), PaymentPurpose("test.capture"))
-        }.code shouldBe PaymentsErrorCodes.CARD_AUTHORIZATION_MODE_NOT_SUPPORTED
+        }.code shouldBe PaymentsErrorCodes.CARD_AUTHORIZATION_NOT_ACTIVE
 
         support.statusOf(id) shouldBe "PENDING"
         support.requests(id) shouldBe before
