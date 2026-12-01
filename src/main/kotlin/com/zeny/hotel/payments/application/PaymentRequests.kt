@@ -46,7 +46,12 @@ data class ProviderRequestSummary(
 )
 
 /** A operação de um pedido ao provedor, como a API a mostra (D7 da E02 do M7). A lista pode crescer. */
-enum class PaymentRequestOperationView { CREATE_PIX_CHARGE, REFUND, START_TERMINAL_OPERATION }
+enum class PaymentRequestOperationView {
+    CREATE_PIX_CHARGE,
+    REFUND,
+    START_TERMINAL_OPERATION,
+    CANCEL_TERMINAL_OPERATION,
+}
 
 /** A situação de um pedido ao provedor, como a API a mostra (D7 da E02 do M7). A lista pode crescer. */
 enum class PaymentRequestStatusView { PENDING, SENT, FAILED, DISMISSED }
@@ -145,7 +150,32 @@ class PaymentRequests(
         return enqueue(PaymentProviderRequest.terminalOperation(intent.id, intent.provider, reference, now()))
     }
 
-    /** Enfileira a devolução [refundId] (pedida), contra a intenção dela, com a referência da devolução. */
+    /**
+     * Enfileira o cancelamento, no terminal, da order da intenção [intentId] (E24 do M7): um por intenção, com uma
+     * referência idempotente nova do servidor, e só quando o pedido da order já foi enviado (`SENT`). Devolve o id do
+     * pedido novo, para quem chama enviá-lo logo depois do commit, fora da transação; `null` se a intenção não tem
+     * order enviada ou o cancelamento já foi pedido (o repetido é no-op).
+     */
+    @Audited(PaymentsAudit.ENQUEUE_REQUEST)
+    @Transactional
+    fun enqueueTerminalCancel(intentId: PaymentIntentId): UUID? {
+        val intent = requireNotNull(intents.intent(intentId)) { "Intenção de pagamento $intentId inexistente" }
+        require(intent.provider != PaymentProviderCode.MANUAL) { "O MANUAL não tem operação no terminal" }
+        val sent =
+            requests.findByIntent(intentId, ProviderRequestOperation.START_TERMINAL_OPERATION)?.status ==
+                ProviderRequestStatus.SENT
+        if (!sent || requests.findByIntent(intentId, ProviderRequestOperation.CANCEL_TERMINAL_OPERATION) != null) {
+            audit.noChanges()
+            return null
+        }
+        val reference = PaymentIdentifiers.newServerReference()
+        return enqueue(PaymentProviderRequest.terminalCancel(intent.id, intent.provider, reference, now())).id
+    }
+
+    /**
+     * Enfileira a devolução [refundId] (pedida), contra a intenção dela, com a referência da devolução: um Pix recebido
+     * (com `endToEndId`) ou uma venda Smart POS com a order enviada (E24 do M7).
+     */
     @Audited(PaymentsAudit.ENQUEUE_REQUEST)
     @Transactional
     fun enqueueRefund(refundId: UUID): ProviderRequestSummary {
@@ -153,7 +183,9 @@ class PaymentRequests(
         require(refund.status == PaymentRefundStatus.REQUESTED) { "Só uma devolução pedida vai ao provedor" }
         val intent =
             checkNotNull(intents.intent(refund.intentId)) { "Intenção de pagamento ${refund.intentId} inexistente" }
-        requireNotNull(intent.endToEndId) { "Devolução só de intenção com endToEndId" }
+        require(intent.endToEndId != null || intents.terminalOrder(intent.id)?.orderId != null) {
+            "Devolução só de intenção com endToEndId ou com a order Smart POS enviada"
+        }
         return enqueue(PaymentProviderRequest.refund(intent.id, refund.id, intent.provider, refund.reference, now()))
     }
 
@@ -250,6 +282,12 @@ interface PaymentProviderRequestStore {
 
     /** O pedido sem trava; `null` se não existe. */
     fun find(id: UUID): PaymentProviderRequest?
+
+    /** O pedido da [operation] da intenção, sem trava; `null` se não há (só as operações de um por intenção). */
+    fun findByIntent(
+        intentId: PaymentIntentId,
+        operation: ProviderRequestOperation,
+    ): PaymentProviderRequest?
 
     /** Até [limit] pedidos com id maior que [after] (todos, sem ele), por id; com [status], só os nessa situação. */
     fun page(

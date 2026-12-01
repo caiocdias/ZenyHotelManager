@@ -4,6 +4,7 @@ import com.zeny.hotel.payments.CardAuthorizationId
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.application.ConfirmationDiscrepancyStore
+import com.zeny.hotel.payments.application.IntentTerminalOrder
 import com.zeny.hotel.payments.application.PaymentIntentStore
 import com.zeny.hotel.payments.application.PaymentRefundStore
 import com.zeny.hotel.payments.domain.ConfirmationDiscrepancy
@@ -107,6 +108,22 @@ class JpaPaymentIntentStore(
                 .query(BigDecimal::class.java)
                 .single(),
         )
+
+    override fun terminalOrder(id: PaymentIntentId): IntentTerminalOrder? =
+        jdbc
+            .sql(
+                """
+                SELECT o.held_reason IS NOT NULL AS held,
+                       CASE WHEN r.status = 'SENT' THEN r.remote_ref END AS order_id
+                  FROM payments.terminal_operation o
+                  LEFT JOIN payments.provider_request r
+                    ON r.payment_intent_id = o.intent_id AND r.operation = 'START_TERMINAL_OPERATION'
+                 WHERE o.intent_id = :intent
+                """.trimIndent(),
+            ).param("intent", id.value)
+            .query { rs, _ -> IntentTerminalOrder(rs.getString("order_id"), rs.getBoolean("held")) }
+            .optional()
+            .orElse(null)
 
     override fun add(intent: PaymentIntent) {
         intents.save(intent)

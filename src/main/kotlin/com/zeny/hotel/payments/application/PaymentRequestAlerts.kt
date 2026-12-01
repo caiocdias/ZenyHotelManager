@@ -71,6 +71,7 @@ class PaymentRequestAlerts(
             ProviderRequestOperation.CREATE_PIX_CHARGE -> "criação da cobrança Pix"
             ProviderRequestOperation.REFUND -> "devolução"
             ProviderRequestOperation.START_TERMINAL_OPERATION -> "operação no terminal"
+            ProviderRequestOperation.CANCEL_TERMINAL_OPERATION -> "cancelamento da operação no terminal"
         }
 
     private companion object {

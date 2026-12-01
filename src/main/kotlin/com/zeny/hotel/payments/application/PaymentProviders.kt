@@ -128,6 +128,23 @@ interface TerminalProvider : ProviderCapability {
         externalReference: String,
         correlationRef: String,
     ): List<TerminalOperationStatus>
+
+    /**
+     * Cancela no terminal a order [cancel] (`POST /v1/orders/{orderId}/cancel`, chave idempotente = `cancelId`, com o
+     * cancelamento permitido também da order já no terminal): repetir com o mesmo `cancelId` nunca cancela duas vezes.
+     * Segue o contrato das escritas de [ProviderCapability]. A order já final (`409`) é
+     * [TerminalCancelResult.NotCancelable], nunca falha; a resposta que não é a order pedida é `UNKNOWN_OUTCOME`.
+     */
+    fun cancelOperation(cancel: TerminalOperationCancel): TerminalCancelResult
+
+    /**
+     * Reembolsa por inteiro o pagamento da order [refund] (`POST /v1/orders/{orderId}/refund`, chave idempotente =
+     * `refundId`, corpo vazio: só o reembolso total; E24 do M7): repetir com o mesmo `refundId` nunca reembolsa duas
+     * vezes. Segue o contrato das escritas de [ProviderCapability]. A recusa do adquirente (`409`: a order fora da
+     * janela ou já reembolsada) é [ProviderRefundState.NOT_DONE] sem id, nunca falha; a resposta que não é o reembolso
+     * pedido (outra order, nenhum ou mais de um reembolso, outro valor) é `UNKNOWN_OUTCOME`.
+     */
+    fun refundOperation(refund: NewTerminalRefund): TerminalRefund
 }
 
 /** As transações do provedor num período, para a conciliação (o provedor falso a implementa na E05). */
@@ -149,6 +166,7 @@ object ProviderIds {
     private val ORDER_ID = Regex("^ORD[0-9A-Z]{1,32}$")
     private val PAYMENT_ID = Regex("^[A-Z0-9]{1,40}$")
     private val REMOTE_TERMINAL_ID = Regex("^[A-Za-z0-9_-]{1,64}$")
+    private val TERMINAL_REFUND_ID = Regex("^[A-Za-z0-9_-]{1,35}$")
 
     /** O `txid` de uma cobrança imediata da API Pix do BCB: 26 a 35 letras ou dígitos. */
     fun isTxid(value: String): Boolean = TXID.matches(value)
@@ -170,6 +188,13 @@ object ProviderIds {
 
     /** O id do terminal no adquirente: 1 a 64 letras, dígitos, `-` ou `_`. */
     fun isRemoteTerminalId(value: String): Boolean = REMOTE_TERMINAL_ID.matches(value)
+
+    /**
+     * O id do reembolso de uma order no adquirente: 1 a 35 letras, dígitos, `-` ou `_` (cabe no `remote_ref`), nunca
+     * com cara de número de cartão.
+     */
+    fun isTerminalRefundId(value: String): Boolean =
+        TERMINAL_REFUND_ID.matches(value) && !CardNumbers.looksLikeCardNumber(value)
 }
 
 /** Uma cobrança Pix nova: o `txid` gerado pelo servidor, o valor (positivo) e a validade contada da criação. */
@@ -295,6 +320,75 @@ data class NewTerminalOperation(
     }
 }
 
+/**
+ * O cancelamento de uma order no terminal: o id da order ([orderId], nunca com cara de número de cartão), a referência
+ * do pedido de cancelamento ([cancelId], gerada pelo servidor: é a chave idempotente) e a de correlação do registro.
+ */
+data class TerminalOperationCancel(
+    val orderId: String,
+    val cancelId: String,
+    val correlationRef: String,
+) {
+    init {
+        require(ProviderIds.isOrderId(orderId) && !CardNumbers.looksLikeCardNumber(orderId)) {
+            "Id da order fora do padrão"
+        }
+        require(ProviderIds.isServerReference(cancelId)) { "Id do cancelamento fora do padrão do servidor" }
+    }
+}
+
+/** O que o adquirente respondeu ao cancelamento da order. */
+sealed interface TerminalCancelResult {
+    /** `200`: a order foi cancelada. */
+    data class Canceled(
+        val status: TerminalOperationStatus,
+    ) : TerminalCancelResult
+
+    /** `202`: o cancelamento foi aceito com a order já no terminal (o terminal a retira). */
+    data class Accepted(
+        val status: TerminalOperationStatus,
+    ) : TerminalCancelResult
+
+    /** `409`: a order já está final (processada, por exemplo): não há o que cancelar. */
+    data object NotCancelable : TerminalCancelResult
+}
+
+/**
+ * O reembolso total da order [orderId] (E24 do M7): o id do reembolso gerado pelo servidor ([refundId], `[a-z]{32}`: é
+ * a chave idempotente), o valor (positivo, o da devolução) e a referência de correlação do registro.
+ */
+data class NewTerminalRefund(
+    val orderId: String,
+    val refundId: String,
+    val amount: Money,
+    val correlationRef: String,
+) {
+    init {
+        require(ProviderIds.isOrderId(orderId) && !CardNumbers.looksLikeCardNumber(orderId)) {
+            "Id da order fora do padrão"
+        }
+        require(ProviderIds.isServerReference(refundId)) { "Id do reembolso fora do padrão do servidor" }
+        require(amount.isPositive()) { "Valor do reembolso não positivo" }
+    }
+}
+
+/**
+ * O reembolso de uma order como o adquirente o devolve (`transactions.refunds[]`, só um): o id dele no adquirente
+ * ([ProviderIds.isTerminalRefundId]; nulo só na recusa sem id, [ProviderRefundState.NOT_DONE]), o valor e a situação.
+ */
+data class TerminalRefund(
+    val providerRefundId: String?,
+    val amount: Money,
+    val state: ProviderRefundState,
+) {
+    init {
+        require(providerRefundId?.let(ProviderIds::isTerminalRefundId) ?: (state == ProviderRefundState.NOT_DONE)) {
+            "Id do reembolso fora do padrão"
+        }
+        require(amount.isPositive()) { "Valor do reembolso não positivo" }
+    }
+}
+
 /** A situação de um pedido ao terminal (a da order, fechada; o que não se mapeia é `UNKNOWN_OUTCOME`). */
 enum class TerminalOperationState {
     /** `created` ou `at_terminal`: não decidido (uma recusa de pagamento dentro da order não decide nada). */
@@ -308,14 +402,19 @@ enum class TerminalOperationState {
 
     /** `canceled` ou `expired`. */
     CANCELED,
+
+    /** `refunded`: o pagamento `processed` reembolsado por inteiro (E24 do M7), com o reembolso. */
+    REFUNDED,
 }
 
 /**
  * Uma order como o provedor a devolve (D3 da E18): o id dela, a nossa referência (`externalReference`, como o provedor
  * a devolveu, para quem concilia conferir), o terminal, a situação, se é final (só [TerminalOperationState.PENDING]
- * não é), o valor da operação e, só quando aprovada, o pagamento único. Aprovada sem pagamento, ou pagamento sem
- * aprovada, não existe (`IllegalArgumentException`): o adaptador a trata como resposta ambígua. Nenhum campo de
- * número de cartão: o id da order e o do pagamento que parecem um PAN são recusados.
+ * não é), o valor da operação, só quando aprovada ou reembolsada, o pagamento único e, só com o pagamento, o reembolso
+ * único dele ([refund], E24 do M7; obrigatório e devolvido na reembolsada). Aprovada ou reembolsada sem pagamento,
+ * pagamento sem uma delas, reembolsada sem o reembolso devolvido, ou reembolso sem pagamento, não existe
+ * (`IllegalArgumentException`): o adaptador a trata como resposta ambígua. Nenhum campo de número de cartão: o id da
+ * order e o do pagamento que parecem um PAN são recusados.
  */
 data class TerminalOperationStatus(
     val orderId: String,
@@ -325,6 +424,7 @@ data class TerminalOperationStatus(
     val final: Boolean,
     val amount: Money,
     val payment: TerminalPayment?,
+    val refund: TerminalRefund? = null,
 ) {
     init {
         require(ProviderIds.isOrderId(orderId) && !CardNumbers.looksLikeCardNumber(orderId)) {
@@ -336,13 +436,16 @@ data class TerminalOperationStatus(
         require(ProviderIds.isRemoteTerminalId(terminalRef)) { "Id do terminal fora do padrão" }
         require(amount.isPositive()) { "Valor da operação não positivo" }
         require(final == (state != TerminalOperationState.PENDING)) { "Final incoerente com a situação" }
-        require((state == TerminalOperationState.APPROVED) == (payment != null)) {
-            "Pagamento incoerente com a situação"
+        require((state in WITH_PAYMENT) == (payment != null)) { "Pagamento incoerente com a situação" }
+        require(refund == null || payment != null) { "Reembolso sem pagamento" }
+        require((state == TerminalOperationState.REFUNDED) == (refund?.state == ProviderRefundState.REFUNDED)) {
+            "Reembolso incoerente com a situação"
         }
     }
 
     private companion object {
         const val MAX_REFERENCE = 64
+        val WITH_PAYMENT = setOf(TerminalOperationState.APPROVED, TerminalOperationState.REFUNDED)
     }
 }
 

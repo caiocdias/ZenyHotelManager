@@ -30,8 +30,9 @@ import java.util.UUID
 
 /**
  * Pedidos de reembolso integrado na conta (E17 do M7): pedir a devolução de um recebimento que entrou pelo provedor
- * (Pix) e ler o pedido com a situação da devolução. Pedir é ação **sensível** (a do reembolso manual: step-up por
- * aprovação de superior, RN-12) e exige o turno de caixa aberto do próprio usuário; ler, `billing.folios.read`. O
+ * (Pix ou cartão Smart POS, só total) e ler o pedido com a situação da devolução. Pedir é ação **sensível** (a do
+ * reembolso manual: step-up por aprovação de superior, RN-12) e exige o turno de caixa aberto do próprio usuário;
+ * ler, `billing.folios.read`. O
  * `POST` exige `Idempotency-Key`. O pedido grava e pede a devolução numa transação ([RefundRequestService]) e só
  * depois, fora de transação, a envia ao provedor ([RefundRequestSending]).
  */
@@ -48,14 +49,16 @@ class RefundRequestsController(
         operationId = "requestRefund",
         summary = "Pedir o reembolso de um recebimento pelo provedor",
         description =
-            "Pede ao provedor a devolução de um recebimento que entrou por ele (Pix), no turno de caixa aberto do " +
-                "próprio usuário (sem turno: 422 `CASHIER_SHIFT_REQUIRED`). **Nenhum reembolso nasce agora**: a " +
-                "linha de reembolso só é registrada depois, quando o provedor confirma a devolução. Se o provedor " +
-                "estiver fora do ar, a resposta é 201 com `provider.sending` `PENDING`: o envio é repetido depois. " +
-                "Exige antes `billing.folios.read`. Recebimento inexistente ou de outra conta: 400 " +
+            "Pede ao provedor a devolução de um recebimento que entrou por ele (Pix ou cartão Smart POS), no turno " +
+                "de caixa aberto do próprio usuário (sem turno: 422 `CASHIER_SHIFT_REQUIRED`). **Nenhum reembolso " +
+                "nasce agora**: a linha de reembolso só é registrada depois, quando o provedor confirma a devolução. " +
+                "Se o provedor estiver fora do ar, a resposta é 201 com `provider.sending` `PENDING`: o envio é " +
+                "repetido depois. Exige antes `billing.folios.read`. Recebimento inexistente ou de outra conta: 400 " +
                 "`UNKNOWN_PAYMENT` (campo `paymentId`); que não entrou por um provedor integrado: 422 " +
                 "`REFUND_REQUEST_NOT_INTEGRATED` (use o reembolso manual); reembolso de um reembolso: 422 " +
-                "`PAYMENT_NOT_REFUNDABLE`; acima do reembolsável (o pago menos os reembolsos registrados e os " +
+                "`PAYMENT_NOT_REFUNDABLE`; o estorno de cartão Smart POS é só total (valor diferente do " +
+                "recebimento, ou recebimento com reembolso registrado ou em andamento): 422 " +
+                "`REFUND_PARTIAL_NOT_SUPPORTED`; acima do reembolsável (o pago menos os reembolsos registrados e os " +
                 "pedidos em andamento): 422 `REFUND_EXCEEDS_REFUNDABLE`; conta encerrada: 409 `FOLIO_CLOSED`; sem " +
                 "provedor ligado: 422 `PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`. Essas regras vêm antes da " +
                 "aprovação. Ação **sensível** com o limite `maxAmount` sobre o total reembolsado e em andamento do " +

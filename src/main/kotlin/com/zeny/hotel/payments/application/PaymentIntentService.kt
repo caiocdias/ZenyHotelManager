@@ -86,10 +86,25 @@ interface PaymentIntentStore {
     /** A soma das devoluções confirmadas da intenção (zero se nenhuma). */
     fun refundedAmount(id: PaymentIntentId): Money
 
+    /**
+     * A order Smart POS da intenção [id] (E24 do M7), sem trava; `null` se a intenção não é Smart POS (não tem operação
+     * de terminal).
+     */
+    fun terminalOrder(id: PaymentIntentId): IntentTerminalOrder?
+
     fun add(intent: PaymentIntent)
 
     fun flush()
 }
+
+/**
+ * A order Smart POS de uma intenção: o id dela no adquirente, se a order foi enviada ([orderId], o id remoto do pedido
+ * `START_TERMINAL_OPERATION` `SENT`), e se a intenção está segura pela verificação da order ([held]).
+ */
+data class IntentTerminalOrder(
+    val orderId: String?,
+    val held: Boolean,
+)
 
 /**
  * A prova de que uma intenção pendente venceu sem pagamento (D4 da E02 do M7): sem ela, nada vence. A margem
@@ -148,6 +163,7 @@ class PaymentIntentService(
     private val terminalOperations: TerminalOperations,
     private val tokens: CardTokens,
     private val cardAuthorizations: CardAuthorizations,
+    private val providerRequests: PaymentRequests,
 ) : PaymentsApi {
     @Audited(PaymentsAudit.START_INTENT)
     @Transactional
@@ -210,6 +226,9 @@ class PaymentIntentService(
         audit.track(PaymentsAudit.PAYMENT_INTENT, intent.id.value) { intent.auditState() }
         intent.expire(now)
         store.flush()
+        // A order Smart POS que a consulta ainda viu pendente é cancelada no terminal (E24 do M7): o pedido entra na
+        // mesma transação e quem verifica o envia depois do commit. Sem order enviada (Pix, ou nunca enviada), nada.
+        if (proof == ExpiryProof.NotPaid) providerRequests.enqueueTerminalCancel(intentId)
         return true
     }
 

@@ -59,16 +59,25 @@ interface PaymentsApi {
     fun pixCharge(intentId: PaymentIntentId): PixChargeView?
 
     /**
-     * Pede a devolução de [amount] (positivo) de um Pix recebido, a intenção [intentId] (D1 da E16 do M7): grava a
-     * devolução, a verificação dela pela consulta ao provedor e o pedido ao provedor **da intenção** (nunca o Pix
-     * escolhido agora). Nada sai para o provedor aqui: chame dentro da transação de escrita do caso de uso e, depois
-     * que ela retorna (nunca num `afterCommit`), [sendRefund]. Devolve a devolução pedida. Recusas, nesta ordem, sem
-     * gravar nada: intenção inexistente, `IllegalArgumentException` (erro de programação); provedor sem devolução de
-     * Pix (o `MANUAL`), `422 PAYMENT_REFUND_NOT_SUPPORTED`; intenção não confirmada (pendente, recusada ou vencida),
+     * Pede a devolução de [amount] (positivo) de um Pix recebido, ou o estorno de uma venda Smart POS, a intenção
+     * [intentId] (D1 da E16 do M7): grava a devolução, a verificação dela pela consulta ao provedor e o pedido ao
+     * provedor **da intenção** (nunca o Pix escolhido agora). Nada sai para o provedor aqui: chame dentro da
+     * transação de escrita do caso de uso e, depois que ela retorna (nunca num `afterCommit`), [sendRefund]. Devolve a
+     * devolução pedida. Recusas do Pix, nesta ordem, sem gravar nada: intenção inexistente,
+     * `IllegalArgumentException` (erro de programação); provedor sem devolução de Pix (o `MANUAL`),
+     * `422 PAYMENT_REFUND_NOT_SUPPORTED`; intenção não confirmada (pendente, recusada ou vencida),
      * `422 PAYMENT_REFUND_INTENT_NOT_CONFIRMED`; confirmada sem `endToEndId` (não é um Pix recebido),
      * `422 PAYMENT_REFUND_NOT_SUPPORTED`; provedor da intenção sem conexão (desligado ou sem credencial),
      * `422 PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`; acima do disponível (o confirmado menos as devoluções pedidas ou
      * confirmadas), `422 PAYMENT_REFUND_EXCEEDS_CONFIRMED`.
+     *
+     * **Venda de cartão Smart POS** (E24 do M7): o estorno é o reembolso total da order da intenção no adquirente,
+     * enviado e verificado como a devolução do Pix (os mesmos `PaymentRefunded` e `PaymentRefundFailed`). Recusas,
+     * nesta ordem, sem gravar nada: provedor sem terminal, `422 PAYMENT_REFUND_NOT_SUPPORTED`; intenção não confirmada
+     * (inclusive a pendente segura), `422 PAYMENT_REFUND_INTENT_NOT_CONFIRMED`; confirmada e segura, ou sem order
+     * enviada, `422 PAYMENT_REFUND_NOT_SUPPORTED`; provedor sem conexão, `422 PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`;
+     * valor diferente do confirmado, ou já com devolução não recusada, `422 PAYMENT_REFUND_PARTIAL_NOT_SUPPORTED` (na
+     * corrida de dois pedidos, o segundo pode receber `422 PAYMENT_REFUND_EXCEEDS_CONFIRMED`).
      */
     fun requestRefund(
         intentId: PaymentIntentId,
@@ -89,11 +98,12 @@ interface PaymentsApi {
     /**
      * Se o `payments` devolve o recebimento da intenção [intentId] pelo provedor dela (D5 da E03 do M7), para o
      * `billing` decidir se o reembolso manual de um recebimento integrado passa: [RefundSupport.SUPPORTED] (um Pix
-     * confirmado, com `endToEndId`, de um provedor com conexão: a devolução vai por [requestRefund]),
-     * [RefundSupport.PROVIDER_NOT_CONFIGURED] (o mesmo Pix, com o provedor desligado ou sem credencial: nada o devolve
-     * agora) e [RefundSupport.NOT_SUPPORTED] (o provedor não devolve: o `MANUAL`, o cartão TEF, o Pix sem `endToEndId`
-     * ou a intenção não confirmada). **Não grava nada** (nem trilha). Intenção inexistente:
-     * `IllegalArgumentException` (erro de programação).
+     * confirmado, com `endToEndId`, ou uma venda Smart POS confirmada, não segura e com a order enviada, de um
+     * provedor com conexão (E24 do M7): a devolução vai por [requestRefund]), [RefundSupport.PROVIDER_NOT_CONFIGURED]
+     * (o mesmo recebimento, com o provedor desligado ou sem credencial: nada o devolve agora) e
+     * [RefundSupport.NOT_SUPPORTED] (o provedor não devolve: o `MANUAL`, o cartão TEF, a captura TEF, o Pix sem
+     * `endToEndId`, a venda Smart POS segura ou a intenção não confirmada). **Não grava nada** (nem trilha). Intenção
+     * inexistente: `IllegalArgumentException` (erro de programação).
      */
     fun refundSupport(intentId: PaymentIntentId): RefundSupport
 
@@ -771,7 +781,7 @@ data class CardTransactionView(
 
 /**
  * Se o `payments` devolve o recebimento de uma intenção pelo provedor dela ([PaymentsApi.refundSupport]); cresce com os
- * provedores que devolvem (a E19 acrescenta o cartão do POS inteligente).
+ * provedores que devolvem (o cartão Smart POS desde a E24; o TEF, na E25).
  */
 enum class RefundSupport {
     /** Devolve, e o provedor tem conexão agora. */

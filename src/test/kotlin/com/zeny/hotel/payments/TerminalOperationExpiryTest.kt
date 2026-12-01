@@ -18,6 +18,7 @@ import com.zeny.hotel.payments.application.PaymentIntentStore
 import com.zeny.hotel.payments.application.PaymentProviderConnectionSource
 import com.zeny.hotel.payments.application.PaymentProviderRequestStore
 import com.zeny.hotel.payments.application.PaymentProviders
+import com.zeny.hotel.payments.application.PaymentRefundStore
 import com.zeny.hotel.payments.application.PaymentRequestSender
 import com.zeny.hotel.payments.application.ProviderFailure
 import com.zeny.hotel.payments.application.TerminalCheckOutcome
@@ -79,6 +80,7 @@ class TerminalOperationExpiryTest(
     @Autowired private val connections: PaymentProviderConnectionSource,
     @Autowired private val properties: PaymentsProperties,
     @Autowired private val transactionManager: PlatformTransactionManager,
+    @Autowired private val refunds: PaymentRefundStore,
 ) : FakePspIntegrationTest() {
     private val support = TerminalCheckTestSupport(payments, jdbc, clock)
 
@@ -97,6 +99,7 @@ class TerminalOperationExpiryTest(
             properties.copy(smartPos = properties.smartPos.copy(pollingEnabled = false)),
             clock as Clock,
             transactionManager,
+            refunds,
         )
     }
 

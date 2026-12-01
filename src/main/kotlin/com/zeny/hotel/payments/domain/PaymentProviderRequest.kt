@@ -20,7 +20,7 @@ import java.util.UUID
  * A escrita que um pedido leva ao provedor: criar a cobrança Pix, devolver um Pix ou iniciar a operação (a order) no
  * terminal Smart POS da intenção (E18 do M7: um pedido por intenção, com a referência da intenção).
  */
-enum class ProviderRequestOperation { CREATE_PIX_CHARGE, REFUND, START_TERMINAL_OPERATION }
+enum class ProviderRequestOperation { CREATE_PIX_CHARGE, REFUND, START_TERMINAL_OPERATION, CANCEL_TERMINAL_OPERATION }
 
 /** `SENT` e `DISMISSED` são finais; `FAILED` espera o `retry` ou o `dismiss` (D1 da E14 do M7). */
 enum class ProviderRequestStatus { PENDING, SENT, FAILED, DISMISSED }
@@ -282,6 +282,18 @@ class PaymentProviderRequest private constructor(
             now: Instant,
         ): PaymentProviderRequest =
             create(ProviderRequestOperation.START_TERMINAL_OPERATION, intentId, null, provider, reference, now)
+
+        /**
+         * O pedido de cancelar no terminal a order da intenção vencida, com a referência do cancelamento ([reference],
+         * a chave idempotente dele, nova: não é a da order).
+         */
+        fun terminalCancel(
+            intentId: PaymentIntentId,
+            provider: PaymentProviderCode,
+            reference: String,
+            now: Instant,
+        ): PaymentProviderRequest =
+            create(ProviderRequestOperation.CANCEL_TERMINAL_OPERATION, intentId, null, provider, reference, now)
 
         private fun create(
             operation: ProviderRequestOperation,

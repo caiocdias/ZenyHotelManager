@@ -5,6 +5,7 @@ import com.zeny.hotel.payments.application.IntegratedPaymentProvider
 import com.zeny.hotel.payments.application.NewPixCharge
 import com.zeny.hotel.payments.application.NewProviderRefund
 import com.zeny.hotel.payments.application.NewTerminalOperation
+import com.zeny.hotel.payments.application.NewTerminalRefund
 import com.zeny.hotel.payments.application.PaymentIntegrationLog
 import com.zeny.hotel.payments.application.PaymentProviderConnection
 import com.zeny.hotel.payments.application.PaymentProviderConnectionSource
@@ -12,10 +13,16 @@ import com.zeny.hotel.payments.application.PaymentProviderException
 import com.zeny.hotel.payments.application.PixChargeProvider
 import com.zeny.hotel.payments.application.PixChargeStatus
 import com.zeny.hotel.payments.application.ProviderFailure
+import com.zeny.hotel.payments.application.ProviderRefundState
 import com.zeny.hotel.payments.application.ProviderRefundStatus
 import com.zeny.hotel.payments.application.RefundProvider
+import com.zeny.hotel.payments.application.TerminalCancelResult
+import com.zeny.hotel.payments.application.TerminalCancelResult.Accepted
+import com.zeny.hotel.payments.application.TerminalCancelResult.Canceled
+import com.zeny.hotel.payments.application.TerminalOperationCancel
 import com.zeny.hotel.payments.application.TerminalOperationStatus
 import com.zeny.hotel.payments.application.TerminalProvider
+import com.zeny.hotel.payments.application.TerminalRefund
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
@@ -74,7 +81,7 @@ class FakePspPaymentProvider(
                     ),
                 ),
             knownRemoteRef = charge.txid,
-        ) { tree -> chargeOf(tree, charge.txid)?.takeIf { it.amount == charge.amount } }
+        ) { _, tree -> chargeOf(tree, charge.txid)?.takeIf { it.amount == charge.amount } }
 
     override fun charge(
         txid: String,
@@ -86,7 +93,7 @@ class FakePspPaymentProvider(
             method = HttpMethod.GET,
             segments = listOf("cob", txid),
             knownRemoteRef = txid,
-        ) { tree -> chargeOf(tree, txid) }
+        ) { _, tree -> chargeOf(tree, txid) }
 
     override fun refund(refund: NewProviderRefund): ProviderRefundStatus =
         call(
@@ -97,7 +104,7 @@ class FakePspPaymentProvider(
             body = jsonBytes(RefundBody(pixAmount(refund.amount))),
             knownRemoteRef = refund.refundId,
             remoteRefOf = { it.returnId },
-        ) { tree -> refundOf(tree, refund.refundId)?.takeIf { it.amount == refund.amount } }
+        ) { _, tree -> refundOf(tree, refund.refundId)?.takeIf { it.amount == refund.amount } }
 
     override fun refundStatus(
         endToEndId: String,
@@ -111,7 +118,7 @@ class FakePspPaymentProvider(
             segments = listOf("pix", endToEndId, "devolucao", refundId),
             knownRemoteRef = refundId,
             remoteRefOf = { it.returnId },
-        ) { tree -> refundOf(tree, refundId) }
+        ) { _, tree -> refundOf(tree, refundId) }
 
     override fun startOperation(op: NewTerminalOperation): TerminalOperationStatus =
         call(
@@ -123,7 +130,7 @@ class FakePspPaymentProvider(
             headers = mapOf("X-Idempotency-Key" to op.operationId),
             knownRemoteRef = op.operationId,
             remoteRefOf = { it.orderId },
-        ) { tree ->
+        ) { _, tree ->
             orderOf(tree)?.takeIf {
                 it.externalReference == op.operationId && it.terminalRef == op.terminalRef && it.amount == op.amount
             }
@@ -139,7 +146,7 @@ class FakePspPaymentProvider(
             method = HttpMethod.GET,
             segments = listOf("v1", "orders", orderId),
             knownRemoteRef = orderId,
-        ) { tree -> orderOf(tree)?.takeIf { it.orderId == orderId } }
+        ) { _, tree -> orderOf(tree)?.takeIf { it.orderId == orderId } }
 
     override fun operationsByReference(
         externalReference: String,
@@ -152,11 +159,57 @@ class FakePspPaymentProvider(
             segments = listOf("v1", "orders"),
             query = mapOf("external_reference" to externalReference),
             knownRemoteRef = externalReference,
-        ) { tree -> ordersOf(tree) }
+        ) { _, tree -> ordersOf(tree) }
+
+    override fun cancelOperation(cancel: TerminalOperationCancel): TerminalCancelResult =
+        call(
+            operation = "cancelOperation",
+            correlationRef = cancel.correlationRef,
+            method = HttpMethod.POST,
+            segments = listOf("v1", "orders", cancel.orderId, "cancel"),
+            headers = mapOf("X-Idempotency-Key" to cancel.cancelId, "x-allow-cancelable-status" to "at_terminal"),
+            acceptedStatuses = HTTP_OK_RANGE + HTTP_CONFLICT,
+            knownRemoteRef = cancel.orderId,
+        ) { status, tree ->
+            when (status) {
+                // A order já final: o corpo nunca é interpretado.
+                HTTP_CONFLICT -> TerminalCancelResult.NotCancelable
+
+                HTTP_ACCEPTED -> orderOf(tree)?.takeIf { it.orderId == cancel.orderId }?.let { Accepted(it) }
+
+                else -> orderOf(tree)?.takeIf { it.orderId == cancel.orderId }?.let { Canceled(it) }
+            }
+        }
+
+    override fun refundOperation(refund: NewTerminalRefund): TerminalRefund =
+        call(
+            operation = "refundOperation",
+            correlationRef = refund.correlationRef,
+            method = HttpMethod.POST,
+            segments = listOf("v1", "orders", refund.orderId, "refund"),
+            headers = mapOf("X-Idempotency-Key" to refund.refundId),
+            acceptedStatuses = HTTP_OK_RANGE + HTTP_CONFLICT,
+            knownRemoteRef = refund.orderId,
+            remoteRefOf = { it.providerRefundId },
+        ) { status, tree ->
+            when (status) {
+                // A order fora da janela ou já reembolsada: o corpo nunca é interpretado.
+                HTTP_CONFLICT -> {
+                    TerminalRefund(null, refund.amount, ProviderRefundState.NOT_DONE)
+                }
+
+                else -> {
+                    orderOf(
+                        tree,
+                    )?.takeIf { it.orderId == refund.orderId }?.refund?.takeIf { it.amount == refund.amount }
+                }
+            }
+        }
 
     /**
-     * Faz uma chamada: [parse] extrai o resultado do JSON da resposta (`null`, ou uma exceção dos tipos da porta, é
-     * resposta ambígua ou incompleta), e [remoteRefOf] ou [knownRemoteRef] dão a referência que vai ao registro.
+     * Faz uma chamada: [parse] extrai o resultado do status e do JSON da resposta (`null`, ou uma exceção dos tipos da
+     * porta, é resposta ambígua ou incompleta), e [remoteRefOf] ou [knownRemoteRef] dão a referência que vai ao
+     * registro. Só os [acceptedStatuses] chegam ao [parse]; qualquer outro status é a falha dele.
      */
     @Suppress("LongParameterList", "ThrowsCount", "TooGenericExceptionCaught", "CyclomaticComplexMethod")
     private fun <T : Any> call(
@@ -167,9 +220,10 @@ class FakePspPaymentProvider(
         body: ByteArray? = null,
         headers: Map<String, String> = emptyMap(),
         query: Map<String, String> = emptyMap(),
+        acceptedStatuses: Collection<Int> = HTTP_OK_RANGE.toList(),
         knownRemoteRef: String,
         remoteRefOf: (T) -> String? = { null },
-        parse: (JsonNode?) -> T?,
+        parse: (Int, JsonNode?) -> T?,
     ): T {
         // Ler a conexão é antes do envio: se falhar, nada saiu. Só a classe vai ao log, e a exceção não é encadeada.
         val connection =
@@ -212,12 +266,12 @@ class FakePspPaymentProvider(
             }
         // O corpo de um erro nunca é interpretado nem registrado: o texto do provedor pode ecoar o `Authorization` ou
         // dado do pagador.
-        if (reply.status !in HTTP_OK_RANGE) fail(failureOf(reply.status), reply.status)
+        if (reply.status !in acceptedStatuses) fail(failureOf(reply.status), reply.status)
         // Acima do limite, o que foi lido é só um pedaço da resposta: nunca é interpretado como ela inteira.
         if (!reply.complete) fail(ProviderFailure.UNKNOWN_OUTCOME, reply.status)
         val result =
             try {
-                parse(readTree(reply.body))
+                parse(reply.status, readTree(reply.body))
             } catch (_: RuntimeException) {
                 null
             } ?: fail(ProviderFailure.UNKNOWN_OUTCOME, reply.status)
@@ -239,5 +293,7 @@ class FakePspPaymentProvider(
         val CODE = PaymentProviderCode("FAKE_PSP")
         private val log: Logger = LoggerFactory.getLogger(FakePspPaymentProvider::class.java)
         private val HTTP_OK_RANGE = 200..299
+        private const val HTTP_ACCEPTED = 202
+        private const val HTTP_CONFLICT = 409
     }
 }

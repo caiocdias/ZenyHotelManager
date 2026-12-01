@@ -86,7 +86,7 @@ class JdbcPaymentIntegrationLog(
             .param("status", call.httpStatus)
             .param("duration", call.durationMs)
             .param("correlation", call.correlationRef?.takeIf(CORRELATION_REF::matches))
-            .param("remote", call.remoteRef?.takeIf(::isRemoteRef))
+            .param("remote", call.remoteRef?.takeIf { isRemoteRef(it, call.operation) })
             .param("now", clock.instant().atOffset(ZoneOffset.UTC))
             .update()
     }
@@ -131,17 +131,25 @@ class JdbcPaymentIntegrationLog(
         val CORRELATION_REF = Regex("^[A-Za-z0-9._-]{1,100}$")
 
         /**
-         * Os formatos que a tabela aceita: `txid`, `endToEndId`, id de devolução do servidor, `rtrId` e o id da order
-         * do terminal (`ORD…`); em qualquer deles, nunca um valor com cara de número de cartão.
+         * Os formatos que a tabela aceita: `txid`, `endToEndId`, id de devolução do servidor, `rtrId`, o id da order
+         * do terminal (`ORD…`) e, só na chamada `refundOperation` (E24), o id do reembolso dela; em qualquer deles,
+         * nunca um valor com cara de número de cartão.
          */
-        fun isRemoteRef(value: String): Boolean =
+        fun isRemoteRef(
+            value: String,
+            operation: String,
+        ): Boolean =
             (
                 ProviderIds.isTxid(value) ||
                     PaymentIdentifiers.isEndToEndId(value) ||
                     ProviderIds.isServerReference(value) ||
                     ProviderIds.isReturnId(value) ||
-                    ProviderIds.isOrderId(value)
+                    ProviderIds.isOrderId(value) ||
+                    (operation == REFUND_OPERATION && ProviderIds.isTerminalRefundId(value))
             ) &&
                 !CardNumbers.looksLikeCardNumber(value)
+
+        /** A chamada do reembolso da order (o nome do `FakePspPaymentProvider` e do `CHECK` da tabela). */
+        const val REFUND_OPERATION = "refundOperation"
     }
 }

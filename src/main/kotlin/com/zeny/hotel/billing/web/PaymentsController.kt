@@ -93,7 +93,9 @@ class PaymentsController(
                 "reembolsável (o pago menos os reembolsos anteriores e menos os pedidos de reembolso integrado em " +
                 "andamento; acima: 422 `REFUND_EXCEEDS_REFUNDABLE`); " +
                 "reembolso de um reembolso: 422 `PAYMENT_NOT_REFUNDABLE`; inexistente nesta conta: 404 " +
-                "`PAYMENT_NOT_FOUND`; conta encerrada: 409 `FOLIO_CLOSED`. Essas regras vêm antes da aprovação. " +
+                "`PAYMENT_NOT_FOUND`; conta encerrada: 409 `FOLIO_CLOSED`; recebimento com devolução integrada (Pix; " +
+                "cartão Smart POS desde a E24; o cartão TEF segue manual até a E25): 422 `REFUND_REQUIRES_PROVIDER`, " +
+                "e a devolução é pedida em `/refund-requests`. Essas regras vêm antes da aprovação. " +
                 "Ação **sensível** com o limite `maxAmount` sobre o total reembolsado e em andamento do pagamento " +
                 "(os anteriores mais este): sem `billing.payments.refund`, ou acima do limite, 403 " +
                 "`APPROVAL_REQUIRED` (com `action`, `permission`, `resourceRef` e `limit`); repita com o " +

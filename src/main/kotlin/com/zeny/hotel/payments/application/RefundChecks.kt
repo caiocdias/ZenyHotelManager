@@ -63,6 +63,12 @@ data class RefundCheckRun(
  * [PaymentRefunds.apply], que é idempotente. Só aceita resposta com o nosso id e o valor da devolução; senão, falha da
  * consulta, nada aplicado.
  *
+ * A venda Smart POS (E24 do M7) é verificada pela consulta da order da intenção
+ * (`terminals(provedor da intenção).operation`): o reembolso único dela, com o valor da devolução e, com o pedido
+ * `SENT`, o id remoto gravado, é o da devolução. O pedido `SENT` com a nossa referência como id remoto (a recusa sem
+ * id do reembolso, `409`) é não feito, sem consultar. Na prova do `DISMISSED` com a marca, a order aprovada sem
+ * reembolso faz o papel do `404` do Pix; a order que não se acha não prova nada.
+ *
  * Pelo pedido ao provedor:
  * - `SENT`: consulta.
  * - `FAILED` (à espera do `retry` ou do `dismiss`), ou `PENDING` com a marca ou com o provedor com conexão (na fila do
@@ -111,6 +117,7 @@ class RefundChecks(
         val outcome =
             when (val step = stepOf(state, now())) {
                 Step.Skip -> RefundCheckOutcome.NotApplicable
+                Step.NotDone -> observe(state, ProviderRefundState.NOT_DONE)
                 is Step.Refuse -> refuse(state, step.code, step.proof)
                 is Step.Consult -> consult(state, step)
             }
@@ -158,23 +165,35 @@ class RefundChecks(
         }
     }
 
-    /** O que a verificação precisa da devolução, da intenção e do provedor. */
+    /**
+     * O que a verificação precisa da devolução, da intenção e do provedor: o `endToEndId` do Pix recebido ou, na venda
+     * Smart POS, o id da order (um dos dois).
+     */
     private data class RefundState(
         val record: RefundRecord,
         val provider: PaymentProviderCode,
-        val endToEndId: String,
+        val endToEndId: String?,
+        val orderId: String?,
         val reference: String,
-    )
+    ) {
+        /** O reembolso Smart POS recusado sem id: o pedido `SENT` gravou a nossa referência como id remoto. */
+        val refusedWithoutId: Boolean
+            get() =
+                orderId != null && record.requestStatus == ProviderRequestStatus.SENT &&
+                    record.requestRemoteRef == reference
+    }
 
     private fun stateOf(refundId: UUID): RefundState? {
         val record = checks.find(refundId) ?: return null
         val refund = refundStore.refund(refundId)
         val intent = intents.intent(record.intentId)
         val endToEndId = intent?.endToEndId
-        return if (refund == null || intent == null || endToEndId == null) {
+        val orderId = if (intent != null && endToEndId == null) intents.terminalOrder(intent.id)?.orderId else null
+        val target = endToEndId ?: orderId
+        return if (refund == null || intent == null || target == null) {
             null
         } else {
-            RefundState(record, intent.provider, endToEndId, refund.reference)
+            RefundState(record, intent.provider, endToEndId, orderId, refund.reference)
         }
     }
 
@@ -182,6 +201,9 @@ class RefundChecks(
     private sealed interface Step {
         /** Nada a consultar nem a recusar. */
         data object Skip : Step
+
+        /** O adquirente recusou o reembolso sem id (o marcador do pedido): não feita, sem consultar. */
+        data object NotDone : Step
 
         /** Recusa sem consultar, com o [code] e a [proof] de que o pedido nunca saiu. */
         data class Refuse(
@@ -202,6 +224,7 @@ class RefundChecks(
         val record = state.record
         return when {
             record.status != PaymentRefundStatus.REQUESTED -> Step.Skip
+            state.refusedWithoutId -> Step.NotDone
             record.requestStatus == ProviderRequestStatus.SENT -> Step.Consult(null)
             record.requestStatus == ProviderRequestStatus.PENDING -> pendingStepOf(state, now)
             record.requestStatus == ProviderRequestStatus.DISMISSED -> dismissedStepOf(state)
@@ -246,14 +269,16 @@ class RefundChecks(
         }
 
     /** Consulta o provedor e aplica o que ele diz; a falha da consulta só vai ao log. */
+    @Suppress("ReturnCount") // o caminho da venda Smart POS e a capacidade ausente são saídas
     private fun consult(
         state: RefundState,
         step: Step.Consult,
     ): RefundCheckOutcome {
+        val endToEndId = state.endToEndId ?: return consultOrder(state, step, checkNotNull(state.orderId))
         val provider = providers.refunds(state.provider) ?: return RefundCheckOutcome.NotApplicable
         return try {
             val found =
-                provider.refundStatus(state.endToEndId, state.reference, state.record.requestId.toString())
+                provider.refundStatus(endToEndId, state.reference, state.record.requestId.toString())
             if (matches(state, found)) {
                 observe(state, found.state)
             } else {
@@ -268,6 +293,55 @@ class RefundChecks(
         state: RefundState,
         found: ProviderRefundStatus,
     ): Boolean = found.refundId == state.reference && found.amount == state.record.amount
+
+    /**
+     * Consulta a order [orderId] da venda Smart POS e aplica o que o reembolso dela diz. A order aprovada sem reembolso
+     * só recusa a devolução com a prova do `DISMISSED` com a marca; qualquer falha da consulta (inclusive a order que
+     * não se acha) só vai ao log.
+     */
+    private fun consultOrder(
+        state: RefundState,
+        step: Step.Consult,
+        orderId: String,
+    ): RefundCheckOutcome {
+        val terminal = providers.terminals(state.provider) ?: return RefundCheckOutcome.NotApplicable
+        return try {
+            val order = terminal.operation(orderId, state.record.requestId.toString())
+            val refund = order.refund
+            val proof = step.notFoundProof
+            when {
+                order.orderId != orderId -> {
+                    unmatched(state)
+                }
+
+                refund != null && matchesOrderRefund(state, refund) -> {
+                    observe(state, refund.state)
+                }
+
+                refund == null && order.state == TerminalOperationState.APPROVED && proof != null -> {
+                    refuse(state, REQUEST_DISMISSED, proof)
+                }
+
+                else -> {
+                    unmatched(state)
+                }
+            }
+        } catch (e: PaymentProviderException) {
+            log.warn("Pagamentos: verificação da devolução {} sem resposta: {}", state.record.refundId, e.failure)
+            RefundCheckOutcome.QueryFailed(e.failure)
+        }
+    }
+
+    /** O reembolso da order é o da devolução: o valor dela e, com o pedido `SENT`, o id remoto gravado. */
+    private fun matchesOrderRefund(
+        state: RefundState,
+        refund: TerminalRefund,
+    ): Boolean {
+        val record = state.record
+        val sameId =
+            record.requestStatus != ProviderRequestStatus.SENT || refund.providerRefundId == record.requestRemoteRef
+        return refund.amount == record.amount && sameId
+    }
 
     private fun observe(
         state: RefundState,

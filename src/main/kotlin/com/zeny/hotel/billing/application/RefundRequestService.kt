@@ -25,6 +25,8 @@ import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentRefundFailed
 import com.zeny.hotel.payments.PaymentRefunded
 import com.zeny.hotel.payments.PaymentsApi
+import com.zeny.hotel.payments.PaymentsErrorCodes
+import com.zeny.hotel.payments.RefundSupport
 import com.zeny.hotel.payments.RefundView
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
@@ -88,7 +90,7 @@ data class RefundRequestProvider(
  * `billing.folios.read`; o pedido de outra conta é `404`.
  */
 @Service
-@Suppress("LongParameterList") // as portas do pedido
+@Suppress("LongParameterList", "TooManyFunctions") // as portas do pedido; um passo por caminho
 class RefundRequestService(
     private val store: BillingStore,
     private val requests: RefundRequestStore,
@@ -128,7 +130,10 @@ class RefundRequestService(
         refunds.requireReceipt()
         val intentId = PaymentIntentId(checkNotNull(original.paymentIntentId) { "Recebimento $paymentId sem intenção" })
         requireIntegrated(intentId)
+        val support = payments.refundSupport(intentId)
+        requireWholeCardRefund(original, refunds, amount, support)
         val cumulative = refunds.requireRefundable(amount)
+        requireSupported(support)
         val approval = authorization.authorizeRefund(paymentId, cumulative, approvalToken)
         val refund = payments.requestRefund(intentId, amount)
         val request =
@@ -145,6 +150,54 @@ class RefundRequestService(
         audit.created(BillingAudit.REFUND_REQUEST, request.id.value) { request.auditState() }
         requests.add(request)
         return request.view(refund)
+    }
+
+    /**
+     * O estorno de cartão que o `payments` devolve (Smart POS, `refundSupport = SUPPORTED`) é só total (E24 do M7):
+     * valor diferente do recebimento, ou com reembolso registrado ou em andamento, é
+     * `422 REFUND_PARTIAL_NOT_SUPPORTED`, antes da aprovação. O cartão TEF segue com a resposta do `payments`.
+     */
+    private fun requireWholeCardRefund(
+        original: Payment,
+        refunds: PaymentRefunds,
+        amount: Money,
+        support: RefundSupport,
+    ) {
+        if (original.method !in PaymentReferences.CARD_METHODS) return
+        if (support != RefundSupport.SUPPORTED) return
+        if (amount != original.amount || refunds.refunded.isPositive() || refunds.pending.isPositive()) {
+            throw BusinessRuleException(
+                BillingErrorCodes.REFUND_PARTIAL_NOT_SUPPORTED,
+                "O estorno do cartão é só total: peça o valor inteiro do recebimento, sem reembolso anterior.",
+            )
+        }
+    }
+
+    /**
+     * O provedor da intenção precisa devolver o recebimento agora, antes da aprovação (como as outras recusas do
+     * pedido): sem conexão, `422 PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`; que ele não devolve (o TEF, a venda Smart POS
+     * segura), `422 PAYMENT_REFUND_NOT_SUPPORTED`: os mesmos códigos que o `payments` dá em `requestRefund`.
+     */
+    private fun requireSupported(support: RefundSupport) {
+        when (support) {
+            RefundSupport.SUPPORTED -> {
+                Unit
+            }
+
+            RefundSupport.PROVIDER_NOT_CONFIGURED -> {
+                throw BusinessRuleException(
+                    PaymentsErrorCodes.PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED,
+                    "O provedor do pagamento está sem conexão para devolver este recebimento.",
+                )
+            }
+
+            RefundSupport.NOT_SUPPORTED -> {
+                throw BusinessRuleException(
+                    PaymentsErrorCodes.PAYMENT_REFUND_NOT_SUPPORTED,
+                    "O provedor do pagamento não devolve este recebimento.",
+                )
+            }
+        }
     }
 
     /** O recebimento do provedor `MANUAL` não tem devolução integrada: `422 REFUND_REQUEST_NOT_INTEGRATED`. */

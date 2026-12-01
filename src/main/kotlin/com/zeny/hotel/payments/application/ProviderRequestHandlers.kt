@@ -143,10 +143,17 @@ class PixChargeRequestHandler(
 }
 
 /**
- * A devolução de um Pix recebido (`REFUND`): pelo provedor da intenção ([PaymentProviders.refunds]), com o
- * `endToEndId` da intenção, a referência do pedido (a da devolução) e o valor da devolução. Só sai com a devolução
- * ainda `REQUESTED` (D3 da E02 do M7). A consulta acha a devolução pelo par e só a aceita se o id e o valor casam; o id
- * remoto é o `rtrId`.
+ * A devolução de uma intenção confirmada (`REFUND`), pelo provedor da intenção, com a referência do pedido (a da
+ * devolução) e o valor da devolução. Só sai com a devolução ainda `REQUESTED` (D3 da E02 do M7).
+ *
+ * - Pix recebido ([PaymentProviders.refunds]): pelo `endToEndId` da intenção. A consulta acha a devolução pelo par e
+ *   só a aceita se o id e o valor casam; o id remoto é o `rtrId`.
+ * - Venda Smart POS (E24 do M7, [PaymentProviders.terminals]): o reembolso total da order da intenção
+ *   ([TerminalProvider.refundOperation]). O id remoto é o id do reembolso no adquirente ou, na recusa sem id (`409`), a
+ *   referência da devolução, que a verificação lê como não feita sem consultar. A conciliação consulta a order: um só
+ *   reembolso, do valor da devolução, é o dela (`Found`; custo aceito: um reembolso feito fora do servidor seria tomado
+ *   como o nosso); a order aprovada sem reembolso prova que ele não existe (`NotFound`, reenvio com a mesma chave); o
+ *   resto, inclusive a order que não se acha, é `Ambiguous`.
  */
 @Component
 class RefundRequestHandler(
@@ -161,8 +168,24 @@ class RefundRequestHandler(
         if (target.status != PaymentRefundStatus.REQUESTED) {
             throw LocalRequestFailure(LocalRequestFailure.REQUEST_INVALID)
         }
+        return when (target) {
+            is Target.Pix -> sendPix(request, target)
+            is Target.Card -> sendCard(request, target)
+        }
+    }
+
+    override fun reconcile(request: PaymentProviderRequest): Reconciliation =
+        when (val target = targetOf(request)) {
+            is Target.Pix -> reconcilePix(request, target)
+            is Target.Card -> reconcileCard(request, target)
+        }
+
+    private fun sendPix(
+        request: PaymentProviderRequest,
+        target: Target.Pix,
+    ): ProviderWriteResult {
         val created =
-            capability(request).refund(
+            pixCapability(request).refund(
                 NewProviderRefund(
                     target.endToEndId,
                     request.idempotencyReference,
@@ -173,9 +196,11 @@ class RefundRequestHandler(
         return ProviderWriteResult(created.returnId)
     }
 
-    override fun reconcile(request: PaymentProviderRequest): Reconciliation {
-        val target = targetOf(request)
-        val provider = capability(request)
+    private fun reconcilePix(
+        request: PaymentProviderRequest,
+        target: Target.Pix,
+    ): Reconciliation {
+        val provider = pixCapability(request)
         return reconciling(request) {
             val found = provider.refundStatus(target.endToEndId, request.idempotencyReference, request.id.toString())
             if (found.refundId == request.idempotencyReference && found.amount == target.amount) {
@@ -186,22 +211,92 @@ class RefundRequestHandler(
         }
     }
 
-    /** O Pix a devolver: o `endToEndId` da intenção, o valor e a situação local da devolução. */
-    private data class Target(
-        val endToEndId: String,
-        val amount: Money,
-        val status: PaymentRefundStatus,
-    )
-
-    private fun targetOf(request: PaymentProviderRequest): Target {
-        val refund = request.refundId?.let(refunds::refund)
-        val endToEndId = intents.intent(request.paymentIntentId)?.endToEndId
-        if (refund == null || endToEndId == null) throw LocalRequestFailure(LocalRequestFailure.REQUEST_INVALID)
-        return Target(endToEndId, refund.amount, refund.status)
+    private fun sendCard(
+        request: PaymentProviderRequest,
+        target: Target.Card,
+    ): ProviderWriteResult {
+        val refunded =
+            cardCapability(request).refundOperation(
+                NewTerminalRefund(target.orderId, request.idempotencyReference, target.amount, request.id.toString()),
+            )
+        // A recusa sem id grava a nossa referência: o marcador que a verificação lê como não feita.
+        return ProviderWriteResult(refunded.providerRefundId ?: request.idempotencyReference)
     }
 
-    private fun capability(request: PaymentProviderRequest): RefundProvider =
+    private fun reconcileCard(
+        request: PaymentProviderRequest,
+        target: Target.Card,
+    ): Reconciliation {
+        val terminal = cardCapability(request)
+        return reconciling(request) {
+            val order =
+                try {
+                    terminal.operation(target.orderId, request.id.toString())
+                } catch (e: PaymentProviderException) {
+                    // A order que não se acha não prova nada do reembolso: nunca reenvia por ela.
+                    if (e.failure == ProviderFailure.NOT_FOUND) return@reconciling Reconciliation.Ambiguous
+                    throw e
+                }
+            val refund = order.refund
+            val refundId = refund?.providerRefundId
+            when {
+                order.orderId != target.orderId -> {
+                    Reconciliation.Ambiguous
+                }
+
+                refund == null && order.state == TerminalOperationState.APPROVED -> {
+                    Reconciliation.NotFound
+                }
+
+                refundId != null && refund.amount == target.amount -> {
+                    Reconciliation.Found(
+                        ProviderWriteResult(refundId),
+                    )
+                }
+
+                else -> {
+                    Reconciliation.Ambiguous
+                }
+            }
+        }
+    }
+
+    /** O que se envia: a devolução (valor e situação local) e o caminho até o provedor. */
+    private sealed interface Target {
+        val amount: Money
+        val status: PaymentRefundStatus
+
+        /** Um Pix recebido, pelo `endToEndId` da intenção. */
+        data class Pix(
+            val endToEndId: String,
+            override val amount: Money,
+            override val status: PaymentRefundStatus,
+        ) : Target
+
+        /** Uma venda Smart POS, pela order enviada da intenção. */
+        data class Card(
+            val orderId: String,
+            override val amount: Money,
+            override val status: PaymentRefundStatus,
+        ) : Target
+    }
+
+    private fun targetOf(request: PaymentProviderRequest): Target {
+        val refund =
+            request.refundId?.let(refunds::refund) ?: throw LocalRequestFailure(LocalRequestFailure.REQUEST_INVALID)
+        val endToEndId = intents.intent(request.paymentIntentId)?.endToEndId
+        if (endToEndId != null) return Target.Pix(endToEndId, refund.amount, refund.status)
+        val orderId =
+            intents.terminalOrder(request.paymentIntentId)?.orderId
+                ?: throw LocalRequestFailure(LocalRequestFailure.REQUEST_INVALID)
+        return Target.Card(orderId, refund.amount, refund.status)
+    }
+
+    private fun pixCapability(request: PaymentProviderRequest): RefundProvider =
         providers.refunds(request.provider) ?: throw LocalRequestFailure(LocalRequestFailure.CAPABILITY_MISSING)
+
+    private fun cardCapability(request: PaymentProviderRequest): TerminalProvider =
+        providers.terminals(request.provider) ?: throw LocalRequestFailure(LocalRequestFailure.CAPABILITY_MISSING)
 }
 
 /**

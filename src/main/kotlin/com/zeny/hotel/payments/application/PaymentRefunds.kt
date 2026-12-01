@@ -142,6 +142,13 @@ class PaymentRefunds(
     }
 
     /**
+     * A soma das devoluções pedidas ou confirmadas da intenção [intentId], sem trava: o que já saiu, ou vai sair, do
+     * valor confirmado. Quem decide por ela confere de novo sob a trava ([request]).
+     */
+    @Transactional(readOnly = true)
+    fun committedAmount(intentId: PaymentIntentId): Money = refunds.committedAmount(intentId)
+
+    /**
      * O provedor confirmou a devolução [refundId]: passa a `SUCCEEDED` e publica [PaymentRefunded] com o instante e o
      * total devolvido da intenção. Repetida, nada muda. Já recusada: `IllegalStateException`.
      */
@@ -178,7 +185,8 @@ class PaymentRefunds(
      * [confirm] e [fail]. A mesma observação numa devolução já nesse estado: `Unchanged`, sem evento nem trilha. A
      * observação contrária a uma devolução em estado final (devolvida depois de recusada, não feita depois de
      * confirmada) não lança nem muda a devolução: grava uma divergência da devolução (uma por devolução e tipo; vista
-     * de novo, não grava outra), com o valor dela e o `endToEndId` da intenção, e devolve `Discrepancy`.
+     * de novo, não grava outra), com o valor dela e o `endToEndId` da intenção (nenhum na venda Smart POS, E24 do
+     * M7), e devolve `Discrepancy`.
      */
     @Audited(PaymentsAudit.APPLY_REFUND)
     @Transactional
@@ -334,8 +342,9 @@ class PaymentRefunds(
         at: Instant,
     ): RefundOutcome {
         if (!discrepancies.recordedForRefund(refund.id, kind)) {
-            val endToEndId = checkNotNull(intent.endToEndId) { "Devolução ${refund.id} de intenção sem endToEndId" }
-            val discrepancy = ConfirmationDiscrepancy.of(intent.id, kind, refund.amount, endToEndId, at, refund.id)
+            // A venda Smart POS (E24 do M7) não tem `endToEndId`: a divergência vai sem ele.
+            val discrepancy =
+                ConfirmationDiscrepancy.ofRefund(intent.id, kind, refund.amount, intent.endToEndId, at, refund.id)
             audit.created(PaymentsAudit.CONFIRMATION_DISCREPANCY, discrepancy.id) { discrepancy.auditState() }
             discrepancies.add(discrepancy)
         }

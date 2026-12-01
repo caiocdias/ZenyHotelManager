@@ -141,8 +141,13 @@ data class CardResponse(
         description =
             "A situação da cobrança no `payments`: `PENDING`, `SUCCEEDED`, `FAILED` (recusada ou cancelada no " +
                 "terminal) ou `EXPIRED`. A recusa e o vencimento não mudam o pedido (`AWAITING_PAYMENT`): lê-se " +
-                "aqui, para esperar ou abrir outro pedido. A lista pode crescer (`x-extensible-enum`): trate um " +
-                "valor desconhecido sem falhar.",
+                "aqui, para esperar ou abrir outro pedido. No Smart POS, `EXPIRED` sem `held` quer dizer que a " +
+                "intenção venceu: se a order chegou ao terminal, o servidor pediu o cancelamento dela, e uma " +
+                "aprovação que ainda aconteça vira divergência e vai à conciliação (E05); confira no terminal " +
+                "antes de cobrar de novo. Num pagamento registrado, `chargeStatus` é a situação da cobrança e " +
+                "fica `SUCCEEDED` mesmo depois de um estorno (o estorno é o pedido de reembolso e a linha de " +
+                "reembolso). A lista pode crescer (`x-extensible-enum`): trate um valor desconhecido sem " +
+                "falhar.",
     )
     @field:ExtensibleEnum
     val chargeStatus: ReceiptChargeStatus,
@@ -161,7 +166,9 @@ data class CardResponse(
                 "segura à espera da conciliação (a order ficou divergente ou desconhecida). Com `chargeStatus`: " +
                 "`PENDING` e `held`, não cobre de novo, espere a conciliação; `EXPIRED` ou `FAILED` e `held`, o " +
                 "dinheiro pode ter saído: um novo pedido só depois de conferir; `SUCCEEDED` e `held`, o pagamento " +
-                "vale, e a conciliação confere o que o adquirente mostrou depois.",
+                "vale, e a conciliação confere o que o adquirente mostrou depois. `EXPIRED` sem `held`: se a order " +
+                "chegou ao terminal, o servidor pediu o cancelamento dela; uma aprovação que ainda aconteça vira " +
+                "divergência e vai à conciliação (E05), então confira no terminal antes de cobrar de novo.",
         nullable = true,
     )
     val held: Boolean?,

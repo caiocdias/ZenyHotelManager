@@ -5042,12 +5042,15 @@ paths:
         \ o reembolsável (o pago menos os reembolsos anteriores e menos os pedidos\
         \ de reembolso integrado em andamento; acima: 422 `REFUND_EXCEEDS_REFUNDABLE`);\
         \ reembolso de um reembolso: 422 `PAYMENT_NOT_REFUNDABLE`; inexistente nesta\
-        \ conta: 404 `PAYMENT_NOT_FOUND`; conta encerrada: 409 `FOLIO_CLOSED`. Essas\
-        \ regras vêm antes da aprovação. Ação **sensível** com o limite `maxAmount`\
-        \ sobre o total reembolsado e em andamento do pagamento (os anteriores mais\
-        \ este): sem `billing.payments.refund`, ou acima do limite, 403 `APPROVAL_REQUIRED`\
-        \ (com `action`, `permission`, `resourceRef` e `limit`); repita com o `X-Approval-Token`\
-        \ de `POST /api/v1/auth/approvals` e **outra** `Idempotency-Key`."
+        \ conta: 404 `PAYMENT_NOT_FOUND`; conta encerrada: 409 `FOLIO_CLOSED`; recebimento\
+        \ com devolução integrada (Pix; cartão Smart POS desde a E24; o cartão TEF\
+        \ segue manual até a E25): 422 `REFUND_REQUIRES_PROVIDER`, e a devolução é\
+        \ pedida em `/refund-requests`. Essas regras vêm antes da aprovação. Ação\
+        \ **sensível** com o limite `maxAmount` sobre o total reembolsado e em andamento\
+        \ do pagamento (os anteriores mais este): sem `billing.payments.refund`, ou\
+        \ acima do limite, 403 `APPROVAL_REQUIRED` (com `action`, `permission`, `resourceRef`\
+        \ e `limit`); repita com o `X-Approval-Token` de `POST /api/v1/auth/approvals`\
+        \ e **outra** `Idempotency-Key`."
       operationId: refundPayment
       parameters:
       - in: path
@@ -5251,8 +5254,12 @@ paths:
         o, `card.chargeStatus` diz a situação da cobrança (a recusa ou o vencimento\
         \ no terminal deixam o pedido `AWAITING_PAYMENT`), e no Smart POS `card.requestStatus`\
         \ e `card.held` dizem o envio da order e se a intenção está segura à espera\
-        \ da conciliação. Exige `billing.folios.read`. Inexistente nesta conta: 404\
-        \ `RECEIPT_REQUEST_NOT_FOUND`."
+        \ da conciliação. No Smart POS, com `EXPIRED` sem `held`, se a order chegou\
+        \ ao terminal o servidor pediu o cancelamento dela; uma aprovação que ainda\
+        \ aconteça vira divergência e vai à conciliação (E05), e vale conferir no\
+        \ terminal antes de cobrar de novo. O `chargeStatus` de um pagamento registrado\
+        \ é a situação da cobrança e fica `SUCCEEDED` mesmo depois de um estorno.\
+        \ Exige `billing.folios.read`. Inexistente nesta conta: 404 `RECEIPT_REQUEST_NOT_FOUND`."
       operationId: getReceiptRequest
       parameters:
       - in: path
@@ -5481,21 +5488,23 @@ paths:
       - billing
     post:
       description: "Pede ao provedor a devolução de um recebimento que entrou por\
-        \ ele (Pix), no turno de caixa aberto do próprio usuário (sem turno: 422 `CASHIER_SHIFT_REQUIRED`).\
-        \ **Nenhum reembolso nasce agora**: a linha de reembolso só é registrada depois,\
-        \ quando o provedor confirma a devolução. Se o provedor estiver fora do ar,\
-        \ a resposta é 201 com `provider.sending` `PENDING`: o envio é repetido depois.\
-        \ Exige antes `billing.folios.read`. Recebimento inexistente ou de outra conta:\
-        \ 400 `UNKNOWN_PAYMENT` (campo `paymentId`); que não entrou por um provedor\
-        \ integrado: 422 `REFUND_REQUEST_NOT_INTEGRATED` (use o reembolso manual);\
-        \ reembolso de um reembolso: 422 `PAYMENT_NOT_REFUNDABLE`; acima do reembolsá\
-        vel (o pago menos os reembolsos registrados e os pedidos em andamento): 422\
-        \ `REFUND_EXCEEDS_REFUNDABLE`; conta encerrada: 409 `FOLIO_CLOSED`; sem provedor\
-        \ ligado: 422 `PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`. Essas regras vêm antes\
-        \ da aprovação. Ação **sensível** com o limite `maxAmount` sobre o total reembolsado\
-        \ e em andamento do recebimento: sem `billing.payments.refund`, ou acima do\
-        \ limite, 403 `APPROVAL_REQUIRED` (com `action`, `permission`, `resourceRef`\
-        \ e `limit`); repita com o `X-Approval-Token` de `POST /api/v1/auth/approvals`\
+        \ ele (Pix ou cartão Smart POS), no turno de caixa aberto do próprio usuá\
+        rio (sem turno: 422 `CASHIER_SHIFT_REQUIRED`). **Nenhum reembolso nasce agora**:\
+        \ a linha de reembolso só é registrada depois, quando o provedor confirma\
+        \ a devolução. Se o provedor estiver fora do ar, a resposta é 201 com `provider.sending`\
+        \ `PENDING`: o envio é repetido depois. Exige antes `billing.folios.read`.\
+        \ Recebimento inexistente ou de outra conta: 400 `UNKNOWN_PAYMENT` (campo\
+        \ `paymentId`); que não entrou por um provedor integrado: 422 `REFUND_REQUEST_NOT_INTEGRATED`\
+        \ (use o reembolso manual); reembolso de um reembolso: 422 `PAYMENT_NOT_REFUNDABLE`;\
+        \ o estorno de cartão Smart POS é só total (valor diferente do recebimento,\
+        \ ou recebimento com reembolso registrado ou em andamento): 422 `REFUND_PARTIAL_NOT_SUPPORTED`;\
+        \ acima do reembolsável (o pago menos os reembolsos registrados e os pedidos\
+        \ em andamento): 422 `REFUND_EXCEEDS_REFUNDABLE`; conta encerrada: 409 `FOLIO_CLOSED`;\
+        \ sem provedor ligado: 422 `PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`. Essas\
+        \ regras vêm antes da aprovação. Ação **sensível** com o limite `maxAmount`\
+        \ sobre o total reembolsado e em andamento do recebimento: sem `billing.payments.refund`,\
+        \ ou acima do limite, 403 `APPROVAL_REQUIRED` (com `action`, `permission`,\
+        \ `resourceRef` e `limit`); repita com o `X-Approval-Token` de `POST /api/v1/auth/approvals`\
         \ e **outra** `Idempotency-Key`."
       operationId: requestRefund
       parameters:
@@ -19020,7 +19029,13 @@ components:
           description: "A situação da cobrança no `payments`: `PENDING`, `SUCCEEDED`,\
             \ `FAILED` (recusada ou cancelada no terminal) ou `EXPIRED`. A recusa\
             \ e o vencimento não mudam o pedido (`AWAITING_PAYMENT`): lê-se aqui,\
-            \ para esperar ou abrir outro pedido. A lista pode crescer (`x-extensible-enum`):\
+            \ para esperar ou abrir outro pedido. No Smart POS, `EXPIRED` sem `held`\
+            \ quer dizer que a intenção venceu: se a order chegou ao terminal, o servidor\
+            \ pediu o cancelamento dela, e uma aprovação que ainda aconteça vira divergê\
+            ncia e vai à conciliação (E05); confira no terminal antes de cobrar de\
+            \ novo. Num pagamento registrado, `chargeStatus` é a situação da cobranç\
+            a e fica `SUCCEEDED` mesmo depois de um estorno (o estorno é o pedido\
+            \ de reembolso e a linha de reembolso). A lista pode crescer (`x-extensible-enum`):\
             \ trate um valor desconhecido sem falhar."
           x-extensible-enum:
           - PENDING
@@ -19035,7 +19050,10 @@ components:
             \ e `held`, não cobre de novo, espere a conciliação; `EXPIRED` ou `FAILED`\
             \ e `held`, o dinheiro pode ter saído: um novo pedido só depois de conferir;\
             \ `SUCCEEDED` e `held`, o pagamento vale, e a conciliação confere o que\
-            \ o adquirente mostrou depois."
+            \ o adquirente mostrou depois. `EXPIRED` sem `held`: se a order chegou\
+            \ ao terminal, o servidor pediu o cancelamento dela; uma aprovação que\
+            \ ainda aconteça vira divergência e vai à conciliação (E05), então confira\
+            \ no terminal antes de cobrar de novo."
           nullable: true
         mode:
           type: string
@@ -27150,6 +27168,7 @@ components:
           - CREATE_PIX_CHARGE
           - REFUND
           - START_TERMINAL_OPERATION
+          - CANCEL_TERMINAL_OPERATION
         provider:
           type: string
           description: Código do provedor integrado.

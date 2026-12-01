@@ -53,6 +53,7 @@ data class RefundRecord(
     val requestStatus: ProviderRequestStatus,
     val requestInFlight: Boolean,
     val requestEnvironment: PaymentProviderEnvironment?,
+    val requestRemoteRef: String? = null,
 )
 
 /** A cadência das devoluções (`payments.refund_check`) e a leitura da devolução com ela, na transação corrente. */
@@ -86,8 +87,9 @@ interface RefundCheckStore {
 }
 
 /**
- * A devolução de um Pix recebido (D1 da E16 do M7), atrás da [com.zeny.hotel.payments.PaymentsApi]: [request] cria a
- * devolução, a cadência da verificação e o pedido ao provedor da intenção na transação de quem chama; [send] envia o
+ * A devolução de um Pix recebido (D1 da E16 do M7) e o estorno da venda Smart POS (só total, E24 do M7), atrás da
+ * [com.zeny.hotel.payments.PaymentsApi]: [request] cria a devolução, a cadência da verificação e o pedido ao provedor
+ * da intenção na transação de quem chama; [send] envia o
  * pedido fora de transação, pelo [PaymentRequestSender], e relê a devolução. A devolução vai sempre pelo provedor da
  * intenção (RF-PAG-06), nunca pela seleção vigente. Não confere permissão (como o resto da `PaymentsApi`).
  */
@@ -116,7 +118,7 @@ class PaymentRefundOrders(
         amount: Money,
     ): RefundView {
         val intent = requireNotNull(intents.intent(intentId)) { "Intenção de pagamento $intentId inexistente" }
-        requireRefundable(intent)
+        requireRefundable(intent, amount)
         val refund = refunds.request(intent.id, amount)
         audit.created(PaymentsAudit.REFUND, refund.id) { refund.auditState() }
         checks.add(RefundCheck(refund.id, refund.requestedAt + FIRST_CHECK_DELAY, 0))
@@ -150,13 +152,16 @@ class PaymentRefundOrders(
 
     /**
      * Se o provedor da intenção [intentId] devolve o recebimento (D5 da E03 do M7), sem gravar nada: as mesmas provas
-     * do pedido, na mesma ordem, mas a resposta é o motivo e não a recusa. Só o Pix confirmado com `endToEndId` é
-     * devolvido pelo provedor; falta conexão dele, `PROVIDER_NOT_CONFIGURED`.
+     * do pedido, na mesma ordem, mas a resposta é o motivo e não a recusa. Só o Pix confirmado com `endToEndId` e a
+     * venda Smart POS confirmada, não segura e com a order enviada (E24 do M7) são devolvidos pelo provedor; falta
+     * conexão dele, `PROVIDER_NOT_CONFIGURED`. O TEF e o `MANUAL` não são.
      */
     @Transactional(readOnly = true)
     fun support(intentId: PaymentIntentId): RefundSupport {
         val intent = requireNotNull(intents.intent(intentId)) { "Intenção de pagamento $intentId inexistente" }
+        val terminalOrder = intents.terminalOrder(intentId)
         return when {
+            terminalOrder != null -> cardSupport(intent, terminalOrder)
             providers.refunds(intent.provider) == null -> RefundSupport.NOT_SUPPORTED
             intent.status != PaymentIntentStatus.SUCCEEDED || intent.endToEndId == null -> RefundSupport.NOT_SUPPORTED
             connections.current(intent.provider) == null -> RefundSupport.PROVIDER_NOT_CONFIGURED
@@ -164,8 +169,36 @@ class PaymentRefundOrders(
         }
     }
 
+    /** O [RefundSupport] da venda Smart POS: as provas de [requireCardRefundable] sem o valor, como motivo. */
+    private fun cardSupport(
+        intent: PaymentIntent,
+        order: IntentTerminalOrder,
+    ): RefundSupport =
+        when {
+            providers.terminals(intent.provider) == null -> {
+                RefundSupport.NOT_SUPPORTED
+            }
+
+            intent.status != PaymentIntentStatus.SUCCEEDED || order.held || order.orderId == null -> {
+                RefundSupport.NOT_SUPPORTED
+            }
+
+            connections.current(intent.provider) == null -> {
+                RefundSupport.PROVIDER_NOT_CONFIGURED
+            }
+
+            else -> {
+                RefundSupport.SUPPORTED
+            }
+        }
+
     /** As recusas antes de gravar, na ordem da D1; a do disponível fica com o [PaymentRefunds.request]. */
-    private fun requireRefundable(intent: PaymentIntent) {
+    private fun requireRefundable(
+        intent: PaymentIntent,
+        amount: Money,
+    ) {
+        val terminalOrder = intents.terminalOrder(intent.id)
+        if (terminalOrder != null) return requireCardRefundable(intent, terminalOrder, amount)
         if (providers.refunds(intent.provider) == null) refuse(PaymentsErrorCodes.PAYMENT_REFUND_NOT_SUPPORTED)
         if (intent.status != PaymentIntentStatus.SUCCEEDED) {
             refuse(PaymentsErrorCodes.PAYMENT_REFUND_INTENT_NOT_CONFIRMED)
@@ -173,6 +206,30 @@ class PaymentRefundOrders(
         if (intent.endToEndId == null) refuse(PaymentsErrorCodes.PAYMENT_REFUND_NOT_SUPPORTED)
         if (connections.current(intent.provider) == null) {
             refuse(PaymentsErrorCodes.PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED)
+        }
+    }
+
+    /**
+     * As recusas do estorno da venda Smart POS (E24 do M7), nesta ordem: provedor sem terminal; intenção não confirmada
+     * (inclusive a segura pendente); confirmada e segura, ou sem order enviada; provedor sem conexão; estorno que não é
+     * o total do confirmado, ou com devolução não recusada já pedida (a corrida de dois cai no disponível, sob a
+     * trava).
+     */
+    private fun requireCardRefundable(
+        intent: PaymentIntent,
+        order: IntentTerminalOrder,
+        amount: Money,
+    ) {
+        if (providers.terminals(intent.provider) == null) refuse(PaymentsErrorCodes.PAYMENT_REFUND_NOT_SUPPORTED)
+        if (intent.status != PaymentIntentStatus.SUCCEEDED) {
+            refuse(PaymentsErrorCodes.PAYMENT_REFUND_INTENT_NOT_CONFIRMED)
+        }
+        if (order.held || order.orderId == null) refuse(PaymentsErrorCodes.PAYMENT_REFUND_NOT_SUPPORTED)
+        if (connections.current(intent.provider) == null) {
+            refuse(PaymentsErrorCodes.PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED)
+        }
+        if (amount != intent.amount || refunds.committedAmount(intent.id) != Money.ZERO) {
+            refuse(PaymentsErrorCodes.PAYMENT_REFUND_PARTIAL_NOT_SUPPORTED)
         }
     }
 
@@ -202,6 +259,8 @@ class PaymentRefundOrders(
                     "Só um pagamento confirmado pode ser devolvido.",
                 PaymentsErrorCodes.PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED to
                     "O provedor do pagamento não está configurado e ligado para devolver.",
+                PaymentsErrorCodes.PAYMENT_REFUND_PARTIAL_NOT_SUPPORTED to
+                    "O estorno de cartão é só do valor total do pagamento, uma vez.",
             )
     }
 }
