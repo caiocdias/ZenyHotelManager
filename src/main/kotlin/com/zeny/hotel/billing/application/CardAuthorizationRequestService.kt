@@ -231,7 +231,7 @@ class CardAuthorizationRequestService(
         return CardReportOutcome.valueOf(payments.reportCardAuthorizationRelease(authorizationId, report).name)
     }
 
-    /** A pré-autorização do pedido [id] da conta [folioId], só se for do TEF (`404` de outra conta, `409` no Smart POS). */
+    /** A pré-autorização do pedido [id] da conta [folioId], só do TEF (`404` de outra conta, `409` no Smart POS). */
     private fun tefAuthorizationOf(
         folioId: FolioId,
         id: CardAuthorizationRequestId,

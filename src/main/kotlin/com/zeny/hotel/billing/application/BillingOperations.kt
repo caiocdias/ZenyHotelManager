@@ -1,7 +1,6 @@
 package com.zeny.hotel.billing.application
 
 import com.zeny.hotel.billing.BillingErrorCodes
-import com.zeny.hotel.billing.CardAuthorizationRequestId
 import com.zeny.hotel.billing.CardPreAuthorizationStatus
 import com.zeny.hotel.billing.FolioId
 import com.zeny.hotel.billing.FolioOwnerType
@@ -20,9 +19,6 @@ import com.zeny.hotel.billing.domain.TransactionCode
 import com.zeny.hotel.guests.CompanyId
 import com.zeny.hotel.guests.GuestsApi
 import com.zeny.hotel.hotel.HotelApi
-import com.zeny.hotel.payments.CardAuthorizationId
-import com.zeny.hotel.payments.CardAuthorizationStatus
-import com.zeny.hotel.payments.PaymentsApi
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.BusinessRuleException
 import com.zeny.hotel.shared.CurrentActor
@@ -50,8 +46,7 @@ class BillingOperations(
     private val store: BillingStore,
     private val ledger: PostingLedger,
     private val preAuthorizations: CardPreAuthorizationStore,
-    private val cardAuthorizationRequests: CardAuthorizationRequestStore,
-    private val payments: PaymentsApi,
+    private val activeCardAuthorizations: ActiveCardAuthorizationRequests,
     private val numbers: DocumentNumberGenerator,
     private val hotel: HotelApi,
     private val guests: GuestsApi,
@@ -103,28 +98,12 @@ class BillingOperations(
                 .unsettledOf(id)
                 .filter { it.statusAt(stamp.postedAt) != CardPreAuthorizationStatus.EXPIRED }
                 .map { it.id }
-        val activeRequests = activeCardAuthorizationRequests(id, stamp.postedAt)
+        val activeRequests = activeCardAuthorizations.of(id, stamp.postedAt)
         audit.track(BillingAudit.FOLIO, id.value) { folio.auditState() }
         folio.close(balance, active, stamp, activeRequests)
         store.flush()
         return folio.view(balance)
     }
-
-    /** Os pedidos de caução integrada da conta que ainda seguram valor no cartão (situação lida no `payments`). */
-    private fun activeCardAuthorizationRequests(
-        folioId: FolioId,
-        now: Instant,
-    ): List<CardAuthorizationRequestId> =
-        cardAuthorizationRequests
-            .allOf(folioId)
-            .filter {
-                val read = payments.cardAuthorization(CardAuthorizationId(it.cardAuthorizationId))
-                when (read?.status) {
-                    CardAuthorizationStatus.AUTHORIZED -> true
-                    CardAuthorizationStatus.PENDING -> read.reportExpiresAt.isAfter(now)
-                    else -> false
-                }
-            }.map { it.id }
 
     /** Confere um pagador novo (o atual, mesmo desativado depois, fica). */
     fun requirePayer(
