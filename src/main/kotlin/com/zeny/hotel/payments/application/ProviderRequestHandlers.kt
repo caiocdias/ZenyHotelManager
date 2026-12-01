@@ -1,5 +1,6 @@
 package com.zeny.hotel.payments.application
 
+import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.domain.PaymentProviderRequest
 import com.zeny.hotel.payments.domain.PaymentRefundStatus
@@ -61,6 +62,13 @@ class LocalRequestFailure(
         const val CAPABILITY_MISSING = "CAPABILITY_MISSING"
     }
 }
+
+/**
+ * A intenção dona do pedido: as operações dos handlers de intenção sempre a têm (o banco exige); sem ela o pedido não
+ * pode sair ([LocalRequestFailure.REQUEST_INVALID]).
+ */
+internal fun PaymentProviderRequest.requireIntent(): PaymentIntentId =
+    paymentIntentId ?: throw LocalRequestFailure(LocalRequestFailure.REQUEST_INVALID)
 
 /** Os handlers registrados, por operação; operação repetida impede o boot. A operação sem handler não é enviada. */
 @Component
@@ -131,7 +139,7 @@ class PixChargeRequestHandler(
     }
 
     private fun intentOf(request: PaymentProviderRequest) =
-        intents.intent(request.paymentIntentId) ?: throw LocalRequestFailure(LocalRequestFailure.REQUEST_INVALID)
+        intents.intent(request.requireIntent()) ?: throw LocalRequestFailure(LocalRequestFailure.REQUEST_INVALID)
 
     private fun capability(request: PaymentProviderRequest): PixChargeProvider =
         providers.pixCharges(request.provider) ?: throw LocalRequestFailure(LocalRequestFailure.CAPABILITY_MISSING)
@@ -284,10 +292,10 @@ class RefundRequestHandler(
     private fun targetOf(request: PaymentProviderRequest): Target {
         val refund =
             request.refundId?.let(refunds::refund) ?: throw LocalRequestFailure(LocalRequestFailure.REQUEST_INVALID)
-        val endToEndId = intents.intent(request.paymentIntentId)?.endToEndId
+        val endToEndId = intents.intent(request.requireIntent())?.endToEndId
         if (endToEndId != null) return Target.Pix(endToEndId, refund.amount, refund.status)
         val orderId =
-            intents.terminalOrder(request.paymentIntentId)?.orderId
+            intents.terminalOrder(request.requireIntent())?.orderId
                 ?: throw LocalRequestFailure(LocalRequestFailure.REQUEST_INVALID)
         return Target.Card(orderId, refund.amount, refund.status)
     }

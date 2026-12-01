@@ -4,6 +4,7 @@
 
 package com.zeny.hotel.payments.infrastructure.fake
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.application.NewTerminalOperation
@@ -16,6 +17,7 @@ import com.zeny.hotel.payments.application.PixPayment
 import com.zeny.hotel.payments.application.ProviderFailure
 import com.zeny.hotel.payments.application.ProviderRefundState
 import com.zeny.hotel.payments.application.ProviderRefundStatus
+import com.zeny.hotel.payments.application.TerminalCaptureMode
 import com.zeny.hotel.shared.Money
 import org.slf4j.Logger
 import org.springframework.http.HttpMethod
@@ -85,12 +87,17 @@ internal class RefundBody(
     @get:JsonProperty("valor") val value: String,
 )
 
-/** `POST /v1/orders`: o terminal, a referência e o valor em texto (`"50.00"`). Nenhum dado de cartão ou pessoal. */
+/**
+ * `POST /v1/orders`: o terminal, a referência e o valor em texto (`"50.00"`) e, só na pré-autorização, o
+ * `capture_mode: "manual"` (a venda não manda o campo). Nenhum dado de cartão ou pessoal.
+ */
+@JsonInclude(JsonInclude.Include.NON_NULL)
 internal class OrderBody(
     @get:JsonProperty("type") val type: String,
     @get:JsonProperty("external_reference") val externalReference: String,
     @get:JsonProperty("transactions") val transactions: Transactions,
     @get:JsonProperty("config") val config: Config,
+    @get:JsonProperty("capture_mode") val captureMode: String?,
 ) {
     class Transactions(
         @get:JsonProperty("payments") val payments: List<Payment>,
@@ -115,6 +122,7 @@ internal class OrderBody(
                 externalReference = op.operationId,
                 transactions = Transactions(listOf(Payment(pixAmount(op.amount)))),
                 config = Config(Point(op.terminalRef)),
+                captureMode = "manual".takeIf { op.capture == TerminalCaptureMode.MANUAL },
             )
     }
 }

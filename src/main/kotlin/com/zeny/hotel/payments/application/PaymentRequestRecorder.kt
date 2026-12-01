@@ -63,7 +63,9 @@ class PaymentRequestRecorder(
             markSent(result.remoteRef, now)
             val copyAndPaste = result.copyAndPaste
             if (operation == ProviderRequestOperation.CREATE_PIX_CHARGE && copyAndPaste != null) {
-                pixCharges.add(PixCharge(paymentIntentId, copyAndPaste, now))
+                pixCharges.add(
+                    PixCharge(checkNotNull(paymentIntentId) { "Cobrança Pix sem intenção" }, copyAndPaste, now),
+                )
             }
         }
 

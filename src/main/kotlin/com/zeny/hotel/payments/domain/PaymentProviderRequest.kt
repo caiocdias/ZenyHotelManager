@@ -1,5 +1,6 @@
 package com.zeny.hotel.payments.domain
 
+import com.zeny.hotel.payments.CardAuthorizationId
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentProviderEnvironment
@@ -17,10 +18,19 @@ import java.time.Instant
 import java.util.UUID
 
 /**
- * A escrita que um pedido leva ao provedor: criar a cobrança Pix, devolver um Pix ou iniciar a operação (a order) no
- * terminal Smart POS da intenção (E18 do M7: um pedido por intenção, com a referência da intenção).
+ * A escrita que um pedido leva ao provedor: criar a cobrança Pix, devolver um Pix, iniciar a operação (a order) no
+ * terminal Smart POS da intenção (E18 do M7: um pedido por intenção, com a referência da intenção) ou cancelá-la, e,
+ * da pré-autorização (E23 do M7, dono pré-autorização em vez de intenção), iniciar a order dela no terminal e
+ * cancelá-la.
  */
-enum class ProviderRequestOperation { CREATE_PIX_CHARGE, REFUND, START_TERMINAL_OPERATION, CANCEL_TERMINAL_OPERATION }
+enum class ProviderRequestOperation {
+    CREATE_PIX_CHARGE,
+    REFUND,
+    START_TERMINAL_OPERATION,
+    CANCEL_TERMINAL_OPERATION,
+    START_TERMINAL_AUTHORIZATION,
+    CANCEL_TERMINAL_AUTHORIZATION,
+}
 
 /** `SENT` e `DISMISSED` são finais; `FAILED` espera o `retry` ou o `dismiss` (D1 da E14 do M7). */
 enum class ProviderRequestStatus { PENDING, SENT, FAILED, DISMISSED }
@@ -39,6 +49,9 @@ enum class ProviderRequestStatus { PENDING, SENT, FAILED, DISMISSED }
  * grava é a persistência, por compare-and-set em transação própria, e a entidade só os reflete na leitura (salvo
  * [markInFlight], o espelho em memória). Toda gravação de resultado devolve o prazo.
  *
+ * O dono do pedido é a intenção ([paymentIntentId]) ou, nas duas operações da pré-autorização (E23 do M7), a
+ * pré-autorização ([cardAuthorizationId]): sempre exatamente um dos dois, fixo.
+ *
  * O `toString` não mostra a referência nem o id remoto.
  */
 @Entity
@@ -52,8 +65,10 @@ class PaymentProviderRequest private constructor(
     val operation: ProviderRequestOperation,
     @Column(name = "provider", nullable = false, updatable = false)
     private val providerValue: String,
-    @Column(name = "payment_intent_id", nullable = false, updatable = false)
-    private val paymentIntentIdValue: UUID,
+    @Column(name = "payment_intent_id", updatable = false)
+    private val paymentIntentIdValue: UUID?,
+    @Column(name = "card_authorization_id", updatable = false)
+    private val cardAuthorizationIdValue: UUID?,
     @Column(name = "refund_id", updatable = false)
     val refundId: UUID?,
     @Column(name = "idempotency_reference", nullable = false, updatable = false)
@@ -115,7 +130,11 @@ class PaymentProviderRequest private constructor(
 
     val provider: PaymentProviderCode get() = PaymentProviderCode(providerValue)
 
-    val paymentIntentId: PaymentIntentId get() = PaymentIntentId(paymentIntentIdValue)
+    /** A intenção dona do pedido; `null` no pedido da pré-autorização. */
+    val paymentIntentId: PaymentIntentId? get() = paymentIntentIdValue?.let(::PaymentIntentId)
+
+    /** A pré-autorização dona do pedido; `null` no pedido da intenção. */
+    val cardAuthorizationId: CardAuthorizationId? get() = cardAuthorizationIdValue?.let(::CardAuthorizationId)
 
     /**
      * A tomada para a escrita **só no objeto em memória**, com o [token], o prazo [until] e o [environment] da conexão:
@@ -259,7 +278,7 @@ class PaymentProviderRequest private constructor(
             reference: String,
             now: Instant,
         ): PaymentProviderRequest =
-            create(ProviderRequestOperation.CREATE_PIX_CHARGE, intentId, null, provider, reference, now)
+            create(ProviderRequestOperation.CREATE_PIX_CHARGE, intentId, null, null, provider, reference, now)
 
         /** O pedido de devolver a linha [refundId] da intenção, com a referência da devolução ([reference]). */
         fun refund(
@@ -269,7 +288,7 @@ class PaymentProviderRequest private constructor(
             reference: String,
             now: Instant,
         ): PaymentProviderRequest =
-            create(ProviderRequestOperation.REFUND, intentId, refundId, provider, reference, now)
+            create(ProviderRequestOperation.REFUND, intentId, null, refundId, provider, reference, now)
 
         /**
          * O pedido de iniciar a operação no terminal da intenção, com a referência dela ([reference], a que vai à order
@@ -281,7 +300,7 @@ class PaymentProviderRequest private constructor(
             reference: String,
             now: Instant,
         ): PaymentProviderRequest =
-            create(ProviderRequestOperation.START_TERMINAL_OPERATION, intentId, null, provider, reference, now)
+            create(ProviderRequestOperation.START_TERMINAL_OPERATION, intentId, null, null, provider, reference, now)
 
         /**
          * O pedido de cancelar no terminal a order da intenção vencida, com a referência do cancelamento ([reference],
@@ -293,11 +312,50 @@ class PaymentProviderRequest private constructor(
             reference: String,
             now: Instant,
         ): PaymentProviderRequest =
-            create(ProviderRequestOperation.CANCEL_TERMINAL_OPERATION, intentId, null, provider, reference, now)
+            create(ProviderRequestOperation.CANCEL_TERMINAL_OPERATION, intentId, null, null, provider, reference, now)
 
+        /**
+         * O pedido de iniciar a order de pré-autorização no terminal (E23 do M7), com a referência dela ([reference],
+         * o `external_reference` e a chave idempotente: gerada pelo servidor).
+         */
+        fun terminalAuthorization(
+            authorizationId: CardAuthorizationId,
+            provider: PaymentProviderCode,
+            reference: String,
+            now: Instant,
+        ): PaymentProviderRequest =
+            create(
+                ProviderRequestOperation.START_TERMINAL_AUTHORIZATION,
+                null,
+                authorizationId,
+                null,
+                provider,
+                reference,
+                now,
+            )
+
+        /** O pedido de cancelar no terminal a order da pré-autorização, com a referência do cancelamento. */
+        fun terminalAuthorizationCancel(
+            authorizationId: CardAuthorizationId,
+            provider: PaymentProviderCode,
+            reference: String,
+            now: Instant,
+        ): PaymentProviderRequest =
+            create(
+                ProviderRequestOperation.CANCEL_TERMINAL_AUTHORIZATION,
+                null,
+                authorizationId,
+                null,
+                provider,
+                reference,
+                now,
+            )
+
+        @Suppress("LongParameterList") // o dono (um dos dois), a devolução e os dados fixos do pedido
         private fun create(
             operation: ProviderRequestOperation,
-            intentId: PaymentIntentId,
+            intentId: PaymentIntentId?,
+            authorizationId: CardAuthorizationId?,
             refundId: UUID?,
             provider: PaymentProviderCode,
             reference: String,
@@ -309,7 +367,8 @@ class PaymentProviderRequest private constructor(
                 UuidV7.generate(),
                 operation,
                 provider.value,
-                intentId.value,
+                intentId?.value,
+                authorizationId?.value,
                 refundId,
                 reference,
                 now,

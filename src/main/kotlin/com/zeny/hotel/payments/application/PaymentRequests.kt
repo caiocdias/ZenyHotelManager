@@ -1,5 +1,6 @@
 package com.zeny.hotel.payments.application
 
+import com.zeny.hotel.payments.CardAuthorizationId
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.PaymentProviderCode
@@ -232,7 +233,8 @@ class PaymentRequests(
     ): ProviderRequestSummary {
         authorization.require(PaymentsPermissions.INTEGRATION_MANAGE)
         val request =
-            requests.findForUpdate(id)
+            // O pedido da pré-autorização não é desta API (D5 da E23 do M7): responde como inexistente.
+            requests.findForUpdate(id)?.takeIf { it.paymentIntentId != null }
                 ?: throw NotFoundException(
                     PaymentsErrorCodes.PAYMENT_REQUEST_NOT_FOUND,
                     "Pedido ao provedor de pagamento não encontrado.",
@@ -250,7 +252,7 @@ class PaymentRequests(
             id = id,
             operation = operation,
             provider = provider,
-            intentId = paymentIntentId,
+            intentId = checkNotNull(paymentIntentId) { "Pedido $id sem intenção" },
             refundId = refundId,
             status = status,
             attempts = attempts,
@@ -272,6 +274,7 @@ class PaymentRequests(
  * [tryClaimReconciliation], [renewForResend]) rodam cada um em transação própria e devolvem o `claim_token` novo, ou
  * `null` se o pedido não estava nas condições; os demais entram na transação de quem chama.
  */
+@Suppress("TooManyFunctions") // uma consulta ou compare-and-set por método
 interface PaymentProviderRequestStore {
     /**
      * Grava o pedido se o recurso ainda não tem um (`INSERT … ON CONFLICT DO NOTHING`) e devolve o gravado: o novo ou o
@@ -289,7 +292,16 @@ interface PaymentProviderRequestStore {
         operation: ProviderRequestOperation,
     ): PaymentProviderRequest?
 
-    /** Até [limit] pedidos com id maior que [after] (todos, sem ele), por id; com [status], só os nessa situação. */
+    /** O pedido da [operation] da pré-autorização [authorizationId], sem trava; `null` se não há (E23 do M7). */
+    fun findByAuthorization(
+        authorizationId: CardAuthorizationId,
+        operation: ProviderRequestOperation,
+    ): PaymentProviderRequest?
+
+    /**
+     * Até [limit] pedidos com id maior que [after] (todos, sem ele), por id; com [status], só os nessa situação. Só os
+     * pedidos de intenção: os da pré-autorização ficam fora (D5 da E23 do M7).
+     */
     fun page(
         status: ProviderRequestStatus?,
         after: UUID?,

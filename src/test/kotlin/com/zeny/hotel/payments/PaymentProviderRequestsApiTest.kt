@@ -6,6 +6,7 @@ import com.zeny.hotel.iam.TestGrant
 import com.zeny.hotel.payments.application.PaymentIntentStore
 import com.zeny.hotel.payments.application.PaymentProviderRequestStore
 import com.zeny.hotel.payments.application.PaymentRequests
+import com.zeny.hotel.payments.domain.PaymentIdentifiers
 import com.zeny.hotel.payments.domain.PaymentRetryPolicy
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import com.zeny.hotel.shared.PermissionCode
@@ -43,10 +44,10 @@ class PaymentProviderRequestsApiTest(
     @Autowired private val requests: PaymentRequests,
     @Autowired private val store: PaymentProviderRequestStore,
     @Autowired private val transactions: TransactionTemplate,
-    @Autowired jdbc: JdbcClient,
+    @Autowired private val jdbcClient: JdbcClient,
     @Autowired intents: PaymentIntentStore,
 ) {
-    private val fixtures = PaymentIntentFixtures(intents, transactions, jdbc)
+    private val fixtures = PaymentIntentFixtures(intents, transactions, jdbcClient)
 
     @Test
     fun `the list is paged by cursor, filters by status and shows no reference nor remote id`(): Unit =
@@ -147,6 +148,40 @@ class PaymentProviderRequestsApiTest(
         }
 
     @Test
+    fun authorizationRequestsHidden(): Unit =
+        with(iam) {
+            val manager = manager()
+            val visible = failedRequest()
+            val hidden = authorizationRequest()
+
+            val ids = pages("$PATH?limit=1", manager).map { UUID.fromString(it["id"].asString()) }
+            ids shouldContain visible
+            ids shouldNotContain hidden
+            pages(
+                "$PATH?status=PENDING&limit=50",
+                manager,
+            ).map { UUID.fromString(it["id"].asString()) } shouldNotContain
+                hidden
+
+            listOf("retry", "dismiss").forEach { action ->
+                withClue(action) {
+                    call(
+                        POST,
+                        "$PATH/$hidden/$action",
+                        asUser(manager),
+                    ).problem(NOT_FOUND, "PAYMENT_REQUEST_NOT_FOUND")
+                }
+            }
+            jdbcClient
+                .sql("SELECT status FROM payments.provider_request WHERE id = :id")
+                .param("id", hidden)
+                .query(String::class.java)
+                .single() shouldBe "PENDING"
+            fixtures.trail("payments.request.retry", hidden).shouldBeEmpty()
+            fixtures.trail("payments.request.dismiss", hidden).shouldBeEmpty()
+        }
+
+    @Test
     fun `an invalid status filter or cursor is 400`(): Unit =
         with(iam) {
             val manager = manager()
@@ -186,6 +221,35 @@ class PaymentProviderRequestsApiTest(
             request.recordFailure("VALIDATION", keepMark = true, temporary = false, now, PaymentRetryPolicy())
             store.save(request)
         }
+        return id
+    }
+
+    /** Um pedido da pré-autorização (sem intenção), gravado por SQL: nenhum caminho HTTP o cria. */
+    private fun authorizationRequest(): UUID {
+        val authorization = UuidV7.generate()
+        jdbcClient
+            .sql(
+                """
+                INSERT INTO payments.card_authorization (id, purpose, target_type, target_id, amount, mode, status,
+                    report_expires_at, created_at, updated_at, version)
+                VALUES (:id, 'test.deposit', 'test.target', gen_random_uuid(), 100.00, 'TEF', 'PENDING',
+                    now() + interval '1 day', now(), now(), 0)
+                """.trimIndent(),
+            ).param("id", authorization)
+            .update()
+        val id = UuidV7.generate()
+        jdbcClient
+            .sql(
+                """
+                INSERT INTO payments.provider_request (id, operation, provider, card_authorization_id,
+                    idempotency_reference, status, attempts, next_attempt_at, in_flight, created_at, updated_at, version)
+                VALUES (:id, 'START_TERMINAL_AUTHORIZATION', 'FAKE_PSP', :authorization, :reference, 'PENDING', 0, now(),
+                    false, now(), now(), 0)
+                """.trimIndent(),
+            ).param("id", id)
+            .param("authorization", authorization)
+            .param("reference", PaymentIdentifiers.newServerReference())
+            .update()
         return id
     }
 

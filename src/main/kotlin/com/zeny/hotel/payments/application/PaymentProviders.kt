@@ -108,8 +108,9 @@ interface TerminalProvider : ProviderCapability {
     /**
      * Envia ao terminal o pedido com a referência gerada pelo servidor (`external_reference` e chave idempotente
      * iguais a ela): repetir com a mesma referência nunca cria uma segunda order. Segue o contrato das escritas de
-     * [ProviderCapability]. A resposta que não é a do pedido (outra referência, outro terminal ou outro valor) é
-     * `UNKNOWN_OUTCOME`.
+     * [ProviderCapability]. A resposta que não é a do pedido (outra referência, outro terminal, outro valor ou outra
+     * captura) é `UNKNOWN_OUTCOME`. Com [TerminalCaptureMode.MANUAL] (a pré-autorização, E23 do M7), o adaptador sem
+     * captura manual recusa antes do HTTP (`CAPABILITY_MISSING`): nunca a envia como venda.
      */
     fun startOperation(op: NewTerminalOperation): TerminalOperationStatus
 
@@ -303,15 +304,22 @@ data class ProviderRefundStatus(
 }
 
 /**
+ * Como a order do terminal captura o valor (E23 do M7): [AUTOMATIC] é a venda (a captura é a aprovação); [MANUAL] é a
+ * pré-autorização, que reserva o valor e espera a captura ou o cancelamento.
+ */
+enum class TerminalCaptureMode { AUTOMATIC, MANUAL }
+
+/**
  * Um pedido novo ao terminal: a referência gerada pelo servidor ([operationId], `[a-z]{32}`; é o `external_reference`
- * e a chave idempotente), o id do terminal no adquirente ([terminalRef], o gravado na criação da intenção) e o valor
- * (positivo).
+ * e a chave idempotente), o id do terminal no adquirente ([terminalRef], o gravado na criação da intenção), o valor
+ * (positivo) e a captura ([capture]: a venda da E18 é [TerminalCaptureMode.AUTOMATIC]).
  */
 data class NewTerminalOperation(
     val operationId: String,
     val terminalRef: String,
     val amount: Money,
     val correlationRef: String,
+    val capture: TerminalCaptureMode = TerminalCaptureMode.AUTOMATIC,
 ) {
     init {
         require(ProviderIds.isServerReference(operationId)) { "Id do pedido fora do padrão do servidor" }
@@ -405,14 +413,21 @@ enum class TerminalOperationState {
 
     /** `refunded`: o pagamento `processed` reembolsado por inteiro (E24 do M7), com o reembolso. */
     REFUNDED,
+
+    /**
+     * A pré-autorização aprovada (E23 do M7): só com a captura [TerminalCaptureMode.MANUAL], sempre com o pagamento, e
+     * **não final**: a order ainda espera a captura ou o cancelamento.
+     */
+    AUTHORIZED,
 }
 
 /**
  * Uma order como o provedor a devolve (D3 da E18): o id dela, a nossa referência (`externalReference`, como o provedor
- * a devolveu, para quem concilia conferir), o terminal, a situação, se é final (só [TerminalOperationState.PENDING]
- * não é), o valor da operação, só quando aprovada ou reembolsada, o pagamento único e, só com o pagamento, o reembolso
- * único dele ([refund], E24 do M7; obrigatório e devolvido na reembolsada). Aprovada ou reembolsada sem pagamento,
- * pagamento sem uma delas, reembolsada sem o reembolso devolvido, ou reembolso sem pagamento, não existe
+ * a devolveu, para quem concilia conferir), o terminal, a situação, se é final (só [TerminalOperationState.PENDING] e
+ * [TerminalOperationState.AUTHORIZED] não são), a captura ([capture], lida da resposta), o valor da operação, só quando
+ * aprovada, autorizada ou reembolsada, o pagamento único e, só com o pagamento, o reembolso único dele ([refund], E24
+ * do M7; obrigatório e devolvido na reembolsada). Aprovada, autorizada ou reembolsada sem pagamento, pagamento sem uma
+ * delas, reembolsada sem o reembolso devolvido, reembolso sem pagamento, ou autorizada sem a captura manual, não existe
  * (`IllegalArgumentException`): o adaptador a trata como resposta ambígua. Nenhum campo de número de cartão: o id da
  * order e o do pagamento que parecem um PAN são recusados.
  */
@@ -425,6 +440,7 @@ data class TerminalOperationStatus(
     val amount: Money,
     val payment: TerminalPayment?,
     val refund: TerminalRefund? = null,
+    val capture: TerminalCaptureMode = TerminalCaptureMode.AUTOMATIC,
 ) {
     init {
         require(ProviderIds.isOrderId(orderId) && !CardNumbers.looksLikeCardNumber(orderId)) {
@@ -435,7 +451,10 @@ data class TerminalOperationStatus(
         }
         require(ProviderIds.isRemoteTerminalId(terminalRef)) { "Id do terminal fora do padrão" }
         require(amount.isPositive()) { "Valor da operação não positivo" }
-        require(final == (state != TerminalOperationState.PENDING)) { "Final incoerente com a situação" }
+        require(final == (state !in OPEN)) { "Final incoerente com a situação" }
+        require(state != TerminalOperationState.AUTHORIZED || capture == TerminalCaptureMode.MANUAL) {
+            "Autorizada sem captura manual"
+        }
         require((state in WITH_PAYMENT) == (payment != null)) { "Pagamento incoerente com a situação" }
         require(refund == null || payment != null) { "Reembolso sem pagamento" }
         require((state == TerminalOperationState.REFUNDED) == (refund?.state == ProviderRefundState.REFUNDED)) {
@@ -445,7 +464,11 @@ data class TerminalOperationStatus(
 
     private companion object {
         const val MAX_REFERENCE = 64
-        val WITH_PAYMENT = setOf(TerminalOperationState.APPROVED, TerminalOperationState.REFUNDED)
+        val WITH_PAYMENT =
+            setOf(TerminalOperationState.APPROVED, TerminalOperationState.REFUNDED, TerminalOperationState.AUTHORIZED)
+
+        /** As situações em que a order ainda espera: o terminal ou, na pré-autorização, a captura ou o cancelamento. */
+        val OPEN = setOf(TerminalOperationState.PENDING, TerminalOperationState.AUTHORIZED)
     }
 }
 

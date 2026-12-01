@@ -1,7 +1,10 @@
+@file:Suppress("TooManyFunctions") // um leitor por parte da order, todos do mesmo protocolo
+
 package com.zeny.hotel.payments.infrastructure.fake
 
 import com.zeny.hotel.payments.application.ProviderIds
 import com.zeny.hotel.payments.application.ProviderRefundState
+import com.zeny.hotel.payments.application.TerminalCaptureMode
 import com.zeny.hotel.payments.application.TerminalOperationState
 import com.zeny.hotel.payments.application.TerminalOperationStatus
 import com.zeny.hotel.payments.application.TerminalPayment
@@ -31,20 +34,33 @@ internal fun ordersOf(tree: JsonNode?): List<TerminalOperationStatus>? {
  * `processed` com exatamente um pagamento `processed` (tentativas anteriores recusadas ou falhas não contam; qualquer
  * outra situação de pagamento a torna ambígua) é `APPROVED`; `refunded` com exatamente um pagamento `processed` ou
  * `refunded` e o reembolso dele processado, do valor inteiro do pagamento, é `REFUNDED` (E24 do M7); `failed` é
- * `DECLINED`; `canceled` e `expired` são `CANCELED`. Os reembolsos (`transactions.refunds[]`): nenhum ou um, só com
- * pagamento (em andamento ou recusado na `processed`; processado na `refunded`). Qualquer outra situação (inclusive
- * `action_required`), campo fora do formato, aprovada sem pagamento, pagamento sem aprovada, mais de um reembolso ou
- * reembolso fora do formato: `null`.
+ * `DECLINED`; `canceled` e `expired` são `CANCELED`; `action_required` com `status_detail: waiting_capture`, o
+ * `capture_mode: manual` ecoado e exatamente um pagamento `action_required`/`waiting_capture` é `AUTHORIZED` (a
+ * pré-autorização, E23 do M7; o `capture_mode` ausente é `automatic`, e outro valor é ambíguo). Os reembolsos
+ * (`transactions.refunds[]`): nenhum ou um, só com pagamento (em andamento ou recusado na `processed`; processado na
+ * `refunded`). Qualquer outra situação (inclusive qualquer outro `action_required`), campo fora do formato, aprovada
+ * sem pagamento, pagamento sem aprovada, mais de um reembolso ou reembolso fora do formato: `null`.
  */
 @Suppress("ComplexCondition") // cada parte ambígua derruba a order
 internal fun orderOf(tree: JsonNode?): TerminalOperationStatus? {
-    val state = tree?.let { orderStateOf(it.text("status")) }
+    val capture = tree?.let(::captureOf)
+    val state = if (tree != null && capture != null) orderStateOf(tree, capture) else null
     val approval = if (tree != null && state != null) approvalOf(tree, state) else null
     val refunds = tree?.let(::refundsOf)
-    return if (tree != null && state != null && approval != null && refunds != null) {
-        statusOf(tree, state, approval.payment, refunds.refund)
+    return if (tree != null && capture != null && state != null && approval != null && refunds != null) {
+        statusOf(tree, state, capture, approval.payment, refunds.refund)
     } else {
         null
+    }
+}
+
+/** O `capture_mode` da order: ausente é `automatic`; `manual` é a pré-autorização; outro valor é ambíguo (`null`). */
+private fun captureOf(tree: JsonNode): TerminalCaptureMode? {
+    val field = tree.get("capture_mode")?.takeUnless { it.isNull } ?: return TerminalCaptureMode.AUTOMATIC
+    return when (field.takeIf { it.isString }?.asString()) {
+        "automatic" -> TerminalCaptureMode.AUTOMATIC
+        "manual" -> TerminalCaptureMode.MANUAL
+        else -> null
     }
 }
 
@@ -92,7 +108,18 @@ private fun approvalOf(
     tree: JsonNode,
     state: TerminalOperationState,
 ): Approval? {
-    val payments = paymentsOf(tree) ?: return null
+    val payments = paymentsOf(tree)
+    return when {
+        payments == null -> null
+        state == TerminalOperationState.AUTHORIZED -> authorizedApprovalOf(payments)
+        else -> settledApprovalOf(payments, state)
+    }
+}
+
+private fun settledApprovalOf(
+    payments: List<JsonNode>,
+    state: TerminalOperationState,
+): Approval? {
     val refunded = state == TerminalOperationState.REFUNDED
     // Na order reembolsada, o pagamento aprovado pode já vir `refunded`.
     val paidStates = if (refunded) REFUNDED_ORDER_PAID_STATES else APPROVED_ORDER_PAID_STATES
@@ -108,6 +135,16 @@ private fun approvalOf(
     }
 }
 
+/** A order autorizada tem exatamente um pagamento, `action_required` com `waiting_capture`; o resto é ambíguo. */
+private fun authorizedApprovalOf(payments: List<JsonNode>): Approval? =
+    payments
+        .singleOrNull()
+        ?.takeIf { it.text("status") == "action_required" && it.text("status_detail") == WAITING_CAPTURE }
+        ?.let(::paymentOf)
+        ?.let(::Approval)
+
+private const val WAITING_CAPTURE = "waiting_capture"
+
 /** A situação do pagamento aprovado numa order `processed`. */
 private val APPROVED_ORDER_PAID_STATES = setOf("processed")
 
@@ -121,6 +158,7 @@ private val UNPAID_STATES = setOf("rejected", "failed")
 private fun statusOf(
     tree: JsonNode,
     state: TerminalOperationState,
+    capture: TerminalCaptureMode,
     payment: TerminalPayment?,
     refund: TerminalRefund?,
 ): TerminalOperationStatus? {
@@ -130,26 +168,56 @@ private fun statusOf(
     val amount = money(tree.text("total_amount")) ?: return null
     // A order reembolsada devolveu o pagamento por inteiro: um reembolso de outro valor é ambíguo.
     if (state == TerminalOperationState.REFUNDED && refund?.amount != payment?.amount) return null
+    // A pré-autorização ainda não capturada não tem o que reembolsar.
+    if (state == TerminalOperationState.AUTHORIZED && refund != null) return null
     return TerminalOperationStatus(
         orderId = id,
         externalReference = externalReference,
         terminalRef = terminalRef,
         state = state,
-        final = state != TerminalOperationState.PENDING,
+        final = state != TerminalOperationState.PENDING && state != TerminalOperationState.AUTHORIZED,
         amount = amount,
         payment = payment,
         refund = refund,
+        capture = capture,
     )
 }
 
-private fun orderStateOf(status: String?): TerminalOperationState? =
-    when (status) {
-        "created", "at_terminal" -> TerminalOperationState.PENDING
-        "processed" -> TerminalOperationState.APPROVED
-        "failed" -> TerminalOperationState.DECLINED
-        "canceled", "expired" -> TerminalOperationState.CANCELED
-        "refunded" -> TerminalOperationState.REFUNDED
-        else -> null
+private fun orderStateOf(
+    tree: JsonNode,
+    capture: TerminalCaptureMode,
+): TerminalOperationState? =
+    when (tree.text("status")) {
+        "created", "at_terminal" -> {
+            TerminalOperationState.PENDING
+        }
+
+        "processed" -> {
+            TerminalOperationState.APPROVED
+        }
+
+        "failed" -> {
+            TerminalOperationState.DECLINED
+        }
+
+        "canceled", "expired" -> {
+            TerminalOperationState.CANCELED
+        }
+
+        "refunded" -> {
+            TerminalOperationState.REFUNDED
+        }
+
+        // A pré-autorização aprovada só existe com a captura manual ecoada; qualquer outro action_required é ambíguo.
+        "action_required" -> {
+            TerminalOperationState.AUTHORIZED.takeIf {
+                capture == TerminalCaptureMode.MANUAL && tree.text("status_detail") == WAITING_CAPTURE
+            }
+        }
+
+        else -> {
+            null
+        }
     }
 
 /** Os pagamentos da order (nenhum numa order recém-criada); `null` se `transactions.payments` não é uma lista. */
