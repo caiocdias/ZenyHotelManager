@@ -1,6 +1,6 @@
 # Roadmap — M7 Pagamentos integrados e fiscal
 
-> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-11-30
+> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-01
 >
 > Marco 7 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · anterior: [M6 — Operação diária e fechamento](roadmap-m6-operacao-fechamento.md) · próximo: [M8 — Restaurante, distribuição e inauguração](roadmap-m8-restaurante-distribuicao.md)
 >
@@ -201,7 +201,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E20 | Token de cartão para garantia | #concluida | E03 | Token do provedor para garantia de reserva, sem PAN (RF-PAG-04, H14 d) |
 | E19 | Pré-autorização e captura de cartão no TEF | #concluida | E03, E18, E22 | Pré-autorização TEF reportada pelo cliente, captura total ou parcial com liberação da sobra e liberação sem captura, no `payments` (H13, H18) |
 | E24 | Cancelamento e estorno de cartão Smart POS com aprovação | #concluida | E17, E22 | Estorno da venda Smart POS pela conta, com aprovação; cancelamento da order vencida no terminal; `refundSupport` do Smart POS (H18, H19) |
-| E25 | Estorno de cartão TEF com aprovação | #em-andamento | E24 | Estorno da venda TEF reportado pelo cliente em duas fases, pela conta com aprovação; `refundSupport` do TEF (H19) |
+| E25 | Estorno de cartão TEF com aprovação | #concluida | E24 | Estorno da venda TEF reportado pelo cliente em duas fases, pela conta com aprovação; `refundSupport` do TEF (H19) |
 | E23 | Pré-autorização e captura no Smart POS | #pendente | E19, E24 | Pré-autorização, captura e liberação pela porta do terminal e pelo `FAKE_PSP` (H18) |
 | E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16, E17, E18, E19, E22, E23, E24, E25 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
 | E05 | Conciliação de pagamentos | #pendente | E02, E03, E18, E22 | Transações do provedor × pagamentos, com divergências destacadas |
@@ -1306,7 +1306,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E25 — Estorno de cartão TEF com aprovação — #em-andamento
+## E25 — Estorno de cartão TEF com aprovação — #concluida
 
 **Objetivo:** estornar a venda TEF a partir da conta, como ação sensível com aprovação, pelo pedido de reembolso integrado, com o estorno reportado pelo cliente em duas fases (H14 a, H19).
 
@@ -1323,9 +1323,9 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Critérios de aceite:**
 
-- [ ] Estorno TEF sem aprovação → `403 APPROVAL_REQUIRED`; com aprovação, auditado com solicitante e aprovador.
-- [ ] O reporte do estorno é idempotente por terminal e NSU, e o aprovado depois de o estorno vencer vira divergência registrada, sem linha de reembolso na conta.
-- [ ] Build, testes e verificação do contrato oficiais passam.
+- [x] Estorno TEF sem aprovação → `403 APPROVAL_REQUIRED`; com aprovação, auditado com solicitante e aprovador.
+- [x] O reporte do estorno é idempotente por terminal e NSU, e o aprovado depois de o estorno vencer vira divergência registrada, sem linha de reembolso na conta.
+- [x] Build, testes e verificação do contrato oficiais passam.
 
 **Validação obrigatória:**
 
@@ -1346,12 +1346,34 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- **Estado em 2026-12-01:** `#concluida` no décimo lote do M7 (cadeia automática, sessão não interativa).
+- Plano: `docs/superpowers/plans/2026-12-01-m7-pagamentos-fiscal-e25.md`, 3 fatias. Revisão de arquitetura (`revisor-arquitetura`, opus): **aprovado com notas** na rodada 0, 0 Crítico; 4 Importantes e 5 Menores aplicados no plano sem re-revisão (I1: o `card-result` do estorno aceita quem pediu o estorno, além de `billing.payments.refund`; I2: descrições do contrato que ficariam erradas; I3: quatro testes existentes que mudam pela H14 c; I4: alternativas descartadas na §12.2).
+- Commits (`ee89ef8..e49c6a2` e o commit de fechamento; tag e plano em `4350180`, `ee89ef8`; antes da etapa, a E24 foi integrada na `main` em `64ed501`):
+  - Task 1 (estorno TEF pedido no `payments` sem pedido ao provedor, `payments.tef_refund` com o prazo de `zeny.payments.tef.intent-validity`, `CLIENT_REPORT`, `expiresAt`, vencimento pelo `payments-tef-expiry`): `c6d77dd`;
+  - Task 2 (reporte em duas fases `reportCardRefundResult`, `payments.tef_refund_report` *append-only*, par terminal+NSU entre as três tabelas de reporte, aprovado tardio como `REFUNDED_AFTER_FAILURE`): `8ddb89a`, `49febaf` (trilha do vencimento);
+  - Task 3 (`refundSupport` do TEF `SUPPORTED`, `POST …/refund-requests/{id}/card-result`, `REFUND_REQUEST_NOT_TEF`, H14 c para o TEF, contrato, §12.2, §13 e matriz): `0f5e136`;
+  - fim da etapa: `f9e2c01` (testador), `e49c6a2` (correção da revisão final).
+- Revisão final (`ee89ef8..0f5e136`, `revisor-seguranca`, opus): **aprovado com ressalvas**, 0 Crítico, 2 Importantes e 6 Menores. I1 (depois de um aprovado tardio, o reembolsável voltava e um segundo estorno da mesma venda passaria) corrigido em `e49c6a2`: a intenção com estorno aprovado depois da falha recusa novo estorno (`PAYMENT_REFUND_NOT_SUPPORTED`) e o `refundSupport` dela vira `NOT_SUPPORTED`, o que libera o `/refund` manual para registrar o dinheiro que já saiu. I2 (`Riscos:` sem dado de cartão) coberto pelo testador. M1 (oráculo 404/403 no `card-result`), M4 (descrições dos schemas) e M5 (custo da §12.2) corrigidos em `e49c6a2`; M2 e M3 na "Dívida"; M6 (Task 3 sem RED isolado) aceito como processo. Sem Crítico, sem re-revisão: o orquestrador conferiu no diff. Testador de etapa (opus): 9 testes de ataque (`TefRefundAttackTest`), nenhum defeito de produção.
+- Critérios verificados:
+  - estorno TEF sem aprovação → `403 APPROVAL_REQUIRED`; com aprovação, `201` com `provider.sending = CLIENT_REPORT` e `provider.expiresAt`, auditado com solicitante e aprovador; parcial → `422 REFUND_PARTIAL_NOT_SUPPORTED` antes da aprovação; quem pediu reporta sem `billing.payments.refund`, outro operador sem ela → `403`: `TefRefundRequestTest`, `TefRefundAttackTest`;
+  - o reporte é idempotente por terminal e NSU (replay devolve o mesmo `outcome`, sem segundo `PaymentRefunded` nem segunda linha); o par já gravado como venda, captura, pré-autorização ou liberação → `409 CARD_REPORT_CONFLICT`, nos dois sentidos; o aprovado depois de o estorno vencer vira `DISCREPANCY` com a divergência `REFUNDED_AFTER_FAILURE`, sem linha de reembolso na conta, e barra novo estorno: `TefRefundReportTest`, `TefRefundPairAcrossKindsTest`, `TefRefundReportConcurrencyTest`, `TefRefundExpiryTest`, `TefRefundLateApprovalTest`, `TefRefundRequestTest`, `TefRefundAttackTest`;
+  - `/refund` manual de recebimento TEF → `422 REFUND_REQUIRES_PROVIDER`; aceito com o TEF desligado ou depois do aprovado tardio: `IntegratedManualRefundTest`, `TefRefundRequestTest`;
+  - migrações só aditivas sobre linhas existentes, *append-only*, sem coluna de PAN: `TefRefundMigrationTest`, `TefRefundReportMigrationTest`;
+  - gate `./gradlew build` no `0f5e136`: BUILD SUCCESSFUL in 37m 14s, 6040 testes, 0 falhas; no `e49c6a2` (depois da correção): BUILD SUCCESSFUL in 35m 1s, 6053 testes, 0 falhas, 0 ignorados (o HEAD que entra na `main` só acrescenta docs a ele); `check-api-breaking.sh main` sem `ERR`; `check_test_integrity.py --base ee89ef8` sem apontamento (aviso `MERGE_IGNORADO` do merge da E24, justificado pela revisão); `osv-scanner` 2.7.1 (`-L` nos dois lockfiles): 430 + 74 pacotes, "No issues found", lockfiles sem mudança.
+- Decisões para o usuário (tomadas pela opção recomendada e revisáveis):
+  - **Estorno TEF como devolução sem pedido ao provedor**, com prazo de reporte (`payments.tef_refund`, o mesmo `zeny.payments.tef.intent-validity`) e reporte em tabela própria (`payments.tef_refund_report`); alternativas descartadas na §12.2 (coluna em `payments.refund`; `card_transaction` com `kind = REFUND`; chave própria do prazo). Custo: duas tabelas *append-only* em produção.
+  - **Permissão do `card-result` do estorno:** `billing.payments.refund` ou quem pediu aquele estorno (a aprovação do pedido já cobriu a ação); descartadas só `refund` (o `403` desfaria no terminal o estorno de quem pediu com aprovação) e `receive` (como a venda). Custo: o solicitante sem a permissão reporta o resultado.
+  - **Recusa no terminal encerra a devolução:** tentar de novo é pedido novo com nova aprovação.
+  - **Aprovado tardio barra novo estorno** (I1 da revisão final) e libera o `/refund` manual para registrar o dinheiro que já saiu. Custo: um estorno legítimo depois de um aprovado tardio exige o manual.
+  - **O NSU do `card-result` do estorno é o do estorno, não o da venda** (um terminal+NSU é uma operação só, E19). Custo: se o TEF escolhido reusar o NSU da venda, todo estorno dá `409 CARD_REPORT_CONFLICT` até a E10.
+  - **Trilha do reporte só no `payments`** (`payments.refund.card-report`, com quem reportou), como a venda TEF da E03; o `billing` não grava entrada própria (o plano dizia `billing.refund-request.card-result`).
+  - **Custos aceitos** (§12.2, E25): o rollback da `api` não vence nem lê o estorno TEF; o aprovado na janela até a rodada do job fica `RECORDED`; o segundo aprovado por outro NSU fica só como reporte `DISCREPANCY`; a corrida do par entre três tabelas fica para a E05; o estorno recusado não tem caminho manual (como Pix e Smart POS); o recebimento TEF reembolsado à mão antes da E25 só é protegido pelo "só total" e pelo reembolsável do `billing`.
+- Dívida: M2 (`TefSwitchTestSupport` troca `tef.enabled` por reflexão num campo `final` do contexto compartilhado: frágil diante da JEP 500 e de leitura assíncrona; trocar por interruptor de teste ou contexto próprio); M3 (o despacho TEF de `requestRefund`/`sendRefund`/`refund` ficou no `PaymentIntentService` em vez de `PaymentRefundOrders`). Não atacado pelo testador: o estorno da captura TEF da E19 pela conta (a captura do `billing` ainda cria intenção `MANUAL`; o `payments` cobre a captura em `TefRefundOrdersTest`; caminho ponta a ponta na E04); a ordem 404/403 (corrigida depois, com teste do desenvolvedor).
+- Notas para a próxima etapa:
+  - **E23:** nada do estorno TEF muda a pré-autorização Smart POS; o `CANCEL_TERMINAL_OPERATION` da E24 continua por intenção.
+  - **E04:** a caução TEF capturada se estorna pelo pedido de reembolso integrado (a intenção de captura é `SUPPORTED`), só total.
+  - **E05:** os reportes `DISCREPANCY` de `payments.tef_refund_report` (aprovado tardio e segundo aprovado por outro NSU); a corrida do par entre `card_transaction`, `card_authorization_report` e `tef_refund_report`; o estorno recusado sem caminho manual.
+  - **E10:** se o TEF escolhido dá NSU novo ao estorno ou reusa o da venda (custo (h) da §12.2).
 
 ---
 
@@ -1948,3 +1970,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-11-29 (orquestrador, oitavo lote, cadeia automática): E19 `#concluida` (pré-autorização e captura de cartão no TEF, no `payments`); heap dos testes em 3g.
 - 2026-11-30 (orquestrador, nono lote, cadeia automática): H19 decidida por delegação do usuário: a E24 foi dividida por modo (fica com o Smart POS) e a etapa nova E25 (estorno de cartão TEF com aprovação) criada; a E04 e a E10 passam a depender dela. O M7 passa a ter 25 etapas. E24 `#em-andamento`. Nenhuma tag de etapa não executada mudou.
 - 2026-11-30 (orquestrador, nono lote, cadeia automática): E24 `#concluida` (cancelamento da order vencida e estorno de cartão Smart POS com aprovação).
+- 2026-12-01 (orquestrador, décimo lote, cadeia automática): a E24, concluída no nono lote, integrada na `main` (`64ed501`) depois do gate do fechamento interrompido; E25 `#concluida` (estorno de cartão TEF com aprovação, reportado pelo cliente em duas fases). Nenhuma tag de etapa não executada mudou.
