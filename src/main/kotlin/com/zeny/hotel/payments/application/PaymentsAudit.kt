@@ -65,6 +65,9 @@ object PaymentsAudit {
     const val REPORT_TEF_REFUND = "payments.refund.card-report"
     const val TEF_REFUND_REPORT = "payments.tef-refund-report"
 
+    /** O estorno TEF vencido sem reporte pelo job `payments-tef-expiry` (E25 do M7; ator: o sistema). */
+    const val EXPIRE_TEF_REFUND = "payments.refund.expire"
+
     /** A configuração de um provedor integrado; o id da entidade na trilha é o código do provedor. */
     const val PROVIDER_SETTINGS = "payments.provider-settings"
     const val UPDATE_PROVIDER_SETTINGS = "payments.provider-settings.update"

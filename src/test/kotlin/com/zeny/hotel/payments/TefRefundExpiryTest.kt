@@ -43,6 +43,22 @@ class TefRefundExpiryTest(
     }
 
     @Test
+    fun `the expiry is audited with the refund requested before and failed after`() {
+        val sale = support.confirmedSale()
+        val refund = payments.requestRefund(sale, support.total())
+
+        clock.ahead(Duration.ofMinutes(16)) { job.run() }
+
+        jdbc
+            .sql(
+                "SELECT concat(CAST(before_state ->> 'status' AS text), '>', CAST(after_state ->> 'status' AS text)) " +
+                    "FROM audit.audit_entry WHERE action = 'payments.refund.expire' AND entity_id = :refund",
+            ).param("refund", refund.refundId.toString())
+            .query(String::class.java)
+            .list() shouldBe listOf("REQUESTED>FAILED")
+    }
+
+    @Test
     fun `a refund whose deadline has not passed stays requested`() {
         val sale = support.confirmedSale()
         val refund = payments.requestRefund(sale, support.total())

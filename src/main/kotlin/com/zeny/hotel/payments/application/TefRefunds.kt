@@ -113,19 +113,26 @@ class TefRefunds(
      * Vence a devolução [refundId] se ela ainda está `REQUESTED` e com o prazo passado, com [EXPIRED_CODE] e o
      * [com.zeny.hotel.payments.PaymentRefundFailed] da devolução. Trava a intenção e depois a devolução (a ordem do
      * pedido e do reporte) e confere de novo sob a trava. Devolve se venceu agora; já final, de prazo futuro ou sem
-     * prazo (não é estorno TEF), nada muda e devolve `false`.
+     * prazo (não é estorno TEF), nada muda e devolve `false`. Auditada (ator: o sistema), com o retrato da devolução.
      */
+    @Audited(PaymentsAudit.EXPIRE_TEF_REFUND)
     @Transactional
     fun expire(refundId: UUID): Boolean {
         val now = clock.instant().truncatedTo(ChronoUnit.MICROS)
-        val intentId = refunds.refund(refundId)?.intentId ?: return false
-        checkNotNull(intents.intentForUpdate(intentId)) { "Intenção de pagamento $intentId inexistente" }
+        val intentId = refunds.refund(refundId)?.intentId
+        intentId?.let { checkNotNull(intents.intentForUpdate(it)) { "Intenção de pagamento $it inexistente" } }
         val expiresAt = store.expiresAt(refundId)
-        val refund = refunds.refundForUpdate(refundId)
+        val refund = intentId?.let { refunds.refundForUpdate(refundId) }
         val overdue =
             expiresAt != null && expiresAt <= now && refund?.status == PaymentRefundStatus.REQUESTED
-        if (overdue) paymentRefunds.fail(refundId, EXPIRED_CODE, now)
-        return overdue
+        if (!overdue) {
+            audit.noChanges()
+            return false
+        }
+        // A devolução é relida no fim: o retrato de depois é o que a recusa gravou.
+        audit.track(PaymentsAudit.REFUND, refundId) { refunds.refund(refundId)?.auditState() }
+        paymentRefunds.fail(refundId, EXPIRED_CODE, now)
+        return true
     }
 
     /** As devoluções `REQUESTED` de prazo vencido em [now], até [limit] (ver [TefRefundStore.overdue]). */
