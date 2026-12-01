@@ -84,6 +84,7 @@ interface CardAuthorizationReportStore {
 class CardAuthorizations(
     private val authorizations: CardAuthorizationStore,
     private val reports: CardAuthorizationReportStore,
+    private val refundReports: TefRefundReportStore,
     private val transactions: CardTransactionStore,
     private val intents: PaymentIntentStore,
     private val providers: PaymentProviders,
@@ -329,7 +330,8 @@ class CardAuthorizations(
 
     /**
      * Um terminal e um NSU são uma operação só no terminal: o par do [report] já gravado como transação de cartão
-     * (venda ou captura) ou no outro tipo de reporte que não [kind] é `409 CARD_REPORT_CONFLICT`, sem gravar nada.
+     * (venda ou captura), no outro tipo de reporte que não [kind] ou como reporte de estorno TEF (E25 do M7) é `409
+     * CARD_REPORT_CONFLICT`, sem gravar nada.
      */
     private fun requireNotInAnotherKind(
         report: CardReport,
@@ -340,7 +342,8 @@ class CardAuthorizations(
             CardTransactionKind.entries.any { transactions.find(report.terminalId, nsu, it) != null } ||
                 CardAuthorizationReportKind.entries.any {
                     it != kind && reports.find(report.terminalId, nsu, it) != null
-                }
+                } ||
+                refundReports.find(report.terminalId, nsu) != null
         if (elsewhere) throw conflict()
     }
 

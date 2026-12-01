@@ -142,10 +142,10 @@ sealed interface ExpiryProof {
 /**
  * A [PaymentsApi] (H1 do M3): grava a intenção pendente, submete-a ao provedor e aplica o resultado; confirmada,
  * publica [PaymentSucceeded] na transação (o outbox o entrega depois do commit). A cobrança Pix é delegada ao
- * [PaymentPixCharges] (E02 do M7), a devolução de um Pix recebido ao [PaymentRefundOrders] (E16 do M7), o cartão TEF
- * ao [CardPayments] (E03 do M7), o token de cartão para garantia ao [CardTokens] (E20 do M7), a pré-autorização de
- * cartão ao [CardAuthorizations] (E19 do M7), e o vencimento com prova ([expire]) é chamado pela verificação da
- * cobrança. Sem conferir permissão; auditada.
+ * [PaymentPixCharges] (E02 do M7), a devolução de um Pix recebido ao [PaymentRefundOrders] (E16 do M7), o estorno TEF
+ * ao [TefRefunds] e o reporte dele ao [TefRefundReports] (E25 do M7), o cartão TEF ao [CardPayments] (E03 do M7), o
+ * token de cartão para garantia ao [CardTokens] (E20 do M7), a pré-autorização de cartão ao [CardAuthorizations] (E19
+ * do M7), e o vencimento com prova ([expire]) é chamado pela verificação da cobrança. Sem conferir permissão; auditada.
  */
 @Service
 @Suppress("LongParameterList", "TooManyFunctions") // as portas da intenção; a cobrança Pix e a devolução delegadas
@@ -166,6 +166,7 @@ class PaymentIntentService(
     private val cardAuthorizations: CardAuthorizations,
     private val providerRequests: PaymentRequests,
     private val tefRefunds: TefRefunds,
+    private val tefRefundReports: TefRefundReports,
 ) : PaymentsApi {
     @Audited(PaymentsAudit.START_INTENT)
     @Transactional
@@ -304,6 +305,11 @@ class PaymentIntentService(
     }
 
     override fun refund(refundId: UUID): RefundView? = tefRefunds.find(refundId) ?: refundOrders.refund(refundId)
+
+    override fun reportCardRefundResult(
+        refundId: UUID,
+        report: CardReport,
+    ): CardReportOutcome = tefRefundReports.report(refundId, report)
 
     override fun refundSupport(intentId: PaymentIntentId): RefundSupport = refundOrders.support(intentId)
 

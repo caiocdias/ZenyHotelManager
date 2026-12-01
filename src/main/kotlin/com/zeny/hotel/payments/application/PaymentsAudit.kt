@@ -58,6 +58,13 @@ object PaymentsAudit {
     /** A observação do provedor aplicada a uma devolução (ator: o sistema; D3 da E16 do M7). */
     const val APPLY_REFUND = "payments.refund.apply"
 
+    /**
+     * O resultado do estorno TEF reportado pelo terminal (E25 do M7; ator: quem reportou); a entidade é o reporte
+     * gravado, com quem reportou no retrato.
+     */
+    const val REPORT_TEF_REFUND = "payments.refund.card-report"
+    const val TEF_REFUND_REPORT = "payments.tef-refund-report"
+
     /** A configuração de um provedor integrado; o id da entidade na trilha é o código do provedor. */
     const val PROVIDER_SETTINGS = "payments.provider-settings"
     const val UPDATE_PROVIDER_SETTINGS = "payments.provider-settings.update"

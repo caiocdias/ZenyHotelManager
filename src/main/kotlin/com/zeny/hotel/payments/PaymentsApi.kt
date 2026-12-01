@@ -106,6 +106,30 @@ interface PaymentsApi {
     fun refund(refundId: UUID): RefundView?
 
     /**
+     * Aplica o [report] do terminal ao estorno TEF [refundId] pedido por [requestRefund] (E25 do M7), no contrato de
+     * duas fases (como [reportCardResult]: o cliente só dá o estorno por feito depois de a resposta dizer que ele foi
+     * gravado), idempotente por terminal e NSU normalizados: o mesmo reporte de novo devolve o mesmo resultado, sem
+     * segundo efeito nem evento. Trava a intenção e depois a devolução (a ordem do pedido e do vencimento pelo job).
+     * Aprovado com a devolução `REQUESTED` (também com o prazo do reporte passado e o job ainda não rodado): grava o
+     * reporte e confirma a devolução, com [PaymentRefunded] no outbox ([CardReportOutcome.RECORDED]). Aprovado com a
+     * devolução `FAILED` (vencida pelo job ou recusada): o terminal já devolveu, então o reporte fica gravado e a
+     * divergência `REFUNDED_AFTER_FAILURE` também (uma por devolução), sem evento ([CardReportOutcome.DISCREPANCY]);
+     * aprovado com ela já `SUCCEEDED` por outro NSU: o reporte fica gravado, sem outro efeito (a conciliação é da E05;
+     * [CardReportOutcome.DISCREPANCY]). Recusado com a devolução `REQUESTED`: grava o reporte e a devolução passa a
+     * `FAILED` com `TEF_REFUND_DECLINED` ([PaymentRefundFailed]; [CardReportOutcome.DECLINED]); recusado com ela já
+     * final, nada é gravado ([CardReportOutcome.DECLINED]). O TEF desligado depois do pedido não muda nada: o estorno
+     * pedido segue aceitando o reporte. Recusas, sem gravar nada: o par já gravado com outros dados ou para outra
+     * devolução (inclusive a corrida entre dois reportes), ou já gravado como venda, captura, pré-autorização ou
+     * liberação, `409 CARD_REPORT_CONFLICT`; valor diferente do da devolução (sem o par gravado), `422
+     * CARD_AMOUNT_MISMATCH`. Devolução inexistente ou que não é estorno TEF: `IllegalArgumentException` (erro de
+     * programação). Não confere permissão.
+     */
+    fun reportCardRefundResult(
+        refundId: UUID,
+        report: CardReport,
+    ): CardReportOutcome
+
+    /**
      * Se o `payments` devolve o recebimento da intenção [intentId] pelo provedor dela (D5 da E03 do M7), para o
      * `billing` decidir se o reembolso manual de um recebimento integrado passa: [RefundSupport.SUPPORTED] (um Pix
      * confirmado, com `endToEndId`, ou uma venda Smart POS confirmada, não segura e com a order enviada, de um
@@ -172,8 +196,8 @@ interface PaymentsApi {
      * programação). Na intenção de captura de [startCardCapture] (E19 do M7), a transação é a `CAPTURE` e o aprovado
      * numa intenção `PENDING` também deixa a pré-autorização `CAPTURED`, com a sobra liberada. Um terminal e um NSU são
      * uma operação só no terminal: o par já gravado em outro tipo (a venda na captura e vice-versa, ou um reporte de
-     * [reportCardAuthorizationResult] ou [reportCardAuthorizationRelease]) também é `409 CARD_REPORT_CONFLICT`, sem
-     * gravar nada.
+     * [reportCardAuthorizationResult], [reportCardAuthorizationRelease] ou [reportCardRefundResult]) também é `409
+     * CARD_REPORT_CONFLICT`, sem gravar nada.
      */
     fun reportCardResult(
         intentId: PaymentIntentId,
@@ -200,8 +224,9 @@ interface PaymentsApi {
      * com ela já final ou já aprovada por outro NSU: o reporte fica gravado e a pré-autorização não muda
      * ([CardReportOutcome.DISCREPANCY]). Recusado com ela final: nada gravado ([CardReportOutcome.DECLINED]).
      * Recusas: valor diferente sem o par gravado, `422 CARD_AMOUNT_MISMATCH`; o par já gravado com outros dados ou
-     * para outra pré-autorização (inclusive a corrida), ou já gravado em outro tipo (uma venda, uma captura ou uma
-     * liberação), `409 CARD_REPORT_CONFLICT`, sem gravar nada. Pré-autorização inexistente: `IllegalArgumentException`.
+     * para outra pré-autorização (inclusive a corrida), ou já gravado em outro tipo (uma venda, uma captura, uma
+     * liberação ou um estorno), `409 CARD_REPORT_CONFLICT`, sem gravar nada. Pré-autorização inexistente:
+     * `IllegalArgumentException`.
      */
     fun reportCardAuthorizationResult(
         authorizationId: CardAuthorizationId,
@@ -244,7 +269,7 @@ interface PaymentsApi {
      * pré-autorização não muda ([CardReportOutcome.DISCREPANCY], nunca `409`). Recusada: o reporte fica gravado e a
      * pré-autorização não muda ([CardReportOutcome.DECLINED]). Recusas: valor diferente do pré-autorizado sem o par
      * gravado, `422 CARD_AMOUNT_MISMATCH`; o par já gravado com outros dados ou para outra pré-autorização (inclusive a
-     * corrida), ou já gravado em outro tipo (uma venda, uma captura ou uma pré-autorização), `409
+     * corrida), ou já gravado em outro tipo (uma venda, uma captura, uma pré-autorização ou um estorno), `409
      * CARD_REPORT_CONFLICT`, sem gravar nada. Pré-autorização inexistente: `IllegalArgumentException`.
      */
     fun reportCardAuthorizationRelease(

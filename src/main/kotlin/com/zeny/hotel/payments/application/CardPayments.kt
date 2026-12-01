@@ -99,6 +99,7 @@ class CardPayments(
     private val terminalOperations: TerminalOperations,
     private val authorizations: CardAuthorizationStore,
     private val authorizationReports: CardAuthorizationReportStore,
+    private val refundReports: TefRefundReportStore,
 ) {
     /**
      * Inicia a intenção de cartão pelo modo do pedido. Terminal no TEF, ou Smart POS sem terminal: `400
@@ -187,9 +188,9 @@ class CardPayments(
      * Trava a intenção; confere o valor; com o terminal e o NSU já gravados no tipo da intenção (a venda, ou a captura
      * na intenção ligada a uma pré-autorização, E19 do M7), repete o resultado (mesma intenção, mesmos dados) ou recusa
      * com `409 CARD_REPORT_CONFLICT`; o par já gravado em outro tipo (a outra transação de cartão, ou um reporte de
-     * pré-autorização ou de liberação) também é o `409`, sem gravar nada; senão aplica pela situação da intenção. O
-     * `23505` da corrida entre dois reportes do mesmo par (duas intenções) também é o `409 CARD_REPORT_CONFLICT`, nunca
-     * um `500`.
+     * pré-autorização, de liberação ou de estorno TEF) também é o `409`, sem gravar nada; senão aplica pela situação
+     * da intenção. O `23505` da corrida entre dois reportes do mesmo par (duas intenções) também é o `409
+     * CARD_REPORT_CONFLICT`, nunca um `500`.
      */
     @Audited(PaymentsAudit.CARD_REPORT)
     @Transactional
@@ -385,7 +386,7 @@ class CardPayments(
 
     /**
      * Se o terminal e o NSU já estão gravados em outro tipo que não [kind]: a outra transação de cartão (venda ou
-     * captura) ou um reporte de pré-autorização ou de liberação (E19 do M7).
+     * captura), um reporte de pré-autorização ou de liberação (E19 do M7) ou um reporte de estorno TEF (E25 do M7).
      */
     private fun inAnotherKind(
         terminalId: String,
@@ -393,7 +394,8 @@ class CardPayments(
         kind: CardTransactionKind,
     ): Boolean =
         CardTransactionKind.entries.any { it != kind && transactions.find(terminalId, nsu, it) != null } ||
-            CardAuthorizationReportKind.entries.any { authorizationReports.find(terminalId, nsu, it) != null }
+            CardAuthorizationReportKind.entries.any { authorizationReports.find(terminalId, nsu, it) != null } ||
+            refundReports.find(terminalId, nsu) != null
 
     /** A transação do reporte: a captura na intenção ligada a uma pré-autorização, senão a venda. */
     private val PaymentIntent.cardTransactionKind: CardTransactionKind
