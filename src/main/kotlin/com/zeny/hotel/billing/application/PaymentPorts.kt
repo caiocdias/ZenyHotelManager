@@ -155,6 +155,9 @@ interface ReceiptRequestStore {
     /** O pedido da intenção de pagamento [intentId] com a linha travada; `null` se a intenção não tem pedido. */
     fun forUpdateByIntent(intentId: UUID): ReceiptRequest?
 
+    /** O pedido da intenção de pagamento [intentId], sem trava; `null` se a intenção não tem pedido. */
+    fun findByIntent(intentId: UUID): ReceiptRequest?
+
     /** Os pedidos da conta em ordem de registro (id UUIDv7), depois de [afterId], só da [status] se informada. */
     fun page(
         folioId: FolioId,

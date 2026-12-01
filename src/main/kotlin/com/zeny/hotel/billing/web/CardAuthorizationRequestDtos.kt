@@ -52,6 +52,16 @@ data class RequestCardAuthorizationRequest(
     val expiresInMinutes: Int? = null,
 )
 
+@Schema(description = "A captura, total ou parcial, de uma caução por cartão integrada (E04 do M7).")
+data class CaptureCardAuthorizationRequest(
+    @field:Schema(
+        description = "Valor a capturar (0,01 até o pré-autorizado), como texto decimal com até 2 casas.",
+        example = "300.00",
+    )
+    @field:NotNull
+    val amount: Money?,
+)
+
 @Schema(description = "Um pedido de caução por cartão integrada na conta, com a situação lida do `payments`.")
 @Suppress("LongParameterList") // as colunas da resposta
 data class CardAuthorizationRequestResponse(

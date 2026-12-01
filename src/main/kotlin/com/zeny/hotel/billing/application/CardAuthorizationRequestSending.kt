@@ -2,6 +2,7 @@ package com.zeny.hotel.billing.application
 
 import com.zeny.hotel.billing.CardMode
 import com.zeny.hotel.payments.CardAuthorizationId
+import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentsApi
 import com.zeny.hotel.shared.ExceptionClasses
 import org.slf4j.Logger
@@ -20,6 +21,7 @@ import org.springframework.stereotype.Service
 class CardAuthorizationRequestSending(
     private val payments: PaymentsApi,
     private val requests: CardAuthorizationRequestService,
+    private val receipts: ReceiptRequestService,
 ) {
     /**
      * Envia a order de pré-autorização do pedido [view] (só no Smart POS) e devolve o pedido relido; se a releitura
@@ -38,6 +40,27 @@ class CardAuthorizationRequestSending(
         } catch (e: Exception) {
             log.warn("Pedido de caução {}: releitura falhou ({})", view.id, ExceptionClasses.chain(e))
             view
+        }
+    }
+
+    /**
+     * Envia ao terminal a captura Smart POS do pedido de recebimento [receipt] (E04 do M7, D4; no TEF não há nada a
+     * enviar) e devolve o pedido relido; se a releitura falha, devolve o próprio [receipt]. Nenhuma exceção escapa: a
+     * captura que não saiu fica pendente e o job do `payments` a repete com a mesma chave.
+     */
+    @Suppress("TooGenericExceptionCaught") // o envio nunca pode virar 500 depois de a captura existir
+    fun sendCapture(receipt: ReceiptRequestView): ReceiptRequestView {
+        if (receipt.card?.mode != CardMode.SMART_POS) return receipt
+        try {
+            payments.sendCardCapture(PaymentIntentId(receipt.paymentIntentId))
+        } catch (e: Exception) {
+            log.warn("Pedido de recebimento {}: envio da captura falhou ({})", receipt.id, ExceptionClasses.chain(e))
+        }
+        return try {
+            receipts.reread(receipt.id)
+        } catch (e: Exception) {
+            log.warn("Pedido de recebimento {}: releitura falhou ({})", receipt.id, ExceptionClasses.chain(e))
+            receipt
         }
     }
 

@@ -91,6 +91,47 @@ class CardAuthorizationRequestsController(
     ): CursorPage<CardAuthorizationRequestResponse> =
         requests.list(FolioId(folioId), page).map(CardAuthorizationRequestResponse::of)
 
+    @PostMapping("/{id}/capture")
+    @Idempotent
+    @Operation(
+        operationId = "captureCardAuthorization",
+        summary = "Capturar, total ou parcialmente, uma caução por cartão integrada",
+        description =
+            "Pede o recebimento do valor capturado: devolve o **pedido de recebimento** da captura " +
+                "(`AWAITING_PAYMENT`, no turno de caixa aberto de quem captura), e o pagamento de cartão de crédito " +
+                "só nasce quando a captura é confirmada, uma vez só, pela regra do turno (o do pedido, ou " +
+                "\"a alocar\"). " +
+                "No TEF, o terminal faz a captura e o cliente a reporta em `POST " +
+                "/folios/{folioId}/receipt-requests/{receiptRequestId}/card-result` (o contrato de duas fases e os " +
+                "`code` são os de lá); no Smart POS, o servidor envia a captura à order depois da transação (com o " +
+                "provedor fora do ar, o envio é repetido) e a confirmação vem da consulta ao provedor (polling ou " +
+                "webhook do terminal), nunca do cliente. O capturado e o liberado (a sobra) aparecem na leitura do " +
+                "pedido de caução, com o `captureReceiptRequestId` da captura mais recente. Exige " +
+                "`billing.payments.receive`. Sem turno aberto: 422 `CASHIER_SHIFT_REQUIRED`; conta encerrada: 409 " +
+                "`FOLIO_CLOSED`; inexistente nesta conta: 404 `CARD_AUTHORIZATION_REQUEST_NOT_FOUND`; acima do " +
+                "pré-autorizado: 422 `CARD_CAPTURE_EXCEEDS_AUTHORIZED`; vencida: 422 `CARD_AUTHORIZATION_EXPIRED`; " +
+                "pré-autorização que não está `AUTHORIZED`: 409 `CARD_AUTHORIZATION_NOT_ACTIVE`; captura ou " +
+                "liberação em andamento: 409 `CARD_CAPTURE_IN_PROGRESS` ou `CARD_RELEASE_IN_PROGRESS`; TEF " +
+                "desligado: 422 `PAYMENT_TEF_NOT_ENABLED`; sem provedor de cartão no Smart POS: 422 " +
+                "`PAYMENT_CARD_PROVIDER_NOT_CONFIGURED`. Uma captura recusada não deixa pedido de recebimento " +
+                "novo.",
+    )
+    @ApiResponse(responseCode = "201", description = "Captura pedida; o pedido de recebimento está `AWAITING_PAYMENT`.")
+    fun capture(
+        @PathVariable folioId: UUID,
+        @PathVariable id: UUID,
+        @Valid @RequestBody request: CaptureCardAuthorizationRequest,
+    ): ResponseEntity<ReceiptRequestResponse> {
+        val captured =
+            requests.capture(FolioId(folioId), CardAuthorizationRequestId(id), checkNotNull(request.amount))
+        // Fora de transação (a do `capture` já retornou): o envio nunca vira 500 nem solta a Idempotency-Key.
+        val view = sending.sendCapture(captured)
+        return ResponseEntity
+            .status(HttpStatus.CREATED)
+            .location(URI.create("/api/v1/folios/${view.folioId}/receipt-requests/${view.id}"))
+            .body(ReceiptRequestResponse.of(view))
+    }
+
     @GetMapping("/{id}")
     @Operation(
         operationId = "getCardAuthorizationRequest",

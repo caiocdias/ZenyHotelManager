@@ -80,6 +80,9 @@ data class CardAuthorizationRequestView(
 class CardAuthorizationRequestService(
     private val store: BillingStore,
     private val requests: CardAuthorizationRequestStore,
+    private val receipts: ReceiptRequestStore,
+    private val receiptRequests: ReceiptRequestService,
+    private val cashier: CashierStore,
     private val payments: PaymentsApi,
     private val authorization: Authorization,
     private val currentActor: CurrentActor,
@@ -138,6 +141,38 @@ class CardAuthorizationRequestService(
             throw e.withCardTerminalField()
         }
 
+    /**
+     * Captura [amount] da caução [id] da conta [folioId] (D4): `billing.payments.receive`; na ordem das travas dos
+     * pagamentos, o turno aberto de quem captura (`422 CASHIER_SHIFT_REQUIRED`), a conta aberta (`409 FOLIO_CLOSED`)
+     * e o pedido de caução da conta (`404`). Inicia a captura no `payments` (que só enfileira; as recusas passam como
+     * estão e nada é gravado) e grava o pedido de recebimento de cartão dela, `AWAITING_PAYMENT`; o pagamento nasce só
+     * quando o `PaymentSucceeded` da captura chega (H4 ou "a alocar"), uma vez só. No Smart POS, o envio da captura é
+     * do [CardAuthorizationRequestSending], depois da transação.
+     */
+    @Audited(BillingAudit.CAPTURE_CARD_AUTHORIZATION_REQUEST)
+    @Transactional
+    fun capture(
+        folioId: FolioId,
+        id: CardAuthorizationRequestId,
+        amount: Money,
+    ): ReceiptRequestView {
+        authorization.require(BillingPermissions.PAYMENTS_RECEIVE)
+        PaymentDraft.requireAmount("amount", amount)
+        val userId = currentActor.current().userId
+        val shift = cashier.requireOpenShiftOf(userId)
+        val folio = store.folioForUpdate(folioId) ?: throw folioNotFound()
+        folio.requireOpen()
+        val row = requests.find(id)?.takeIf { it.folioId == folioId } ?: throw cardAuthorizationRequestNotFound()
+        val intent =
+            payments.startCardCapture(
+                CardAuthorizationId(row.cardAuthorizationId),
+                amount,
+                BillingPreAuthorizationIntents.FOLIO_CAPTURE,
+            )
+        val receipt = receiptRequests.requestCapture(folio, shift, userId, intent.intentId, amount)
+        return receiptRequests.reread(receipt.id)
+    }
+
     @Transactional(readOnly = true)
     fun get(
         folioId: FolioId,
@@ -185,7 +220,7 @@ class CardAuthorizationRequestService(
             read.validUntil,
             read.capturedAmount,
             read.releasedAmount,
-            null,
+            read.captureIntentId?.let { receipts.findByIntent(it.value)?.id },
             read.acquirer,
             read.nsu,
             read.authorizationCode,

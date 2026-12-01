@@ -14,6 +14,8 @@ import com.zeny.hotel.billing.ReceiptChargeSending
 import com.zeny.hotel.billing.ReceiptChargeStatus
 import com.zeny.hotel.billing.ReceiptRequestId
 import com.zeny.hotel.billing.ReceiptRequestStatus
+import com.zeny.hotel.billing.domain.CashierShift
+import com.zeny.hotel.billing.domain.Folio
 import com.zeny.hotel.billing.domain.Payment
 import com.zeny.hotel.billing.domain.PaymentDraft
 import com.zeny.hotel.billing.domain.PaymentReferences
@@ -24,6 +26,8 @@ import com.zeny.hotel.payments.CardTransactionSource
 import com.zeny.hotel.payments.CardTransactionView
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentIntentStatus
+import com.zeny.hotel.payments.PaymentIntentSummary
+import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentSucceeded
 import com.zeny.hotel.payments.PaymentTarget
 import com.zeny.hotel.payments.PaymentsApi
@@ -81,9 +85,11 @@ data class ReceiptRequestView(
  * O cartão de um pedido de recebimento ou de um pagamento (E03 e E22 do M7): o modo, o terminal e o adquirente da venda
  * e a [verification] dela (`UNVERIFIED` enquanto reportada só pelo cliente, `PROVIDER_CONFIRMED` na venda do Smart POS
  * confirmada pela consulta ao provedor; nula antes de haver venda gravada) e a situação da intenção ([chargeStatus]).
- * No Smart POS, o terminal é o apelido já antes da venda. **Só na leitura do pedido** e só no Smart POS: a situação do
- * envio da order ([requestStatus]) e se a intenção está segura à espera da conciliação ([held]); nulos no pagamento e
- * no TEF. Sem NSU, autorização nem dado do cartão.
+ * O [mode] sai da intenção (o provedor `TEF` ou não), não da operação de terminal. No Smart POS, o terminal é o apelido
+ * já antes da venda. **Só na leitura do pedido** e só no Smart POS com operação de terminal: a situação do envio da
+ * order ([requestStatus]) e se a intenção está segura à espera da conciliação ([held]); nulos no pagamento, no TEF e
+ * no pedido de recebimento de uma captura Smart POS (E04 do M7: o envio e a retenção aparecem no pedido de caução).
+ * Sem NSU, autorização nem dado do cartão.
  */
 data class CardInfo(
     val mode: CardMode,
@@ -205,6 +211,35 @@ class ReceiptRequestService(
     }
 
     /**
+     * O pedido de recebimento da captura de uma caução integrada (E04 do M7, D4): a intenção de captura [intentId] já
+     * foi iniciada no `payments` por quem chama, que também trava o turno [shift] e a conta [folio] abertos e responde
+     * pela permissão e pela transação. Cartão de crédito, sem depósito, no turno e em nome de [userId]; nasce
+     * `AWAITING_PAYMENT` e o `PaymentSucceeded` da captura o confirma como a qualquer outro (H4 ou "a alocar").
+     */
+    internal fun requestCapture(
+        folio: Folio,
+        shift: CashierShift,
+        userId: UserId,
+        intentId: PaymentIntentId,
+        amount: Money,
+    ): ReceiptRequest {
+        val receipt =
+            ReceiptRequest.request(
+                folio.id,
+                PaymentMethod.CREDIT_CARD,
+                intentId.value,
+                amount,
+                false,
+                shift,
+                userId,
+                clock.instant().truncatedTo(ChronoUnit.MICROS),
+            )
+        audit.created(BillingAudit.RECEIPT_REQUEST, receipt.id.value) { receipt.auditState() }
+        receipts.add(receipt)
+        return receipt
+    }
+
+    /**
      * A intenção de cartão no `payments`; o apelido desconhecido (`400 CARD_TERMINAL_UNKNOWN`, no campo `terminal` do
      * `payments`) sobe com o campo do corpo do pedido, `card.terminal`.
      */
@@ -273,9 +308,9 @@ class ReceiptRequestService(
         }
     }
 
-    /** Só o pedido TEF (a intenção sem operação de terminal) recebe o resultado de um terminal. */
+    /** Só o pedido TEF (a intenção do provedor `TEF`, também a captura) recebe o resultado de um terminal. */
     private fun requireTef(receipt: ReceiptRequest) {
-        if (payments.terminalOperation(PaymentIntentId(receipt.paymentIntentId)) != null) {
+        if (cardModeOf(intentOf(receipt.paymentIntentId)) != CardMode.TEF) {
             throw ConflictException(
                 BillingErrorCodes.RECEIPT_REQUEST_NOT_TEF,
                 "O pedido de recebimento é do Smart POS: o resultado vem da consulta ao provedor, não do terminal.",
@@ -434,17 +469,23 @@ class ReceiptRequestService(
             if (isCard) cardOf(paymentIntentId) else null,
         )
 
+    private fun intentOf(intentId: UUID) =
+        checkNotNull(payments.intent(PaymentIntentId(intentId))) { "Intenção $intentId ausente" }
+
+    /** O modo do cartão sai da intenção: o provedor `TEF`, ou o do Smart POS (a captura dele não tem operação). */
+    private fun cardModeOf(intent: PaymentIntentSummary): CardMode =
+        if (intent.provider == PaymentProviderCode.TEF) CardMode.TEF else CardMode.SMART_POS
+
     /**
-     * O cartão do pedido: o modo (`SMART_POS` se a intenção tem operação de terminal) e a situação da intenção sempre;
-     * o adquirente e a verificação só com a venda gravada; no Smart POS, o apelido do terminal, o envio da order e
-     * `held` já antes da venda.
+     * O cartão do pedido: o modo (lido da intenção) e a situação da intenção sempre; o adquirente e a verificação só
+     * com a venda gravada; no Smart POS com operação de terminal (não a captura), o apelido do terminal, o envio da
+     * order e `held` já antes da venda.
      */
     private fun cardOf(intentId: UUID): CardInfo {
-        val id = PaymentIntentId(intentId)
-        val chargeStatus =
-            ReceiptChargeStatus.valueOf(checkNotNull(payments.intent(id)) { "Intenção $intentId ausente" }.status.name)
-        val operation = payments.terminalOperation(id)
-        val mode = if (operation == null) CardMode.TEF else CardMode.SMART_POS
+        val intent = intentOf(intentId)
+        val chargeStatus = ReceiptChargeStatus.valueOf(intent.status.name)
+        val operation = payments.terminalOperation(PaymentIntentId(intentId))
+        val mode = cardModeOf(intent)
         val card = recordedSale(intentId)?.cardInfo(chargeStatus) ?: CardInfo(mode, null, null, null, chargeStatus)
         return operation?.let {
             card.copy(

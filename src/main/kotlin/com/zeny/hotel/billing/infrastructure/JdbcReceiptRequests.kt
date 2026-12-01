@@ -57,6 +57,8 @@ class JdbcReceiptRequests(
     override fun forUpdateByIntent(intentId: UUID): ReceiptRequest? =
         one("WHERE payment_intent_id = :id FOR UPDATE", intentId)
 
+    override fun findByIntent(intentId: UUID): ReceiptRequest? = one("WHERE payment_intent_id = :id", intentId)
+
     override fun page(
         folioId: FolioId,
         status: ReceiptRequestStatus?,
