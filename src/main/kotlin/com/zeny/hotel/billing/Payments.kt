@@ -110,12 +110,16 @@ enum class RefundProviderStatus {
     FAILED,
 }
 
-/** A situação do envio da devolução ao provedor. A lista pode crescer. */
+/**
+ * A situação do envio da devolução ao provedor. A lista pode crescer. [CLIENT_REPORT] é o estorno do cartão TEF (E25 do
+ * M7): nada é enviado, o terminal estorna e o cliente reporta o resultado.
+ */
 enum class RefundSending {
     PENDING,
     SENT,
     FAILED,
     DISMISSED,
+    CLIENT_REPORT,
 }
 
 /**

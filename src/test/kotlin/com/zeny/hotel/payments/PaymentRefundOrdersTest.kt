@@ -79,7 +79,7 @@ class PaymentRefundOrdersTest(
     @Autowired recorder: PaymentRequestRecorder,
     @Autowired refundStore: PaymentRefundStore,
     @Autowired integrationLog: PaymentIntegrationLog,
-    @Autowired properties: PaymentsProperties,
+    @Autowired private val properties: PaymentsProperties,
 ) : FakePspIntegrationTest() {
     private val trails = PaymentIntentFixtures(intents, transactions, jdbc)
     private val senders =
@@ -261,6 +261,7 @@ class PaymentRefundOrdersTest(
                 senders.withAdapterConnections(senders.refusingConnections()),
                 providers,
                 connections,
+                properties,
                 audit,
             )
 

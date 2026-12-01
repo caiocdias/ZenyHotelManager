@@ -5,6 +5,7 @@ import com.zeny.hotel.iam.IamTestSupport
 import com.zeny.hotel.payments.application.PaymentIntentStore
 import com.zeny.hotel.payments.domain.PaymentIdentifiers
 import com.zeny.hotel.payments.domain.PaymentIntent
+import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import com.zeny.hotel.shared.Money
 import com.zeny.hotel.shared.UuidV7
 import com.zeny.hotel.testsupport.IntegrationTest
@@ -27,7 +28,8 @@ import java.time.temporal.ChronoUnit
 /**
  * `PaymentsApi.refundSupport` (D5 da E03 do M7): se o `payments` devolve um recebimento pelo provedor da intenção. Pix
  * confirmado com `endToEndId` e o provedor com conexão: `SUPPORTED`; com o provedor desligado ou sem credencial:
- * `PROVIDER_NOT_CONFIGURED`; o TEF, o `MANUAL`, o Pix sem `endToEndId` e a intenção não confirmada: `NOT_SUPPORTED`.
+ * `PROVIDER_NOT_CONFIGURED`; o TEF confirmado é `SUPPORTED` (E25, `PROVIDER_NOT_CONFIGURED` com o TEF desligado) e o
+ * não confirmado, o `MANUAL`, o Pix sem `endToEndId` e a intenção não confirmada: `NOT_SUPPORTED`.
  * Não grava nada (nenhuma devolução, cadência, pedido nem trilha).
  */
 @IntegrationTest
@@ -37,6 +39,7 @@ import java.time.temporal.ChronoUnit
 class RefundSupportTest(
     @Autowired private val payments: PaymentsApi,
     @Autowired private val iam: IamTestSupport,
+    @Autowired private val properties: PaymentsProperties,
     @Autowired private val jdbc: JdbcClient,
     @Autowired private val intents: PaymentIntentStore,
     @Autowired private val transactions: TransactionTemplate,
@@ -77,9 +80,19 @@ class RefundSupportTest(
     }
 
     @Test
-    fun `a card received on the TEF terminal is not supported`() {
+    fun `a card received on the TEF terminal is supported, and provider not configured with the TEF switched off`() {
         val intent = cards.intent()
         payments.reportCardResult(intent, cards.approved()) shouldBe CardReportOutcome.RECORDED
+
+        assertSoftly {
+            payments.refundSupport(intent) shouldBe RefundSupport.SUPPORTED
+            properties.withTef(false) { payments.refundSupport(intent) } shouldBe RefundSupport.PROVIDER_NOT_CONFIGURED
+        }
+    }
+
+    @Test
+    fun `a TEF card not confirmed is not supported`() {
+        val intent = cards.intent()
 
         payments.refundSupport(intent) shouldBe RefundSupport.NOT_SUPPORTED
     }

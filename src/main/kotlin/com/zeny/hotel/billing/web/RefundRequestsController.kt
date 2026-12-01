@@ -30,7 +30,8 @@ import java.util.UUID
 
 /**
  * Pedidos de reembolso integrado na conta (E17 do M7): pedir a devolução de um recebimento que entrou pelo provedor
- * (Pix ou cartão Smart POS, só total) e ler o pedido com a situação da devolução. Pedir é ação **sensível** (a do
+ * (Pix, cartão Smart POS ou cartão TEF; o cartão é só total) e ler o pedido com a situação da devolução. No cartão TEF
+ * (E25 do M7) o terminal estorna e o cliente reporta o resultado em `card-result`. Pedir é ação **sensível** (a do
  * reembolso manual: step-up por aprovação de superior, RN-12) e exige o turno de caixa aberto do próprio usuário;
  * ler, `billing.folios.read`. O
  * `POST` exige `Idempotency-Key`. O pedido grava e pede a devolução numa transação ([RefundRequestService]) e só
@@ -49,14 +50,21 @@ class RefundRequestsController(
         operationId = "requestRefund",
         summary = "Pedir o reembolso de um recebimento pelo provedor",
         description =
-            "Pede ao provedor a devolução de um recebimento que entrou por ele (Pix ou cartão Smart POS), no turno " +
+            "Pede ao provedor a devolução de um recebimento que entrou por ele (Pix, cartão Smart POS ou cartão " +
+                "TEF), no turno " +
                 "de caixa aberto do próprio usuário (sem turno: 422 `CASHIER_SHIFT_REQUIRED`). **Nenhum reembolso " +
                 "nasce agora**: a linha de reembolso só é registrada depois, quando o provedor confirma a devolução. " +
                 "Se o provedor estiver fora do ar, a resposta é 201 com `provider.sending` `PENDING`: o envio é " +
-                "repetido depois. Exige antes `billing.folios.read`. Recebimento inexistente ou de outra conta: 400 " +
+                "repetido depois. **Cartão TEF** (E25): não há provedor a chamar; a resposta é 201 com " +
+                "`provider.sending` `CLIENT_REPORT` e `provider.expiresAt` (o prazo do reporte): faça o estorno no " +
+                "terminal e reporte o " +
+                "resultado em `POST …/refund-requests/{id}/card-result` **antes do prazo**; sem reporte, o estorno é " +
+                "recusado (`FAILED`, `TEF_REFUND_EXPIRED`) e o valor volta ao reembolsável. O terminal e o NSU da " +
+                "venda original estão no `card` do recebimento original. Exige antes `billing.folios.read`. " +
+                "Recebimento inexistente ou de outra conta: 400 " +
                 "`UNKNOWN_PAYMENT` (campo `paymentId`); que não entrou por um provedor integrado: 422 " +
                 "`REFUND_REQUEST_NOT_INTEGRATED` (use o reembolso manual); reembolso de um reembolso: 422 " +
-                "`PAYMENT_NOT_REFUNDABLE`; o estorno de cartão Smart POS é só total (valor diferente do " +
+                "`PAYMENT_NOT_REFUNDABLE`; o estorno de cartão (Smart POS ou TEF) é só total (valor diferente do " +
                 "recebimento, ou recebimento com reembolso registrado ou em andamento): 422 " +
                 "`REFUND_PARTIAL_NOT_SUPPORTED`; acima do reembolsável (o pago menos os reembolsos registrados e os " +
                 "pedidos em andamento): 422 `REFUND_EXCEEDS_REFUNDABLE`; conta encerrada: 409 `FOLIO_CLOSED`; sem " +
@@ -66,7 +74,10 @@ class RefundRequestsController(
                 "`action`, `permission`, `resourceRef` e `limit`); repita com o `X-Approval-Token` de " +
                 "`POST /api/v1/auth/approvals` e **outra** `Idempotency-Key`.",
     )
-    @ApiResponse(responseCode = "201", description = "Pedido criado; a devolução está pedida ao provedor.")
+    @ApiResponse(
+        responseCode = "201",
+        description = "Pedido criado; a devolução está pedida ao provedor (no cartão TEF, à espera do reporte).",
+    )
     fun request(
         @PathVariable folioId: UUID,
         @RequestHeader(APPROVAL_TOKEN_HEADER, required = false) approvalToken: String?,
@@ -137,4 +148,45 @@ class RefundRequestsController(
         @PathVariable refundRequestId: UUID,
     ): RefundRequestResponse =
         RefundRequestResponse.of(refunds.allocate(FolioId(folioId), RefundRequestId(refundRequestId)))
+
+    @PostMapping("/{refundRequestId}/card-result")
+    @Idempotent
+    @Operation(
+        operationId = "reportRefundCardResult",
+        summary = "Reportar o resultado de um estorno de cartão no terminal TEF",
+        description =
+            "**Contrato de duas fases**, o da venda (`reportCardResult`): o cliente só confirma o estorno no " +
+                "terminal depois de a resposta dizer que ele foi gravado. Decida pelo `outcome` e pelo `code`, nunca " +
+                "só pelo status HTTP. O `nsu` é o NSU **do estorno** no terminal, não o da venda (um terminal e um " +
+                "NSU são uma operação só: o NSU da venda dá `409 CARD_REPORT_CONFLICT`); o terminal e o NSU da " +
+                "venda original estão no `card` do recebimento original. `200 RECORDED`: o estorno foi gravado e o " +
+                "reembolso será registrado na conta pela regra do turno: confirme no terminal. `200 DISCREPANCY`: " +
+                "aprovado depois de o estorno já estar vencido ou final (ou por outro NSU), gravado para a " +
+                "conciliação, sem reembolso: desfaça o estorno no terminal se ainda puder. `200 DECLINED`: recusa, " +
+                "nada a confirmar; o pedido fica `FAILED` e o valor volta ao reembolsável (um novo estorno é um " +
+                "pedido novo, com nova aprovação). `422 CARD_AMOUNT_MISMATCH`, `400 VALIDATION_FAILED`, `400 " +
+                "PAYMENT_INTENT_INVALID` e `400 CARD_NUMBER_NOT_ACCEPTED`: nada foi gravado, desfaça o estorno. " +
+                "`409 CARD_REPORT_CONFLICT`: o terminal e o NSU já estão gravados com outros dados ou para outra " +
+                "operação: **não desfaça**, repita o reporte original ou escale. `409 CONCURRENT_UPDATE`: repita o " +
+                "mesmo reporte (a mesma `Idempotency-Key` serve). `5xx` e timeout: repita o mesmo reporte com uma " +
+                "`Idempotency-Key` nova (o `5xx` fica guardado sob a chave; o NSU e o terminal tornam a repetição " +
+                "segura). `403`: não confirme; peça a um operador com `billing.payments.refund` que repita o mesmo " +
+                "reporte, ou escale (o estorno pode já estar gravado). `404`: o pedido não é desta conta: desfaça o " +
+                "estorno. `409 REFUND_REQUEST_NOT_TEF` (o pedido é de Pix ou de cartão Smart POS, confirmados pelo " +
+                "provedor: nada foi reportado): não confirme e escale. Repetir o mesmo reporte, mesmo com o pedido " +
+                "já registrado, devolve o mesmo `outcome`. Qualquer outro código, ou um `outcome` desconhecido: não " +
+                "confirme; repita o mesmo reporte ou escale. Exige `billing.payments.refund` **ou** ser quem pediu " +
+                "este estorno (a aprovação do pedido já cobriu a ação, sem nova aprovação); a trilha registra quem " +
+                "reportou. Não depende de a conta estar aberta nem de haver turno: o reembolso aprovado fica " +
+                "\"a alocar\" se preciso. **Nunca** envie o número do cartão nem o CVV.",
+    )
+    @ApiResponse(responseCode = "200", description = "O reporte foi aplicado: veja o `outcome`.")
+    fun cardResult(
+        @PathVariable folioId: UUID,
+        @PathVariable refundRequestId: UUID,
+        @Valid @RequestBody body: CardResultRequest,
+    ): CardResultResponse =
+        CardResultResponse(
+            refunds.reportCardResult(FolioId(folioId), RefundRequestId(refundRequestId), body.toReport()),
+        )
 }

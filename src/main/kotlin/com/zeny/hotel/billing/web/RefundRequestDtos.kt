@@ -20,8 +20,8 @@ private const val MAX_REASON_LENGTH = 200
 
 @Schema(
     description =
-        "O pedido de reembolso integrado de um recebimento que entrou pelo provedor (Pix). Os três campos são " +
-            "exigidos.",
+        "O pedido de reembolso integrado de um recebimento que entrou pelo provedor (Pix, cartão Smart POS ou cartão " +
+            "TEF). Os três campos são exigidos. O estorno de cartão é só total (`amount` igual ao recebimento).",
 )
 data class RequestRefundRequest(
     @field:Schema(description = "O recebimento a devolver, desta conta (de outra conta: 400 `UNKNOWN_PAYMENT`).")
@@ -54,14 +54,24 @@ data class RefundRequestProviderResponse(
     val refundStatus: RefundProviderStatus,
     @field:Schema(
         description =
-            "A situação do envio ao provedor: `PENDING` (o job repete o envio), `SENT`, `FAILED` ou `DISMISSED`. A " +
-                "lista pode crescer (`x-extensible-enum`): trate um valor desconhecido sem falhar.",
+            "A situação do envio ao provedor: `PENDING` (o job repete o envio), `SENT`, `FAILED`, `DISMISSED` ou " +
+                "`CLIENT_REPORT` (o estorno do cartão TEF: nada é enviado; o terminal estorna e o cliente reporta o " +
+                "resultado em `card-result` antes de `expiresAt`). A lista pode crescer (`x-extensible-enum`): trate " +
+                "um valor desconhecido sem falhar.",
     )
     @field:ExtensibleEnum
     val sending: RefundSending,
+    @field:Schema(
+        description =
+            "O prazo para reportar o resultado do estorno no terminal (só em `CLIENT_REPORT`); passado o prazo sem " +
+                "reporte, o estorno é recusado e o valor volta ao reembolsável.",
+        nullable = true,
+    )
+    val expiresAt: Instant? = null,
 ) {
     companion object {
-        fun of(provider: RefundRequestProvider) = RefundRequestProviderResponse(provider.refundStatus, provider.sending)
+        fun of(provider: RefundRequestProvider) =
+            RefundRequestProviderResponse(provider.refundStatus, provider.sending, provider.expiresAt)
     }
 }
 

@@ -2,6 +2,7 @@ package com.zeny.hotel.billing.application
 
 import com.zeny.hotel.billing.BillingErrorCodes
 import com.zeny.hotel.billing.BillingPermissions
+import com.zeny.hotel.billing.CardReportOutcome
 import com.zeny.hotel.billing.CashierShiftStatus
 import com.zeny.hotel.billing.FolioId
 import com.zeny.hotel.billing.FolioStatus
@@ -20,6 +21,7 @@ import com.zeny.hotel.billing.domain.PaymentReferences
 import com.zeny.hotel.billing.domain.PaymentRefunds
 import com.zeny.hotel.billing.domain.PostingStamp
 import com.zeny.hotel.billing.domain.RefundRequest
+import com.zeny.hotel.payments.CardReport
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentRefundFailed
@@ -32,6 +34,7 @@ import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
 import com.zeny.hotel.shared.Authorization
 import com.zeny.hotel.shared.BusinessRuleException
+import com.zeny.hotel.shared.ConflictException
 import com.zeny.hotel.shared.CurrentActor
 import com.zeny.hotel.shared.CursorPage
 import com.zeny.hotel.shared.Money
@@ -69,10 +72,14 @@ data class RefundRequestView(
     val provider: RefundRequestProvider?,
 )
 
-/** A devolução do pedido no provedor, como o `billing` a mostra: a situação dela e a do envio. */
+/**
+ * A devolução do pedido no provedor, como o `billing` a mostra: a situação dela, a do envio e, no estorno do cartão
+ * TEF, o prazo do reporte do terminal ([expiresAt]; nulo nos outros).
+ */
 data class RefundRequestProvider(
     val refundStatus: RefundProviderStatus,
     val sending: RefundSending,
+    val expiresAt: Instant?,
 )
 
 /**
@@ -86,8 +93,9 @@ data class RefundRequestProvider(
  * provedor aqui) e grava o pedido; o envio ao provedor é do [RefundRequestSending], depois que a transação retorna.
  * Nenhuma linha em `billing.payment` nasce aqui (RN-03): ela nasce da devolução confirmada ([confirm], pelo
  * `PaymentRefunded`, no turno da H4 ou "a alocar") ou da alocação ([allocate]); a recusada ([fail]) encerra o pedido
- * `FAILED`. Todo caminho trava na mesma ordem: pedido, turno, conta e data operacional. **Ler** exige
- * `billing.folios.read`; o pedido de outra conta é `404`.
+ * `FAILED`. No cartão TEF (E25 do M7) o `payments` não envia nada: a devolução fica `REQUESTED` até o terminal reportar
+ * o resultado ([reportCardResult]) ou o prazo vencer. Todo caminho trava na mesma ordem: pedido, turno, conta e data
+ * operacional. **Ler** exige `billing.folios.read`; o pedido de outra conta é `404`.
  */
 @Service
 @Suppress("LongParameterList", "TooManyFunctions") // as portas do pedido; um passo por caminho
@@ -153,9 +161,10 @@ class RefundRequestService(
     }
 
     /**
-     * O estorno de cartão que o `payments` devolve (Smart POS, `refundSupport = SUPPORTED`) é só total (E24 do M7):
-     * valor diferente do recebimento, ou com reembolso registrado ou em andamento, é
-     * `422 REFUND_PARTIAL_NOT_SUPPORTED`, antes da aprovação. O cartão TEF segue com a resposta do `payments`.
+     * O estorno de cartão que o `payments` devolve (Smart POS desde a E24, TEF desde a E25 do M7;
+     * `refundSupport = SUPPORTED`) é só total: valor diferente do recebimento, ou com reembolso registrado ou em
+     * andamento, é `422 REFUND_PARTIAL_NOT_SUPPORTED`, antes da aprovação. O cartão que o `payments` não devolve (TEF
+     * desligado ou não confirmado) segue com a resposta dele.
      */
     private fun requireWholeCardRefund(
         original: Payment,
@@ -175,8 +184,9 @@ class RefundRequestService(
 
     /**
      * O provedor da intenção precisa devolver o recebimento agora, antes da aprovação (como as outras recusas do
-     * pedido): sem conexão, `422 PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`; que ele não devolve (o TEF, a venda Smart POS
-     * segura), `422 PAYMENT_REFUND_NOT_SUPPORTED`: os mesmos códigos que o `payments` dá em `requestRefund`.
+     * pedido): sem conexão, `422 PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED`; que ele não devolve (o cartão TEF não
+     * confirmado, a venda Smart POS segura), `422 PAYMENT_REFUND_NOT_SUPPORTED`: os mesmos códigos que o `payments` dá
+     * em `requestRefund`.
      */
     private fun requireSupported(support: RefundSupport) {
         when (support) {
@@ -325,6 +335,48 @@ class RefundRequestService(
         return line
     }
 
+    /**
+     * Aplica o resultado do estorno do cartão TEF que o terminal reportou para o pedido [id] da conta [folioId] (E25 do
+     * M7, o contrato de duas fases da E03): `billing.payments.refund` **ou** ser quem pediu este estorno (a aprovação
+     * do superior já cobriu a ação, sem nova aprovação; a trilha registra quem reportou). O pedido é desta conta (`404
+     * REFUND_REQUEST_NOT_FOUND`) e de cartão TEF, sem operação de terminal (`409 REFUND_REQUEST_NOT_TEF`: o Pix e o
+     * Smart POS são confirmados pelo provedor), sem reportar nada ao `payments`. A situação do pedido não é conferida:
+     * o `payments` decide, pelo terminal e o NSU, o replay, a divergência ou o `409 CARD_REPORT_CONFLICT`. Nada é
+     * gravado no `billing` aqui: o reembolso aprovado entra na conta pelo `PaymentRefunded` ([confirm]).
+     */
+    @Audited(BillingAudit.REPORT_REFUND_CARD_RESULT)
+    @Transactional
+    fun reportCardResult(
+        folioId: FolioId,
+        id: RefundRequestId,
+        report: CardReport,
+    ): CardReportOutcome {
+        val request = requests.find(id)?.takeIf { it.folioId == folioId } ?: throw refundRequestNotFound()
+        if (currentActor.current().userId !=
+            request.requestedBy
+        ) {
+            authorization.require(BillingPermissions.PAYMENTS_REFUND)
+        }
+        requireTef(request)
+        audit.noChanges()
+        return CardReportOutcome.valueOf(payments.reportCardRefundResult(request.refundId, report).name)
+    }
+
+    /** O pedido de cartão cuja intenção não tem operação de terminal é TEF; o Pix e o Smart POS: `409`. */
+    private fun requireTef(request: RefundRequest) {
+        val intentId = ledger.payment(request.paymentId)?.paymentIntentId?.let(::PaymentIntentId)
+        val tef =
+            request.method in PaymentReferences.CARD_METHODS &&
+                intentId != null &&
+                payments.terminalOperation(intentId) == null
+        if (!tef) {
+            throw ConflictException(
+                BillingErrorCodes.REFUND_REQUEST_NOT_TEF,
+                "O estorno do pedido não é do cartão TEF: o provedor o confirma, não o terminal.",
+            )
+        }
+    }
+
     @Transactional(readOnly = true)
     fun get(
         folioId: FolioId,
@@ -378,6 +430,7 @@ class RefundRequestService(
                 RefundRequestProvider(
                     RefundProviderStatus.valueOf(it.status.name),
                     RefundSending.valueOf(it.requestStatus.name),
+                    it.expiresAt,
                 )
             },
         )

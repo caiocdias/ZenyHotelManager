@@ -5,7 +5,9 @@ import com.zeny.hotel.iam.IamTestConfiguration
 import com.zeny.hotel.iam.IamTestSupport
 import com.zeny.hotel.iam.TestGrant
 import com.zeny.hotel.payments.PaymentsApi
+import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import com.zeny.hotel.payments.infrastructure.TefExpiryJob
+import com.zeny.hotel.payments.withTef
 import com.zeny.hotel.shared.PermissionScope.ALL
 import com.zeny.hotel.shared.UuidV7
 import com.zeny.hotel.testsupport.IntegrationTest
@@ -53,6 +55,7 @@ class CardResultAttackTest(
     @Autowired private val clock: MutableClock,
     @Autowired listener: PaymentSucceededListener,
     @Autowired private val expiry: TefExpiryJob,
+    @Autowired private val properties: PaymentsProperties,
 ) {
     private val receipts = ReceiptRequestFixtures(iam, mockMvc, jsonMapper, jdbc, payments, clock, listener)
     private val refunds = RefundRequestFixtures(iam, jdbc, receipts)
@@ -279,7 +282,7 @@ class CardResultAttackTest(
     }
 
     @Test
-    fun `the manual refund of a TEF payment still respects the refundable limit`() {
+    fun `the manual refund of a TEF payment with the TEF switched off still respects the refundable limit`() {
         with(billing) {
             val folio = openFolio()
             val manager = refunds.manager()
@@ -298,9 +301,12 @@ class CardResultAttackTest(
                     mapOf("amount" to amount, "reason" to "Devolvido fora"),
                 )
 
-            withClue("100.00 of 150.00") { refund("100.00").status shouldBe 201 }
-            val over = refund("100.00")
-            over.problem(422, "REFUND_EXCEEDS_REFUNDABLE")
+            // Com o TEF ligado o estorno vai pelo pedido integrado (H14 c, E25): o manual só passa com ele desligado.
+            properties.withTef(false) {
+                withClue("100.00 of 150.00") { refund("100.00").status shouldBe 201 }
+                val over = refund("100.00")
+                over.problem(422, "REFUND_EXCEEDS_REFUNDABLE")
+            }
         }
     }
 

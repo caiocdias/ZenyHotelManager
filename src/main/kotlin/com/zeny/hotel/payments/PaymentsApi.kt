@@ -132,12 +132,13 @@ interface PaymentsApi {
     /**
      * Se o `payments` devolve o recebimento da intenção [intentId] pelo provedor dela (D5 da E03 do M7), para o
      * `billing` decidir se o reembolso manual de um recebimento integrado passa: [RefundSupport.SUPPORTED] (um Pix
-     * confirmado, com `endToEndId`, ou uma venda Smart POS confirmada, não segura e com a order enviada, de um
-     * provedor com conexão (E24 do M7): a devolução vai por [requestRefund]), [RefundSupport.PROVIDER_NOT_CONFIGURED]
-     * (o mesmo recebimento, com o provedor desligado ou sem credencial: nada o devolve agora) e
-     * [RefundSupport.NOT_SUPPORTED] (o provedor não devolve: o `MANUAL`, o cartão TEF, a captura TEF, o Pix sem
-     * `endToEndId`, a venda Smart POS segura ou a intenção não confirmada). **Não grava nada** (nem trilha). Intenção
-     * inexistente: `IllegalArgumentException` (erro de programação).
+     * confirmado, com `endToEndId`, ou uma venda Smart POS confirmada, não segura e com a order enviada, de um provedor
+     * com conexão (E24 do M7), ou um cartão TEF confirmado, venda ou captura, com o TEF ligado (E25 do M7: o estorno é
+     * feito no terminal e reportado pelo cliente): a devolução vai por [requestRefund]),
+     * [RefundSupport.PROVIDER_NOT_CONFIGURED] (o mesmo recebimento, com o provedor desligado ou sem credencial, ou o
+     * TEF desligado: nada o devolve agora) e [RefundSupport.NOT_SUPPORTED] (não há devolução: o `MANUAL`, o cartão TEF
+     * não confirmado, o Pix sem `endToEndId`, a venda Smart POS segura ou a intenção não confirmada). **Não grava
+     * nada** (nem trilha). Intenção inexistente: `IllegalArgumentException` (erro de programação).
      */
     fun refundSupport(intentId: PaymentIntentId): RefundSupport
 

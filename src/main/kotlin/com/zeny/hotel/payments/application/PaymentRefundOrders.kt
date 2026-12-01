@@ -2,6 +2,7 @@ package com.zeny.hotel.payments.application
 
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentIntentStatus
+import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentProviderEnvironment
 import com.zeny.hotel.payments.PaymentsErrorCodes
 import com.zeny.hotel.payments.RefundRequestStatus
@@ -11,6 +12,7 @@ import com.zeny.hotel.payments.RefundView
 import com.zeny.hotel.payments.domain.PaymentIntent
 import com.zeny.hotel.payments.domain.PaymentRefundStatus
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
+import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
 import com.zeny.hotel.shared.BusinessRuleException
@@ -103,6 +105,7 @@ class PaymentRefundOrders(
     private val sender: PaymentRequestSender,
     private val providers: PaymentProviders,
     private val connections: PaymentProviderConnectionSource,
+    private val properties: PaymentsProperties,
     private val audit: AuditContext,
 ) {
     /**
@@ -154,13 +157,15 @@ class PaymentRefundOrders(
      * Se o provedor da intenção [intentId] devolve o recebimento (D5 da E03 do M7), sem gravar nada: as mesmas provas
      * do pedido, na mesma ordem, mas a resposta é o motivo e não a recusa. Só o Pix confirmado com `endToEndId` e a
      * venda Smart POS confirmada, não segura e com a order enviada (E24 do M7) são devolvidos pelo provedor; falta
-     * conexão dele, `PROVIDER_NOT_CONFIGURED`. O TEF e o `MANUAL` não são.
+     * conexão dele, `PROVIDER_NOT_CONFIGURED`. O cartão TEF confirmado é estornado no terminal (E25 do M7,
+     * [tefSupport]); o `MANUAL` não é devolvido.
      */
     @Transactional(readOnly = true)
     fun support(intentId: PaymentIntentId): RefundSupport {
         val intent = requireNotNull(intents.intent(intentId)) { "Intenção de pagamento $intentId inexistente" }
         val terminalOrder = intents.terminalOrder(intentId)
         return when {
+            intent.provider == PaymentProviderCode.TEF -> tefSupport(intent)
             terminalOrder != null -> cardSupport(intent, terminalOrder)
             providers.refunds(intent.provider) == null -> RefundSupport.NOT_SUPPORTED
             intent.status != PaymentIntentStatus.SUCCEEDED || intent.endToEndId == null -> RefundSupport.NOT_SUPPORTED
@@ -168,6 +173,18 @@ class PaymentRefundOrders(
             else -> RefundSupport.SUPPORTED
         }
     }
+
+    /**
+     * O [RefundSupport] do cartão TEF (E25 do M7): a venda ou a captura confirmada é estornada no terminal e reportada
+     * pelo cliente, com o TEF ligado; desligado, `PROVIDER_NOT_CONFIGURED` (como o pedido); não confirmado,
+     * `NOT_SUPPORTED`.
+     */
+    private fun tefSupport(intent: PaymentIntent): RefundSupport =
+        when {
+            intent.status != PaymentIntentStatus.SUCCEEDED -> RefundSupport.NOT_SUPPORTED
+            !properties.tef.enabled -> RefundSupport.PROVIDER_NOT_CONFIGURED
+            else -> RefundSupport.SUPPORTED
+        }
 
     /** O [RefundSupport] da venda Smart POS: as provas de [requireCardRefundable] sem o valor, como motivo. */
     private fun cardSupport(

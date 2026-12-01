@@ -221,6 +221,12 @@ object BillingErrorCodes {
     /** 404: pedido de reembolso inexistente nesta conta (E17 do M7). */
     val REFUND_REQUEST_NOT_FOUND = ErrorCode("REFUND_REQUEST_NOT_FOUND")
 
+    /**
+     * 409: o `card-result` do pedido de reembolso só vale para o estorno do cartão TEF; o de Pix e o de cartão Smart
+     * POS são confirmados pelo provedor (E25 do M7).
+     */
+    val REFUND_REQUEST_NOT_TEF = ErrorCode("REFUND_REQUEST_NOT_TEF")
+
     /** 409: só um pedido de reembolso "a alocar" (`UNALLOCATED`) é alocado. */
     val REFUND_REQUEST_NOT_UNALLOCATED = ErrorCode("REFUND_REQUEST_NOT_UNALLOCATED")
 
