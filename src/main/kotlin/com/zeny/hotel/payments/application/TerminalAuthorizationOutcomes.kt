@@ -129,6 +129,25 @@ class TerminalAuthorizationOutcomes(
         return true
     }
 
+    /**
+     * A liberação confirmada pela consulta (D6 da E26 do M7: a order `canceled`): a `AUTHORIZED` passa a `RELEASED`,
+     * com o pré-autorizado todo liberado e nada capturado, sem pagamento nem evento. Devolve se mudou; a que já não
+     * está `AUTHORIZED` (outra verificação a liberou, ou ela foi capturada) não muda.
+     */
+    @Audited(PaymentsAudit.RELEASE_CARD_AUTHORIZATION)
+    @Transactional
+    fun release(authorizationId: CardAuthorizationId): Boolean {
+        val authorization = locked(authorizationId)
+        if (authorization == null || authorization.status != CardAuthorizationStatus.AUTHORIZED) {
+            audit.noChanges()
+            return false
+        }
+        audit.track(PaymentsAudit.CARD_AUTHORIZATION, authorization.id.value) { authorization.auditState() }
+        authorization.release(now())
+        authorizations.update(authorization)
+        return true
+    }
+
     private fun authorize(
         authorization: CardAuthorization,
         terminalAlias: String,

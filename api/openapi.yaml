@@ -1135,6 +1135,117 @@ paths:
       summary: Reativar uma política de cancelamento
       tags:
       - rates
+  /api/v1/card-authorization-provider-requests:
+    get:
+      description: "Exige `payments.integration.manage`. Paginação por cursor, do\
+        \ mais antigo ao mais novo; `status` filtra por situação. Sem a referência\
+        \ enviada ao provedor nem o id da order."
+      operationId: listCardAuthorizationProviderRequests
+      parameters:
+      - description: Só os pedidos nesta situação.
+        in: query
+        name: status
+        required: false
+        schema:
+          type: string
+          enum:
+          - PENDING
+          - SENT
+          - FAILED
+          - DISMISSED
+      - description: Cursor opaco devolvido em `nextCursor` pela página anterior;
+          omita na primeira página.
+        in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - description: Quantidade máxima de itens na página.
+        in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 50
+          maximum: 200
+          minimum: 1
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CursorPageCardAuthorizationProviderRequestResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Listar os pedidos de escrita ao provedor de cartão das pré-autorizações
+      tags:
+      - payments
+  /api/v1/card-authorization-provider-requests/{id}/dismiss:
+    post:
+      description: "Exige `payments.integration.manage`. Só `FAILED` (senão 409 `PAYMENT_REQUEST_INVALID_TRANSITION`):\
+        \ passa a `DISMISSED` e não é mais enviado. Inexistente ou de intenção: 404\
+        \ `PAYMENT_REQUEST_NOT_FOUND`."
+      operationId: dismissCardAuthorizationProviderRequest
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CardAuthorizationProviderRequestResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Encerrar à mão um pedido ao provedor de cartão da pré-autorização que
+        falhou
+      tags:
+      - payments
+  /api/v1/card-authorization-provider-requests/{id}/retry:
+    post:
+      description: "Exige `payments.integration.manage`. Só `FAILED` (senão 409 `PAYMENT_REQUEST_INVALID_TRANSITION`):\
+        \ volta a `PENDING`, sem tentativas e já devido; com a marca de escrita em\
+        \ curso, o envio seguinte consulta o provedor antes de repetir. Inexistente\
+        \ ou de intenção: 404 `PAYMENT_REQUEST_NOT_FOUND`."
+      operationId: retryCardAuthorizationProviderRequest
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CardAuthorizationProviderRequestResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Reenviar um pedido ao provedor de cartão da pré-autorização que falhou
+      tags:
+      - payments
   /api/v1/card-pre-authorizations/expiring:
     get:
       description: "As cauções ainda não encerradas (nem capturadas por inteiro nem\
@@ -18976,6 +19087,71 @@ components:
           nullable: true
       required:
       - amount
+    CardAuthorizationProviderRequestResponse:
+      type: object
+      description: "Um pedido de escrita ao provedor de cartão de uma pré-autorizaç\
+        ão, sem a referência nem a order."
+      properties:
+        attempts:
+          type: integer
+          format: int32
+        authorizationId:
+          type: string
+          format: uuid
+          description: A pré-autorização do pedido.
+        createdAt:
+          type: string
+          format: date-time
+        id:
+          type: string
+          format: uuid
+        inFlight:
+          type: boolean
+          description: "Se há uma escrita em curso ou de resultado incerto: o envio\
+            \ consulta antes de repetir."
+        lastFailure:
+          type: string
+          description: Código estável da última falha (o nome da falha do provedor
+            ou um código local).
+          nullable: true
+        nextAttemptAt:
+          type: string
+          format: date-time
+        operation:
+          type: string
+          description: A operação. A lista pode crescer (`x-extensible-enum`).
+          x-extensible-enum:
+          - START_TERMINAL_AUTHORIZATION
+          - CANCEL_TERMINAL_AUTHORIZATION
+        provider:
+          type: string
+          description: Código do provedor integrado.
+        sentAt:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          type: string
+          description: A situação. A lista pode crescer (`x-extensible-enum`).
+          x-extensible-enum:
+          - PENDING
+          - SENT
+          - FAILED
+          - DISMISSED
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+      - attempts
+      - authorizationId
+      - createdAt
+      - id
+      - inFlight
+      - nextAttemptAt
+      - operation
+      - provider
+      - status
+      - updatedAt
     CardPreAuthorizationResponse:
       type: object
       description: "Uma caução na conta, com a situação calculada no instante da leitura."
@@ -21626,6 +21802,20 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CancellationPolicyResponse"
+        nextCursor:
+          type: string
+          description: Cursor da próxima página; nulo quando esta é a última.
+          nullable: true
+      required:
+      - items
+    CursorPageCardAuthorizationProviderRequestResponse:
+      type: object
+      description: Página de resultados paginada por cursor.
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CardAuthorizationProviderRequestResponse"
         nextCursor:
           type: string
           description: Cursor da próxima página; nulo quando esta é a última.

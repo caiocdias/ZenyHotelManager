@@ -55,7 +55,7 @@ import java.time.temporal.ChronoUnit
  * estável, nunca texto nem dado de cartão do provedor.
  */
 @Service
-@Suppress("LongParameterList", "TooManyFunctions") // as portas da verificação; um passo por caminho
+@Suppress("LongParameterList", "TooManyFunctions", "LargeClass") // as portas da verificação; um passo por caminho
 class TerminalAuthorizationChecks(
     private val authorizations: CardAuthorizationStore,
     private val terminals: TerminalAuthorizationStore,
@@ -110,6 +110,7 @@ class TerminalAuthorizationChecks(
             is Step.Consult -> consult(state, step.expiryDue, startedAt)
             is Step.ExpireCaptureUnsent -> expireCaptureUnsent(state, step.capture, startedAt)
             is Step.ConsultCapture -> consultCapture(state, step.capture, step.expiryDue, startedAt)
+            is Step.ConsultRelease -> consultRelease(state, step.overdue, startedAt)
         }
     }
 
@@ -156,13 +157,14 @@ class TerminalAuthorizationChecks(
 
     /**
      * O que a verificação precisa da pré-autorização, do terminal, do pedido de início da order e, na `AUTHORIZED`, da
-     * captura pendente ([capture]).
+     * captura pendente ([capture]) ou do pedido da liberação ([release], D6 da E26 do M7).
      */
     private data class AuthorizationState(
         val authorization: CardAuthorization,
         val terminal: TerminalAuthorizationRecord,
         val request: PaymentProviderRequest,
         val capture: PendingCapture? = null,
+        val release: PaymentProviderRequest? = null,
     ) {
         val id: CardAuthorizationId get() = authorization.id
 
@@ -175,7 +177,12 @@ class TerminalAuthorizationChecks(
         val terminal = authorization?.let { terminals.find(authorizationId) }
         val request = terminal?.let { requests.find(it.requestId) }
         if (authorization == null || terminal == null || request == null) return null
-        return AuthorizationState(authorization, terminal, request, pendingCaptureOf(authorization))
+        val capture = pendingCaptureOf(authorization)
+        val release =
+            authorization
+                .takeIf { capture == null && it.status == CardAuthorizationStatus.AUTHORIZED }
+                ?.let { requests.findByAuthorization(it.id, ProviderRequestOperation.CANCEL_TERMINAL_AUTHORIZATION) }
+        return AuthorizationState(authorization, terminal, request, capture, release)
     }
 
     /** A captura pendente da pré-autorização `AUTHORIZED`, com o pedido dela; `null` sem captura pendente. */
@@ -219,6 +226,11 @@ class TerminalAuthorizationChecks(
             val capture: PendingCapture,
             val expiryDue: Boolean,
         ) : Step
+
+        /** Consulta a order pela liberação pedida; [overdue]: o cancelamento `SENT` passou da validade e da margem. */
+        data class ConsultRelease(
+            val overdue: Boolean,
+        ) : Step
     }
 
     private fun stepOf(
@@ -239,9 +251,13 @@ class TerminalAuthorizationChecks(
                 lateStepOf(state, now)
             }
 
-            // A aprovada retoma a verificação pela captura pendente (E26 do M7; a liberação pedida entra aqui).
+            // A aprovada retoma a verificação pela captura pendente ou pela liberação pedida (E26 do M7).
             state.authorization.status == CardAuthorizationStatus.AUTHORIZED && state.capture != null -> {
                 captureStepOf(state.capture, now)
+            }
+
+            state.authorization.status == CardAuthorizationStatus.AUTHORIZED && state.release != null -> {
+                releaseStepOf(state.release, now)
             }
 
             // Aprovada sem nada pedido, recusada ou concluída: a verificação para.
@@ -266,6 +282,22 @@ class TerminalAuthorizationChecks(
         } else {
             Step.ConsultCapture(capture, beyondGrace)
         }
+    }
+
+    /**
+     * A liberação pedida (D6 da E26 do M7): sempre consulta; o cancelamento `SENT` com a order ainda autorizada depois
+     * de `sent_at` mais `zeny.payments.smart-pos.intent-validity` mais `zeny.payments.smart-pos.expiry-grace` deixa a
+     * pré-autorização segura.
+     */
+    private fun releaseStepOf(
+        release: PaymentProviderRequest,
+        now: Instant,
+    ): Step {
+        val sentAt = release.sentAt
+        val limit = properties.smartPos.intentValidity + properties.smartPos.expiryGrace
+        return Step.ConsultRelease(
+            overdue = release.status == ProviderRequestStatus.SENT && sentAt != null && now >= sentAt + limit,
+        )
     }
 
     private fun pendingStepOf(
@@ -366,6 +398,60 @@ class TerminalAuthorizationChecks(
             }
         record(state, startedAt, outcome, served = outcome !is TerminalCheckOutcome.QueryFailed)
         return outcome
+    }
+
+    /** Consulta a order pela liberação pedida, aplica o que ela diz e faz a cadência andar. */
+    private fun consultRelease(
+        state: AuthorizationState,
+        overdue: Boolean,
+        startedAt: Instant,
+    ): TerminalCheckOutcome {
+        val terminal = providers.terminals(state.request.provider)
+        val orderId = state.request.remoteRef
+        if (terminal == null || orderId == null) {
+            record(state, startedAt, TerminalCheckOutcome.NotApplicable, served = false)
+            return TerminalCheckOutcome.NotApplicable
+        }
+        val outcome =
+            try {
+                observedRelease(state, terminal.operation(orderId, checkNotNull(state.release).id.toString()), overdue)
+            } catch (e: PaymentProviderException) {
+                queryFailed(state, e.failure, startedAt)
+            }
+        record(state, startedAt, outcome, served = outcome !is TerminalCheckOutcome.QueryFailed)
+        return outcome
+    }
+
+    /**
+     * Aplica a order consultada pela liberação pedida (D6 da E26 do M7). A order que não é a da pré-autorização a
+     * segura ([TerminalHoldReason.MISMATCH]). `CANCELED`: a pré-autorização passa a `RELEASED`
+     * ([TerminalCheckOutcome.Confirmed]).
+     * Ainda autorizada: pendente, até o cancelamento `SENT` passar da margem ([overdue]), quando a pré-autorização fica
+     * segura ([TerminalHoldReason.UNKNOWN_STATE]). Capturada por fora ou em qualquer outra situação: segura
+     * ([TerminalHoldReason.MISMATCH]), sem liberar.
+     */
+    private fun observedRelease(
+        state: AuthorizationState,
+        order: TerminalOperationStatus,
+        overdue: Boolean,
+    ): TerminalCheckOutcome {
+        if (order.orderId != state.request.remoteRef || !sameOrder(state, order)) {
+            return held(state, TerminalHoldReason.MISMATCH)
+        }
+        writes.executeWithoutResult { terminals.recordState(state.id, order.state, order.final) }
+        return when (order.state) {
+            TerminalOperationState.CANCELED -> {
+                if (outcomes.release(state.id)) TerminalCheckOutcome.Confirmed else TerminalCheckOutcome.NotApplicable
+            }
+
+            TerminalOperationState.AUTHORIZED -> {
+                if (overdue) held(state, TerminalHoldReason.UNKNOWN_STATE) else TerminalCheckOutcome.StillPending
+            }
+
+            else -> {
+                held(state, TerminalHoldReason.MISMATCH)
+            }
+        }
     }
 
     /**

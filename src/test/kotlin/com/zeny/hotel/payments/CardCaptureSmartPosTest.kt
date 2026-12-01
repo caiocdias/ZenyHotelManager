@@ -4,6 +4,7 @@ import com.zeny.hotel.iam.IamTestConfiguration
 import com.zeny.hotel.iam.IamTestSupport
 import com.zeny.hotel.payments.CardCaptureSmartPosTestSupport.Companion.CAPTURED
 import com.zeny.hotel.payments.CardCaptureSmartPosTestSupport.Companion.TOTAL
+import com.zeny.hotel.payments.application.CardAuthorizationStore
 import com.zeny.hotel.payments.application.PaymentIntegrationLog
 import com.zeny.hotel.payments.application.PaymentProviderConnectionSource
 import com.zeny.hotel.payments.application.PaymentProviderRequestStore
@@ -63,6 +64,7 @@ class CardCaptureSmartPosTest(
     @Autowired private val requests: PaymentRequests,
     @Autowired private val sender: PaymentRequestSender,
     @Autowired private val requestStore: PaymentProviderRequestStore,
+    @Autowired private val authorizations: CardAuthorizationStore,
     @Autowired private val connections: PaymentProviderConnectionSource,
     @Autowired private val integrationLog: PaymentIntegrationLog,
 ) : FakePspIntegrationTest() {
@@ -252,7 +254,16 @@ class CardCaptureSmartPosTest(
         val unselected = PaymentProviders(emptyList(), listOf(FakePspPaymentProvider(connections, integrationLog)))
         unselected.card().shouldBeNull()
         val resolver =
-            TerminalAuthorizations(terminals, requests, sender, unselected, connections, properties, requestStore)
+            TerminalAuthorizations(
+                terminals,
+                requests,
+                sender,
+                unselected,
+                connections,
+                properties,
+                requestStore,
+                authorizations,
+            )
 
         resolver.captureProvider(authorized.id) shouldBe FAKE_PSP
     }

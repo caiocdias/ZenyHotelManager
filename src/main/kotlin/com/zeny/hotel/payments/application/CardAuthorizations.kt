@@ -3,6 +3,7 @@ package com.zeny.hotel.payments.application
 import com.zeny.hotel.payments.CardAuthorizationId
 import com.zeny.hotel.payments.CardAuthorizationRequest
 import com.zeny.hotel.payments.CardAuthorizationStatus
+import com.zeny.hotel.payments.CardAuthorizationTerminalView
 import com.zeny.hotel.payments.CardAuthorizationView
 import com.zeny.hotel.payments.CardIntentView
 import com.zeny.hotel.payments.CardMode
@@ -239,7 +240,8 @@ class CardAuthorizations(
             }
         val now = now()
         val held = smartPos && terminalAuthorizations.held(authorization.id)
-        captureRefusal(authorization, amount, now, held)?.let { throw it }
+        val releasing = smartPos && terminalAuthorizations.releaseRequested(authorization.id)
+        captureRefusal(authorization, amount, now, held, releasing)?.let { throw it }
         val validity = if (smartPos) properties.smartPos.intentValidity else properties.tef.intentValidity
         val intent =
             PaymentIntent.start(
@@ -284,7 +286,8 @@ class CardAuthorizations(
      * A recusa da captura da pré-autorização já travada, na ordem do contrato: o TEF desligado (`422
      * PAYMENT_TEF_NOT_ENABLED`, só no TEF), [amount] não positivo (`400 PAYMENT_INTENT_INVALID`), vencida em [now]
      * (`422 CARD_AUTHORIZATION_EXPIRED`), fora de `AUTHORIZED` ou [held] pela verificação da order (`409
-     * CARD_AUTHORIZATION_NOT_ACTIVE`), com captura pendente (`409 CARD_CAPTURE_IN_PROGRESS`) e [amount] acima do
+     * CARD_AUTHORIZATION_NOT_ACTIVE`), com a liberação pedida ([releasing]: `409
+     * CARD_RELEASE_IN_PROGRESS`), com captura pendente (`409 CARD_CAPTURE_IN_PROGRESS`) e [amount] acima do
      * pré-autorizado (`422 CARD_CAPTURE_EXCEEDS_AUTHORIZED`); `null` se a captura pode começar.
      */
     private fun captureRefusal(
@@ -292,6 +295,7 @@ class CardAuthorizations(
         amount: Money,
         now: Instant,
         held: Boolean,
+        releasing: Boolean,
     ): DomainException? {
         val status = authorization.statusAt(now)
         return when {
@@ -317,6 +321,13 @@ class CardAuthorizations(
                 ConflictException(
                     PaymentsErrorCodes.CARD_AUTHORIZATION_NOT_ACTIVE,
                     "A pré-autorização não está autorizada para captura.",
+                )
+            }
+
+            releasing -> {
+                ConflictException(
+                    PaymentsErrorCodes.CARD_RELEASE_IN_PROGRESS,
+                    "A pré-autorização já tem a liberação pedida.",
                 )
             }
 
@@ -389,6 +400,68 @@ class CardAuthorizations(
                 authorizations.update(authorization)
                 CardReportOutcome.RECORDED
             }
+        }
+    }
+
+    /**
+     * Pede a liberação da pré-autorização Smart POS [authorizationId] (ver
+     * [com.zeny.hotel.payments.PaymentsApi.releaseCardAuthorization], D6 da E26 do M7): trava só a pré-autorização (a
+     * captura a trava antes de ler a liberação, então uma das duas passa), recusa na ordem do contrato e grava o pedido
+     * de cancelamento da order, com a verificação devida agora ([TerminalAuthorizations.openRelease]). A liberação já
+     * pedida, com a pré-autorização `AUTHORIZED` ou `RELEASED`, devolve a leitura sem gravar.
+     */
+    @Audited(PaymentsAudit.RELEASE_CARD_AUTHORIZATION)
+    @Transactional
+    fun requestRelease(authorizationId: CardAuthorizationId): CardAuthorizationTerminalView {
+        val authorization = locked(authorizationId).also(::requireSmartPos)
+        terminalAuthorizations.captureProvider(authorization.id)
+        val status = authorization.status
+        val active = status == CardAuthorizationStatus.AUTHORIZED || status == CardAuthorizationStatus.RELEASED
+        if (active && terminalAuthorizations.releaseRequested(authorization.id)) {
+            audit.noChanges()
+        } else {
+            releaseRefusal(authorization)?.let { throw it }
+            terminalAuthorizations.openRelease(authorization.id, now())
+        }
+        return checkNotNull(terminalAuthorizations.terminal(authorization.id)) {
+            "Pré-autorização $authorizationId no terminal não relida"
+        }
+    }
+
+    /**
+     * A recusa da liberação, depois do provedor e da liberação já pedida: segura pela verificação ou fora de
+     * `AUTHORIZED` gravado (`409 CARD_AUTHORIZATION_NOT_ACTIVE`; a `AUTHORIZED` vencida pela validade passa) e captura
+     * pendente (`409 CARD_CAPTURE_IN_PROGRESS`).
+     */
+    private fun releaseRefusal(authorization: CardAuthorization): DomainException? =
+        when {
+            authorization.status != CardAuthorizationStatus.AUTHORIZED ||
+                terminalAuthorizations.held(authorization.id) -> {
+                ConflictException(
+                    PaymentsErrorCodes.CARD_AUTHORIZATION_NOT_ACTIVE,
+                    "A pré-autorização não está autorizada para liberação.",
+                )
+            }
+
+            captureInProgress(authorization) -> {
+                ConflictException(
+                    PaymentsErrorCodes.CARD_CAPTURE_IN_PROGRESS,
+                    "A pré-autorização tem uma captura em andamento.",
+                )
+            }
+
+            else -> {
+                null
+            }
+        }
+
+    /** A liberação pedida é do Smart POS: o TEF a reporta, `422 CARD_AUTHORIZATION_MODE_NOT_SUPPORTED`. */
+    private fun requireSmartPos(authorization: CardAuthorization) {
+        if (authorization.mode != CardMode.SMART_POS) {
+            throw BusinessRuleException(
+                PaymentsErrorCodes.CARD_AUTHORIZATION_MODE_NOT_SUPPORTED,
+                "A liberação da pré-autorização TEF é reportada pelo terminal, não pedida ao servidor.",
+            )
         }
     }
 

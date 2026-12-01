@@ -1,6 +1,7 @@
 package com.zeny.hotel.payments.application
 
 import com.zeny.hotel.payments.CardAuthorizationId
+import com.zeny.hotel.payments.CardAuthorizationStatus
 import com.zeny.hotel.payments.CardAuthorizationTerminalView
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentProviderCode
@@ -99,7 +100,8 @@ interface TerminalAuthorizationStore {
      * `PENDING` (com [polling] falso, só as avisadas e as de janela do pedido já passada), as `EXPIRED` desde
      * [lateSince] com a order enviada e a última vista não final (a aprovação tardia) e as `AUTHORIZED` com uma captura
      * pendente (E26 do M7; com [polling] falso, só as avisadas e as de captura vencida além de
-     * `zeny.payments.smart-pos.expiry-grace`). Sem trava.
+     * `zeny.payments.smart-pos.expiry-grace`) ou com a liberação pedida (`PENDING` ou `SENT`; a `FAILED` ou
+     * `DISMISSED` só avisada; com [polling] falso, a de pedido anterior à validade mais a margem). Sem trava.
      */
     fun dueChecks(
         now: Instant,
@@ -111,7 +113,7 @@ interface TerminalAuthorizationStore {
     /**
      * O aviso de uma order (o webhook): marca para já a verificação das pré-autorizações do [provider] cujo pedido de
      * início tem a order [orderId] como id remoto, `PENDING`, `EXPIRED` há no máximo a `late-notice-window` ou
-     * `AUTHORIZED` com uma captura pendente (E26 do M7), nunca as seguras. Devolve as marcadas.
+     * `AUTHORIZED` com uma captura pendente ou a liberação pedida (E26 do M7), nunca as seguras. Devolve as marcadas.
      */
     fun markRequested(
         provider: PaymentProviderCode,
@@ -133,10 +135,11 @@ data class ResolvedTerminal(
  * terminal e o pedido da order na transação de [CardAuthorizations.start]; [send] envia o pedido fora de transação,
  * pelo [PaymentRequestSender], e relê a leitura do terminal. A captura (E26 do M7): [captureProvider] confere o
  * provedor da pré-autorização, [openCapture] grava o pedido da captura na transação de
- * [CardAuthorizations.startCapture] e [sendCapture] o envia fora de transação. Não confere permissão.
+ * [CardAuthorizations.startCapture] e [sendCapture] o envia fora de transação. A liberação sem captura (D6 da E26):
+ * [openRelease] grava o pedido de cancelamento da order e [sendRelease] o envia. Não confere permissão.
  */
 @Service
-@Suppress("LongParameterList") // as portas da pré-autorização no terminal
+@Suppress("LongParameterList", "TooManyFunctions") // as portas da pré-autorização no terminal
 class TerminalAuthorizations(
     private val terminals: TerminalAuthorizationStore,
     private val requests: PaymentRequests,
@@ -145,6 +148,7 @@ class TerminalAuthorizations(
     private val connections: PaymentProviderConnectionSource,
     private val properties: PaymentsProperties,
     private val providerRequests: PaymentProviderRequestStore,
+    private val authorizations: CardAuthorizationStore,
 ) {
     /**
      * O provedor de cartão escolhido com conexão (senão `422 PAYMENT_CARD_PROVIDER_NOT_CONFIGURED`) e o id do terminal
@@ -194,6 +198,47 @@ class TerminalAuthorizations(
         }
         requests.enqueueTerminalCapture(intentId)
         terminals.scheduleCheck(authorizationId, now)
+    }
+
+    /** Se [authorizationId] tem a liberação pedida (o pedido de cancelamento, qualquer situação). */
+    fun releaseRequested(authorizationId: CardAuthorizationId): Boolean =
+        providerRequests.findByAuthorization(authorizationId, ProviderRequestOperation.CANCEL_TERMINAL_AUTHORIZATION) !=
+            null
+
+    /**
+     * Grava o pedido de cancelamento da order da pré-autorização [authorizationId] (a liberação, D6 da E26 do M7) e
+     * põe a verificação dela devida em [now]; nada sai para o provedor. Sem transação ativa,
+     * `IllegalStateException` antes
+     * de gravar qualquer coisa.
+     */
+    fun openRelease(
+        authorizationId: CardAuthorizationId,
+        now: Instant,
+    ) {
+        check(TransactionSynchronizationManager.isActualTransactionActive()) {
+            "O pedido da liberação no terminal só roda dentro da transação de quem chama."
+        }
+        checkNotNull(requests.enqueueTerminalAuthorizationCancel(authorizationId)) {
+            "Pré-autorização $authorizationId sem order enviada para liberar"
+        }
+        terminals.scheduleCheck(authorizationId, now)
+    }
+
+    /** Envia o pedido de cancelamento da liberação da pré-autorização [authorizationId], fora de transação. */
+    fun sendRelease(authorizationId: CardAuthorizationId): CardAuthorizationTerminalView {
+        // O provedor nunca é chamado dentro de uma transação do banco (ARCHITECTURE §12).
+        check(!TransactionSynchronizationManager.isActualTransactionActive()) {
+            "O envio da liberação no terminal não pode rodar dentro de uma transação."
+        }
+        val request =
+            requireNotNull(
+                providerRequests.findByAuthorization(
+                    authorizationId,
+                    ProviderRequestOperation.CANCEL_TERMINAL_AUTHORIZATION,
+                ),
+            ) { "Pré-autorização $authorizationId sem pedido de liberação" }
+        sender.send(request.id)
+        return checkNotNull(terminal(authorizationId)) { "Pré-autorização $authorizationId no terminal não relida" }
     }
 
     /** Envia o pedido da captura da intenção [intentId], fora de transação. */
@@ -253,8 +298,18 @@ class TerminalAuthorizations(
                 terminal = it.terminalAlias,
                 requestStatus = TerminalOperationRequestStatus.valueOf(it.requestStatus.name),
                 held = it.heldReason != null,
+                releaseStatus = releaseStatusOf(authorizationId),
             )
         }
+
+    /** A situação do pedido da liberação; só com a pré-autorização `AUTHORIZED` ou `RELEASED` (nulo senão). */
+    private fun releaseStatusOf(authorizationId: CardAuthorizationId): TerminalOperationRequestStatus? {
+        val status = authorizations.find(authorizationId)?.status
+        if (status != CardAuthorizationStatus.AUTHORIZED && status != CardAuthorizationStatus.RELEASED) return null
+        return providerRequests
+            .findByAuthorization(authorizationId, ProviderRequestOperation.CANCEL_TERMINAL_AUTHORIZATION)
+            ?.let { TerminalOperationRequestStatus.valueOf(it.status.name) }
+    }
 
     private fun providerNotConfigured() =
         BusinessRuleException(

@@ -389,6 +389,16 @@ interface PaymentProviderRequestStore {
         limit: Int,
     ): List<PaymentProviderRequest>
 
+    /**
+     * Até [limit] pedidos com dono pré-autorização e id maior que [after] (todos, sem ele), por id; com [status], só os
+     * nessa situação (D7 da E26 do M7).
+     */
+    fun pageByAuthorization(
+        status: ProviderRequestStatus?,
+        after: UUID?,
+        limit: Int,
+    ): List<PaymentProviderRequest>
+
     /** O pedido com a linha travada (`SELECT … FOR UPDATE`), relido do banco; `null` se não existe. */
     fun findForUpdate(id: UUID): PaymentProviderRequest?
 

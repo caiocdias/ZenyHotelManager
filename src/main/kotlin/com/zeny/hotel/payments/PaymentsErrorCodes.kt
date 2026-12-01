@@ -123,6 +123,12 @@ object PaymentsErrorCodes {
     /** 409: a pré-autorização já tem uma captura pendente; espere o reporte dela ou o vencimento. */
     val CARD_CAPTURE_IN_PROGRESS = ErrorCode("CARD_CAPTURE_IN_PROGRESS")
 
+    /**
+     * 409: a pré-autorização Smart POS já tem a liberação pedida (o cancelamento da order, qualquer que seja a situação
+     * do pedido); não se captura, e o valor só se libera pela confirmação da liberação (E26 do M7).
+     */
+    val CARD_RELEASE_IN_PROGRESS = ErrorCode("CARD_RELEASE_IN_PROGRESS")
+
     /** 422: o valor da captura passa do pré-autorizado. */
     val CARD_CAPTURE_EXCEEDS_AUTHORIZED = ErrorCode("CARD_CAPTURE_EXCEEDS_AUTHORIZED")
 }

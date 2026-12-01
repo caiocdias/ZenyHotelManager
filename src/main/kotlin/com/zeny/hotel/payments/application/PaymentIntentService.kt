@@ -361,6 +361,12 @@ class PaymentIntentService(
         return checkNotNull(cardAuthorizations.captureIntent(intentId)) { "Intenção de captura $intentId não relida" }
     }
 
+    override fun releaseCardAuthorization(authorizationId: CardAuthorizationId): CardAuthorizationTerminalView =
+        cardAuthorizations.requestRelease(authorizationId)
+
+    override fun sendCardAuthorizationRelease(authorizationId: CardAuthorizationId): CardAuthorizationTerminalView =
+        terminalAuthorizations.sendRelease(authorizationId)
+
     override fun reportCardAuthorizationRelease(
         authorizationId: CardAuthorizationId,
         report: CardReport,
