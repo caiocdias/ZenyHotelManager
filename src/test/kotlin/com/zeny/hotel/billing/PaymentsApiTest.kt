@@ -726,6 +726,8 @@ class PaymentsApiTest(
                             "cardtokenresponse", // E20: a resposta não traz o token, só bandeira, 4 últimos e validade
                             "cardtokenlistitemresponse", // E20: item da listagem, sem token nem número
                             "cardtokensresponse", // E20: a lista de tokens da reserva
+                            // E04: caução integrada; só bandeira, 4 últimos, NSU e autorização, sem número nem CVV
+                            "cardauthorizationrequestresponse",
                         )
                 }
                 keys.filter { key -> key == "pan" || SECRET_CARD_KEYS.any { key.contains(it) } } shouldBe emptyList()
