@@ -1,5 +1,6 @@
 package com.zeny.hotel.payments.application
 
+import com.zeny.hotel.payments.CardAuthorizationId
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.shared.ExceptionClasses
@@ -13,6 +14,7 @@ import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
@@ -33,7 +35,11 @@ import java.util.concurrent.RejectedExecutionException
  *    [PixWebhooks.CHECKS_EXECUTOR] ([TerminalOperationChecks.check]), uma vez só enquanto já estiver na fila ou em
  *    verificação; com ele cheio (ele serve também o webhook Pix), o excedente fica marcado e o job o atende.
  *
- * O corpo do aviso nunca vai a log nem trilha; só o id da intenção vai ao log.
+ * D10 da E23 do M7: o mesmo aviso marca também as pré-autorizações Smart POS do provedor cujo pedido de início gravou a
+ * order ([TerminalAuthorizationNotices], na mesma transação) e as despacha ao mesmo executor
+ * ([TerminalAuthorizationChecks.check]); a order desconhecida segue ignorada sem revelar nada.
+ *
+ * O corpo do aviso nunca vai a log nem trilha; só o id da intenção ou da pré-autorização vai ao log.
  */
 @Service
 @Suppress("LongParameterList") // as portas do aviso, o executor e o relógio
@@ -44,6 +50,8 @@ class TerminalWebhooks(
     @Qualifier(PixWebhooks.CHECKS_EXECUTOR) private val executor: Executor,
     private val clock: Clock,
     transactionManager: PlatformTransactionManager,
+    // Opcional só para a construção direta dos testes unitários da E22; no Spring o bean sempre existe.
+    private val authorizations: TerminalAuthorizationNotices? = null,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private val transaction = TransactionTemplate(transactionManager)
@@ -53,7 +61,7 @@ class TerminalWebhooks(
      * tarefa (a que está lá vai ler o estado atual). Cada uma sai no fim da tarefa, inclusive com exceção, ou quando o
      * executor a recusa.
      */
-    private val inFlight: MutableSet<PaymentIntentId> = ConcurrentHashMap.newKeySet()
+    private val inFlight: MutableSet<UUID> = ConcurrentHashMap.newKeySet()
 
     /** Recebe o aviso do provedor [code] com os [orderIds] do corpo, autenticado como [principal]. */
     fun receive(
@@ -70,37 +78,61 @@ class TerminalWebhooks(
         val now = now()
         val marked =
             transaction.execute {
-                unique.flatMap { orderId -> operations.markRequested(code, orderId, now) }
+                Marked(
+                    unique.flatMap { orderId -> operations.markRequested(code, orderId, now) },
+                    unique.flatMap { orderId -> authorizations?.markRequested(code, orderId, now).orEmpty() },
+                )
             }
-        marked.distinct().forEach(::dispatch)
-    }
-
-    private fun dispatch(intentId: PaymentIntentId) {
-        if (!inFlight.add(intentId)) return
-        try {
-            executor.execute {
-                try {
-                    checkQuietly(intentId)
-                } finally {
-                    inFlight.remove(intentId)
-                }
-            }
-        } catch (_: RejectedExecutionException) {
-            inFlight.remove(intentId)
-            log.warn("Pagamentos: verificações do webhook ocupadas; a intenção {} fica para o job", intentId)
+        marked.intents.distinct().forEach { dispatch(it.value, "da intenção") { checks.check(it) } }
+        marked.authorizations.distinct().forEach {
+            dispatch(
+                it.value,
+                "da pré-autorização",
+            ) { authorizations?.check(it) }
         }
     }
 
-    private fun checkQuietly(intentId: PaymentIntentId) {
+    /** As intenções e as pré-autorizações que o aviso marcou. */
+    private data class Marked(
+        val intents: List<PaymentIntentId>,
+        val authorizations: List<CardAuthorizationId>,
+    )
+
+    private fun dispatch(
+        key: UUID,
+        owner: String,
+        check: () -> Unit,
+    ) {
+        if (!inFlight.add(key)) return
         try {
-            checks.check(intentId)
+            executor.execute {
+                try {
+                    checkQuietly(key, owner, check)
+                } finally {
+                    inFlight.remove(key)
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            inFlight.remove(key)
+            log.warn("Pagamentos: verificações do webhook ocupadas; a verificação {} {} fica para o job", owner, key)
+        }
+    }
+
+    private fun checkQuietly(
+        key: UUID,
+        owner: String,
+        check: () -> Unit,
+    ) {
+        try {
+            check()
         } catch (
             @Suppress("TooGenericExceptionCaught") e: Exception,
         ) {
             // O aviso continua marcado: o job tenta de novo. Só as classes, nunca a mensagem.
             log.warn(
-                "Pagamentos: verificação da operação de terminal da intenção {} falhou: {}",
-                intentId,
+                "Pagamentos: verificação da operação de terminal {} {} falhou: {}",
+                owner,
+                key,
                 ExceptionClasses.chain(e),
             )
         }

@@ -5,8 +5,6 @@ import com.zeny.hotel.payments.domain.CardAuthorization
 import com.zeny.hotel.payments.domain.PaymentProviderRequest
 import com.zeny.hotel.payments.domain.ProviderRequestOperation
 import org.springframework.stereotype.Component
-import org.springframework.transaction.PlatformTransactionManager
-import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
 
 /**
@@ -22,8 +20,9 @@ import java.time.Clock
  * order existe, aprovada ou não: quem a verifica é a consulta); nenhuma é [Reconciliation.NotFound] (o reenvio é
  * seguro) só com a pré-autorização ainda `PENDING` na janela, e [Reconciliation.Ambiguous] fora dela (o reenvio cairia
  * em `REQUEST_INVALID` e apagaria a marca). Uma order que não casa (outro terminal, valor ou `capture_mode`, outra
- * referência) ou duas ou mais seguram a pré-autorização ([TerminalHoldReason.MISMATCH]) e são
- * [Reconciliation.Ambiguous].
+ * referência) ou duas ou mais são [Reconciliation.Ambiguous], sem gravar nada: quem segura a pré-autorização
+ * ([TerminalHoldReason.MISMATCH] ou [TerminalHoldReason.ORDER_NOT_RECORDED]) é a verificação
+ * ([TerminalAuthorizationChecks]), como na E18.
  */
 @Component
 class TerminalAuthorizationRequestHandler(
@@ -31,10 +30,7 @@ class TerminalAuthorizationRequestHandler(
     private val terminals: TerminalAuthorizationStore,
     private val providers: PaymentProviders,
     private val clock: Clock,
-    transactionManager: PlatformTransactionManager,
 ) : ProviderRequestHandler {
-    private val writes = TransactionTemplate(transactionManager)
-
     override val operation = ProviderRequestOperation.START_TERMINAL_AUTHORIZATION
 
     override fun send(request: PaymentProviderRequest): ProviderWriteResult {
@@ -72,8 +68,8 @@ class TerminalAuthorizationRequestHandler(
                         Reconciliation.NotFound
                     }
 
+                    // Order que não casa, ou mais de uma: nada se prova aqui; quem segura é a verificação.
                     else -> {
-                        hold(authorization)
                         Reconciliation.Ambiguous
                     }
                 }
@@ -91,11 +87,6 @@ class TerminalAuthorizationRequestHandler(
         terminalRef == terminal &&
         amount == authorization.amount &&
         capture == TerminalCaptureMode.MANUAL
-
-    /** Segura a pré-autorização: a order achada não é a do pedido, e nada sai nem se confirma às cegas. */
-    private fun hold(authorization: CardAuthorization) {
-        writes.executeWithoutResult { terminals.hold(authorization.id, TerminalHoldReason.MISMATCH) }
-    }
 
     /**
      * A recusa do envio a uma pré-autorização que já não pode receber a order. Sem a marca, nada saiu:

@@ -72,6 +72,56 @@ class JdbcTerminalAuthorizationStore(
             }.optional()
             .orElse(null)
 
+    override fun recordCheck(
+        authorizationId: CardAuthorizationId,
+        startedAt: Instant,
+        nextCheckAt: Instant,
+        served: Boolean,
+    ) {
+        jdbc
+            .sql(
+                """
+                UPDATE payments.terminal_authorization
+                   SET checks = checks + 1, next_check_at = :nextCheckAt,
+                       requested_at = CASE WHEN CAST(:served AS boolean) AND requested_at <= :startedAt THEN NULL
+                                           ELSE requested_at END
+                 WHERE authorization_id = :authorization
+                """.trimIndent(),
+            ).param("nextCheckAt", nextCheckAt.atOffset(ZoneOffset.UTC))
+            .param("served", served)
+            .param("startedAt", startedAt.atOffset(ZoneOffset.UTC))
+            .param("authorization", authorizationId.value)
+            .update()
+    }
+
+    override fun recordState(
+        authorizationId: CardAuthorizationId,
+        state: TerminalOperationState,
+        final: Boolean,
+    ) {
+        jdbc
+            .sql(
+                "UPDATE payments.terminal_authorization SET last_state = :state, last_final = :final " +
+                    "WHERE authorization_id = :authorization",
+            ).param("state", state.name)
+            .param("final", final)
+            .param("authorization", authorizationId.value)
+            .update()
+    }
+
+    override fun clearRequested(
+        authorizationId: CardAuthorizationId,
+        before: Instant,
+    ) {
+        jdbc
+            .sql(
+                "UPDATE payments.terminal_authorization SET requested_at = NULL " +
+                    "WHERE authorization_id = :authorization AND requested_at <= :before",
+            ).param("authorization", authorizationId.value)
+            .param("before", before.atOffset(ZoneOffset.UTC))
+            .update()
+    }
+
     override fun hold(
         authorizationId: CardAuthorizationId,
         reason: TerminalHoldReason,

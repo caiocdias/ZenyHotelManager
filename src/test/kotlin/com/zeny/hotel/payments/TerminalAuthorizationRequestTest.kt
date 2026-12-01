@@ -12,6 +12,9 @@ import com.zeny.hotel.payments.TerminalOperationTestSupport.Companion.ORDER_ID
 import com.zeny.hotel.payments.application.PaymentProviderRequestStore
 import com.zeny.hotel.payments.application.PaymentRequestSender
 import com.zeny.hotel.payments.application.RequestSendOutcome
+import com.zeny.hotel.payments.application.TerminalAuthorizationChecks
+import com.zeny.hotel.payments.application.TerminalCheckOutcome
+import com.zeny.hotel.payments.application.TerminalHoldReason
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import com.zeny.hotel.shared.BusinessRuleException
 import com.zeny.hotel.shared.Money
@@ -58,6 +61,7 @@ class TerminalAuthorizationRequestTest(
     @Autowired private val clock: MutableClock,
     @Autowired private val sender: PaymentRequestSender,
     @Autowired private val requestStore: PaymentProviderRequestStore,
+    @Autowired private val checks: TerminalAuthorizationChecks,
 ) : FakePspIntegrationTest() {
     private val support = TerminalAuthorizationTestSupport(payments, jdbc)
 
@@ -168,7 +172,7 @@ class TerminalAuthorizationRequestTest(
     }
 
     @Test
-    fun `an order of another terminal, amount or capture mode, or two orders hold the authorization`() {
+    fun `an order of another terminal, amount or capture mode, or two orders are ambiguous and the check holds them`() {
         val mismatches =
             mapOf<String, (String) -> List<String>>(
                 "another terminal" to { reference -> listOf(order(reference, terminal = "OTHER_TERMINAL")) },
@@ -179,7 +183,7 @@ class TerminalAuthorizationRequestTest(
             )
         mismatches.forEach { (name, orders) ->
             withClue(name) {
-                val id = support.start()
+                val id = support.start(expiresIn = Duration.ofMinutes(1))
                 val reference = support.reference(id)
                 uncertainSend(id, reference)
                 clock.advance(ONE_MINUTE)
@@ -188,16 +192,22 @@ class TerminalAuthorizationRequestTest(
                 sender.send(support.requestId(id)) shouldBe
                     RequestSendOutcome.Retrying("UNKNOWN_OUTCOME", now() + Duration.ofMinutes(2))
 
+                // O pedido não segura nada: a pré-autorização só fica segura pela verificação.
                 val request = requestStore.find(support.requestId(id))
                 request?.status shouldBe ProviderRequestStatus.PENDING
                 request?.inFlight shouldBe true
                 support.creations(reference) shouldBe 1
+                payments.cardAuthorizationTerminal(id)?.held shouldBe false
+
+                clock.advance(Duration.ofMinutes(4))
+                checks.check(id) shouldBe TerminalCheckOutcome.Held(TerminalHoldReason.MISMATCH)
                 payments.cardAuthorizationTerminal(id)?.held shouldBe true
                 jdbc
                     .sql("SELECT held_reason FROM payments.terminal_authorization WHERE authorization_id = :id")
                     .param("id", id.value)
                     .query(String::class.java)
                     .single() shouldBe "MISMATCH"
+                support.statusOf(id) shouldBe "PENDING"
             }
         }
     }

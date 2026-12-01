@@ -206,6 +206,28 @@ class PaymentRequests(
     }
 
     /**
+     * Enfileira o cancelamento, no terminal, da order da pré-autorização [authorizationId] (E23 do M7, D8): um por
+     * pré-autorização, com uma referência idempotente nova do servidor, e só quando o pedido de início já foi enviado
+     * (`SENT`). Devolve o id do pedido novo, para quem chama enviá-lo logo depois do commit, fora da transação; `null`
+     * se a pré-autorização não tem order enviada ou o cancelamento já foi pedido (o repetido é no-op).
+     */
+    @Audited(PaymentsAudit.ENQUEUE_REQUEST)
+    @Transactional
+    fun enqueueTerminalAuthorizationCancel(authorizationId: CardAuthorizationId): UUID? {
+        val start = requests.findByAuthorization(authorizationId, ProviderRequestOperation.START_TERMINAL_AUTHORIZATION)
+        val asked =
+            requests.findByAuthorization(authorizationId, ProviderRequestOperation.CANCEL_TERMINAL_AUTHORIZATION)
+        if (start == null || start.status != ProviderRequestStatus.SENT || asked != null) {
+            audit.noChanges()
+            return null
+        }
+        val reference = PaymentIdentifiers.newServerReference()
+        return record(
+            PaymentProviderRequest.terminalAuthorizationCancel(authorizationId, start.provider, reference, now()),
+        ).id
+    }
+
+    /**
      * Enfileira a devolução [refundId] (pedida), contra a intenção dela, com a referência da devolução: um Pix recebido
      * (com `endToEndId`) ou uma venda Smart POS com a order enviada (E24 do M7).
      */

@@ -64,6 +64,9 @@ interface CardAuthorizationReportStore {
     /** Grava o reporte; o terminal, o NSU e o tipo já gravados (inclusive na corrida): `DuplicateKeyException`. */
     fun add(report: CardAuthorizationReport)
 
+    /** Se a pré-autorização já tem a divergência da aprovação achada pelo provedor (`PROVIDER`, E23 do M7). */
+    fun providerReportExists(authorizationId: CardAuthorizationId): Boolean
+
     /** O reporte do terminal e do NSU (normalizados) no [kind]; `null` se não há. */
     fun find(
         terminalId: String,

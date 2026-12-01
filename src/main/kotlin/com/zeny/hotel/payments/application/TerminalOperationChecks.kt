@@ -72,7 +72,18 @@ data class TerminalCheckRun(
     val held: Int = 0,
     val queryFailed: Int = 0,
     val errors: Int = 0,
-)
+) {
+    /** A soma de duas execuções (o job verifica as vendas e as pré-autorizações). */
+    operator fun plus(other: TerminalCheckRun) =
+        TerminalCheckRun(
+            checked + other.checked,
+            confirmed + other.confirmed,
+            expired + other.expired,
+            held + other.held,
+            queryFailed + other.queryFailed,
+            errors + other.errors,
+        )
+}
 
 /**
  * A verificação da operação de terminal Smart POS pela consulta ao provedor (D5 a D8 da E18 do M7), **o único caminho

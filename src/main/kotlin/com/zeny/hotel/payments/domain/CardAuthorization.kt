@@ -24,7 +24,7 @@ import java.util.UUID
  * [updatedAt] sobem a cada mudança gravada). O NSU e a autorização só ficam aqui e no reporte; o `toString` e o retrato
  * da trilha não os mostram (RNF-10: nunca o número do cartão).
  */
-@Suppress("LongParameterList") // as colunas da pré-autorização
+@Suppress("LongParameterList", "TooManyFunctions") // as colunas e as transições da pré-autorização
 class CardAuthorization(
     val id: CardAuthorizationId,
     val purpose: PaymentPurpose,
@@ -40,6 +40,7 @@ class CardAuthorization(
     authorizationCode: String?,
     brand: String?,
     last4: String?,
+    providerPaymentId: String?,
     capturedAmount: Money,
     releasedAmount: Money,
     val createdAt: Instant,
@@ -62,6 +63,10 @@ class CardAuthorization(
     var brand: String? = brand
         private set
     var last4: String? = last4
+        private set
+
+    /** O id do pagamento da order no adquirente: só na pré-autorização Smart POS aprovada pela consulta (E23). */
+    var providerPaymentId: String? = providerPaymentId
         private set
     var capturedAmount: Money = capturedAmount
         private set
@@ -102,6 +107,33 @@ class CardAuthorization(
         authorizationCode = report.authorizationCode
         brand = report.brand
         last4 = report.last4
+        updatedAt = now
+    }
+
+    /**
+     * A order aprovada achada pela consulta ao provedor numa `PENDING` Smart POS (E23 do M7): `AUTHORIZED` até
+     * [validUntil], com o apelido do terminal, o id do pagamento e, se vierem no formato do M3, a autorização, a
+     * bandeira e os 4 últimos. Sem NSU (o Smart POS não o tem) nem adquirente.
+     */
+    @Suppress("LongParameterList") // os dados da aprovação, um por coluna
+    fun authorizeByProvider(
+        terminalAlias: String,
+        providerPaymentId: String,
+        authorizationCode: String?,
+        brand: String?,
+        last4: String?,
+        validUntil: Instant,
+        now: Instant,
+    ) {
+        check(status == CardAuthorizationStatus.PENDING) { "Só a pré-autorização pendente é aprovada" }
+        check(mode == CardMode.SMART_POS) { "Só a pré-autorização Smart POS é aprovada pela consulta" }
+        status = CardAuthorizationStatus.AUTHORIZED
+        this.validUntil = validUntil
+        terminalId = terminalAlias
+        this.providerPaymentId = providerPaymentId
+        this.authorizationCode = authorizationCode
+        this.brand = brand
+        this.last4 = last4
         updatedAt = now
     }
 
@@ -185,6 +217,7 @@ class CardAuthorization(
             "acquirer" to acquirer,
             "hasNsu" to (nsu != null),
             "hasAuthorizationCode" to (authorizationCode != null),
+            "hasProviderPayment" to (providerPaymentId != null),
             "capturedAmount" to capturedAmount.amount.toPlainString(),
             "releasedAmount" to releasedAmount.amount.toPlainString(),
         )
@@ -225,6 +258,7 @@ class CardAuthorization(
             null,
             null,
             null,
+            null,
             Money.ZERO,
             Money.ZERO,
             now,
@@ -233,6 +267,15 @@ class CardAuthorization(
             0,
         )
     }
+}
+
+/**
+ * De onde veio o reporte: o cliente TEF ([CLIENT_REPORT]) ou a consulta ao provedor da pré-autorização Smart POS
+ * ([PROVIDER], a aprovação achada depois do vencimento, E23 do M7).
+ */
+enum class CardAuthorizationReportSource {
+    CLIENT_REPORT,
+    PROVIDER,
 }
 
 /** O tipo do reporte da pré-autorização: o da pré-autorização em si e o da liberação. */
@@ -263,6 +306,7 @@ data class CardAuthorizationReport(
     val declineCode: String?,
     val reportedBy: UserId?,
     val reportedAt: Instant,
+    val source: CardAuthorizationReportSource = CardAuthorizationReportSource.CLIENT_REPORT,
 ) {
     /** Se o [report] repete este reporte: os mesmos dados, nenhum a mais nem a menos (a idempotência). */
     fun repeatedBy(report: CardReport): Boolean =
@@ -287,6 +331,7 @@ data class CardAuthorizationReport(
             "result" to result.name,
             "outcome" to outcome.name,
             "declineCode" to declineCode,
+            "source" to source.name,
             "hasNsu" to (nsu != null),
             "hasAuthorizationCode" to (authorizationCode != null),
         )
@@ -319,6 +364,39 @@ data class CardAuthorizationReport(
             report.declineCode,
             reportedBy,
             reportedAt,
+        )
+
+        /**
+         * A divergência da aprovação que a consulta ao provedor achou com a pré-autorização Smart POS já final (D9 da
+         * E23 do M7): `DISCREPANCY`, sem NSU nem quem reportou, com o apelido do terminal, o valor e o que a resposta
+         * trouxe da aprovação.
+         */
+        @Suppress("LongParameterList") // os dados da aprovação, um por coluna
+        fun ofProvider(
+            authorizationId: CardAuthorizationId,
+            terminalAlias: String,
+            amount: Money,
+            authorizationCode: String?,
+            brand: String?,
+            last4: String?,
+            reportedAt: Instant,
+        ) = CardAuthorizationReport(
+            UuidV7.generate(),
+            authorizationId,
+            CardAuthorizationReportKind.PRE_AUTHORIZATION,
+            terminalAlias,
+            null,
+            null,
+            authorizationCode,
+            brand,
+            last4,
+            amount,
+            CardResult.APPROVED,
+            CardReportOutcome.DISCREPANCY,
+            null,
+            null,
+            reportedAt,
+            CardAuthorizationReportSource.PROVIDER,
         )
     }
 }

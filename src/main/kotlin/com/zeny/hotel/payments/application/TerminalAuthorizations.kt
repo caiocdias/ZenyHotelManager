@@ -56,6 +56,30 @@ interface TerminalAuthorizationStore {
     /** A pré-autorização com o pedido dela; `null` se ela não tem linha de terminal (TEF) ou pedido. */
     fun find(authorizationId: CardAuthorizationId): TerminalAuthorizationRecord?
 
+    /**
+     * Uma verificação feita: `checks + 1`, a próxima em [nextCheckAt] e, com [served] (o provedor respondeu), o aviso
+     * pendente de até [startedAt] limpo.
+     */
+    fun recordCheck(
+        authorizationId: CardAuthorizationId,
+        startedAt: Instant,
+        nextCheckAt: Instant,
+        served: Boolean,
+    )
+
+    /** A última situação da order vista pela consulta (só a que casa com a pré-autorização). */
+    fun recordState(
+        authorizationId: CardAuthorizationId,
+        state: TerminalOperationState,
+        final: Boolean,
+    )
+
+    /** Limpa o aviso pendente de até [before] (a verificação que não consulta nada não deixa o aviso para sempre). */
+    fun clearRequested(
+        authorizationId: CardAuthorizationId,
+        before: Instant,
+    )
+
     /** Segura a pré-autorização pelo [reason]; `false` se ela já estava segura (o primeiro motivo fica). */
     fun hold(
         authorizationId: CardAuthorizationId,
