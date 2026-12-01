@@ -189,7 +189,7 @@ class CardAuthorizationRequestReleaseTest(
         folio: UUID,
         id: UUID,
         operator: ReceiptRequestFixtures.Operator,
-        nsu: String = "RELNSU001",
+        nsu: String = newNsu(),
         key: String = UuidV7.generate().toString(),
     ): MockHttpServletResponse =
         billing.call(
@@ -199,6 +199,8 @@ class CardAuthorizationRequestReleaseTest(
             mapOf("terminalId" to "T-01", "nsu" to nsu, "amount" to "500.00", "approved" to true),
             key,
         )
+
+    private fun newNsu(): String = (1..NSU_LENGTH).map { ('A'..'Z').random() }.joinToString("")
 
     private fun release(
         folio: UUID,
@@ -251,8 +253,9 @@ class CardAuthorizationRequestReleaseTest(
             val folio = openFolio()
             val cashier = receipts.cashier()
             val id = tef(folio, cashier)
+            val nsu = newNsu()
 
-            val response = releaseResult(folio, id, cashier)
+            val response = releaseResult(folio, id, cashier, nsu)
 
             withClue(response.getContentAsString(Charsets.UTF_8)) { response.status shouldBe 200 }
             response.expect(200)["outcome"].asString() shouldBe "RECORDED"
@@ -260,7 +263,7 @@ class CardAuthorizationRequestReleaseTest(
             read["status"].asString() shouldBe "RELEASED"
             read["releasedAmount"].asString() shouldBe "500.00"
             read["capturedAmount"].asString() shouldBe "0.00"
-            releaseResult(folio, id, cashier).expect(200)["outcome"].asString() shouldBe "RECORDED"
+            releaseResult(folio, id, cashier, nsu).expect(200)["outcome"].asString() shouldBe "RECORDED"
             receiptRequestRows(folio) shouldBe 0L
         }
 
@@ -464,5 +467,6 @@ class CardAuthorizationRequestReleaseTest(
     private companion object {
         const val ORDER_ID = "ORD01J9ABCDEFG0123456789"
         const val CREATED = 201
+        const val NSU_LENGTH = 14
     }
 }

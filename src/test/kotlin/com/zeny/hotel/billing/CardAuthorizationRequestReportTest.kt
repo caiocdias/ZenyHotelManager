@@ -92,7 +92,7 @@ class CardAuthorizationRequestReportTest(
         folio: UUID,
         id: UUID,
         auth: RequestPostProcessor,
-        nsu: String? = "AUTHNSU001",
+        nsu: String? = NSU,
         approved: Boolean = true,
         key: String = UuidV7.generate().toString(),
         path: String = "card-result",
@@ -120,6 +120,8 @@ class CardAuthorizationRequestReportTest(
         operator: ReceiptRequestFixtures.Operator,
     ) = with(billing) { call(GET, "/api/v1/folios/$folio/card-authorization-requests/$id", operator.auth).expect(200) }
 
+    private fun newNsu(): String = (1..NSU_LENGTH).map { ('A'..'Z').random() }.joinToString("")
+
     private fun reportRows(): Long =
         jdbc.sql("SELECT count(*) FROM payments.card_authorization_report").query(Long::class.java).single()
 
@@ -132,17 +134,19 @@ class CardAuthorizationRequestReportTest(
             read(folio, id, cashier)["status"].asString() shouldBe "PENDING"
 
             val key = UuidV7.generate().toString()
-            val first = report(folio, id, cashier.auth, key = key)
+            val nsu = newNsu()
+            val before = reportRows()
+            val first = report(folio, id, cashier.auth, nsu = nsu, key = key)
 
             withClue(first.getContentAsString(Charsets.UTF_8)) { first.status shouldBe 200 }
             first.expect(200)["outcome"].asString() shouldBe "RECORDED"
             val authorized = read(folio, id, cashier)
             authorized["status"].asString() shouldBe "AUTHORIZED"
-            authorized["nsu"].asString() shouldBe "AUTHNSU001"
+            authorized["nsu"].asString() shouldBe nsu
             authorized["last4"].asString() shouldBe "1234"
-            report(folio, id, cashier.auth, key = key).expect(200)["outcome"].asString() shouldBe "RECORDED"
-            report(folio, id, cashier.auth).expect(200)["outcome"].asString() shouldBe "RECORDED"
-            reportRows() shouldBe 1L
+            report(folio, id, cashier.auth, nsu = nsu, key = key).expect(200)["outcome"].asString() shouldBe "RECORDED"
+            report(folio, id, cashier.auth, nsu = nsu).expect(200)["outcome"].asString() shouldBe "RECORDED"
+            reportRows() shouldBe before + 1
         }
 
     @Test
@@ -165,12 +169,13 @@ class CardAuthorizationRequestReportTest(
             val folio = openFolio()
             val cashier = receipts.cashier()
             val id = requested(folio, cashier)
+            val before = reportRows()
 
             val response = report(folio, id, cashier.auth, nsu = "4111111111111111")
 
             response.problem(400, "CARD_NUMBER_NOT_ACCEPTED")
             response.getContentAsString(Charsets.UTF_8) shouldNotContain "4111111111111111"
-            reportRows() shouldBe 0L
+            reportRows() shouldBe before
             read(folio, id, cashier)["status"].asString() shouldBe "PENDING"
         }
 
@@ -180,12 +185,13 @@ class CardAuthorizationRequestReportTest(
             val folio = openFolio()
             val cashier = receipts.cashier()
             val id = requested(folio, cashier, mapOf("mode" to "SMART_POS", "terminal" to "POS-1"))
+            val before = reportRows()
 
             report(folio, id, cashier.auth).problem(409, "CARD_AUTHORIZATION_REQUEST_NOT_TEF")
             report(folio, id, cashier.auth, path = "release-result")
                 .problem(409, "CARD_AUTHORIZATION_REQUEST_NOT_TEF")
 
-            reportRows() shouldBe 0L
+            reportRows() shouldBe before
             read(folio, id, cashier)["status"].asString() shouldBe "PENDING"
         }
 
@@ -196,6 +202,7 @@ class CardAuthorizationRequestReportTest(
             val other = openFolio()
             val cashier = receipts.cashier()
             val id = requested(folio, cashier)
+            val before = reportRows()
             val reader =
                 asUser(
                     iam
@@ -208,6 +215,11 @@ class CardAuthorizationRequestReportTest(
             report(folio, id, reader).problem(403, "PERMISSION_DENIED")
             report(folio, id, reader, path = "release-result").problem(403, "PERMISSION_DENIED")
 
-            reportRows() shouldBe 0L
+            reportRows() shouldBe before
         }
+
+    private companion object {
+        const val NSU = "AUTHNSU999"
+        const val NSU_LENGTH = 14
+    }
 }
