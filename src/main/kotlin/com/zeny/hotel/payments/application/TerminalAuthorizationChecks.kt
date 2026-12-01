@@ -51,8 +51,9 @@ import java.time.temporal.ChronoUnit
  *   aprovada vira uma divergência `PROVIDER`, uma só (D9); a pré-autorização segue `EXPIRED`.
  *
  * Depois de cada passo a cadência anda: `checks + 1`, a próxima em `max(30 s, min(idade / 10, 30 min))` (30 min depois
- * de uma resposta que não se entende), e o aviso pendente limpo se a consulta respondeu. O log leva só o id e o motivo
- * estável, nunca texto nem dado de cartão do provedor.
+ * de uma resposta que não se entende), e o aviso pendente limpo se a consulta respondeu. A idade é a da
+ * pré-autorização, ou, com a captura pendente ou a liberação pedida (E26 do M7), a da intenção de captura ou do pedido
+ * de liberação. O log leva só o id e o motivo estável, nunca texto nem dado de cartão do provedor.
  */
 @Service
 @Suppress("LongParameterList", "TooManyFunctions", "LargeClass") // as portas da verificação; um passo por caminho
@@ -824,7 +825,10 @@ class TerminalAuthorizationChecks(
         val now = now()
         // A resposta que não se entende é consultada só na cadência máxima.
         val longest = outcome == TerminalCheckOutcome.QueryFailed(ProviderFailure.UNKNOWN_OUTCOME)
-        val age = Duration.between(state.authorization.createdAt, now)
+        // A captura e a liberação contam a idade do que foi pedido agora, não da pré-autorização (que pode ter dias):
+        // a cadência volta a ser curta até a order mostrar o resultado (como a venda da E18 conta a da intenção).
+        val since = state.capture?.intent?.createdAt ?: state.release?.createdAt ?: state.authorization.createdAt
+        val age = Duration.between(since, now)
         val delay =
             if (longest) MAX_CHECK_DELAY else maxOf(MIN_CHECK_DELAY, minOf(age.dividedBy(AGE_DIVISOR), MAX_CHECK_DELAY))
         writes.executeWithoutResult { terminals.recordCheck(state.id, startedAt, now + delay, served) }

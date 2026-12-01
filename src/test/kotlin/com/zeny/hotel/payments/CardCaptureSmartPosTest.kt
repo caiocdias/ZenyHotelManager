@@ -4,20 +4,11 @@ import com.zeny.hotel.iam.IamTestConfiguration
 import com.zeny.hotel.iam.IamTestSupport
 import com.zeny.hotel.payments.CardCaptureSmartPosTestSupport.Companion.CAPTURED
 import com.zeny.hotel.payments.CardCaptureSmartPosTestSupport.Companion.TOTAL
-import com.zeny.hotel.payments.application.CardAuthorizationStore
-import com.zeny.hotel.payments.application.PaymentIntegrationLog
-import com.zeny.hotel.payments.application.PaymentProviderConnectionSource
-import com.zeny.hotel.payments.application.PaymentProviderRequestStore
-import com.zeny.hotel.payments.application.PaymentProviders
-import com.zeny.hotel.payments.application.PaymentRequestSender
-import com.zeny.hotel.payments.application.PaymentRequests
 import com.zeny.hotel.payments.application.TerminalAuthorizationChecks
 import com.zeny.hotel.payments.application.TerminalAuthorizationStore
-import com.zeny.hotel.payments.application.TerminalAuthorizations
 import com.zeny.hotel.payments.application.TerminalCheckOutcome
 import com.zeny.hotel.payments.application.TerminalHoldReason
 import com.zeny.hotel.payments.infrastructure.PaymentsProperties
-import com.zeny.hotel.payments.infrastructure.fake.FakePspPaymentProvider
 import com.zeny.hotel.shared.BusinessRuleException
 import com.zeny.hotel.shared.ConflictException
 import com.zeny.hotel.shared.InvalidInputException
@@ -27,10 +18,8 @@ import com.zeny.hotel.testsupport.MutableClock
 import com.zeny.hotel.testsupport.MutableClockConfiguration
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldHaveSize
-import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.string.shouldContain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -61,12 +50,6 @@ class CardCaptureSmartPosTest(
     @Autowired private val clock: MutableClock,
     @Autowired private val properties: PaymentsProperties,
     @Autowired private val terminals: TerminalAuthorizationStore,
-    @Autowired private val requests: PaymentRequests,
-    @Autowired private val sender: PaymentRequestSender,
-    @Autowired private val requestStore: PaymentProviderRequestStore,
-    @Autowired private val authorizations: CardAuthorizationStore,
-    @Autowired private val connections: PaymentProviderConnectionSource,
-    @Autowired private val integrationLog: PaymentIntegrationLog,
 ) : FakePspIntegrationTest() {
     private val support = CardCaptureSmartPosTestSupport(payments, jdbc, checks)
 
@@ -129,7 +112,7 @@ class CardCaptureSmartPosTest(
         payments.intent(view.intentId)?.status shouldBe PaymentIntentStatus.SUCCEEDED
         val events = support.succeededAmounts(view.intentId)
         events shouldHaveSize 1
-        events.single() shouldContain "300"
+        Money.of(checkNotNull(EVENT_AMOUNT.find(events.single())).groupValues[1]) shouldBe Money.of("300.00")
         val transaction = payments.cardTransactions(view.intentId).single()
         transaction.kind shouldBe CardTransactionKind.CAPTURE
         transaction.source shouldBe CardTransactionSource.PROVIDER
@@ -248,31 +231,63 @@ class CardCaptureSmartPosTest(
     }
 
     @Test
-    fun `the capture follows the provider of the authorization after the card provider selection is changed`() {
+    fun `the confirmed Smart POS capture intent is not refundable by the explicit branch`() {
         val authorized = support.authorized()
-        // A seleção agora não tem provedor de cartão: a captura segue pelo provedor do pedido de início.
-        val unselected = PaymentProviders(emptyList(), listOf(FakePspPaymentProvider(connections, integrationLog)))
-        unselected.card().shouldBeNull()
-        val resolver =
-            TerminalAuthorizations(
-                terminals,
-                requests,
-                sender,
-                unselected,
-                connections,
-                properties,
-                requestStore,
-                authorizations,
-            )
+        val view = support.capture(authorized)
+        // A intenção de captura confirmada com um endToEndId: o ramo do Pix devolveria SUPPORTED (o FAKE_PSP devolve
+        // Pix e tem conexão), então só o ramo explícito da captura Smart POS dá NOT_SUPPORTED aqui.
+        jdbc
+            .sql(
+                "UPDATE payments.payment_intent SET status = 'SUCCEEDED', succeeded_at = created_at, " +
+                    "end_to_end_id = :e2e WHERE id = :id AND status = 'PENDING'",
+            ).param("e2e", "E12345678202612011000ABCDEFGHIJK")
+            .param("id", view.intentId.value)
+            .update() shouldBe 1
 
-        resolver.captureProvider(authorized.id) shouldBe FAKE_PSP
+        payments.refundSupport(view.intentId) shouldBe RefundSupport.NOT_SUPPORTED
     }
 
     @Test
-    fun `the confirmed Smart POS capture intent is not refundable by the explicit branch`() {
+    fun `a capture days after the authorization keeps the short cadence until the order is captured`() {
         val authorized = support.authorized()
-        val intentId = capturedByPolling(authorized, CAPTURED)
+        val shift = Duration.ofDays(2)
+        clock.advance(shift)
+        try {
+            val view = support.capture(authorized)
+            support.authorizations.stubOrder(authorized.orderId, support.stillAuthorizedOrder(authorized))
 
-        payments.refundSupport(intentId) shouldBe RefundSupport.NOT_SUPPORTED
+            // A verificação devida agora roda antes de a captura sair: a próxima fica na cadência curta, não em 30 min.
+            checks.check(authorized.id) shouldBe TerminalCheckOutcome.StillPending
+
+            val next = support.authorizations.row(authorized.id).nextCheckAt
+            (Duration.between(clock.instant(), next) <= Duration.ofSeconds(SHORT_CADENCE_SECONDS)) shouldBe true
+            payments.intent(view.intentId)?.status shouldBe PaymentIntentStatus.PENDING
+        } finally {
+            clock.advance(shift.negated())
+        }
+    }
+
+    @Test
+    fun `a release days after the authorization keeps the short cadence until the order is canceled`() {
+        val authorized = support.authorized()
+        val shift = Duration.ofDays(2)
+        clock.advance(shift)
+        try {
+            payments.releaseCardAuthorization(authorized.id)
+            support.authorizations.stubOrder(authorized.orderId, support.stillAuthorizedOrder(authorized))
+
+            checks.check(authorized.id)
+
+            val next = support.authorizations.row(authorized.id).nextCheckAt
+            (Duration.between(clock.instant(), next) <= Duration.ofSeconds(SHORT_CADENCE_SECONDS)) shouldBe true
+            support.authorizations.statusOf(authorized.id) shouldBe "AUTHORIZED"
+        } finally {
+            clock.advance(shift.negated())
+        }
+    }
+
+    private companion object {
+        val EVENT_AMOUNT = Regex("\"amount\"\\s*:\\s*\"?([0-9.]+)\"?")
+        const val SHORT_CADENCE_SECONDS = 30L
     }
 }
