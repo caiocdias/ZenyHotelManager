@@ -1302,6 +1302,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
   - **E23:** a porta `cancelOperation(orderId)` serve à liberação da pré-autorização Smart POS; o pedido `CANCEL_TERMINAL_OPERATION` é por intenção (`provider_request.payment_intent_id NOT NULL`), então a pré-autorização precisa do próprio pedido.
   - **E05:** M-3; as intenções seguras pela order `REFUNDED` sem devolução nossa; o estorno recusado sem caminho manual.
   - **E10:** a semântica real da API Orders (cancelar, reembolsar, `refunds[]`, pagamento `refunded`, janela de 90 dias, reembolso parcial) não foi conferida na fonte.
+- Gate do fechamento (décimo lote, 2026-12-01): o do `a2db7f5` foi interrompido no lote anterior (o comando em segundo plano tinha o limite padrão de 10 min do Bash) e a E24 não entrou na `main`; com a `main` integrada na branch (`6bcac16`, só docs do M8), `./gradlew build` BUILD SUCCESSFUL in 29m 57s, 5989 testes, 0 falhas, 0 ignorados; integrada na `main` no décimo lote, antes da E25.
 
 ---
 
