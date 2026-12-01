@@ -207,7 +207,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E23 | Pré-autorização no Smart POS | #concluida | E19, E24 | Pré-autorização pela porta do terminal e pelo `FAKE_PSP`, verificação pela consulta, vencimento com a order cancelada (H18, H20) |
 | E26 | Captura e liberação da pré-autorização no Smart POS | #concluida | E23 | Captura total ou parcial com a sobra liberada e liberação sem captura, pela porta do terminal e pelo `FAKE_PSP` (H20) |
 | E04 | Caução por cartão integrada na conta | #concluida | E02, E03, E15, E16, E17, E18, E19, E22, E23, E24, E25, E26 | Pré-autorização TEF ou Smart POS pedida na conta, captura registrada no turno (H4) e liberação, reembolso com aprovação (H21) |
-| E27 | Caução no check-in e no check-out, e caução Pix | #pendente | E04 | Check-in com caução integrada, check-out que captura o saldo devido e libera a sobra, caução Pix com devolução do excedente (H21) |
+| E27 | Caução no check-in e no check-out, e caução Pix | #em-andamento | E04 | Check-in com caução integrada, check-out que captura o saldo devido e libera a sobra, caução Pix com devolução do excedente (H21) |
 | E28 | Renovação da caução no fechamento do dia | #pendente | E04 | Etapa 600 do fechamento com as cauções perto do vencimento, idempotente, com alerta em falha (H21) |
 | E05 | Conciliação de pagamentos | #pendente | E02, E03, E18, E22 | Transações do provedor × pagamentos, com divergências destacadas |
 
@@ -1602,7 +1602,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E27 — Caução no check-in e no check-out, e caução Pix — #pendente
+## E27 — Caução no check-in e no check-out, e caução Pix — #em-andamento
 
 **Objetivo:** levar a caução integrada da E04 à recepção (RF-CTA-08): o check-in oferece a caução por cartão integrada, o check-out captura só o saldo devido, limitado ao pré-autorizado, e libera a sobra, e a caução por Pix é uma cobrança seguida da devolução do excedente (H21).
 
