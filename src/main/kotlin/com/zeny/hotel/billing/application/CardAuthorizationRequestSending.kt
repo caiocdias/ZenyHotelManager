@@ -64,6 +64,27 @@ class CardAuthorizationRequestSending(
         }
     }
 
+    /**
+     * Envia ao terminal o cancelamento da order da liberação do pedido [view] (E04 do M7, D5; no TEF não há nada a
+     * enviar) e devolve o pedido relido; se a releitura falha, devolve o próprio [view]. Nenhuma exceção escapa: o
+     * cancelamento que não saiu fica pendente e o job do `payments` o repete com a mesma chave.
+     */
+    @Suppress("TooGenericExceptionCaught") // o envio nunca pode virar 500 depois de a liberação existir
+    fun sendRelease(view: CardAuthorizationRequestView): CardAuthorizationRequestView {
+        if (view.mode != CardMode.SMART_POS) return view
+        try {
+            payments.sendCardAuthorizationRelease(CardAuthorizationId(view.authorizationId))
+        } catch (e: Exception) {
+            log.warn("Pedido de caução {}: envio da liberação falhou ({})", view.id, ExceptionClasses.chain(e))
+        }
+        return try {
+            requests.reread(view.id)
+        } catch (e: Exception) {
+            log.warn("Pedido de caução {}: releitura falhou ({})", view.id, ExceptionClasses.chain(e))
+            view
+        }
+    }
+
     private companion object {
         val log: Logger = LoggerFactory.getLogger(CardAuthorizationRequestSending::class.java)
     }

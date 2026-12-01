@@ -5,6 +5,7 @@ import com.zeny.hotel.billing.BillingPermissions
 import com.zeny.hotel.billing.CardAuthorizationRequestId
 import com.zeny.hotel.billing.CardAuthorizationRequestStatus
 import com.zeny.hotel.billing.CardMode
+import com.zeny.hotel.billing.CardReportOutcome
 import com.zeny.hotel.billing.FolioId
 import com.zeny.hotel.billing.ReceiptChargeSending
 import com.zeny.hotel.billing.ReceiptRequestId
@@ -12,11 +13,13 @@ import com.zeny.hotel.billing.domain.CardAuthorizationRequest
 import com.zeny.hotel.billing.domain.PaymentDraft
 import com.zeny.hotel.payments.CardAuthorizationId
 import com.zeny.hotel.payments.CardAuthorizationView
+import com.zeny.hotel.payments.CardReport
 import com.zeny.hotel.payments.PaymentTarget
 import com.zeny.hotel.payments.PaymentsApi
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
 import com.zeny.hotel.shared.Authorization
+import com.zeny.hotel.shared.ConflictException
 import com.zeny.hotel.shared.CurrentActor
 import com.zeny.hotel.shared.CursorPage
 import com.zeny.hotel.shared.InvalidInputException
@@ -171,6 +174,82 @@ class CardAuthorizationRequestService(
             )
         val receipt = receiptRequests.requestCapture(folio, shift, userId, intent.intentId, amount)
         return receiptRequests.reread(receipt.id)
+    }
+
+    /**
+     * Aplica o [report] da pré-autorização que o terminal TEF fez para o pedido [id] da conta [folioId] (D3, o contrato
+     * de duas fases): `billing.payments.receive`; o pedido tem de ser do TEF (`409
+     * CARD_AUTHORIZATION_REQUEST_NOT_TEF`: o Smart POS é aprovado pela consulta ao provedor), sem reportar nada ao
+     * `payments`. Não confere a conta aberta nem o turno (o terminal já agiu); o `payments` decide o replay, a
+     * divergência e o `409 CARD_REPORT_CONFLICT`. Nada é gravado no `billing`.
+     */
+    @Audited(BillingAudit.REPORT_CARD_AUTHORIZATION_REQUEST)
+    @Transactional
+    fun reportAuthorization(
+        folioId: FolioId,
+        id: CardAuthorizationRequestId,
+        report: CardReport,
+    ): CardReportOutcome {
+        val authorizationId = tefAuthorizationOf(folioId, id)
+        audit.noChanges()
+        return CardReportOutcome.valueOf(payments.reportCardAuthorizationResult(authorizationId, report).name)
+    }
+
+    /**
+     * Libera, sem captura, a caução [id] da conta [folioId] no Smart POS (D5): `billing.payments.receive`, sem turno e
+     * válido com a conta encerrada (como a caução manual). Pede a liberação ao `payments`, que só enfileira o
+     * cancelamento da order (o envio é do [CardAuthorizationRequestSending], depois da transação) e só a verificação
+     * pela consulta passa a pré-autorização a `RELEASED`. No TEF o `payments` recusa (`422
+     * CARD_AUTHORIZATION_MODE_NOT_SUPPORTED`: o TEF usa [reportRelease]); as demais recusas passam como estão.
+     */
+    @Audited(BillingAudit.RELEASE_CARD_AUTHORIZATION_REQUEST)
+    @Transactional
+    fun release(
+        folioId: FolioId,
+        id: CardAuthorizationRequestId,
+    ): CardAuthorizationRequestView {
+        authorization.require(BillingPermissions.PAYMENTS_RECEIVE)
+        val row = requests.find(id)?.takeIf { it.folioId == folioId } ?: throw cardAuthorizationRequestNotFound()
+        payments.releaseCardAuthorization(CardAuthorizationId(row.cardAuthorizationId))
+        audit.noChanges()
+        return row.view()
+    }
+
+    /**
+     * Aplica o [report] da liberação que o terminal TEF fez para o pedido [id] da conta [folioId] (D3), como
+     * [reportAuthorization]: o terminal já liberou, então `DISCREPANCY` é "nada a desfazer".
+     */
+    @Audited(BillingAudit.REPORT_RELEASE_CARD_AUTHORIZATION_REQUEST)
+    @Transactional
+    fun reportRelease(
+        folioId: FolioId,
+        id: CardAuthorizationRequestId,
+        report: CardReport,
+    ): CardReportOutcome {
+        val authorizationId = tefAuthorizationOf(folioId, id)
+        audit.noChanges()
+        return CardReportOutcome.valueOf(payments.reportCardAuthorizationRelease(authorizationId, report).name)
+    }
+
+    /** A pré-autorização do pedido [id] da conta [folioId], só se for do TEF (`404` de outra conta, `409` no Smart POS). */
+    private fun tefAuthorizationOf(
+        folioId: FolioId,
+        id: CardAuthorizationRequestId,
+    ): CardAuthorizationId {
+        authorization.require(BillingPermissions.PAYMENTS_RECEIVE)
+        val row = requests.find(id)?.takeIf { it.folioId == folioId } ?: throw cardAuthorizationRequestNotFound()
+        val authorizationId = CardAuthorizationId(row.cardAuthorizationId)
+        val read =
+            checkNotNull(
+                payments.cardAuthorization(authorizationId),
+            ) { "Pré-autorização ${row.cardAuthorizationId} ausente" }
+        if (read.mode != PaymentsCardMode.TEF) {
+            throw ConflictException(
+                BillingErrorCodes.CARD_AUTHORIZATION_REQUEST_NOT_TEF,
+                "O pedido de caução é do Smart POS: o resultado vem da consulta ao provedor, não do terminal.",
+            )
+        }
+        return authorizationId
     }
 
     @Transactional(readOnly = true)

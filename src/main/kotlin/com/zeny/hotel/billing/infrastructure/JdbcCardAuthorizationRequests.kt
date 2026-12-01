@@ -46,6 +46,13 @@ class JdbcCardAuthorizationRequests(
             .optional()
             .orElse(null)
 
+    override fun allOf(folioId: FolioId): List<CardAuthorizationRequest> =
+        jdbc
+            .sql("SELECT * FROM billing.card_authorization_request WHERE folio_id = :folioId ORDER BY id")
+            .param("folioId", folioId.value)
+            .query { rs, _ -> rs.request() }
+            .list()
+
     override fun page(
         folioId: FolioId,
         afterId: UUID?,

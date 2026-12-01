@@ -1,6 +1,7 @@
 package com.zeny.hotel.billing.application
 
 import com.zeny.hotel.billing.BillingErrorCodes
+import com.zeny.hotel.billing.CardAuthorizationRequestId
 import com.zeny.hotel.billing.CardPreAuthorizationStatus
 import com.zeny.hotel.billing.FolioId
 import com.zeny.hotel.billing.FolioOwnerType
@@ -19,6 +20,9 @@ import com.zeny.hotel.billing.domain.TransactionCode
 import com.zeny.hotel.guests.CompanyId
 import com.zeny.hotel.guests.GuestsApi
 import com.zeny.hotel.hotel.HotelApi
+import com.zeny.hotel.payments.CardAuthorizationId
+import com.zeny.hotel.payments.CardAuthorizationStatus
+import com.zeny.hotel.payments.PaymentsApi
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.BusinessRuleException
 import com.zeny.hotel.shared.CurrentActor
@@ -46,6 +50,8 @@ class BillingOperations(
     private val store: BillingStore,
     private val ledger: PostingLedger,
     private val preAuthorizations: CardPreAuthorizationStore,
+    private val cardAuthorizationRequests: CardAuthorizationRequestStore,
+    private val payments: PaymentsApi,
     private val numbers: DocumentNumberGenerator,
     private val hotel: HotelApi,
     private val guests: GuestsApi,
@@ -84,7 +90,9 @@ class BillingOperations(
      * cauções, então nenhum lançamento, pagamento ou caução (que travam a conta antes de gravar) entra entre a
      * conferência e o encerramento. Saldo diferente de zero: `409 FOLIO_BALANCE_NOT_ZERO`; caução ativa ou parcialmente
      * capturada ainda não vencida pelo relógio (a vencida não impede: o emissor já liberou o valor; decisão do usuário
-     * em 2026-10-20): `409 FOLIO_HAS_ACTIVE_PRE_AUTHORIZATION`; já encerrada: `409 FOLIO_CLOSED`.
+     * em 2026-10-20): `409 FOLIO_HAS_ACTIVE_PRE_AUTHORIZATION`; o pedido de caução integrada (E04 do M7, D7b) com a
+     * pré-autorização `PENDING` na janela do reporte ou `AUTHORIZED` não vencida também recusa, com os ids em
+     * `cardAuthorizationRequestIds`; já encerrada: `409 FOLIO_CLOSED`.
      */
     fun closeFolio(id: FolioId): FolioView {
         val folio = store.folioForUpdate(id) ?: throw folioNotFound()
@@ -95,11 +103,28 @@ class BillingOperations(
                 .unsettledOf(id)
                 .filter { it.statusAt(stamp.postedAt) != CardPreAuthorizationStatus.EXPIRED }
                 .map { it.id }
+        val activeRequests = activeCardAuthorizationRequests(id, stamp.postedAt)
         audit.track(BillingAudit.FOLIO, id.value) { folio.auditState() }
-        folio.close(balance, active, stamp)
+        folio.close(balance, active, stamp, activeRequests)
         store.flush()
         return folio.view(balance)
     }
+
+    /** Os pedidos de caução integrada da conta que ainda seguram valor no cartão (situação lida no `payments`). */
+    private fun activeCardAuthorizationRequests(
+        folioId: FolioId,
+        now: Instant,
+    ): List<CardAuthorizationRequestId> =
+        cardAuthorizationRequests
+            .allOf(folioId)
+            .filter {
+                val read = payments.cardAuthorization(CardAuthorizationId(it.cardAuthorizationId))
+                when (read?.status) {
+                    CardAuthorizationStatus.AUTHORIZED -> true
+                    CardAuthorizationStatus.PENDING -> read.reportExpiresAt.isAfter(now)
+                    else -> false
+                }
+            }.map { it.id }
 
     /** Confere um pagador novo (o atual, mesmo desativado depois, fica). */
     fun requirePayer(

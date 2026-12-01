@@ -131,6 +131,9 @@ interface CardAuthorizationRequestStore {
     /** O pedido, sem trava; `null` se não existe. */
     fun find(id: CardAuthorizationRequestId): CardAuthorizationRequest?
 
+    /** Todos os pedidos da conta, em ordem de registro (a conta tem poucos). */
+    fun allOf(folioId: FolioId): List<CardAuthorizationRequest>
+
     /** Os pedidos da conta em ordem de registro (id UUIDv7), depois de [afterId]. */
     fun page(
         folioId: FolioId,

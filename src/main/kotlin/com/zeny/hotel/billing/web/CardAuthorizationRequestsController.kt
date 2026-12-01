@@ -132,6 +132,104 @@ class CardAuthorizationRequestsController(
             .body(ReceiptRequestResponse.of(view))
     }
 
+    @PostMapping("/{id}/card-result")
+    @Idempotent
+    @Operation(
+        operationId = "reportCardAuthorizationResult",
+        summary = "Reportar o resultado de uma pré-autorização no terminal TEF",
+        description =
+            "**Contrato de duas fases**: o cliente só confirma a pré-autorização no terminal depois de a resposta " +
+                "dizer que ela foi gravada. Decida pelo `outcome` e pelo `code`, nunca só pelo status HTTP. `200 " +
+                "RECORDED`: gravada, o pedido de caução passa a `AUTHORIZED`: confirme no terminal. `200 " +
+                "DISCREPANCY`: aprovada com o pedido já final ou já aprovado por outro NSU, gravada para a " +
+                "conciliação, sem mudar o pedido: desfaça a pré-autorização no terminal se ainda puder. `200 " +
+                "DECLINED`: recusa, nada a confirmar (o pedido fica `DECLINED`). `422 CARD_AMOUNT_MISMATCH`, `400 " +
+                "VALIDATION_FAILED` e `400 CARD_NUMBER_NOT_ACCEPTED`: nada foi gravado, desfaça a " +
+                "pré-autorização. `409 CARD_REPORT_CONFLICT`: o terminal e o NSU já estão gravados com outros dados " +
+                "ou para outro pedido: **não desfaça**, repita o reporte original ou escale. `409 " +
+                "CONCURRENT_UPDATE`: repita o mesmo reporte (a mesma `Idempotency-Key` serve). `5xx` e timeout: " +
+                "repita o mesmo reporte com uma `Idempotency-Key` nova (o `5xx` fica guardado sob a chave; o NSU e " +
+                "o terminal tornam a repetição segura). `403`: não confirme; peça a um operador com " +
+                "`billing.payments.receive` que repita o mesmo reporte, ou escale (a pré-autorização pode já " +
+                "estar gravada). `404 CARD_AUTHORIZATION_REQUEST_NOT_FOUND`: o pedido não é desta conta: desfaça a " +
+                "pré-autorização. `409 CARD_AUTHORIZATION_REQUEST_NOT_TEF` (o pedido é do Smart POS, confirmado " +
+                "pela consulta ao provedor: nada foi reportado): não confirme e escale. Repetir o mesmo reporte " +
+                "devolve o mesmo `outcome`. Qualquer outro código, ou um `outcome` desconhecido: não confirme; " +
+                "repita o mesmo reporte ou escale. Exige `billing.payments.receive` (qualquer operador com a " +
+                "permissão reporta; a trilha registra quem). Não depende de a conta estar aberta nem de haver " +
+                "turno. **Nunca** envie o número do cartão nem o CVV.",
+    )
+    @ApiResponse(responseCode = "200", description = "O reporte foi aplicado: veja o `outcome`.")
+    fun cardResult(
+        @PathVariable folioId: UUID,
+        @PathVariable id: UUID,
+        @Valid @RequestBody body: CardResultRequest,
+    ): CardResultResponse =
+        CardResultResponse(
+            requests.reportAuthorization(FolioId(folioId), CardAuthorizationRequestId(id), body.toReport()),
+        )
+
+    @PostMapping("/{id}/release")
+    @Idempotent
+    @Operation(
+        operationId = "releaseCardAuthorization",
+        summary = "Liberar, sem captura, uma caução por cartão integrada no Smart POS",
+        description =
+            "Pede a liberação da pré-autorização: o servidor cancela a order no terminal depois da transação (com " +
+                "o provedor fora do ar, o envio é repetido) e só a consulta ao provedor com a order cancelada passa " +
+                "o pedido a `RELEASED`, com o pré-autorizado todo liberado e nenhum recebimento; a resposta é o " +
+                "pedido relido (`releaseStatus` diz o envio). Vale sem turno de caixa e com a conta encerrada " +
+                "(como a caução manual). No TEF não há liberação por aqui: 422 " +
+                "`CARD_AUTHORIZATION_MODE_NOT_SUPPORTED` (o terminal libera e o cliente reporta em `POST " +
+                "…/{id}/release-result`). Exige `billing.payments.receive`. Inexistente nesta conta: 404 " +
+                "`CARD_AUTHORIZATION_REQUEST_NOT_FOUND`; pré-autorização que não está `AUTHORIZED`: 409 " +
+                "`CARD_AUTHORIZATION_NOT_ACTIVE`; captura em andamento: 409 `CARD_CAPTURE_IN_PROGRESS`; sem " +
+                "provedor de cartão no Smart POS: 422 `PAYMENT_CARD_PROVIDER_NOT_CONFIGURED`.",
+    )
+    @ApiResponse(responseCode = "200", description = "Liberação pedida; o pedido segue `AUTHORIZED` até a verificação.")
+    fun release(
+        @PathVariable folioId: UUID,
+        @PathVariable id: UUID,
+    ): CardAuthorizationRequestResponse {
+        val released = requests.release(FolioId(folioId), CardAuthorizationRequestId(id))
+        // Fora de transação (a do `release` já retornou): o envio nunca vira 500 nem solta a Idempotency-Key.
+        return CardAuthorizationRequestResponse.of(sending.sendRelease(released))
+    }
+
+    @PostMapping("/{id}/release-result")
+    @Idempotent
+    @Operation(
+        operationId = "reportCardAuthorizationRelease",
+        summary = "Reportar a liberação de uma pré-autorização no terminal TEF",
+        description =
+            "**Contrato de duas fases**, o do `card-result` da pré-autorização, para a liberação sem captura que o " +
+                "terminal TEF já fez: o cliente só confirma a liberação no terminal depois de a resposta dizer que " +
+                "ela foi gravada. Decida pelo `outcome` e pelo `code`, nunca só pelo status HTTP. `200 RECORDED`: " +
+                "gravada, o pedido passa a `RELEASED` com o pré-autorizado todo liberado: confirme no terminal. " +
+                "`200 DISCREPANCY`: o terminal já liberou e o pedido não pôde acompanhar (captura pendente ou " +
+                "pedido fora de `AUTHORIZED`), gravada para a conciliação: **nada a desfazer**, escale. `200 " +
+                "DECLINED`: o terminal recusou liberar, nada a confirmar. `422 CARD_AMOUNT_MISMATCH`, `400 " +
+                "VALIDATION_FAILED` e `400 CARD_NUMBER_NOT_ACCEPTED`: nada foi gravado, refaça a liberação. `409 " +
+                "CARD_REPORT_CONFLICT`: o terminal e o NSU já estão gravados com outros dados ou para outro " +
+                "pedido: **não desfaça**, repita o reporte original ou escale. `409 CONCURRENT_UPDATE`: repita o " +
+                "mesmo reporte (a mesma `Idempotency-Key` serve). `5xx` e timeout: repita o mesmo reporte com uma " +
+                "`Idempotency-Key` nova. `403`: não confirme; peça a um operador com `billing.payments.receive` " +
+                "que repita o mesmo reporte, ou escale. `404 CARD_AUTHORIZATION_REQUEST_NOT_FOUND`: o pedido não é " +
+                "desta conta: o terminal já liberou, nada a desfazer, escale. `409 " +
+                "CARD_AUTHORIZATION_REQUEST_NOT_TEF` (o pedido é do Smart POS: nada foi reportado): não confirme " +
+                "e escale. Repetir o mesmo reporte devolve o mesmo `outcome`. Qualquer outro código, ou um " +
+                "`outcome` desconhecido: não confirme; repita o mesmo reporte ou escale. Exige " +
+                "`billing.payments.receive`. Vale sem turno e com a conta encerrada. **Nunca** envie o número do " +
+                "cartão nem o CVV.",
+    )
+    @ApiResponse(responseCode = "200", description = "O reporte foi aplicado: veja o `outcome`.")
+    fun releaseResult(
+        @PathVariable folioId: UUID,
+        @PathVariable id: UUID,
+        @Valid @RequestBody body: CardResultRequest,
+    ): CardResultResponse =
+        CardResultResponse(requests.reportRelease(FolioId(folioId), CardAuthorizationRequestId(id), body.toReport()))
+
     @GetMapping("/{id}")
     @Operation(
         operationId = "getCardAuthorizationRequest",
