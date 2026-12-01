@@ -161,8 +161,8 @@ class FoliosController(
                 "capturada ainda não vencida (409 `FOLIO_HAS_ACTIVE_PRE_AUTHORIZATION`, com os ids em " +
                 "`preAuthorizationIds`: capture ou libere antes; a vencida não impede); o pedido de caução " +
                 "integrada com a pré-autorização `PENDING` na janela do reporte ou `AUTHORIZED` não vencida " +
-                "também impede, com os ids em `cardAuthorizationRequestIds` (a liberada, recusada ou vencida " +
-                "não). Já encerrada: 409 " +
+                "também impede, com os ids em `cardAuthorizationRequestIds` (a liberada, recusada ou vencida não). " +
+                "Já encerrada: 409 " +
                 "`FOLIO_CLOSED`. Exige `billing.folios.manage`. Sem corpo. Encerrada, a conta não recebe lançamento, " +
                 "pagamento, reembolso nem caução e não troca o pagador nem o limite (409 `FOLIO_CLOSED`); a " +
                 "liberação de caução continua valendo.",

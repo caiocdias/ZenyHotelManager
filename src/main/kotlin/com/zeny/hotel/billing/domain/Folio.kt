@@ -328,8 +328,10 @@ class FolioHasActivePreAuthorizationException(
     ) {
     override val problemProperties: Map<String, Any>
         get() =
-            mapOf(
-                "preAuthorizationIds" to preAuthorizationIds.map { it.value.toString() },
-                "cardAuthorizationRequestIds" to cardAuthorizationRequestIds.map { it.value.toString() },
-            )
+            buildMap {
+                put("preAuthorizationIds", preAuthorizationIds.map { it.value.toString() })
+                if (cardAuthorizationRequestIds.isNotEmpty()) {
+                    put("cardAuthorizationRequestIds", cardAuthorizationRequestIds.map { it.value.toString() })
+                }
+            }
 }
