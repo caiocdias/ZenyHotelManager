@@ -118,7 +118,9 @@ class ReceiptRequestsController(
                 "segurada por divergência (`held`). No cartão, `card.chargeStatus` diz a situação da cobrança (a " +
                 "recusa ou o vencimento no terminal deixam o pedido `AWAITING_PAYMENT`), e no Smart POS " +
                 "`card.requestStatus` e `card.held` dizem o envio da order e se a intenção está segura à espera da " +
-                "conciliação. No Smart POS, com `EXPIRED` sem `held`, se a order chegou ao terminal o servidor pediu " +
+                "conciliação (nulos no pedido de uma captura de caução integrada, cujo modo `card.mode` vem da " +
+                "intenção: o envio e a retenção aparecem no pedido de caução). " +
+                "No Smart POS, com `EXPIRED` sem `held`, se a order chegou ao terminal o servidor pediu " +
                 "o cancelamento dela; uma aprovação que ainda aconteça vira divergência e vai à conciliação (E05), " +
                 "e vale conferir no terminal antes de cobrar de novo. O `chargeStatus` de um pagamento registrado " +
                 "é a situação da cobrança e fica `SUCCEEDED` mesmo depois de um estorno. " +
@@ -174,7 +176,10 @@ class ReceiptRequestsController(
                 "peça a um operador com `billing.payments.receive` que repita o mesmo reporte, ou escale (a venda " +
                 "pode já estar gravada). `404`: o pedido não é desta conta: desfaça a venda. " +
                 "`409 RECEIPT_REQUEST_NOT_CARD` (o pedido não é de cartão) e `409 RECEIPT_REQUEST_NOT_TEF` (o pedido " +
-                "é do Smart POS, confirmado pela consulta ao provedor: nada foi reportado): não confirme e escale. " +
+                "é do Smart POS, inclusive a captura de uma caução, confirmado pela consulta ao provedor: nada foi " +
+                "reportado): não confirme e escale. Este endpoint também reporta a captura TEF de uma caução " +
+                "integrada (o pedido devolvido por `POST /folios/{folioId}/card-authorization-requests/{id}/" +
+                "capture`). " +
                 "Repetir o mesmo " +
                 "reporte, mesmo com o pedido já registrado, devolve o mesmo `outcome`. Qualquer outro " +
                 "código, ou um `outcome` desconhecido: não confirme; repita o mesmo reporte ou escale. Exige " +

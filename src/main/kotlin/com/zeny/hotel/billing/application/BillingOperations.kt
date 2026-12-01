@@ -46,6 +46,7 @@ class BillingOperations(
     private val store: BillingStore,
     private val ledger: PostingLedger,
     private val preAuthorizations: CardPreAuthorizationStore,
+    private val activeCardAuthorizations: ActiveCardAuthorizationRequests,
     private val numbers: DocumentNumberGenerator,
     private val hotel: HotelApi,
     private val guests: GuestsApi,
@@ -84,7 +85,10 @@ class BillingOperations(
      * cauções, então nenhum lançamento, pagamento ou caução (que travam a conta antes de gravar) entra entre a
      * conferência e o encerramento. Saldo diferente de zero: `409 FOLIO_BALANCE_NOT_ZERO`; caução ativa ou parcialmente
      * capturada ainda não vencida pelo relógio (a vencida não impede: o emissor já liberou o valor; decisão do usuário
-     * em 2026-10-20): `409 FOLIO_HAS_ACTIVE_PRE_AUTHORIZATION`; já encerrada: `409 FOLIO_CLOSED`.
+     * em 2026-10-20): `409 FOLIO_HAS_ACTIVE_PRE_AUTHORIZATION`; o pedido de caução integrada (E04 do M7, D7b) com a
+     * pré-autorização `PENDING` (qualquer janela), `AUTHORIZED` ou, no Smart POS, vencida sem liberação
+     * (ver [ActiveCardAuthorizationRequests]) também recusa, com os ids em
+     * `cardAuthorizationRequestIds`; já encerrada: `409 FOLIO_CLOSED`.
      */
     fun closeFolio(id: FolioId): FolioView {
         val folio = store.folioForUpdate(id) ?: throw folioNotFound()
@@ -95,8 +99,9 @@ class BillingOperations(
                 .unsettledOf(id)
                 .filter { it.statusAt(stamp.postedAt) != CardPreAuthorizationStatus.EXPIRED }
                 .map { it.id }
+        val activeRequests = activeCardAuthorizations.of(id)
         audit.track(BillingAudit.FOLIO, id.value) { folio.auditState() }
-        folio.close(balance, active, stamp)
+        folio.close(balance, active, stamp, activeRequests)
         store.flush()
         return folio.view(balance)
     }

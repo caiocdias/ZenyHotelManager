@@ -92,6 +92,7 @@ Integrar os meios de pagamento e a emissão fiscal ao servidor: cobrança Pix co
 | H18 | **Decidida pelo orquestrador em 2026-11-29, por delegação do usuário** (oitavo lote, cadeia automática; intervenção humana só para arquitetura), opção recomendada: a E19 foi **dividida em três**. A E19 fica com a pré-autorização e a captura no **TEF**, no lado `payments` (pré-autorização reportada pelo cliente em duas fases, captura total ou parcial com liberação da sobra, captura acima do autorizado recusada, liberação sem captura, validade configurável), consumida pela caução da E04; a etapa nova **E24** fica com o cancelamento e o estorno da venda de cartão com aprovação, nos dois modos, pela conta (o `refundSupport` do cartão, o cancelamento da order vencida no terminal e as notas obrigatórias da E22 sobre `chargeStatus`/`held`), e leva o critério `403 APPROVAL_REQUIRED`; a etapa nova **E23** fica com a pré-autorização, a captura e a liberação no **Smart POS** pela porta do terminal e pelo `FAKE_PSP`, e reaproveita a operação de cancelar a order da E24. A E04 e a E10 passam a depender também da E23 e da E24. Motivo: a conferência no código mostrou cerca de sete fatias (agregado da pré-autorização e reporte TEF; captura e liberação TEF; operações novas da porta do terminal e do `FAKE_PSP`; verificação da pré-autorização Smart POS; cancelamento da order vencida; estorno Smart POS pela porta; estorno TEF reportado com aprovação na conta), acima do teto de 3 (mesma razão da H9 à H17). A H13 descartou a divisão por modo porque repetiria pré-autorização e cancelamento em duas etapas; aqui o modelo nasce uma vez na E19 e a E23 só acrescenta o caminho da porta. Alternativas descartadas: dividir só por camada (`payments` × `billing`), que deixaria uma etapa `payments` de cinco fatias; adiar o Smart POS para a E10 (muda escopo: a D2 decide o modo de produção, mas a E18 e a E22 já entregaram o Smart POS no `FAKE_PSP`). | Só muda a organização; revisável pelo usuário. | E19, E23, E24, E04, E10 |
 | H19 | **Decidida pelo orquestrador em 2026-11-30, por delegação do usuário** (nono lote, cadeia automática; intervenção humana só para arquitetura), opção recomendada: a E24 foi **dividida por modo**. A E24 fica com o **Smart POS** (cancelar a order na porta do terminal e no `FAKE_PSP`, a order da intenção vencida cancelada no terminal, o estorno da venda Smart POS pela operação do adquirente com verificação pela consulta, o estorno pela conta com aprovação no pedido de reembolso integrado da E17, a regra da H14 c para o Smart POS e as notas obrigatórias da E22 no contrato); a etapa nova **E25** fica com o estorno da venda **TEF** reportado pelo cliente em duas fases (H14 a), pela conta com aprovação, e a H14 c para o TEF. A E04 e a E10 passam a depender também da E25. Motivo: a conferência no código mostrou cerca de cinco fatias (cancelamento da order e vencimento; estorno Smart POS na porta, no pedido e na verificação; estorno TEF reportado em duas fases no `payments`; `billing` para os dois modos; contrato), acima do teto de 3 (mesma razão da H9 à H18). Os dois modos de estorno não compartilham mecanismo no `payments` (o Smart POS é escrita no provedor pela order; o TEF é reporte do cliente pelo NSU), então a divisão por modo não repete código, ao contrário do caso que a H13 descartou. Alternativa descartada: dividir por camada (`payments` × `billing`), que deixaria o critério `403 APPROVAL_REQUIRED` sem caminho ponta a ponta na primeira etapa. | Só muda a organização; revisável pelo usuário. | E24, E25, E04, E10 |
 | H20 | **Decidida pelo orquestrador em 2026-12-01, por delegação do usuário** (décimo primeiro lote, cadeia automática; intervenção humana só para arquitetura), opção recomendada: a E23 foi **dividida**. A E23 fica com a pré-autorização no **Smart POS** (a operação de pré-autorizar na porta do terminal e no `FAKE_PSP`, a pré-autorização da E19 no modo `SMART_POS` enviada pelos pedidos da E14, a verificação pela consulta com polling e webhook, o vencimento da pendente com a order cancelada no terminal pela operação da E24 e o resultado incerto de cada uma conciliado pela consulta); a etapa nova **E26** fica com o fim da pré-autorização no Smart POS: a captura total ou parcial (a operação de capturar na porta e no `FAKE_PSP`, a intenção de captura ligada à pré-autorização como na E19, o `PaymentSucceeded` do capturado, a sobra liberada, a captura acima do autorizado com o mesmo erro da E19) e a liberação sem captura pela operação de cancelar a order. A E04 e a E10 passam a depender também da E26. Motivo: a conferência no código mostrou cerca de cinco fatias (porta e `FAKE_PSP` da pré-autorização; dono do pedido e envio; verificação, webhook e vencimento; porta e `FAKE_PSP` da captura; captura no `payments`; liberação), recontadas por arquivo no planejamento da E23, acima do teto de 3 (mesma razão da H9 à H19). A API Orders do adquirente de referência (Mercado Pago Point) não documenta pré-autorização nem captura manual para `type: point` (conferido em 2026-12-01): a porta fica neutra, o `FAKE_PSP` segue o padrão de captura manual das Orders online e a E10 confere. Alternativa descartada: dividir por camada de porta × `payments`, que deixaria a primeira etapa sem caminho ponta a ponta. | Só muda a organização; revisável pelo usuário. | E23, E26, E04, E10 |
+| H21 | **Decidida pelo orquestrador em 2026-12-01, por delegação do usuário** (décimo segundo lote, cadeia automática; intervenção humana só para arquitetura), opção recomendada: a E04 foi **dividida em três**. A E04 fica com a **caução por cartão integrada na conta** (`billing`): a pré-autorização TEF ou Smart POS do `payments` pedida na conta e vinculada a ela, o reporte TEF pela conta, a captura total ou parcial registrada como recebimento no turno da H4 (ou "a alocar") e a liberação sem captura, e o critério do reembolso com aprovação; a etapa nova **E27** fica com o `frontdesk` (check-in que oferece a caução integrada, check-out que captura só o saldo devido e libera a sobra) e com a caução Pix (cobrança seguida da devolução do excedente); a etapa nova **E28** fica com a renovação na etapa 600 do fechamento, com alerta em falha. O gate E12 passa a depender também da E27 e da E28. Motivo: a conferência no código mostrou cerca de seis fatias (o vínculo da pré-autorização na conta com o reporte TEF; a captura pela conta com o recebimento da H4; a liberação nos dois modos; o check-in e o check-out no `frontdesk`; a caução Pix; a renovação no fechamento com o alerta), acima do teto de 3 (mesma razão da H9 à H20). Alternativa descartada: dividir em duas (`billing` × `frontdesk` com a renovação), que deixaria a segunda com quatro fatias. | Só muda a organização; revisável pelo usuário. | E04, E27, E28, E12 |
 | D1 | Q-05: qual PSP Pix. | Sem o fornecedor não há credenciais nem documentação para o adaptador real. | E09 (bloqueada) |
 | D2 | Q-05 e Q-13: adquirente e modo de cartão (TEF com biblioteca no cliente ou Smart POS com API em nuvem). | Define qual fluxo de cartão vai para produção e o adaptador real. | E10 (bloqueada) |
 | D3 | Q-05, Q-02 e Q-03: middleware fiscal, regime tributário, município (emissor nacional ou próprio, ISS, taxa de turismo). | Sem eles não há homologação de NFS-e/NFC-e nem validação do arredondamento (RN-02). | E11 (bloqueada) |
@@ -205,7 +206,9 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E25 | Estorno de cartão TEF com aprovação | #concluida | E24 | Estorno da venda TEF reportado pelo cliente em duas fases, pela conta com aprovação; `refundSupport` do TEF (H19) |
 | E23 | Pré-autorização no Smart POS | #concluida | E19, E24 | Pré-autorização pela porta do terminal e pelo `FAKE_PSP`, verificação pela consulta, vencimento com a order cancelada (H18, H20) |
 | E26 | Captura e liberação da pré-autorização no Smart POS | #concluida | E23 | Captura total ou parcial com a sobra liberada e liberação sem captura, pela porta do terminal e pelo `FAKE_PSP` (H20) |
-| E04 | Caução, renovação e reembolso | #pendente | E02, E03, E15, E16, E17, E18, E19, E22, E23, E24, E25, E26 | Caução no check-in, captura no check-out, renovação no fechamento, reembolso com aprovação |
+| E04 | Caução por cartão integrada na conta | #concluida | E02, E03, E15, E16, E17, E18, E19, E22, E23, E24, E25, E26 | Pré-autorização TEF ou Smart POS pedida na conta, captura registrada no turno (H4) e liberação, reembolso com aprovação (H21) |
+| E27 | Caução no check-in e no check-out, e caução Pix | #pendente | E04 | Check-in com caução integrada, check-out que captura o saldo devido e libera a sobra, caução Pix com devolução do excedente (H21) |
+| E28 | Renovação da caução no fechamento do dia | #pendente | E04 | Etapa 600 do fechamento com as cauções perto do vencimento, idempotente, com alerta em falha (H21) |
 | E05 | Conciliação de pagamentos | #pendente | E02, E03, E18, E22 | Transações do provedor × pagamentos, com divergências destacadas |
 
 **Fiscal**
@@ -228,7 +231,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
-| E12 | Gate do marco M7 | #pendente | E04, E05, E09, E10, E11, E13, E20 | Definição global de pronto verificada ponta a ponta em homologação |
+| E12 | Gate do marco M7 | #pendente | E04, E05, E09, E10, E11, E13, E20, E27, E28 | Definição global de pronto verificada ponta a ponta em homologação |
 
 ---
 
@@ -1525,31 +1528,100 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E04 — Caução, renovação e reembolso — #pendente
+## E04 — Caução por cartão integrada na conta — #concluida
 
-**Objetivo:** implementar a caução da RF-CTA-08: pré-autorização de cartão (ou cobrança Pix) no check-in, captura total ou parcial no check-out com liberação da sobra, renovação de pré-autorizações perto do vencimento como etapa do fechamento do dia, e reembolsos com aprovação (RF-CTA-15).
+**Objetivo:** implementar no `billing` a caução integrada da RF-CTA-08 por cartão: a pré-autorização TEF ou Smart POS do `payments` (E19, E23, E26) pedida na conta e vinculada a ela, a captura total ou parcial registrada como recebimento na conta e a liberação sem captura, com o reembolso do capturado sob aprovação (RF-CTA-15). O check-in, o check-out e a caução Pix ficam na E27; a renovação no fechamento, na E28 (H21).
 
-**Por que agora:** depende dos fluxos de Pix (E02) e cartão (E03) e é o que liga pagamentos integrados à recepção.
+**Por que agora:** o `payments` já tem a pré-autorização, a captura e a liberação nos dois modos (E19, E23, E26), sem consumidor; a conta é o que liga a caução integrada à recepção (E27) e ao fechamento (E28).
 
 **Dependências:** E02, E03, E15 (H10), E16 (H11), E17 (H12), E18 e E19 (H13), E22 (H17), E23 e E24 (H18), E25 (H19), E26 (H20). Independente de E05 (podem rodar em branches separadas); conflito de edição em `api/openapi.yaml`.
 
 **Escopo:**
 
-- `billing`: `CardPreAuthorization` (existente ou a criar conforme handoff de M3) com validade, valor, captura e liberação; caução via Pix como cobrança seguida de devolução.
-- `frontdesk`: check-in passa a oferecer caução integrada; check-out captura o necessário e libera a sobra (`frontdesk` → `payments`, `billing`, permitido pelo grafo).
-- `endofday`: nova etapa idempotente que renova pré-autorizações perto do vencimento (ARCHITECTURE §13), com alerta em falha.
-- Reembolso de pagamento (devolução Pix ou estorno de cartão) a partir da conta, com step-up e auditoria.
+- `billing`: a caução integrada na conta, ligada pelo id à pré-autorização do `payments` (a caução manual do M3 segue como está); o reporte TEF da pré-autorização e da liberação pela conta, no contrato de duas fases (H14 a); o Smart POS enviado ao terminal depois do commit; a captura pela `PaymentsApi.startCardCapture`, com o recebimento registrado pelo `PaymentSucceeded` no turno da H4 ou "a alocar"; a liberação sem captura nos dois modos.
+- Reembolso do recebimento capturado a partir da conta, com aprovação e auditoria, pelos caminhos que já existem (E17, E24, E25 e H14 c).
 
-**Fora de escopo:** contas a receber (M10); PDV (M8).
+**Fora de escopo:** check-in, check-out e caução Pix (E27); renovação no fechamento (E28); contas a receber (M10); PDV (M8).
+
+**Critérios de aceite:**
+
+- [x] A caução por cartão integrada (TEF ou Smart POS) pedida na conta cria a pré-autorização do `payments` vinculada à conta, e a leitura da conta mostra a situação dela (teste de módulo).
+- [x] O reporte TEF da pré-autorização e da liberação pela conta segue o contrato de duas fases (H14 a); no Smart POS, a pré-autorização, a captura e a liberação saem para o terminal só depois do commit.
+- [x] A captura total ou parcial pela conta é limitada ao pré-autorizado e, confirmada, vira recebimento na conta no turno da H4 (ou "a alocar"), uma vez só, com a sobra liberada.
+- [x] Reembolso sem aprovação → `403 APPROVAL_REQUIRED`; com aprovação, auditado e refletido na conta como nova linha (RN-03), também no recebimento de uma caução capturada.
+- [x] `ApplicationModules.verify()` passa; toda dependência nova segue a regra por camadas e está na tabela da ARCHITECTURE §3.1.
+- [x] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- Leia os handoffs da M3 E09 (caução manual: `CardPreAuthorization` já existe no `billing`, com a expiração calculada na leitura, sem job, validade máxima de 90 dias e `BillingApi.cardPreAuthorizationsExpiring` feita para o fechamento do dia e a renovação do M7), da E15, da E17, da E22 (pedido de recebimento, regra H4, Smart POS na conta) e as notas da E19 e da E26 para a E04 (a `PaymentsApi` da pré-autorização).
+- Os testes de módulo seguem o `Scenario` do Spring Modulith, como nos marcos anteriores.
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Prazo de validade de pré-autorização varia por adquirente: a validade é a do `payments` (`pre-authorization-validity`), revista na E10.
+
+**Evidências e handoff:**
+
+- **Estado em 2026-12-01:** `#concluida` no décimo terceiro lote do M7 (cadeia automática, sessão não interativa).
+- **Ajuste na conferência (H21):** a E04 original somava cerca de seis fatias e foi dividida em E04 (esta, `billing`), E27 (check-in, check-out e caução Pix) e E28 (renovação no fechamento); os critérios do check-in, do check-out, da caução Pix e da renovação foram para elas.
+- Plano: `docs/superpowers/plans/2026-12-01-m7-pagamentos-fiscal-e04.md`, 3 fatias, nenhuma crítica (R3). Revisão de arquitetura (`revisor-arquitetura`, opus): **aprovado com notas** na rodada 0, 0 Crítico; 8 Importantes e 7 Menores aplicados no plano sem re-revisão (I1: o encerramento da conta considera a caução integrada; I2: a mudança do modo do pedido de recebimento atualiza a E22; I3: lista paginada; I4: contrato de duas fases exaustivo; I5: `Riscos:` completos; I6: reporte TEF para a Task 3; I7: comandos de verificação; I8: estorno da captura Smart POS para a E10).
+- Commits (`86b450d..6f43552` e o commit de fechamento; plano em `06817b3`, `59c18f8`):
+  - Task 1 (recurso `/folios/{folioId}/card-authorization-requests`: pedido, leitura paginada, envio Smart POS depois da transação; tabela imutável `billing.card_authorization_request`, migração `billing/V2026_12_01_1600__create_card_authorization_requests.sql`): `b14cf04`, `2ac06f5`, `efbca1f`;
+  - Task 2 (captura pela conta como pedido de recebimento de cartão, registrado pelo `PaymentSucceeded` no turno da H4; modo do cartão do pedido de recebimento tirado da intenção): `69139e1`;
+  - Task 3 (reportes TEF `card-result`/`release-result`, liberação Smart POS, encerramento da conta com caução integrada aberta, reembolso do capturado, ARCHITECTURE §12.2 "Caução integrada na conta (M7 E04)"): `2e3f3d5`, `d1e3ef1`, `64681ca`, `4b03021`, `954bb73`, `c5e1850`;
+  - fim da etapa: `e0129b8` (correção do gate: a tabela registrada em `billingAppendOnlyTables` e o guarda de cartão do contrato), `b75b512` (testador), `6f43552` (correção da revisão final).
+- Revisão final (`86b450d..e0129b8`, `revisor-seguranca`, opus): **aprovado com ressalvas**, 0 Crítico, 2 Importantes e 5 Menores. I1 (a `PENDING` de janela vencida não bloqueava o encerramento, mas o `payments` ainda a aprova nos dois modos) corrigido em `6f43552`: toda `PENDING` bloqueia (R9, revoga a R6). I2 (403 de `capture`/`release`, captura com conta encerrada) coberto pelo testador em `b75b512`. M1 (corpo da captura estrito), M2 (`checkNotNull` na leitura ausente), M3 (a Smart POS vencida pela validade sem liberação bloqueia o encerramento, R10) e M4 (trilha no teste do `/refund` manual) corrigidos em `6f43552`, conferidos no diff pelo orquestrador (sem Crítico, sem re-revisão); M5 (`valueOf` dos enums do `payments`) só registrado (padrão do projeto).
+- Testador de etapa (opus high): 12 testes novos (`CardAuthorizationRequestAttackTest`), todos verdes, nenhum defeito de produção. Não atacou: concorrência reporte TEF × captura × `PaymentSucceeded`; `release-result` depois de uma captura; reporte TEF da captura com valor divergente; captura com a caução vencida (`422`); MDC e log de produção.
+- Verificação mecânica (`check_test_integrity.py --base 86b450d`): exit 0, sem apontamentos (também por fatia e depois de cada correção).
+- Scanner: `osv-scanner 2.7.1 scan source -L gradle.lockfile -L buildscript-gradle.lockfile` → 504 pacotes, "No issues found"; o `settings-gradle.lockfile` não tem extrator no osv-scanner (R8); a etapa não muda dependências.
+- Gate: construção em `c5e1850` vermelho (6254 testes, 2 falhas em testes-guarda), corrigido; `e0129b8` verde (6254, 0 falhas); **pós-correção em `6f43552`: `./gradlew build` BUILD SUCCESSFUL in 26m 27s, 6270 testes, 0 falhas; `check-api-breaking.sh main`: nenhuma mudança `ERR` em `/api/v1`**. A `main` não andou desde `e611b1c`; o commit de fechamento só acrescenta docs.
+- Critérios verificados: (1) `CardAuthorizationRequestsApiTest`, `CardAuthorizationRequestSmartPosTest`; (2) `CardAuthorizationRequestReportTest`, `CardAuthorizationRequestReleaseTest`, envio depois da transação nos testes Smart POS; (3) `CardAuthorizationCaptureFlowTest`, `CardAuthorizationCaptureSmartPosTest` (300,00 de 500,00, sobra 200,00, um só pagamento com webhook e polling); (4) `CardAuthorizationCaptureRefundTest` (TEF pela E25 e Smart POS pelo `/refund` manual, `403 APPROVAL_REQUIRED` sem aprovação, linha nova auditada com aprovação); (5) `ModularityTest` no gate, nenhuma aresta nova; (6) gate pós-correção.
+- Decisões para o usuário (tomadas pela opção recomendada e revisáveis):
+  - **H21:** E04 dividida em E04, E27 e E28 (só organização).
+  - **R9 (encerramento):** toda caução integrada `PENDING` bloqueia o encerramento da conta (`409 FOLIO_HAS_ACTIVE_PRE_AUTHORIZATION` com `cardAuthorizationRequestIds`), porque o `payments` ainda pode aprová-la; custo: uma `PENDING` Smart POS segura (`held`) bloqueia até a conciliação (E05). Alternativa descartada: bloquear só até a janela mais a `expiry-grace` e sem `held`.
+  - **R10 (encerramento):** no Smart POS, a pré-autorização vencida pela validade sem liberação pedida bloqueia o encerramento (a order ainda reserva o valor); no TEF, a vencida segue sem bloquear (decisão do usuário de 2026-10-20, para a caução manual).
+  - **D9 (e):** o estorno no cartão da captura Smart POS fica para a E10; até lá, o recebimento de uma caução Smart POS capturada só tem o `/refund` manual (H14 c), com aprovação.
+  - **R5:** os reportes TEF e a liberação pela conta não gravam trilha no `billing` (`audit.noChanges()`, como o `card-result` da E03); a trilha é a do `payments`, com o ator.
+- Notas para a próxima etapa:
+  - **E27:** a `BillingApi` não ganhou nada nesta etapa (D8): o check-in precisa de uma operação para pedir a caução integrada na transação do check-in (o `CardAuthorizationRequestService.request` confere a permissão e trava a conta), e o check-out, para capturar (o pedido de recebimento da captura exige turno aberto) e liberar; a captura e a liberação são assíncronas (Smart POS pela consulta, TEF pelo reporte). O `closeFolio` já recusa a caução integrada aberta (R9, R10). O extrato da conta (`FolioStatementService`) segue só com as cauções manuais. O check-out de hoje libera as cauções manuais pela `BillingApi.releaseCardPreAuthorization`.
+  - **E28:** a ARCHITECTURE §12.2 diz que o servidor não renova a pré-autorização TEF (renovar é uma nova mais a liberação da antiga); a integrada vence pela validade do `payments` (`pre-authorization-validity`, padrão `P7D`); a listagem por vencimento das integradas não existe (a `cardPreAuthorizationsExpiring` só lê as manuais).
+  - **E05:** pré-autorizações `PENDING` Smart POS seguras bloqueiam o encerramento da conta até a conciliação (R9).
+  - **E10:** o estorno da captura Smart POS pela order (D9 e) e o `refundSupport` da captura.
+  - Maior migração da branch: `billing/V2026_12_01_1600` (acima da `payments/V2026_12_01_1500` da `main`).
+  - Captura do brain: `00 Inbox/2026-12-01 - ZenyHotelManager - atualização m7-pagamentos-fiscal E04 - bba6ffb5.md`.
+
+---
+
+## E27 — Caução no check-in e no check-out, e caução Pix — #pendente
+
+**Objetivo:** levar a caução integrada da E04 à recepção (RF-CTA-08): o check-in oferece a caução por cartão integrada, o check-out captura só o saldo devido, limitado ao pré-autorizado, e libera a sobra, e a caução por Pix é uma cobrança seguida da devolução do excedente (H21).
+
+**Por que agora:** depende da caução integrada na conta (E04).
+
+**Dependências:** E04.
+
+**Escopo:**
+
+- `frontdesk`: check-in passa a oferecer caução integrada; check-out captura o necessário e libera a sobra (`frontdesk` → `payments`, `billing`, permitido pelo grafo).
+- `billing`: caução via Pix como cobrança (E15) seguida de devolução do excedente (E17).
+
+**Fora de escopo:** renovação no fechamento (E28); contas a receber (M10); PDV (M8).
 
 **Critérios de aceite:**
 
 - [ ] Check-in com caução por cartão cria pré-autorização vinculada à conta da reserva (teste de módulo).
 - [ ] Caução por Pix gera cobrança e, no check-out, devolução do excedente.
 - [ ] Check-out captura só o saldo devido (limitado ao pré-autorizado) e libera a sobra; o saldo da conta fica zero (RN-06).
-- [ ] A etapa de renovação do fechamento renova pré-autorizações que vencem antes da próxima data configurada e, retomada após falha, não renova de novo as já renovadas (teste).
-- [ ] Falha na renovação gera notificação via `notifications` (RF-NOT-01).
-- [ ] Reembolso sem aprovação → `403 APPROVAL_REQUIRED`; com aprovação, auditado e refletido na conta como nova linha (RN-03).
 - [ ] `ApplicationModules.verify()` passa; toda dependência nova segue a regra por camadas e está na tabela da ARCHITECTURE §3.1.
 - [ ] Build, testes e verificação do contrato oficiais passam.
 
@@ -1562,11 +1634,61 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Notas para o plano:**
 
-- Leia os handoffs da M3 E09 (caução manual: `CardPreAuthorization` já existe no `billing`, com a expiração calculada na leitura, sem job, validade máxima de 90 dias e `BillingApi.cardPreAuthorizationsExpiring` feita para o fechamento do dia e a renovação do M7), do M5 (check-in, que já registra a caução manual pela `BillingApi.registerCardPreAuthorization`, e check-out no `frontdesk`) e do M6 (como uma etapa do fechamento do dia é definida e tornada idempotente).
-- Os testes de módulo seguem o `Scenario` do Spring Modulith, como nos marcos anteriores.
-- **Renovação no fechamento (M6):** a etapa já existe, `CardPreAuthorizationsStep` (`card-pre-authorizations`, posição 600, nome publicado que nunca muda), e hoje termina sempre `NOT_APPLICABLE`; a renovação entra nela, sem etapa nova nem posição nova. Ela age sobre o hotel inteiro: os testes que a rodam com as etapas reais usam `@EndOfDayIntegrationTest` (H10 do M6), e os que afirmam pendências filtram pelas próprias referências ou pelo `step_name`, porque a etapa 950 levanta as pendências que outros testes deixam no banco isolado (handoff da M6 E13). A aresta `endofday → payments` está na ARCHITECTURE §3.1, mas não no `EndOfDayModule`: se a renovação passar pelo `payments`, entra no módulo e no `ModularityTest` nesta etapa. O KDoc do `EndOfDayModule` já justifica `billing` pelas pré-autorizações.
-- Falha de renovação: decida no plano se vira `EndOfDayIssue` da etapa 600, notificação ou as duas, sem parar o fechamento por uma pré-autorização (a etapa que lança exceção deixa a execução `FAILED` e a data parada).
+- Leia o handoff da E04 e os do M5 (check-in, que já registra a caução manual pela `BillingApi.registerCardPreAuthorization`, e check-out no `frontdesk`, que libera as cauções manuais pela `BillingApi`).
+- A captura e a liberação integradas são assíncronas (o Smart POS se confirma pela consulta; o TEF, pelo reporte do cliente): o plano decide como o check-out espera ou encadeia a captura.
 - Check-in e check-out: `frontdesk` ainda não depende de `payments` (só da `BillingApi`); a aresta está na §3.1 e entra no `FrontdeskModule` e no `ModularityTest` se a etapa a usar.
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- O check-out com captura assíncrona pode ficar à espera do terminal: o plano define o caminho de quem não completa a captura.
+
+**Evidências e handoff:**
+
+- Plano: —
+- Commits: —
+- Revisão final: —
+- Critérios verificados: —
+- Decisões para o usuário: —
+- Notas para a próxima etapa: —
+
+---
+
+## E28 — Renovação da caução no fechamento do dia — #pendente
+
+**Objetivo:** implementar o controle de validade da caução da RF-CTA-08 no fechamento do dia: a etapa 600 trata as cauções perto do vencimento, de forma idempotente, com alerta em falha (RF-NOT-01) (H21).
+
+**Por que agora:** depende da caução integrada na conta (E04).
+
+**Dependências:** E04.
+
+**Escopo:**
+
+- `endofday`: a etapa existente `card-pre-authorizations` (posição 600) renova ou aponta as pré-autorizações perto do vencimento (ARCHITECTURE §13), com alerta em falha.
+
+**Fora de escopo:** check-in e check-out (E27); contas a receber (M10).
+
+**Critérios de aceite:**
+
+- [ ] A etapa de renovação do fechamento renova pré-autorizações que vencem antes da próxima data configurada e, retomada após falha, não renova de novo as já renovadas (teste).
+- [ ] Falha na renovação gera notificação via `notifications` (RF-NOT-01).
+- [ ] `ApplicationModules.verify()` passa; toda dependência nova segue a regra por camadas e está na tabela da ARCHITECTURE §3.1.
+- [ ] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- Leia o handoff do M6 (como uma etapa do fechamento do dia é definida e tornada idempotente) e o da E04.
+- **Renovação no fechamento (M6):** a etapa já existe, `CardPreAuthorizationsStep` (`card-pre-authorizations`, posição 600, nome publicado que nunca muda), e hoje termina sempre `NOT_APPLICABLE`; a renovação entra nela, sem etapa nova nem posição nova. Ela age sobre o hotel inteiro: os testes que a rodam com as etapas reais usam `@EndOfDayIntegrationTest` (H10 do M6), e os que afirmam pendências filtram pelas próprias referências ou pelo `step_name`, porque a etapa 950 levanta as pendências que outros testes deixam no banco isolado (handoff da M6 E13). A aresta `endofday → payments` está na ARCHITECTURE §3.1, mas não no `EndOfDayModule`: se a renovação passar pelo `payments`, entra no módulo e no `ModularityTest` nesta etapa. O KDoc do `EndOfDayModule` já justifica `billing` pelas pré-autorizações.
+- **Renovação no TEF e no Smart POS:** a ARCHITECTURE §12.2 ("Pré-autorização TEF (M7 E19)") diz que o servidor não renova um TEF reportado pelo cliente (renovar é uma pré-autorização nova, reportada pelo cliente, mais a liberação da antiga) e que a etapa 600 lista as pré-autorizações perto do vencimento e alerta; a pré-autorização Smart POS também precisa do cartão no terminal. O plano ajusta o primeiro critério a isso e registra o ajuste no handoff.
+- Falha de renovação: decida no plano se vira `EndOfDayIssue` da etapa 600, notificação ou as duas, sem parar o fechamento por uma pré-autorização (a etapa que lança exceção deixa a execução `FAILED` e a data parada).
 
 **Bloqueios:** Nenhum bloqueio conhecido.
 
@@ -2074,3 +2196,5 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-12-01 (orquestrador, décimo primeiro lote, cadeia automática): H20 decidida por delegação do usuário: a E23 foi dividida (fica com a pré-autorização no Smart POS) e a etapa nova E26 (captura e liberação da pré-autorização no Smart POS) criada; a E04 e a E10 passam a depender dela. O M7 passa a ter 26 etapas. E23 `#em-andamento`. Nenhuma tag de etapa não executada mudou.
 - 2026-12-01 (orquestrador, décimo primeiro lote, cadeia automática): E23 `#concluida` (pré-autorização no Smart POS, no `payments`).
 - 2026-12-01 (orquestrador, décimo segundo lote, cadeia automática): E26 `#concluida` (captura e liberação da pré-autorização no Smart POS, no `payments`, e os pedidos com dono pré-autorização na API). Nenhuma tag de etapa não executada mudou.
+- 2026-12-01 (orquestrador, décimo terceiro lote, cadeia automática): H21 decidida por delegação do usuário: a E04 foi dividida (fica com a caução por cartão integrada na conta) e as etapas novas E27 (caução no check-in e no check-out, e caução Pix) e E28 (renovação da caução no fechamento do dia) criadas; o gate E12 passa a depender delas. O M7 passa a ter 28 etapas. E04 `#em-andamento`. Nenhuma tag de etapa não executada mudou.
+- 2026-12-01 (orquestrador, décimo terceiro lote, cadeia automática): E04 `#concluida` (caução por cartão integrada na conta, no `billing`). Nenhuma tag de etapa não executada mudou.

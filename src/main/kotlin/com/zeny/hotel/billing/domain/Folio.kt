@@ -1,6 +1,7 @@
 package com.zeny.hotel.billing.domain
 
 import com.zeny.hotel.billing.BillingErrorCodes
+import com.zeny.hotel.billing.CardAuthorizationRequestId
 import com.zeny.hotel.billing.CardPreAuthorizationId
 import com.zeny.hotel.billing.FolioId
 import com.zeny.hotel.billing.FolioOwner
@@ -141,13 +142,18 @@ class Folio private constructor(
         balance: Money,
         activePreAuthorizations: List<CardPreAuthorizationId>,
         stamp: PostingStamp,
+        activeCardAuthorizationRequests: List<CardAuthorizationRequestId> = emptyList(),
     ) {
         if (status == FolioStatus.CLOSED) {
             throw ConflictException(BillingErrorCodes.FOLIO_CLOSED, "A conta $number já está encerrada.")
         }
         if (!balance.isZero()) throw FolioNotSettledException(number, balance)
-        if (activePreAuthorizations.isNotEmpty()) {
-            throw FolioHasActivePreAuthorizationException(number, activePreAuthorizations)
+        if (activePreAuthorizations.isNotEmpty() || activeCardAuthorizationRequests.isNotEmpty()) {
+            throw FolioHasActivePreAuthorizationException(
+                number,
+                activePreAuthorizations,
+                activeCardAuthorizationRequests,
+            )
         }
         status = FolioStatus.CLOSED
         closedOn = stamp.businessDate
@@ -309,15 +315,23 @@ class FolioNotSettledException(
 
 /**
  * Encerramento recusado: há caução ativa ou parcialmente capturada ainda não vencida (`409
- * FOLIO_HAS_ACTIVE_PRE_AUTHORIZATION`, com os ids em `preAuthorizationIds` no problema): capture-a ou libere-a antes.
+ * FOLIO_HAS_ACTIVE_PRE_AUTHORIZATION`, com os ids das manuais em `preAuthorizationIds` e os das integradas em
+ * `cardAuthorizationRequestIds` no problema): capture-a ou libere-a antes.
  */
 class FolioHasActivePreAuthorizationException(
     number: DocumentNumber,
     val preAuthorizationIds: List<CardPreAuthorizationId>,
+    val cardAuthorizationRequestIds: List<CardAuthorizationRequestId> = emptyList(),
 ) : ConflictException(
         BillingErrorCodes.FOLIO_HAS_ACTIVE_PRE_AUTHORIZATION,
         "A conta $number tem caução em aberto: capture ou libere a caução antes de encerrar.",
     ) {
     override val problemProperties: Map<String, Any>
-        get() = mapOf("preAuthorizationIds" to preAuthorizationIds.map { it.value.toString() })
+        get() =
+            buildMap {
+                put("preAuthorizationIds", preAuthorizationIds.map { it.value.toString() })
+                if (cardAuthorizationRequestIds.isNotEmpty()) {
+                    put("cardAuthorizationRequestIds", cardAuthorizationRequestIds.map { it.value.toString() })
+                }
+            }
 }

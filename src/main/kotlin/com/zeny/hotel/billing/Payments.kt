@@ -147,3 +147,28 @@ enum class CardReportOutcome {
     DISCREPANCY,
     DECLINED,
 }
+
+/** Id de um pedido de caução por cartão integrada na conta (E04 do M7). */
+@JvmInline
+value class CardAuthorizationRequestId(
+    override val value: UUID,
+) : TypedId {
+    override fun toString(): String = value.toString()
+
+    companion object {
+        fun new(): CardAuthorizationRequestId = CardAuthorizationRequestId(UuidV7.generate())
+    }
+}
+
+/**
+ * A situação da pré-autorização de um pedido de caução integrada (o espelho do `CardAuthorizationStatus` do `payments`;
+ * a lista pode crescer): `PENDING → AUTHORIZED | DECLINED | EXPIRED` e `AUTHORIZED → CAPTURED | RELEASED | EXPIRED`.
+ */
+enum class CardAuthorizationRequestStatus {
+    PENDING,
+    AUTHORIZED,
+    DECLINED,
+    EXPIRED,
+    CAPTURED,
+    RELEASED,
+}

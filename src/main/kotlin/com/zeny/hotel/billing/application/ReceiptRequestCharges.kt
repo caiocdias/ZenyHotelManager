@@ -39,8 +39,14 @@ class ReceiptRequestCharges(
             // O cartão TEF não tem nada a enviar: o resultado vem do reporte do terminal. O Smart POS (a intenção com
             // operação de terminal) envia a order ao terminal.
             when {
-                request.method == PaymentMethod.PIX -> payments.sendPixCharge(intentId)
-                request.card?.mode == CardMode.SMART_POS -> payments.sendTerminalOperation(intentId)
+                request.method == PaymentMethod.PIX -> {
+                    payments.sendPixCharge(intentId)
+                }
+
+                // Só a intenção com operação de terminal: a captura Smart POS (E04) é enviada pela caução.
+                request.card?.mode == CardMode.SMART_POS && payments.terminalOperation(intentId) != null -> {
+                    payments.sendTerminalOperation(intentId)
+                }
             }
         } catch (e: Exception) {
             log.warn("Pedido de recebimento {}: envio da cobrança falhou ({})", id, ExceptionClasses.chain(e))

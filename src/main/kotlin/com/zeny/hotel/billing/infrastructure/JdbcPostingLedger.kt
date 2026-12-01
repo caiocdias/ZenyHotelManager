@@ -280,7 +280,7 @@ class JdbcPostingLedger(
 /**
  * As tabelas *append-only* do módulo (RN-03), que a partida confere ([AppendOnlyTables]): os lançamentos e, desde a
  * E07, os movimentos de caixa e as contagens do fechamento, desde a E08, os pagamentos e reembolsos, desde a E09,
- * as liberações de caução e, desde a E10, as reaberturas de contas.
+ * as liberações de caução, desde a E10, as reaberturas de contas e, desde a E04 do M7, os pedidos de caução integrada.
  */
 @Configuration(proxyBeanMethods = false)
 class BillingTablesConfiguration {
@@ -294,6 +294,7 @@ class BillingTablesConfiguration {
                 PAYMENT_TABLE,
                 PRE_AUTHORIZATION_RELEASE_TABLE,
                 FOLIO_REOPENING_TABLE,
+                CARD_AUTHORIZATION_REQUEST_TABLE,
             )
         }
 
@@ -304,5 +305,6 @@ class BillingTablesConfiguration {
         const val PAYMENT_TABLE = "billing.payment"
         const val PRE_AUTHORIZATION_RELEASE_TABLE = "billing.card_pre_authorization_release"
         const val FOLIO_REOPENING_TABLE = "billing.folio_reopening"
+        const val CARD_AUTHORIZATION_REQUEST_TABLE = "billing.card_authorization_request"
     }
 }

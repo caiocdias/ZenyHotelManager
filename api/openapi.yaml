@@ -4748,6 +4748,449 @@ paths:
       summary: Abrir uma conta
       tags:
       - billing
+  /api/v1/folios/{folioId}/card-authorization-requests:
+    get:
+      description: "Em ordem de registro, paginada por cursor, com a situação lida\
+        \ do `payments`. Exige `billing.folios.read`. Conta inexistente: 404 `FOLIO_NOT_FOUND`;\
+        \ cursor ilegível: 400 `INVALID_CURSOR`."
+      operationId: listCardAuthorizationRequests
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: Cursor opaco devolvido em `nextCursor` pela página anterior;
+          omita na primeira página.
+        in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - description: Quantidade máxima de itens na página.
+        in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 50
+          maximum: 200
+          minimum: 1
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CursorPageCardAuthorizationRequestResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Listar os pedidos de caução integrada de uma conta
+      tags:
+      - billing
+    post:
+      description: "Cria a pré-autorização no `payments`: com `card: {mode: TEF}`,\
+        \ o terminal do hotel passa a pré-autorização e o cliente a reporta; com `card:\
+        \ {mode: SMART_POS, terminal}`, o servidor envia a order ao terminal escolhido\
+        \ (um dos apelidos de `GET /card-terminals`) e a aprovação vem da consulta\
+        \ ao provedor, nunca do cliente. **Não exige turno de caixa** (como a cauç\
+        ão manual) e não muda o saldo da conta: o valor só entra no saldo quando capturado.\
+        \ Se o provedor estiver fora do ar, a resposta é 201 com `requestStatus` `PENDING`\
+        \ (o envio é repetido depois). Exige `billing.payments.receive`. Conta inexistente:\
+        \ 404 `FOLIO_NOT_FOUND`; encerrada: 409 `FOLIO_CLOSED`; `card.terminal` ausente\
+        \ no `SMART_POS` ou presente no `TEF`: 400 `VALIDATION_FAILED` no campo; apelido\
+        \ não configurado: 400 `CARD_TERMINAL_UNKNOWN` em `card.terminal`; TEF desligado:\
+        \ 422 `PAYMENT_TEF_NOT_ENABLED`; sem provedor de cartão com conexão no Smart\
+        \ POS: 422 `PAYMENT_CARD_PROVIDER_NOT_CONFIGURED`; janela fora de 1 a 60 minutos:\
+        \ 400 `VALIDATION_FAILED`; valor fora de 0,01 a 1.000.000,00: 400 `PAYMENT_INVALID`."
+      operationId: requestCardAuthorization
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RequestCardAuthorizationRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CardAuthorizationRequestResponse"
+          description: Pedido criado; a pré-autorização está `PENDING`.
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_IN_USE`: a requisição com esta chave ainda\
+            \ está em andamento."
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_REUSED`: a chave já foi usada com outra requisiç\
+            ão."
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Pedir uma caução por cartão integrada na conta
+      tags:
+      - billing
+  /api/v1/folios/{folioId}/card-authorization-requests/{id}:
+    get:
+      description: "O pedido com a situação, a validade, o capturado, o liberado e\
+        \ o cartão (bandeira e 4 últimos; nunca o número). No Smart POS, `requestStatus`\
+        \ e `held` dizem o envio da order e se a pré-autorização está segura à espera\
+        \ da conciliação. Exige `billing.folios.read`. Inexistente nesta conta: 404\
+        \ `CARD_AUTHORIZATION_REQUEST_NOT_FOUND`."
+      operationId: getCardAuthorizationRequest
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CardAuthorizationRequestResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Consultar um pedido de caução integrada
+      tags:
+      - billing
+  /api/v1/folios/{folioId}/card-authorization-requests/{id}/capture:
+    post:
+      description: "Pede o recebimento do valor capturado: devolve o **pedido de recebimento**\
+        \ da captura (`AWAITING_PAYMENT`, no turno de caixa aberto de quem captura),\
+        \ e o pagamento de cartão de crédito só nasce quando a captura é confirmada,\
+        \ uma vez só, pela regra do turno (o do pedido, ou \"a alocar\"). No TEF,\
+        \ o terminal faz a captura e o cliente a reporta em `POST /folios/{folioId}/receipt-requests/{receiptRequestId}/card-result`\
+        \ (o contrato de duas fases e os `code` são os de lá); no Smart POS, o servidor\
+        \ envia a captura à order depois da transação (com o provedor fora do ar,\
+        \ o envio é repetido) e a confirmação vem da consulta ao provedor (polling\
+        \ ou webhook do terminal), nunca do cliente. O capturado e o liberado (a sobra)\
+        \ aparecem na leitura do pedido de caução, com o `captureReceiptRequestId`\
+        \ da captura mais recente. Exige `billing.payments.receive`. Sem turno aberto:\
+        \ 422 `CASHIER_SHIFT_REQUIRED`; conta encerrada: 409 `FOLIO_CLOSED`; inexistente\
+        \ nesta conta: 404 `CARD_AUTHORIZATION_REQUEST_NOT_FOUND`; acima do pré-autorizado:\
+        \ 422 `CARD_CAPTURE_EXCEEDS_AUTHORIZED`; vencida: 422 `CARD_AUTHORIZATION_EXPIRED`;\
+        \ pré-autorização que não está `AUTHORIZED`: 409 `CARD_AUTHORIZATION_NOT_ACTIVE`;\
+        \ captura ou liberação em andamento: 409 `CARD_CAPTURE_IN_PROGRESS` ou `CARD_RELEASE_IN_PROGRESS`;\
+        \ TEF desligado: 422 `PAYMENT_TEF_NOT_ENABLED`; sem provedor de cartão no\
+        \ Smart POS: 422 `PAYMENT_CARD_PROVIDER_NOT_CONFIGURED`. Uma captura recusada\
+        \ não deixa pedido de recebimento novo."
+      operationId: captureCardAuthorization
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CaptureCardAuthorizationRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReceiptRequestResponse"
+          description: Captura pedida; o pedido de recebimento está `AWAITING_PAYMENT`.
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_IN_USE`: a requisição com esta chave ainda\
+            \ está em andamento."
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_REUSED`: a chave já foi usada com outra requisiç\
+            ão."
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: "Capturar, total ou parcialmente, uma caução por cartão integrada"
+      tags:
+      - billing
+  /api/v1/folios/{folioId}/card-authorization-requests/{id}/card-result:
+    post:
+      description: "**Contrato de duas fases**: o cliente só confirma a pré-autorizaç\
+        ão no terminal depois de a resposta dizer que ela foi gravada. Decida pelo\
+        \ `outcome` e pelo `code`, nunca só pelo status HTTP. `200 RECORDED`: gravada,\
+        \ o pedido de caução passa a `AUTHORIZED`: confirme no terminal. `200 DISCREPANCY`:\
+        \ aprovada com o pedido já final ou já aprovado por outro NSU, gravada para\
+        \ a conciliação, sem mudar o pedido: desfaça a pré-autorização no terminal\
+        \ se ainda puder. `200 DECLINED`: recusa, nada a confirmar (o pedido fica\
+        \ `DECLINED`). `422 CARD_AMOUNT_MISMATCH`, `400 VALIDATION_FAILED` e `400\
+        \ CARD_NUMBER_NOT_ACCEPTED`: nada foi gravado, desfaça a pré-autorização.\
+        \ `409 CARD_REPORT_CONFLICT`: o terminal e o NSU já estão gravados com outros\
+        \ dados ou para outro pedido: **não desfaça**, repita o reporte original ou\
+        \ escale. `409 CONCURRENT_UPDATE`: repita o mesmo reporte (a mesma `Idempotency-Key`\
+        \ serve). `5xx` e timeout: repita o mesmo reporte com uma `Idempotency-Key`\
+        \ nova (o `5xx` fica guardado sob a chave; o NSU e o terminal tornam a repetiç\
+        ão segura). `403`: não confirme; peça a um operador com `billing.payments.receive`\
+        \ que repita o mesmo reporte, ou escale (a pré-autorização pode já estar gravada).\
+        \ `404 CARD_AUTHORIZATION_REQUEST_NOT_FOUND`: o pedido não é desta conta:\
+        \ desfaça a pré-autorização. `409 CARD_AUTHORIZATION_REQUEST_NOT_TEF` (o pedido\
+        \ é do Smart POS, confirmado pela consulta ao provedor: nada foi reportado):\
+        \ não confirme e escale. Repetir o mesmo reporte devolve o mesmo `outcome`.\
+        \ Qualquer outro código, ou um `outcome` desconhecido: não confirme; repita\
+        \ o mesmo reporte ou escale. Exige `billing.payments.receive` (qualquer operador\
+        \ com a permissão reporta; a trilha registra quem). Não depende de a conta\
+        \ estar aberta nem de haver turno. **Nunca** envie o número do cartão nem\
+        \ o CVV."
+      operationId: reportCardAuthorizationResult
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CardResultRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CardResultResponse"
+          description: "O reporte foi aplicado: veja o `outcome`."
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_IN_USE`: a requisição com esta chave ainda\
+            \ está em andamento."
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_REUSED`: a chave já foi usada com outra requisiç\
+            ão."
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Reportar o resultado de uma pré-autorização no terminal TEF
+      tags:
+      - billing
+  /api/v1/folios/{folioId}/card-authorization-requests/{id}/release:
+    post:
+      description: "Pede a liberação da pré-autorização: o servidor cancela a order\
+        \ no terminal depois da transação (com o provedor fora do ar, o envio é repetido)\
+        \ e só a consulta ao provedor com a order cancelada passa o pedido a `RELEASED`,\
+        \ com o pré-autorizado todo liberado e nenhum recebimento; a resposta é o\
+        \ pedido relido (`releaseStatus` diz o envio). Vale sem turno de caixa e com\
+        \ a conta encerrada (como a caução manual). No TEF não há liberação por aqui:\
+        \ 422 `CARD_AUTHORIZATION_MODE_NOT_SUPPORTED` (o terminal libera e o cliente\
+        \ reporta em `POST …/{id}/release-result`). Exige `billing.payments.receive`.\
+        \ Inexistente nesta conta: 404 `CARD_AUTHORIZATION_REQUEST_NOT_FOUND`; pré\
+        -autorização que não está `AUTHORIZED`: 409 `CARD_AUTHORIZATION_NOT_ACTIVE`;\
+        \ captura em andamento: 409 `CARD_CAPTURE_IN_PROGRESS`; sem provedor de cartã\
+        o no Smart POS: 422 `PAYMENT_CARD_PROVIDER_NOT_CONFIGURED`."
+      operationId: releaseCardAuthorization
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CardAuthorizationRequestResponse"
+          description: Liberação pedida; o pedido segue `AUTHORIZED` até a verificação.
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_IN_USE`: a requisição com esta chave ainda\
+            \ está em andamento."
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_REUSED`: a chave já foi usada com outra requisiç\
+            ão."
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: "Liberar, sem captura, uma caução por cartão integrada no Smart POS"
+      tags:
+      - billing
+  /api/v1/folios/{folioId}/card-authorization-requests/{id}/release-result:
+    post:
+      description: "**Contrato de duas fases**, o do `card-result` da pré-autorizaç\
+        ão, para a liberação sem captura que o terminal TEF já fez: o cliente só confirma\
+        \ a liberação no terminal depois de a resposta dizer que ela foi gravada.\
+        \ Decida pelo `outcome` e pelo `code`, nunca só pelo status HTTP. `200 RECORDED`:\
+        \ gravada, o pedido passa a `RELEASED` com o pré-autorizado todo liberado:\
+        \ confirme no terminal. `200 DISCREPANCY`: o terminal já liberou e o pedido\
+        \ não pôde acompanhar (captura pendente ou pedido fora de `AUTHORIZED`), gravada\
+        \ para a conciliação: **nada a desfazer**, escale. `200 DECLINED`: o terminal\
+        \ recusou liberar, nada a confirmar. `422 CARD_AMOUNT_MISMATCH`, `400 VALIDATION_FAILED`\
+        \ e `400 CARD_NUMBER_NOT_ACCEPTED`: nada foi gravado, refaça a liberação.\
+        \ `409 CARD_REPORT_CONFLICT`: o terminal e o NSU já estão gravados com outros\
+        \ dados ou para outro pedido: **não desfaça**, repita o reporte original ou\
+        \ escale. `409 CONCURRENT_UPDATE`: repita o mesmo reporte (a mesma `Idempotency-Key`\
+        \ serve). `5xx` e timeout: repita o mesmo reporte com uma `Idempotency-Key`\
+        \ nova. `403`: não confirme; peça a um operador com `billing.payments.receive`\
+        \ que repita o mesmo reporte, ou escale. `404 CARD_AUTHORIZATION_REQUEST_NOT_FOUND`:\
+        \ o pedido não é desta conta: o terminal já liberou, nada a desfazer, escale.\
+        \ `409 CARD_AUTHORIZATION_REQUEST_NOT_TEF` (o pedido é do Smart POS: nada\
+        \ foi reportado): não confirme e escale. Repetir o mesmo reporte devolve o\
+        \ mesmo `outcome`. Qualquer outro código, ou um `outcome` desconhecido: nã\
+        o confirme; repita o mesmo reporte ou escale. Exige `billing.payments.receive`.\
+        \ Vale sem turno e com a conta encerrada. **Nunca** envie o número do cartã\
+        o nem o CVV."
+      operationId: reportCardAuthorizationRelease
+      parameters:
+      - in: path
+        name: folioId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CardResultRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CardResultResponse"
+          description: "O reporte foi aplicado: veja o `outcome`."
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_IN_USE`: a requisição com esta chave ainda\
+            \ está em andamento."
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_REUSED`: a chave já foi usada com outra requisiç\
+            ão."
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Reportar a liberação de uma pré-autorização no terminal TEF
+      tags:
+      - billing
   /api/v1/folios/{folioId}/card-pre-authorizations:
     get:
       description: "Em ordem de registro, com a situação calculada agora (`EXPIRED`\
@@ -5365,12 +5808,14 @@ paths:
         o, `card.chargeStatus` diz a situação da cobrança (a recusa ou o vencimento\
         \ no terminal deixam o pedido `AWAITING_PAYMENT`), e no Smart POS `card.requestStatus`\
         \ e `card.held` dizem o envio da order e se a intenção está segura à espera\
-        \ da conciliação. No Smart POS, com `EXPIRED` sem `held`, se a order chegou\
-        \ ao terminal o servidor pediu o cancelamento dela; uma aprovação que ainda\
-        \ aconteça vira divergência e vai à conciliação (E05), e vale conferir no\
-        \ terminal antes de cobrar de novo. O `chargeStatus` de um pagamento registrado\
-        \ é a situação da cobrança e fica `SUCCEEDED` mesmo depois de um estorno.\
-        \ Exige `billing.folios.read`. Inexistente nesta conta: 404 `RECEIPT_REQUEST_NOT_FOUND`."
+        \ da conciliação (nulos no pedido de uma captura de caução integrada, cujo\
+        \ modo `card.mode` vem da intenção: o envio e a retenção aparecem no pedido\
+        \ de caução). No Smart POS, com `EXPIRED` sem `held`, se a order chegou ao\
+        \ terminal o servidor pediu o cancelamento dela; uma aprovação que ainda aconteç\
+        a vira divergência e vai à conciliação (E05), e vale conferir no terminal\
+        \ antes de cobrar de novo. O `chargeStatus` de um pagamento registrado é a\
+        \ situação da cobrança e fica `SUCCEEDED` mesmo depois de um estorno. Exige\
+        \ `billing.folios.read`. Inexistente nesta conta: 404 `RECEIPT_REQUEST_NOT_FOUND`."
       operationId: getReceiptRequest
       parameters:
       - in: path
@@ -5478,13 +5923,16 @@ paths:
         \ que repita o mesmo reporte, ou escale (a venda pode já estar gravada). `404`:\
         \ o pedido não é desta conta: desfaça a venda. `409 RECEIPT_REQUEST_NOT_CARD`\
         \ (o pedido não é de cartão) e `409 RECEIPT_REQUEST_NOT_TEF` (o pedido é do\
-        \ Smart POS, confirmado pela consulta ao provedor: nada foi reportado): nã\
-        o confirme e escale. Repetir o mesmo reporte, mesmo com o pedido já registrado,\
-        \ devolve o mesmo `outcome`. Qualquer outro código, ou um `outcome` desconhecido:\
-        \ não confirme; repita o mesmo reporte ou escale. Exige `billing.payments.receive`\
-        \ (qualquer operador com a permissão reporta; a trilha registra quem). Nã\
-        o depende de a conta estar aberta nem de haver turno: o pagamento aprovado\
-        \ fica \"a alocar\" se preciso. **Nunca** envie o número do cartão nem o CVV."
+        \ Smart POS, inclusive a captura de uma caução, confirmado pela consulta ao\
+        \ provedor: nada foi reportado): não confirme e escale. Este endpoint també\
+        m reporta a captura TEF de uma caução integrada (o pedido devolvido por `POST\
+        \ /folios/{folioId}/card-authorization-requests/{id}/capture`). Repetir o\
+        \ mesmo reporte, mesmo com o pedido já registrado, devolve o mesmo `outcome`.\
+        \ Qualquer outro código, ou um `outcome` desconhecido: não confirme; repita\
+        \ o mesmo reporte ou escale. Exige `billing.payments.receive` (qualquer operador\
+        \ com a permissão reporta; a trilha registra quem). Não depende de a conta\
+        \ estar aberta nem de haver turno: o pagamento aprovado fica \"a alocar\"\
+        \ se preciso. **Nunca** envie o número do cartão nem o CVV."
       operationId: reportCardResult
       parameters:
       - in: path
@@ -5936,10 +6384,14 @@ paths:
         \ inclusive credor: 409 `FOLIO_BALANCE_NOT_ZERO`, com o saldo em `balance`\
         \ no problema) e sem caução ativa ou parcialmente capturada ainda não vencida\
         \ (409 `FOLIO_HAS_ACTIVE_PRE_AUTHORIZATION`, com os ids em `preAuthorizationIds`:\
-        \ capture ou libere antes; a vencida não impede). Já encerrada: 409 `FOLIO_CLOSED`.\
-        \ Exige `billing.folios.manage`. Sem corpo. Encerrada, a conta não recebe\
-        \ lançamento, pagamento, reembolso nem caução e não troca o pagador nem o\
-        \ limite (409 `FOLIO_CLOSED`); a liberação de caução continua valendo."
+        \ capture ou libere antes; a vencida não impede); o pedido de caução integrada\
+        \ com a pré-autorização `PENDING` (mesmo com a janela do reporte vencida),\
+        \ `AUTHORIZED` ou, no Smart POS, vencida e ainda não liberada também impede,\
+        \ com os ids em `cardAuthorizationRequestIds` (a liberada, capturada, recusada\
+        \ ou vencida no TEF não). Já encerrada: 409 `FOLIO_CLOSED`. Exige `billing.folios.manage`.\
+        \ Sem corpo. Encerrada, a conta não recebe lançamento, pagamento, reembolso\
+        \ nem caução e não troca o pagador nem o limite (409 `FOLIO_CLOSED`); a liberaç\
+        ão de caução continua valendo."
       operationId: closeFolio
       parameters:
       - in: path
@@ -19055,6 +19507,21 @@ components:
       - penaltyType
       - policyId
       - version
+    CaptureCardAuthorizationRequest:
+      type: object
+      description: "A captura, total ou parcial, de uma caução por cartão integrada\
+        \ (E04 do M7). Entrada estrita: campo desconhecido e `amount` que não é texto\
+        \ decimal são `400 VALIDATION_FAILED` com o campo."
+      properties:
+        amount:
+          type: string
+          format: decimal
+          description: Valor em reais (BRL) como decimal com até 2 casas.
+          example: "123.45"
+          nullable: true
+          pattern: "^-?\\d+(\\.\\d{1,2})?$"
+      required:
+      - amount
     CapturePreAuthorizationRequest:
       type: object
       description: "A captura de uma caução (total ou parcial): gera um recebimento\
@@ -19152,6 +19619,141 @@ components:
       - provider
       - status
       - updatedAt
+    CardAuthorizationRequestResponse:
+      type: object
+      description: "Um pedido de caução por cartão integrada na conta, com a situaç\
+        ão lida do `payments`."
+      properties:
+        acquirer:
+          type: string
+          description: "O adquirente, se informado."
+          nullable: true
+        amount:
+          type: string
+          format: decimal
+          description: Valor em reais (BRL) como decimal com até 2 casas.
+          example: "123.45"
+          pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        authorizationCode:
+          type: string
+          description: O código de autorização da pré-autorização aprovada.
+          nullable: true
+        brand:
+          type: string
+          description: "A bandeira do cartão, se informada."
+          nullable: true
+        captureReceiptRequestId:
+          type: string
+          format: uuid
+          description: O pedido de recebimento da captura mais recente (nulo sem captura).
+          nullable: true
+        capturedAmount:
+          type: string
+          format: decimal
+          description: Valor em reais (BRL) como decimal com até 2 casas.
+          example: "123.45"
+          pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        folioId:
+          type: string
+          format: uuid
+        held:
+          type: boolean
+          description: "Só no Smart POS: a pré-autorização está segura à espera da\
+            \ conciliação (order divergente)."
+          nullable: true
+        id:
+          type: string
+          format: uuid
+        last4:
+          type: string
+          description: "Os 4 últimos dígitos do cartão, se informados (nunca o nú\
+            mero)."
+          nullable: true
+        mode:
+          type: string
+          description: "O modo: `TEF` ou `SMART_POS` (`x-extensible-enum`)."
+          x-extensible-enum:
+          - TEF
+          - SMART_POS
+        nsu:
+          type: string
+          description: O NSU da pré-autorização aprovada (o terminal precisa dele
+            para capturar).
+          nullable: true
+        releaseStatus:
+          type: string
+          description: "Só no Smart POS: o envio do cancelamento da order da liberaç\
+            ão, se pedida."
+          nullable: true
+          x-extensible-enum:
+          - PENDING
+          - SENT
+          - FAILED
+          - DISMISSED
+        releasedAmount:
+          type: string
+          format: decimal
+          description: Valor em reais (BRL) como decimal com até 2 casas.
+          example: "123.45"
+          pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        reportExpiresAt:
+          type: string
+          format: date-time
+          description: Até quando o terminal pode reportar (TEF) ou a verificação
+            pode aprovar (Smart POS).
+        requestStatus:
+          type: string
+          description: "Só no Smart POS: a situação do envio da order ao terminal\
+            \ (`PENDING`, o job repete o envio; `SENT`, `FAILED` ou `DISMISSED`).\
+            \ `x-extensible-enum`."
+          nullable: true
+          x-extensible-enum:
+          - PENDING
+          - SENT
+          - FAILED
+          - DISMISSED
+        requestedAt:
+          type: string
+          format: date-time
+        requestedBy:
+          type: string
+          format: uuid
+          description: Quem pediu.
+        status:
+          type: string
+          description: "`PENDING` (aguarda o terminal ou a verificação), `AUTHORIZED`\
+            \ (valor retido), `DECLINED`, `EXPIRED`, `CAPTURED` (capturada por inteiro\
+            \ ou parcial, com a sobra liberada) ou `RELEASED`. A lista pode crescer\
+            \ (`x-extensible-enum`): trate um valor desconhecido sem falhar."
+          x-extensible-enum:
+          - PENDING
+          - AUTHORIZED
+          - DECLINED
+          - EXPIRED
+          - CAPTURED
+          - RELEASED
+        terminal:
+          type: string
+          description: "O terminal: no TEF, o que reportou a pré-autorização (nulo\
+            \ antes do reporte); no Smart POS, o apelido, já antes da aprovação."
+          nullable: true
+        validUntil:
+          type: string
+          format: date-time
+          description: Até quando a caução pode ser capturada (só `AUTHORIZED` em
+            diante).
+          nullable: true
+      required:
+      - amount
+      - capturedAmount
+      - folioId
+      - id
+      - mode
+      - releasedAmount
+      - reportExpiresAt
+      - requestedAt
+      - requestedBy
+      - status
     CardPreAuthorizationResponse:
       type: object
       description: "Uma caução na conta, com a situação calculada no instante da leitura."
@@ -21816,6 +22418,20 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CardAuthorizationProviderRequestResponse"
+        nextCursor:
+          type: string
+          description: Cursor da próxima página; nulo quando esta é a última.
+          nullable: true
+      required:
+      - items
+    CursorPageCardAuthorizationRequestResponse:
+      type: object
+      description: Página de resultados paginada por cursor.
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CardAuthorizationRequestResponse"
         nextCursor:
           type: string
           description: Cursor da próxima página; nulo quando esta é a última.
@@ -30249,6 +30865,34 @@ components:
           minItems: 0
       required:
       - answers
+    RequestCardAuthorizationRequest:
+      type: object
+      description: "O pedido de caução por cartão integrada na conta (E04 do M7).\
+        \ Entrada estrita: campo desconhecido, texto onde se espera número e número\
+        \ onde se espera texto são `400 VALIDATION_FAILED` com o campo."
+      properties:
+        amount:
+          type: string
+          format: decimal
+          description: Valor em reais (BRL) como decimal com até 2 casas.
+          example: "123.45"
+          nullable: true
+          pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        card:
+          allOf:
+          - $ref: "#/components/schemas/CardRequest"
+          nullable: true
+        expiresInMinutes:
+          type: integer
+          format: int32
+          description: "A janela, em minutos, para o terminal reportar ou a order\
+            \ ser verificada: inteiro de 1 a 60 (padrão a do modo, TEF ou Smart POS)."
+          maximum: 60
+          minimum: 1
+          nullable: true
+      required:
+      - amount
+      - card
     RequestReceiptRequest:
       type: object
       description: "O pedido de recebimento Pix ou por cartão na conta (E15, E03 e\

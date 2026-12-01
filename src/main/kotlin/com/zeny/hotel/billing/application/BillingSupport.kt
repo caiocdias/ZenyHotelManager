@@ -61,6 +61,7 @@ object BillingAudit {
     const val FOLIO_REOPENING = "billing.folio-reopening"
     const val RECEIPT_REQUEST = "billing.receipt-request"
     const val REFUND_REQUEST = "billing.refund-request"
+    const val CARD_AUTHORIZATION_REQUEST = "billing.card-authorization-request"
 
     const val CREATE_TRANSACTION_CODE = "billing.transaction-code.create"
     const val UPDATE_TRANSACTION_CODE = "billing.transaction-code.update"
@@ -101,6 +102,11 @@ object BillingAudit {
     const val REGISTER_PRE_AUTHORIZATION = "billing.card-pre-authorization.register"
     const val CAPTURE_PRE_AUTHORIZATION = "billing.card-pre-authorization.capture"
     const val RELEASE_PRE_AUTHORIZATION = "billing.card-pre-authorization.release"
+    const val CREATE_CARD_AUTHORIZATION_REQUEST = "billing.card-authorization-request.create"
+    const val REPORT_CARD_AUTHORIZATION_REQUEST = "billing.card-authorization-request.report"
+    const val CAPTURE_CARD_AUTHORIZATION_REQUEST = "billing.card-authorization-request.capture"
+    const val RELEASE_CARD_AUTHORIZATION_REQUEST = "billing.card-authorization-request.release"
+    const val REPORT_RELEASE_CARD_AUTHORIZATION_REQUEST = "billing.card-authorization-request.release-report"
 }
 
 /** Um código de lançamento lido. */
