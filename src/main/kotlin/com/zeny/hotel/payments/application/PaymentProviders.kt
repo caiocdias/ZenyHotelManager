@@ -500,7 +500,11 @@ data class TerminalOperationStatus(
             "Autorizada sem captura manual"
         }
         require((state in WITH_PAYMENT) == (payment != null)) { "Pagamento incoerente com a situação" }
-        require(payment == null || payment.amount <= amount) { "Pagamento maior que o valor da order" }
+        // Na captura manual (E26), o pagamento é o capturado: nunca maior que o pré-autorizado. Na venda, o
+        // desencontro de valores é da verificação (MISMATCH), não do adaptador.
+        require(capture != TerminalCaptureMode.MANUAL || payment == null || payment.amount <= amount) {
+            "Pagamento maior que o valor da order pré-autorizada"
+        }
         require(refund == null || payment != null) { "Reembolso sem pagamento" }
         require((state == TerminalOperationState.REFUNDED) == (refund?.state == ProviderRefundState.REFUNDED)) {
             "Reembolso incoerente com a situação"

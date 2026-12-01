@@ -168,10 +168,11 @@ class TerminalCaptureRequestHandlerTest(
 
     private fun Capture.request() = requestStore.find(requestId)!!
 
+    /** Devido já, na precisão do banco: o relógio parado tem nanos, e o banco arredondaria para cima (não devido). */
     private fun Capture.queue() {
         jdbc
             .sql("UPDATE payments.provider_request SET next_attempt_at = :now WHERE id = :id")
-            .param("now", Timestamp.from(clock.instant()))
+            .param("now", Timestamp.from(clock.instant().truncatedTo(ChronoUnit.MICROS)))
             .param("id", requestId)
             .update()
     }

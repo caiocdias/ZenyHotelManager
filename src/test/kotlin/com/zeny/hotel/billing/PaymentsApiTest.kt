@@ -719,6 +719,8 @@ class PaymentsApiTest(
                             "cardresponse",
                             "cardresultrequest",
                             "cardresultresponse",
+                            // E26: o pedido da pré-autorização (id, operação, situação, datas), sem dado de cartão
+                            "cardauthorizationproviderrequestresponse",
                             "cardterminalresponse", // E22, D5: só o apelido do terminal Smart POS, sem número de cartão
                             "cardtokenrequest", // E20: o token do provedor para garantia, sem número nem CVV
                             "cardtokenresponse", // E20: a resposta não traz o token, só bandeira, 4 últimos e validade
