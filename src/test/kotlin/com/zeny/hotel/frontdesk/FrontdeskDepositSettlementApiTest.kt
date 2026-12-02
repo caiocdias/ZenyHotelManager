@@ -11,6 +11,8 @@ import com.zeny.hotel.iam.IamTestSupport
 import com.zeny.hotel.iam.TestGrant
 import com.zeny.hotel.payments.CARD_PROVIDER_FAKE_PSP
 import com.zeny.hotel.payments.CardAuthorizationId
+import com.zeny.hotel.payments.CardAuthorizationStatus
+import com.zeny.hotel.payments.CardCaptureSmartPosTestSupport
 import com.zeny.hotel.payments.FAKE_PSP_SHORT_READ_TIMEOUT
 import com.zeny.hotel.payments.FakePspIntegrationTest
 import com.zeny.hotel.payments.FakePspServed
@@ -20,6 +22,8 @@ import com.zeny.hotel.payments.SMART_POS_TERMINALS
 import com.zeny.hotel.payments.TerminalAuthorizationTestSupport
 import com.zeny.hotel.payments.TerminalAuthorizationTestSupport.Companion.authorizedOrder
 import com.zeny.hotel.payments.TerminalAuthorizationTestSupport.Companion.authorizedPayment
+import com.zeny.hotel.payments.TerminalAuthorizationTestSupport.Companion.order
+import com.zeny.hotel.payments.TerminalCheckTestSupport.Companion.newPaymentId
 import com.zeny.hotel.payments.TerminalOperationTestSupport
 import com.zeny.hotel.payments.application.TerminalAuthorizationChecks
 import com.zeny.hotel.payments.application.TerminalCheckOutcome
@@ -28,11 +32,13 @@ import com.zeny.hotel.payments.resetFakePspSettings
 import com.zeny.hotel.reservations.InventoryTestConfiguration
 import com.zeny.hotel.reservations.ReservationsTestSupport
 import com.zeny.hotel.rooms.RoomsApi
+import com.zeny.hotel.shared.Money
 import com.zeny.hotel.shared.PermissionCode
 import com.zeny.hotel.shared.PermissionScope.ALL
 import com.zeny.hotel.shared.UuidV7
 import com.zeny.hotel.testsupport.IntegrationTest
 import io.kotest.assertions.withClue
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -63,11 +69,11 @@ import java.util.concurrent.TimeUnit
 @IntegrationTest
 @Import(IamTestConfiguration::class, InventoryTestConfiguration::class)
 @TestPropertySource(properties = [CARD_PROVIDER_FAKE_PSP, SMART_POS_TERMINALS, FAKE_PSP_SHORT_READ_TIMEOUT])
-@Suppress("TooManyFunctions", "LongParameterList") // um cenário por critério do acerto; os beans do fluxo
+@Suppress("TooManyFunctions", "LongParameterList", "LargeClass") // um cenário por critério do acerto; os beans do fluxo
 class FrontdeskDepositSettlementApiTest(
     @Autowired private val iam: IamTestSupport,
     @Autowired private val jdbc: JdbcClient,
-    @Autowired payments: PaymentsApi,
+    @Autowired private val payments: PaymentsApi,
     @Autowired private val checks: TerminalAuthorizationChecks,
     @Autowired private val hotelApi: HotelApi,
     @Autowired roomsApi: RoomsApi,
@@ -78,6 +84,7 @@ class FrontdeskDepositSettlementApiTest(
     private val frontdesk = FrontdeskTestSupport(iam, support, hotelApi, roomsApi, jsonMapper)
     private val billing = support.billing
     private val terminal = TerminalAuthorizationTestSupport(payments, jdbc)
+    private val smartPosCapture = CardCaptureSmartPosTestSupport(payments, jdbc, checks)
 
     @BeforeEach
     fun setUp() {
@@ -178,8 +185,102 @@ class FrontdeskDepositSettlementApiTest(
             release["cardAuthorizationRequestId"].asString() shouldBe stay.deposit.toString()
             release["mode"].asString() shouldBe "TEF"
             release["action"].asString() shouldBe "TERMINAL_RELEASE"
+            // Nada foi pedido ao `payments`: a pré-autorização segue AUTHORIZED, sem liberação nem captura.
+            val read = payments.cardAuthorization(authorizationOf(stay)).shouldNotBeNull()
+            read.status shouldBe CardAuthorizationStatus.AUTHORIZED
+            read.releasedAmount shouldBe Money.ZERO
+            read.captureIntentId shouldBe null
+            terminalReports(authorizationOf(stay)) shouldBe 1L
             checkOut(stay, cashier).problem(409, "FOLIO_HAS_ACTIVE_PRE_AUTHORIZATION")
         }
+
+    @Test
+    fun `a capture declined on the terminal does not hold a new settlement`(): Unit =
+        with(billing) {
+            val cashier = cashier()
+            val stay = checkedInWithDeposit(tef())
+            approveTef(stay)
+            prepayArrivalNight(stay, cashier)
+            post(stay.folio, codeId("MISCELLANEOUS"), "300.00")
+            val first = settle(stay, cashier).expect(200)["folios"][0]["captures"][0].uuid("receiptRequestId")
+            billing
+                .call(
+                    POST,
+                    "/api/v1/folios/${stay.folio}/receipt-requests/$first/card-result",
+                    cashier.auth,
+                    mapOf("terminalId" to "T-01", "amount" to "300.00", "approved" to false, "declineCode" to "51"),
+                ).expect(200)["outcome"]
+                .asString() shouldBe "DECLINED"
+
+            val again = settle(stay, cashier).expect(200)["folios"][0]["captures"].values().single()
+
+            again["amount"].asString() shouldBe "300.00"
+            (again.uuid("receiptRequestId") == first) shouldBe false
+            captureReceipts(stay.folio) shouldBe 2L
+        }
+
+    @Test
+    fun `a capture left to allocate holds the settlement with the receipt`(): Unit =
+        with(billing) {
+            val cashier = operator(shift = false)
+            val shift = openShift(cashier.auth)
+            val stay = checkedInWithDeposit(tef())
+            approveTef(stay)
+            prepayArrivalNight(stay, cashier)
+            post(stay.folio, codeId("MISCELLANEOUS"), "300.00")
+            val receipt = settle(stay, cashier).expect(200)["folios"][0]["captures"][0].uuid("receiptRequestId")
+            call(POST, "/api/v1/cashier-shifts/$shift/close", cashier.auth, mapOf("counts" to emptyList<Any>()))
+                .expect(200)
+
+            reportCapture(stay, receipt, cashier, "300.00").expect(200)["outcome"].asString() shouldBe "RECORDED"
+            org.awaitility.Awaitility
+                .await()
+                .atMost(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .until { receiptStatus(receipt) == "UNALLOCATED" }
+
+            val problem = settle(stay, cashier()).problem(409, "DEPOSIT_SETTLEMENT_IN_PROGRESS")
+
+            problem["receiptRequestIds"].values().map { it.asString() } shouldBe listOf(receipt.toString())
+        }
+
+    @Test
+    @Suppress("LongMethod") // a política do late, a segunda conta, a regra e as duas contas do acerto
+    fun `with the room charge routed to another folio the late goes there and the capture covers only its folio`() {
+        val original = frontdesk.policy()
+        try {
+            frontdesk.putPolicy(original + mapOf("lateCheckOut" to mapOf("limitTime" to "18:00", "fee" to "80.00")))
+            with(billing) {
+                val cashier = cashier()
+                val stay = checkedInWithDeposit(tef())
+                approveTef(stay)
+                val other = openFolio("RESERVATION", stay.id)
+                createRule(stay.folio, other, today(), codes = listOf(codeId("ROOM_CHARGE"))).expect(201)
+                post(stay.folio, codeId("MISCELLANEOUS"), "300.00")
+
+                val settled =
+                    call(
+                        POST,
+                        "/api/v1/reservations/${stay.id}/deposit-settlement",
+                        cashier.auth,
+                        mapOf("lateCheckOutFee" to "80.00"),
+                    ).expect(200)
+
+                val late = settled.uuid("latePostingId")
+                postings(other).map { it["id"].asString() }.contains(late.toString()) shouldBe true
+                val folios = settled["folios"].values().associateBy { it["folioId"].asString() }
+                val own = folios.getValue(stay.folio.toString())
+                own["balance"].asString() shouldBe "300.00"
+                own["captures"].values().single()["amount"].asString() shouldBe "300.00"
+                own["remaining"].asString() shouldBe "0.00"
+                val target = folios.getValue(other.toString())
+                target["balance"].asString() shouldBe "480.00"
+                target["captures"].values().toList() shouldBe emptyList()
+                target["remaining"].asString() shouldBe "480.00"
+            }
+        } finally {
+            frontdesk.putPolicy(original)
+        }
+    }
 
     @Test
     fun `a PENDING deposit is DEPOSIT_SETTLEMENT_IN_PROGRESS with the deposit and nothing is posted`(): Unit =
@@ -290,6 +391,59 @@ class FrontdeskDepositSettlementApiTest(
             terminal.cancels(ORDER_ID) shouldBe 1
         }
 
+    @Test
+    @Suppress("LongMethod") // o fluxo inteiro: caução, acerto, envio, verificação e check-out
+    fun `a Smart POS capture sent after the transaction is confirmed by verification and the check-out closes`(): Unit =
+        with(billing) {
+            val cashier = cashier()
+            orderCreated()
+            val stay = checkedInWithDeposit(smartPos())
+            val authorized = approveSmartPos(stay)
+            prepayArrivalNight(stay, cashier)
+            post(stay.folio, codeId("MISCELLANEOUS"), "300.00")
+            smartPosCapture.stubCapture(authorized, 200, smartPosCapture.capturedOrder(authorized))
+
+            val capture = settle(stay, cashier).expect(200)["folios"][0]["captures"].values().single()
+
+            capture["mode"].asString() shouldBe "SMART_POS"
+            capture["amount"].asString() shouldBe "300.00"
+            smartPosCapture.captures(authorized) shouldBe 1
+            terminal.stubOrder(ORDER_ID, smartPosCapture.capturedOrder(authorized))
+            checks.check(authorized.id)
+            awaitBalance(stay.folio, "0.00")
+            val read = readDeposit(stay)
+            read["status"].asString() shouldBe "CAPTURED"
+            read["capturedAmount"].asString() shouldBe "300.00"
+            read["releasedAmount"].asString() shouldBe "200.00"
+            val checkedOut = checkOut(stay, cashier)
+            withClue(checkedOut.getContentAsString(Charsets.UTF_8)) { checkedOut.status shouldBe 200 }
+            folio(stay.folio)["status"].asString() shouldBe "CLOSED"
+        }
+
+    @Test
+    fun `a Smart POS release from the settlement is RELEASED by the verification and the check-out closes`(): Unit =
+        with(billing) {
+            val cashier = cashier()
+            orderCreated()
+            val stay = checkedInWithDeposit(smartPos())
+            val authorized = approveSmartPos(stay)
+            prepayArrivalNight(stay, cashier)
+            val canceled = order(authorized.reference, "canceled", ORDER_ID, amount = "500.00")
+            terminal.stubCancel(ORDER_ID, 200, canceled)
+
+            val release = settle(stay, cashier).expect(200)["folios"][0]["releases"].values().single()
+
+            release["action"].asString() shouldBe "SERVER_RELEASE"
+            terminal.cancels(ORDER_ID) shouldBe 1
+            settle(stay, cashier).problem(409, "DEPOSIT_SETTLEMENT_IN_PROGRESS")
+            terminal.stubOrder(ORDER_ID, canceled)
+            checks.check(authorized.id)
+            readDeposit(stay)["status"].asString() shouldBe "RELEASED"
+            val checkedOut = checkOut(stay, cashier)
+            withClue(checkedOut.getContentAsString(Charsets.UTF_8)) { checkedOut.status shouldBe 200 }
+            folio(stay.folio)["status"].asString() shouldBe "CLOSED"
+        }
+
     // --- Apoio ----------------------------------------------------------------------------------------------------
 
     private data class Stay(
@@ -363,18 +517,26 @@ class FrontdeskDepositSettlementApiTest(
         }
 
     /** A verificação pela consulta aprova a caução Smart POS. */
-    private fun approveSmartPos(stay: Stay) {
+    private fun approveSmartPos(stay: Stay): CardCaptureSmartPosTestSupport.Authorized {
         val authorization = authorizationOf(stay)
+        val authorized =
+            CardCaptureSmartPosTestSupport.Authorized(
+                authorization,
+                ORDER_ID,
+                terminal.reference(authorization),
+                newPaymentId(),
+            )
         terminal.stubOrder(
             ORDER_ID,
             authorizedOrder(
-                terminal.reference(authorization),
+                authorized.reference,
                 ORDER_ID,
                 amount = "500.00",
-                payment = authorizedPayment(amount = "500.00"),
+                payment = authorizedPayment(authorized.paymentId, amount = "500.00"),
             ),
         )
         checks.check(authorization) shouldBe TerminalCheckOutcome.Confirmed
+        return authorized
     }
 
     private fun cardReport(
@@ -430,6 +592,21 @@ class FrontdeskDepositSettlementApiTest(
             .atMost(TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .until { billing.balance(folio) == expected }
     }
+
+    private fun receiptStatus(receipt: UUID): String =
+        jdbc
+            .sql("SELECT status FROM billing.receipt_request WHERE id = :id")
+            .param("id", receipt)
+            .query(String::class.java)
+            .single()
+
+    /** Os reportes do terminal gravados para a pré-autorização [id] (o da aprovação; nenhum de liberação). */
+    private fun terminalReports(id: CardAuthorizationId): Long =
+        jdbc
+            .sql("SELECT count(*) FROM payments.card_authorization_report WHERE authorization_id = :id")
+            .param("id", id.value)
+            .query(Long::class.java)
+            .single()
 
     private fun captureReceipts(folio: UUID): Long =
         jdbc
