@@ -79,7 +79,7 @@ data class CardAuthorizationRequestView(
  * transação retorna. **Ler** (`billing.folios.read`): o pedido de outra conta é `404`.
  */
 @Service
-@Suppress("LongParameterList") // as portas do pedido
+@Suppress("LongParameterList", "TooManyFunctions") // as portas do pedido; um passo por caso de uso
 class CardAuthorizationRequestService(
     private val store: BillingStore,
     private val requests: CardAuthorizationRequestStore,
@@ -107,6 +107,30 @@ class CardAuthorizationRequestService(
         expiresInMinutes: Int?,
     ): CardAuthorizationRequestView {
         authorization.require(BillingPermissions.PAYMENTS_RECEIVE)
+        return requestOn(folioId, amount, card, terminal, expiresInMinutes)
+    }
+
+    /**
+     * O mesmo pedido sem conferir a permissão, para a `BillingApi` (M7 E27, D1 e D6: a caução do check-in e do walk-in
+     * do `frontdesk`, que já conferiu `billing.payments.receive`), na transação de quem chama.
+     */
+    @Audited(BillingAudit.CREATE_CARD_AUTHORIZATION_REQUEST)
+    @Transactional
+    fun requestAuthorized(
+        folioId: FolioId,
+        amount: Money,
+        card: CardMode,
+        terminal: String?,
+        expiresInMinutes: Int?,
+    ): CardAuthorizationRequestView = requestOn(folioId, amount, card, terminal, expiresInMinutes)
+
+    private fun requestOn(
+        folioId: FolioId,
+        amount: Money,
+        card: CardMode,
+        terminal: String?,
+        expiresInMinutes: Int?,
+    ): CardAuthorizationRequestView {
         requireTerminalFor(card, terminal)
         PaymentDraft.requireAmount("amount", amount)
         val userId = currentActor.current().userId

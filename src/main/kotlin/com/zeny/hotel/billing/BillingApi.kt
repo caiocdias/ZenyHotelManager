@@ -21,7 +21,10 @@ import java.util.UUID
  * cauções a vencer ([cardPreAuthorizationsExpiring]); desde o M4 E09, o total líquido de depósitos de uma conta
  * ([netDeposits]); desde o M5 E02, o registro da caução do check-in ([registerCardPreAuthorization]); e, desde o M5
  * E04, o lançamento idempotente pela chave de origem ([NewPosting.sourceReference]), a leitura das cauções em aberto
- * ([unsettledCardPreAuthorizations]) e a liberação delas ([releaseCardPreAuthorization]).
+ * ([unsettledCardPreAuthorizations]) e a liberação delas ([releaseCardPreAuthorization]). Desde o M7 E27, a caução
+ * integrada do check-in e do walk-in: o pedido de caução por cartão ([requestCardAuthorization]), a caução Pix
+ * ([requestPixDeposit]) e o envio deles ao provedor depois da transação ([sendDeposit]); quem chama confere, além da
+ * sua, a permissão que o recurso do `billing` exige (`billing.payments.receive`).
  */
 @Suppress("TooManyFunctions") // a API pública inteira do módulo para os de cima
 interface BillingApi {
@@ -160,7 +163,62 @@ interface BillingApi {
 
     /** O mesmo de [netDeposits] para várias contas de uma vez (todas no mapa, zero as sem depósito). */
     fun netDeposits(folioIds: Collection<FolioId>): Map<FolioId, Money>
+
+    /**
+     * Pede a caução por cartão integrada de [amount] na conta [folioId] (M7 E27, D1: a caução do check-in e do
+     * walk-in), na transação de quem chama, auditada `billing.card-authorization-request.create`, com as regras de
+     * `POST /api/v1/folios/{folioId}/card-authorization-requests` **menos a permissão** (quem chama já conferiu
+     * `billing.payments.receive`): a conta travada e aberta (`404 FOLIO_NOT_FOUND`, `409 FOLIO_CLOSED`), sem turno de
+     * caixa; o [terminal] obrigatório no Smart POS e proibido no TEF (`400 VALIDATION_FAILED` em `card.terminal`), o
+     * apelido desconhecido `400 CARD_TERMINAL_UNKNOWN` em `card.terminal`; a janela [expiresInMinutes] de 1 a 60
+     * (padrão a do modo). Nada sai para o provedor aqui: a order do Smart POS sai em [sendDeposit], depois que a
+     * transação de quem chama retorna.
+     */
+    fun requestCardAuthorization(
+        folioId: FolioId,
+        amount: Money,
+        card: CardMode,
+        terminal: String?,
+        expiresInMinutes: Int?,
+    ): IntegratedDepositSummary
+
+    /**
+     * Pede a caução Pix de [amount] na conta [folioId] (M7 E27, D1): um pedido de recebimento Pix comum, sem a marca
+     * de sinal (`deposit = false`), na transação de quem chama, auditado `billing.receipt-request.request`, com as
+     * regras de `POST /api/v1/folios/{folioId}/receipt-requests` **menos a permissão**: o turno aberto do usuário
+     * corrente travado antes da conta (`422 CASHIER_SHIFT_REQUIRED`), a conta travada e aberta; a cobrança válida por
+     * [expiresInMinutes] (padrão 30). Nada sai para o provedor aqui: a cobrança sai em [sendDeposit].
+     */
+    fun requestPixDeposit(
+        folioId: FolioId,
+        amount: Money,
+        expiresInMinutes: Int?,
+    ): ReceiptRequestId
+
+    /**
+     * Envia ao provedor a caução pedida (M7 E27, D1): a order do Smart POS do pedido de caução
+     * [cardAuthorizationRequestId] (o TEF não tem nada a enviar) e a cobrança Pix do pedido de recebimento
+     * [receiptRequestId]. **Sem transação**: chame depois que a transação do pedido retornar, nunca dentro dela nem num
+     * `afterCommit` (ARCHITECTURE §12). **Nunca lança**: o envio que falha fica pendente (o job do `payments` repete)
+     * e vai ao log só com a classe da exceção.
+     */
+    fun sendDeposit(
+        cardAuthorizationRequestId: CardAuthorizationRequestId?,
+        receiptRequestId: ReceiptRequestId?,
+    )
 }
+
+/**
+ * Um pedido de caução por cartão integrada lido pela [BillingApi] (M7 E27): o pedido, a conta, o modo, a situação lida
+ * do `payments` e o valor pedido. Sem NSU, autorização nem dado do cartão.
+ */
+data class IntegratedDepositSummary(
+    val id: CardAuthorizationRequestId,
+    val folioId: FolioId,
+    val mode: CardMode,
+    val status: CardAuthorizationRequestStatus,
+    val amount: Money,
+)
 
 /** Id de um código de lançamento. */
 @JvmInline
