@@ -3,13 +3,9 @@ package com.zeny.hotel.frontdesk.application
 import com.zeny.hotel.billing.BillingApi
 import com.zeny.hotel.billing.BillingPermissions
 import com.zeny.hotel.billing.FolioDepositSettlement
-import com.zeny.hotel.billing.FolioId
 import com.zeny.hotel.billing.FolioOwner
 import com.zeny.hotel.billing.FolioOwnerType
-import com.zeny.hotel.billing.NewPosting
-import com.zeny.hotel.billing.PostingSource
 import com.zeny.hotel.billing.PostingSummary
-import com.zeny.hotel.billing.TransactionCodeId
 import com.zeny.hotel.billing.TransactionCodeKey
 import com.zeny.hotel.frontdesk.FrontdeskPermissions
 import com.zeny.hotel.frontdesk.domain.CheckOutCharges
@@ -17,8 +13,6 @@ import com.zeny.hotel.frontdesk.domain.EarlyLateFeeRules
 import com.zeny.hotel.frontdesk.domain.EarlyLateQuotes
 import com.zeny.hotel.frontdesk.domain.StayRules
 import com.zeny.hotel.hotel.HotelApi
-import com.zeny.hotel.reservations.NightCharge
-import com.zeny.hotel.reservations.NightChargeKind
 import com.zeny.hotel.reservations.ReservationId
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
@@ -43,9 +37,6 @@ data class DepositSettlementOutcome(
     val folios: List<FolioDepositSettlement>,
 )
 
-/** A chave do late check-out da reserva [id] (M7 E27, D4): o late lançado no acerto não é lançado de novo. */
-internal fun lateCheckOutKey(id: ReservationId): String = "frontdesk:late-check-out:${id.value}"
-
 /**
  * O acerto da caução por cartão antes do check-out (M7 E27, D2 e D3) **numa transação só**: qualquer recusa desfaz
  * tudo (os lançamentos, as capturas e as liberações pedidas). Exige `frontdesk.stays.checkout` e
@@ -58,7 +49,8 @@ internal fun lateCheckOutKey(id: ReservationId): String = "frontdesk:late-check-
  * capturar ([BillingApi.hasCapturableDeposits]), o turno aberto de quem acerta, **travado antes de qualquer
  * lançamento** ([BillingApi.requireOpenShift], `422 CASHIER_SHIFT_REQUIRED`); as cobranças pendentes da noite da
  * chegada ([CheckOutCharges.pending], com a chave de cada noite, como o check-out: nunca duas vezes) e o late com a
- * chave [lateCheckOutKey]; e o acerto de cada conta ([BillingApi.settleFolioDeposits], que trava a conta), na ordem do
+ * chave [lateCheckOutKey] ([CheckOutPostings.lateCheckOut]: repetido com o mesmo valor, nada novo; o que resta dele
+ * diferente do pedido, `409 LATE_CHECK_OUT_ALREADY_POSTED`); e o acerto de cada conta ([BillingApi.settleFolioDeposits], que trava a conta), na ordem do
  * [BillingApi.balanceOf] (o roteamento já aplicado aos lançamentos). O `409 DEPOSIT_SETTLEMENT_IN_PROGRESS` do
  * `billing` sobe como está. O envio ao provedor é do controller, depois que a transação retorna.
  */
@@ -71,6 +63,7 @@ class FrontdeskDepositSettlementService(
     private val currentActor: CurrentActor,
     private val audit: AuditContext,
     private val steps: CheckInSteps,
+    private val postings: CheckOutPostings,
 ) {
     @Audited(FrontdeskAudit.DEPOSIT_SETTLEMENT)
     @Transactional
@@ -95,20 +88,8 @@ class FrontdeskDepositSettlementService(
         }
 
         val roomCharge = billing.transactionCode(TransactionCodeKey.ROOM_CHARGE).id
-        val postedCharges = pending.map { post(reservation.folioId, it, roomCharge) }
-        val lateCheckOut =
-            lateFee?.let {
-                billing.post(
-                    reservation.folioId,
-                    NewPosting(
-                        roomCharge,
-                        it,
-                        description = LATE_CHECK_OUT,
-                        source = PostingSource.MANUAL,
-                        sourceReference = lateCheckOutKey(id),
-                    ),
-                )
-            }
+        val postedCharges = pending.map { postings.arrivalNight(reservation.folioId, it, roomCharge) }
+        val lateCheckOut = postings.lateCheckOut(id, reservation.folioId, lateFee, roomCharge)
         val folios = billing.balanceOf(owner).folios.map { billing.settleFolioDeposits(it.id) }
         audit.record(
             FrontdeskAudit.STAY,
@@ -125,25 +106,5 @@ class FrontdeskDepositSettlementService(
             ),
         )
         return DepositSettlementOutcome(postedCharges, lateCheckOut, folios)
-    }
-
-    /** Lança a cobrança da noite da chegada com a chave dela (H14), como o check-out: já lançada, volta a existente. */
-    private fun post(
-        folioId: FolioId,
-        charge: NightCharge,
-        roomCharge: TransactionCodeId,
-    ): PostingSummary =
-        billing.post(
-            folioId,
-            charge.toNewPosting {
-                // Só a hospedagem não traz o código; a taxa de turismo não se cobra no day use.
-                check(it == NightChargeKind.ROOM) { "Cobrança $it sem código no acerto" }
-                roomCharge
-            },
-        )
-
-    private companion object {
-        /** A descrição do lançamento do late check-out (a mesma do check-out; sem dado do hóspede). */
-        const val LATE_CHECK_OUT = "Late check-out"
     }
 }

@@ -74,6 +74,20 @@ class EarlyLateFeeChangedException(
 }
 
 /**
+ * `409 LATE_CHECK_OUT_ALREADY_POSTED` (M7 E27, D4): o late da reserva já está lançado pela chave dela e o que resta
+ * dele ([postedFee], o original menos os estornos e ajustes) difere do valor do pedido. Só o valor vai no problema.
+ */
+class LateCheckOutAlreadyPostedException(
+    val postedFee: Money,
+) : ConflictException(
+        FrontdeskErrorCodes.LATE_CHECK_OUT_ALREADY_POSTED,
+        "O late check-out desta reserva já foi lançado com outro valor: repita com o valor lançado ou estorne-o.",
+    ) {
+    override val problemProperties: Map<String, Any>
+        get() = mapOf("postedFee" to postedFee.amount.toPlainString())
+}
+
+/**
  * `409 RESERVATION_CHANGED`: a reserva travada não é mais a lida (outra recepção alterou, trocou a UH ou fez o
  * check-out entre a leitura e a trava; M5 E05). Converte o `412` da `ReservationsApi`, porque o pedido não tem
  * `If-Match`; nada muda.

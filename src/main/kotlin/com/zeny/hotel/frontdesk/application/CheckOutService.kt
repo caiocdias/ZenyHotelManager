@@ -2,14 +2,10 @@ package com.zeny.hotel.frontdesk.application
 
 import com.zeny.hotel.billing.BillingApi
 import com.zeny.hotel.billing.CardPreAuthorizationSummary
-import com.zeny.hotel.billing.FolioId
 import com.zeny.hotel.billing.FolioOwner
 import com.zeny.hotel.billing.FolioOwnerType
 import com.zeny.hotel.billing.FolioSummary
-import com.zeny.hotel.billing.NewPosting
-import com.zeny.hotel.billing.PostingSource
 import com.zeny.hotel.billing.PostingSummary
-import com.zeny.hotel.billing.TransactionCodeId
 import com.zeny.hotel.billing.TransactionCodeKey
 import com.zeny.hotel.frontdesk.FrontdeskPermissions
 import com.zeny.hotel.frontdesk.domain.CheckOutCharges
@@ -19,8 +15,6 @@ import com.zeny.hotel.frontdesk.domain.ReservationChangedException
 import com.zeny.hotel.frontdesk.domain.StayNotSettledException
 import com.zeny.hotel.frontdesk.domain.StayRules
 import com.zeny.hotel.hotel.HotelApi
-import com.zeny.hotel.reservations.NightCharge
-import com.zeny.hotel.reservations.NightChargeKind
 import com.zeny.hotel.reservations.ReservationId
 import com.zeny.hotel.reservations.ReservationSummary
 import com.zeny.hotel.reservations.ReservationsApi
@@ -69,7 +63,9 @@ data class CheckOutOutcome(
  * `409 RESERVATION_CHANGED` se outra troca de UH, alteração ou check-out chegou antes, M5 E05, devolve ao inventário as
  * noites do antecipado e encerra a alocação); as cobranças (`BillingApi.post`, cada uma com a chave da noite: uma
  * repetição nunca cobra de novo, H14; a hospedagem e os pacotes inclusos sem taxa de serviço, taxa zero, e os
- * adicionais com a regra do código, RN-11) e o late no código `ROOM_CHARGE`, que **travam a conta**; o saldo de todas
+ * adicionais com a regra do código, RN-11) e o late no código `ROOM_CHARGE` com a chave da reserva
+ * ([CheckOutPostings.lateCheckOut], M7 E27 D4: o late já lançado pelo acerto da caução não é lançado de novo, e o que
+ * resta dele diferente do pedido é `409 LATE_CHECK_OUT_ALREADY_POSTED`), que **travam a conta**; o saldo de todas
  * as contas da reserva pela `BillingApi.balanceOf` (nunca recalculado aqui), já com as cobranças e o late: alguma conta
  * com saldo, `409 FOLIO_BALANCE_NOT_ZERO` com o saldo de cada conta e o total (RN-06; até o M10 só se quita por
  * pagamento, sem contas a receber); as cauções não encerradas de cada conta liberadas (inclusive as vencidas e as de um
@@ -87,6 +83,7 @@ class FrontdeskCheckOutService(
     private val authorization: Authorization,
     private val audit: AuditContext,
     private val steps: CheckInSteps,
+    private val postings: CheckOutPostings,
 ) {
     @Audited(FrontdeskAudit.CHECK_OUT)
     @Transactional
@@ -108,14 +105,8 @@ class FrontdeskCheckOutService(
 
         val checkedOut = checkOutRead(reservation)
         val roomCharge = billing.transactionCode(TransactionCodeKey.ROOM_CHARGE).id
-        val stayCharges = pending.map { post(reservation.folioId, it, roomCharge) }
-        val lateCheckOut =
-            lateFee?.let {
-                billing.post(
-                    reservation.folioId,
-                    NewPosting(roomCharge, it, description = LATE_CHECK_OUT, source = PostingSource.MANUAL),
-                )
-            }
+        val stayCharges = pending.map { postings.arrivalNight(reservation.folioId, it, roomCharge) }
+        val lateCheckOut = postings.lateCheckOut(id, reservation.folioId, lateFee, roomCharge)
         val (released, closed) = settle(id)
         val outcome =
             CheckOutOutcome(
@@ -157,25 +148,6 @@ class FrontdeskCheckOutService(
         }
 
     /**
-     * Lança a cobrança da noite da chegada com a chave dela (H14): já lançada, a `BillingApi` devolve a existente. No
-     * check-out (day use) a taxa de turismo vem nula: só a hospedagem ([NightChargeKind.ROOM]) é cobrada, então o
-     * `check` do código recusa qualquer outro tipo como erro de programação.
-     */
-    private fun post(
-        folioId: FolioId,
-        charge: NightCharge,
-        roomCharge: TransactionCodeId,
-    ): PostingSummary =
-        billing.post(
-            folioId,
-            charge.toNewPosting {
-                // Só a hospedagem não traz o código; a taxa de turismo não se cobra no check-out (day use).
-                check(it == NightChargeKind.ROOM) { "Cobrança $it sem código no check-out" }
-                roomCharge
-            },
-        )
-
-    /**
      * Quita a reserva [id]: o saldo de todas as contas dela pela `BillingApi.balanceOf`, já com as cobranças e o late
      * (alguma com saldo, `409 FOLIO_BALANCE_NOT_ZERO`); as cauções não encerradas de cada conta liberadas, na ordem das
      * contas e, na conta, por id (D6); e as contas abertas encerradas. Devolve as cauções liberadas e as contas
@@ -191,10 +163,5 @@ class FrontdeskCheckOutService(
                 }
             }
         return released to balance.openFolios.map { billing.closeFolio(it.id) }
-    }
-
-    private companion object {
-        /** A descrição do lançamento do late check-out (sem dado do hóspede). */
-        const val LATE_CHECK_OUT = "Late check-out"
     }
 }

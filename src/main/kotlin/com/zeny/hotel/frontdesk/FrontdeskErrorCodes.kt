@@ -50,6 +50,13 @@ object FrontdeskErrorCodes {
     val EARLY_LATE_FEE_CHANGED = ErrorCode("EARLY_LATE_FEE_CHANGED")
 
     /**
+     * 409: o late check-out da reserva já foi lançado (pelo acerto da caução, M7 E27 D4) e o que resta dele difere do
+     * `lateCheckOutFee` do pedido (sem o campo, conta como zero); o problema traz `postedFee` (texto, duas casas: o
+     * que resta do lançamento, depois dos estornos e ajustes). Nada é lançado.
+     */
+    val LATE_CHECK_OUT_ALREADY_POSTED = ErrorCode("LATE_CHECK_OUT_ALREADY_POSTED")
+
+    /**
      * 409: a reserva mudou durante a operação (outra recepção alterou, trocou a UH ou fez o check-out); leia de novo e
      * repita. O check-out não tem `If-Match`: confere a versão que leu com a reserva travada (M5 E05) e, diferente,
      * desfaz tudo.
