@@ -208,7 +208,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E26 | Captura e liberação da pré-autorização no Smart POS | #concluida | E23 | Captura total ou parcial com a sobra liberada e liberação sem captura, pela porta do terminal e pelo `FAKE_PSP` (H20) |
 | E04 | Caução por cartão integrada na conta | #concluida | E02, E03, E15, E16, E17, E18, E19, E22, E23, E24, E25, E26 | Pré-autorização TEF ou Smart POS pedida na conta, captura registrada no turno (H4) e liberação, reembolso com aprovação (H21) |
 | E27 | Caução no check-in e no check-out, e caução Pix | #concluida | E04 | Check-in com caução integrada, check-out que captura o saldo devido e libera a sobra, caução Pix com devolução do excedente (H21) |
-| E28 | Renovação da caução no fechamento do dia | #pendente | E04 | Etapa 600 do fechamento com as cauções perto do vencimento, idempotente, com alerta em falha (H21) |
+| E28 | Renovação da caução no fechamento do dia | #em-andamento | E04 | Etapa 600 do fechamento com as cauções perto do vencimento, idempotente, com alerta em falha (H21) |
 | E05 | Conciliação de pagamentos | #pendente | E02, E03, E18, E22 | Transações do provedor × pagamentos, com divergências destacadas |
 
 **Fiscal**
@@ -1674,7 +1674,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E28 — Renovação da caução no fechamento do dia — #pendente
+## E28 — Renovação da caução no fechamento do dia — #em-andamento
 
 **Objetivo:** implementar o controle de validade da caução da RF-CTA-08 no fechamento do dia: a etapa 600 trata as cauções perto do vencimento, de forma idempotente, com alerta em falha (RF-NOT-01) (H21).
 
