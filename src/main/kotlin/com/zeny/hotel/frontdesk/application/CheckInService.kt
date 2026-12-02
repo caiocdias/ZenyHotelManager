@@ -67,6 +67,7 @@ object FrontdeskAudit {
     const val UNDO_CHECK_IN = "frontdesk.stay.undo-check-in"
     const val WALK_IN = "frontdesk.stay.walk-in"
     const val CHECK_OUT = "frontdesk.stay.check-out"
+    const val DEPOSIT_SETTLEMENT = "frontdesk.stay.deposit-settlement"
     const val ROOM_MOVE = "frontdesk.stay.room-move"
     const val CREATE_TRACE = "frontdesk.trace.create"
     const val UPDATE_TRACE = "frontdesk.trace.update"

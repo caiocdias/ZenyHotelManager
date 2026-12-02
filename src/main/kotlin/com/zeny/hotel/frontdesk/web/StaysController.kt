@@ -2,6 +2,7 @@ package com.zeny.hotel.frontdesk.web
 
 import com.zeny.hotel.billing.BillingApi
 import com.zeny.hotel.frontdesk.application.FrontdeskCheckOutService
+import com.zeny.hotel.frontdesk.application.FrontdeskDepositSettlementService
 import com.zeny.hotel.frontdesk.application.FrontdeskRoomMoveService
 import com.zeny.hotel.frontdesk.application.FrontdeskStayService
 import com.zeny.hotel.reservations.ReservationId
@@ -41,6 +42,7 @@ class StaysController(
     private val stays: FrontdeskStayService,
     private val checkOuts: FrontdeskCheckOutService,
     private val roomMoves: FrontdeskRoomMoveService,
+    private val depositSettlements: FrontdeskDepositSettlementService,
     private val billing: BillingApi,
 ) {
     @PostMapping("/{id}/check-in")
@@ -172,6 +174,47 @@ class StaysController(
             .ok()
             .eTag(ETags.of(outcome.reservation.version))
             .body(CheckOutResponse.of(outcome))
+    }
+
+    @PostMapping("/{id}/deposit-settlement")
+    @Idempotent
+    @Operation(
+        operationId = "settleStayDeposit",
+        summary = "Acertar a caução de uma reserva hospedada antes do check-out",
+        description =
+            "Passo explícito antes do check-out (M7 E27), numa transação só (tudo ou nada): lança as cobranças da " +
+                "noite da chegada (só no day use ou no pernoite que sai no dia em que chegou, com a mesma chave por " +
+                "noite do check-out: nunca duas vezes) e o late cotado (`lateCheckOutFee`, no código da diária), e " +
+                "então, para cada conta da reserva, com a conta travada: captura das cauções por cartão integradas " +
+                "`AUTHORIZED`, por id crescente, só o saldo devido (limitado ao ainda pré-autorizado; a sobra de uma " +
+                "captura parcial é liberada pelo provedor) e libera as que sobram (`SERVER_RELEASE` no Smart POS; " +
+                "`TERMINAL_RELEASE` no TEF: libere no terminal e reporte em `…/card-authorization-requests/{id}/" +
+                "release-result`). No TEF, a captura é feita no terminal e reportada em " +
+                "`POST /api/v1/folios/{folioId}/receipt-requests/{receiptRequestId}/card-result`; no Smart POS, as " +
+                "capturas e as liberações são enviadas ao terminal depois da transação (o provedor fora do ar não " +
+                "muda a resposta: o envio fica pendente e é repetido) e confirmadas pela consulta ao provedor. O que " +
+                "as cauções não cobrem volta em `remaining` (receba ou reembolse pelo caminho de hoje). Depois de " +
+                "confirmadas as capturas, o check-out encontra saldo zero; repetir o acerto com tudo confirmado não " +
+                "faz nada. Exige `frontdesk.stays.checkout`, `billing.payments.receive` e `Idempotency-Key`; o corpo " +
+                "é opcional. Na ordem: inexistente 404 `RESERVATION_NOT_FOUND`; só uma hospedada (409 " +
+                "`RESERVATION_TRANSITION_NOT_ALLOWED`, ação `CHECK_OUT`); late não oferecido 422 " +
+                "`EARLY_LATE_NOT_OFFERED`; valor diferente do vigente 409 `EARLY_LATE_FEE_CHANGED`; com caução a " +
+                "capturar, sem turno de caixa aberto 422 `CASHIER_SHIFT_REQUIRED` (antes de lançar); caução " +
+                "`PENDING`, captura ainda pendente ou com o recebimento \"a alocar\", ou liberação Smart POS " +
+                "pedida e " +
+                "não concluída 409 `DEPOSIT_SETTLEMENT_IN_PROGRESS`, com os ids em `cardAuthorizationRequestIds`, " +
+                "`receiptRequestIds` e `refundRequestIds`, e nada muda (espere a confirmação e repita). Uma captura " +
+                "recusada ou vencida não segura o acerto: repetir recalcula com a caução como ela ficou.",
+    )
+    fun settleDeposit(
+        @PathVariable id: UUID,
+        @Valid @RequestBody(required = false) request: DepositSettlementRequest?,
+    ): DepositSettlementResponse {
+        val outcome =
+            depositSettlements.settle(ReservationId(id), (request ?: DepositSettlementRequest.NONE).toCommand())
+        // Depois da transação do acerto, nunca dentro dela (ARCHITECTURE §12); o envio nunca lança.
+        outcome.folios.forEach(billing::sendFolioDepositSettlement)
+        return DepositSettlementResponse.of(outcome)
     }
 
     @PostMapping("/{id}/room-moves")
