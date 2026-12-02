@@ -3,6 +3,8 @@ package com.zeny.hotel.architecture
 import com.tngtech.archunit.core.importer.ClassFileImporter
 import com.tngtech.archunit.core.importer.ImportOption
 import com.zeny.hotel.frontdesk.web.CheckInPreAuthorizationRequest
+import com.zeny.hotel.frontdesk.web.DepositSettlementRequest
+import com.zeny.hotel.frontdesk.web.StayDepositRequest
 import com.zeny.hotel.reservations.web.ReservationCardTokensController
 import com.zeny.hotel.shared.NoCardNumber
 import io.kotest.assertions.withClue
@@ -159,6 +161,9 @@ class CardNumberGuardArchitectureTest {
             "PixWebhookRequest",
             "CheckInPreAuthorizationRequest",
             "CardTokenRequest",
+            "StayDepositRequest",
+            "StayDepositCardRequest",
+            "DepositSettlementRequest",
         ).filterNot { it in names }.shouldBeEmptyListing()
     }
 
@@ -314,7 +319,14 @@ class CardNumberGuardArchitectureTest {
     private companion object {
         val GUARDED_PACKAGES = listOf("com.zeny.hotel.billing.web", "com.zeny.hotel.payments.web")
         val GUARDED_CONTROLLERS = listOf(ReservationCardTokensController::class)
-        val GUARDED_FRONTDESK_TYPES: List<Class<*>> = listOf(CheckInPreAuthorizationRequest::class.java)
+        val GUARDED_FRONTDESK_TYPES: List<Class<*>> =
+            listOf(
+                CheckInPreAuthorizationRequest::class.java,
+                // M7 E27: a caução integrada do check-in e do walk-in (o apelido do terminal Smart POS é texto do
+                // cliente) e o corpo do acerto da caução (só o valor do late, sem texto: entra para a guarda o seguir)
+                StayDepositRequest::class.java,
+                DepositSettlementRequest::class.java,
+            )
         val CARD_FIELDS = setOf("nsu", "authorizationCode", "cardBrand", "cardLast4")
     }
 }
