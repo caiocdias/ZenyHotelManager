@@ -1,6 +1,8 @@
 package com.zeny.hotel.frontdesk.web
 
+import com.zeny.hotel.billing.BillingApi
 import com.zeny.hotel.frontdesk.application.FrontdeskCheckOutService
+import com.zeny.hotel.frontdesk.application.FrontdeskDepositSettlementService
 import com.zeny.hotel.frontdesk.application.FrontdeskRoomMoveService
 import com.zeny.hotel.frontdesk.application.FrontdeskStayService
 import com.zeny.hotel.reservations.ReservationId
@@ -40,6 +42,8 @@ class StaysController(
     private val stays: FrontdeskStayService,
     private val checkOuts: FrontdeskCheckOutService,
     private val roomMoves: FrontdeskRoomMoveService,
+    private val depositSettlements: FrontdeskDepositSettlementService,
+    private val billing: BillingApi,
 ) {
     @PostMapping("/{id}/check-in")
     @Idempotent
@@ -77,13 +81,30 @@ class StaysController(
                 "422 " +
                 "`EARLY_LATE_NOT_OFFERED`) e lançado na conta da reserva no código `ROOM_CHARGE` (origem " +
                 "`MANUAL`, descrição `Early check-in`) depois da caução, em `earlyCheckIn`; sem o campo, nada é " +
-                "lançado.",
+                "lançado. **Caução integrada** (`deposit`, M7 E27; não junto de `preAuthorization`: 400 " +
+                "`VALIDATION_FAILED` em `deposit`): exige também `billing.payments.receive` (403 antes de qualquer " +
+                "escrita). Na mesma transação, no lugar da caução manual: `CARD` pede a pré-autorização de cartão " +
+                "integrada na conta da reserva (TEF ou Smart POS, sem turno de caixa, como " +
+                "`POST /api/v1/folios/{folioId}/card-authorization-requests`); `PIX` pede o recebimento Pix na conta " +
+                "(sem a marca de sinal), no turno aberto de quem faz o check-in (sem turno, 422 " +
+                "`CASHIER_SHIFT_REQUIRED` e nada fica gravado). Formato (400 `VALIDATION_FAILED`): `card` " +
+                "obrigatório em `CARD` e proibido em `PIX` (`deposit.card`), `terminal` só e sempre no Smart POS " +
+                "(`deposit.card.terminal`), `expiresInMinutes` de 1 a 60; apelido de terminal desconhecido 400 " +
+                "`CARD_TERMINAL_UNKNOWN` em `deposit.card.terminal`; as demais recusas do `billing` com o campo em " +
+                "`deposit.…`. Depois que a transação retorna, a order do Smart POS e a cobrança Pix são enviadas ao " +
+                "provedor; o provedor fora do ar não muda a resposta (o envio fica pendente e é repetido). A " +
+                "resposta traz só os ids em `deposit`: leia a situação, o QR Code e o envio pelo `billing` " +
+                "(`GET /api/v1/folios/{folioId}/card-authorization-requests/{id}` ou " +
+                "`GET /api/v1/folios/{folioId}/receipt-requests/{id}`, com `billing.folios.read`). Desfazer o " +
+                "check-in não libera a caução integrada nem o Pix: libere ou reembolse pelo `billing`.",
     )
     fun checkIn(
         @PathVariable id: UUID,
         @Valid @RequestBody request: CheckInRequest,
     ): ResponseEntity<CheckInResponse> {
         val outcome = stays.checkIn(ReservationId(id), request.toCommand())
+        // Depois da transação do check-in, nunca dentro dela (ARCHITECTURE §12); o envio nunca lança.
+        outcome.deposit?.let { billing.sendDeposit(it.cardAuthorizationRequestId, it.receiptRequestId) }
         return ResponseEntity
             .ok()
             .eTag(ETags.of(outcome.reservation.version))
@@ -141,8 +162,13 @@ class StaysController(
                 "(`folioId`, `number`, `status`, `balance`) e `total`, já com as cobranças da noite da chegada e " +
                 "o late: pagar esse saldo libera o " +
                 "check-out seguinte (com outra `Idempotency-Key`). Até o M10 o check-out só aceita saldo zero por " +
-                "pagamento (sem contas a receber); a captura da caução é feita antes, pelo `billing`; a nota fiscal " +
-                "é do M7.",
+                "pagamento (sem contas a receber); a caução integrada e a Pix são acertadas antes, por " +
+                "`POST /api/v1/reservations/{id}/deposit-settlement` (M7 E27); a nota fiscal é do M7. O late é " +
+                "lançado com a chave da reserva: já lançado pelo acerto, conta o que resta dele (depois dos " +
+                "estornos e ajustes) e, se difere do `lateCheckOutFee` (sem o campo, zero), 409 " +
+                "`LATE_CHECK_OUT_ALREADY_POSTED` com `postedFee`, nada muda (repita com o valor lançado ou estorne-o " +
+                "pelo `billing`); igual, nada é lançado de novo, e a política vigente não é conferida (o late foi " +
+                "aceito no acerto).",
     )
     fun checkOut(
         @PathVariable id: UUID,
@@ -153,6 +179,58 @@ class StaysController(
             .ok()
             .eTag(ETags.of(outcome.reservation.version))
             .body(CheckOutResponse.of(outcome))
+    }
+
+    @PostMapping("/{id}/deposit-settlement")
+    @Idempotent
+    @Operation(
+        operationId = "settleStayDeposit",
+        summary = "Acertar a caução de uma reserva hospedada antes do check-out",
+        description =
+            "Passo explícito antes do check-out (M7 E27), numa transação só (tudo ou nada): lança as cobranças da " +
+                "noite da chegada (só no day use ou no pernoite que sai no dia em que chegou, com a mesma chave por " +
+                "noite do check-out: nunca duas vezes) e o late cotado (`lateCheckOutFee`, no código da diária), e " +
+                "então, para cada conta da reserva, com a conta travada: captura das cauções por cartão integradas " +
+                "`AUTHORIZED`, por id crescente, só o saldo devido (limitado ao ainda pré-autorizado; a sobra de uma " +
+                "captura parcial é liberada pelo provedor) e libera as que sobram (`SERVER_RELEASE` no Smart POS; " +
+                "`TERMINAL_RELEASE` no TEF: libere no terminal e reporte em `…/card-authorization-requests/{id}/" +
+                "release-result`). No TEF, a captura é feita no terminal e reportada em " +
+                "`POST /api/v1/folios/{folioId}/receipt-requests/{receiptRequestId}/card-result`; no Smart POS, as " +
+                "capturas e as liberações são enviadas ao terminal depois da transação (o provedor fora do ar não " +
+                "muda a resposta: o envio fica pendente e é repetido) e confirmadas pela consulta ao provedor. Na " +
+                "conta credora (a caução Pix acima do consumo), `refundSuggestions` aponta a devolução do excedente " +
+                "pelos recebimentos Pix integrados da conta, do mais antigo ao mais novo, até o reembolsável de cada " +
+                "um; o acerto não pede reembolso: peça cada sugestão em `POST /api/v1/folios/{folioId}/" +
+                "refund-requests` (com a aprovação de superior quando o operador não cobre a ação), e o check-out " +
+                "passa depois da devolução confirmada. O que as cauções e as sugestões não cobrem volta em " +
+                "`remaining` (receba ou reembolse pelo caminho de hoje). Depois de confirmadas as capturas e as " +
+                "devoluções, o check-out encontra saldo zero; repetir o acerto com tudo confirmado não faz nada. " +
+                "Exige `frontdesk.stays.checkout`, `billing.payments.receive` e `Idempotency-Key`; o corpo " +
+                "é opcional. Na ordem: inexistente 404 `RESERVATION_NOT_FOUND`; só uma hospedada (409 " +
+                "`RESERVATION_TRANSITION_NOT_ALLOWED`, ação `CHECK_OUT`); late não oferecido 422 " +
+                "`EARLY_LATE_NOT_OFFERED`; valor diferente do vigente 409 `EARLY_LATE_FEE_CHANGED`; late já " +
+                "lançado com outro valor (o que resta dele) 409 `LATE_CHECK_OUT_ALREADY_POSTED`, com `postedFee`; " +
+                "com caução a capturar ou ainda `PENDING`, sem turno de caixa aberto 422 " +
+                "`CASHIER_SHIFT_REQUIRED` (antes de lançar); caução `PENDING`, captura ainda pendente ou com o " +
+                "recebimento \"a alocar\", liberação Smart POS pedida e não concluída (inclusive com o envio " +
+                "`FAILED` ou `DISMISSED`, até o retry ou a conciliação), qualquer pedido de recebimento da conta " +
+                "(Pix, cartão TEF ou Smart POS) com a cobrança ainda pendente ou com o recebimento \"a alocar\", " +
+                "ou pedido de reembolso da conta aguardando a devolução ou \"a alocar\" 409 " +
+                "`DEPOSIT_SETTLEMENT_IN_PROGRESS`, com os ids em `cardAuthorizationRequestIds`, " +
+                "`receiptRequestIds` e `refundRequestIds`, e nada muda: espere a confirmação e repita com outra " +
+                "`Idempotency-Key` (o 409 fica guardado pela chave). Uma captura recusada ou vencida não segura o " +
+                "acerto: repetir recalcula com a caução como ela ficou. Late já lançado pelo acerto: o pedido com " +
+                "exatamente o que resta dele passa mesmo que a política tenha mudado.",
+    )
+    fun settleDeposit(
+        @PathVariable id: UUID,
+        @Valid @RequestBody(required = false) request: DepositSettlementRequest?,
+    ): DepositSettlementResponse {
+        val outcome =
+            depositSettlements.settle(ReservationId(id), (request ?: DepositSettlementRequest.NONE).toCommand())
+        // Depois da transação do acerto, nunca dentro dela (ARCHITECTURE §12); o envio nunca lança.
+        outcome.folios.forEach(billing::sendFolioDepositSettlement)
+        return DepositSettlementResponse.of(outcome)
     }
 
     @PostMapping("/{id}/room-moves")

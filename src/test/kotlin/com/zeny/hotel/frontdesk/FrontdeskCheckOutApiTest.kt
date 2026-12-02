@@ -517,6 +517,97 @@ class FrontdeskCheckOutApiTest(
         support.lifecyclePublications(GuestCheckedOut::class.java, booked.id, LISTENER) shouldHaveSize 1
     }
 
+    // --- Late do acerto da caução (M7 E27, D4) ---------------------------------------------------------------------
+
+    @Test
+    @Suppress("LongMethod") // o acerto com late, as duas recusas, o pagamento e o check-out com o mesmo valor
+    fun `a late posted by the deposit settlement is checked against the check-out fee and never posted twice`() {
+        val original = frontdesk.policy()
+        try {
+            frontdesk.putPolicy(original + lateFee("50.00"))
+            val booked = frontdesk.stay().checkedIn()
+            settleDeposit(booked.id, mapOf("lateCheckOutFee" to "50.00"))
+
+            checkOut(booked.id)
+                .problem(409, "LATE_CHECK_OUT_ALREADY_POSTED")["postedFee"]
+                .asString() shouldBe "50.00"
+            frontdesk.putPolicy(original + lateFee("60.00"))
+            checkOut(booked.id, mapOf("lateCheckOutFee" to "60.00"))
+                .problem(409, "LATE_CHECK_OUT_ALREADY_POSTED")["postedFee"]
+                .asString() shouldBe "50.00"
+            support.status(booked.id) shouldBe "IN_HOUSE"
+
+            frontdesk.putPolicy(original + lateFee("50.00"))
+            frontdesk.pay(booked.folio, frontdesk.cashier(), "450.00")
+            val response = checkOut(booked.id, mapOf("lateCheckOutFee" to "50.00")).expect(200)
+
+            response["lateCheckOut"]["amount"].asString() shouldBe "50.00"
+            support.postings(booked.folio).filter { it["description"] == "Late check-out" } shouldHaveSize 1
+            support.status(booked.id) shouldBe "CHECKED_OUT"
+        } finally {
+            frontdesk.putPolicy(original)
+        }
+    }
+
+    @Test
+    fun `a late posted by the deposit settlement and then reversed lets the check-out go without late`() {
+        val original = frontdesk.policy()
+        try {
+            frontdesk.putPolicy(original + lateFee("50.00"))
+            val booked = frontdesk.stay().checkedIn()
+            val late = settleDeposit(booked.id, mapOf("lateCheckOutFee" to "50.00"))["latePostingId"].asString()
+            with(billing) { reverseWithReason(booked.folio, late, admin).expect(201) }
+            frontdesk.pay(booked.folio, frontdesk.cashier(), "400.00")
+
+            val response = checkOut(booked.id).expect(200)
+
+            response["lateCheckOut"].isNull shouldBe true
+            support
+                .postings(booked.folio)
+                .filter { it["description"] == "Late check-out" }
+                .map { it["type"] to it["amount"] } shouldBe listOf("REGULAR" to "50.00", "REVERSAL" to "-50.00")
+            support.status(booked.id) shouldBe "CHECKED_OUT"
+        } finally {
+            frontdesk.putPolicy(original)
+        }
+    }
+
+    @Test
+    fun `a late posted by the settlement passes the check-out with the same fee after the policy changed`() {
+        val original = frontdesk.policy()
+        try {
+            frontdesk.putPolicy(original + lateFee("50.00"))
+            val booked = frontdesk.stay().checkedIn()
+            settleDeposit(booked.id, mapOf("lateCheckOutFee" to "50.00"))
+            frontdesk.putPolicy(original + lateFee("60.00"))
+            frontdesk.pay(booked.folio, frontdesk.cashier(), "450.00")
+
+            val response = checkOut(booked.id, mapOf("lateCheckOutFee" to "50.00")).expect(200)
+
+            response["lateCheckOut"]["amount"].asString() shouldBe "50.00"
+            support.postings(booked.folio).filter { it["description"] == "Late check-out" } shouldHaveSize 1
+        } finally {
+            frontdesk.putPolicy(original)
+        }
+    }
+
+    @Test
+    fun `a check-out with late and without a settlement posts one late under the reservation key`() {
+        val original = frontdesk.policy()
+        try {
+            frontdesk.putPolicy(original + lateFee("50.00"))
+            val booked = frontdesk.stay().checkedIn()
+            frontdesk.pay(booked.folio, frontdesk.cashier(), "450.00")
+
+            checkOut(booked.id, mapOf("lateCheckOutFee" to "50.00")).expect(200)
+
+            billingApi.lateCheckOutRemaining("frontdesk:late-check-out:${booked.id}") shouldBe Money.of("50.00")
+            support.postings(booked.folio).filter { it["description"] == "Late check-out" } shouldHaveSize 1
+        } finally {
+            frontdesk.putPolicy(original)
+        }
+    }
+
     // --- Apoio ----------------------------------------------------------------------------------------------------
 
     private fun checkOutRaw(
@@ -532,6 +623,19 @@ class FrontdeskCheckOutApiTest(
         auth: RequestPostProcessor = iam.asAdmin(),
         key: String? = UuidV7.generate().toString(),
     ) = frontdesk.Response(checkOutRaw(id, body, auth, key))
+
+    private fun lateFee(fee: String): Map<String, Any?> =
+        mapOf("lateCheckOut" to mapOf("limitTime" to "18:00", "fee" to fee))
+
+    /** O acerto da caução (M7 E27) pelo administrador, sem caução a capturar: só lança a noite da chegada e o late. */
+    private fun settleDeposit(
+        id: UUID,
+        body: Map<String, Any?>?,
+    ): JsonNode =
+        with(billing) {
+            call(POST, "/api/v1/reservations/$id/deposit-settlement", admin, body, UuidV7.generate().toString())
+                .expect(200)
+        }
 
     private fun quote(id: UUID): JsonNode =
         with(iam) { call(GET, "/api/v1/reservations/$id/early-late-quote", asAdmin()).ok() }

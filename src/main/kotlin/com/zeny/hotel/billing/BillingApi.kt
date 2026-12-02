@@ -1,6 +1,7 @@
 package com.zeny.hotel.billing
 
 import com.zeny.hotel.guests.CompanyId
+import com.zeny.hotel.shared.ConflictException
 import com.zeny.hotel.shared.DocumentNumber
 import com.zeny.hotel.shared.Money
 import com.zeny.hotel.shared.Percent
@@ -21,7 +22,12 @@ import java.util.UUID
  * cauções a vencer ([cardPreAuthorizationsExpiring]); desde o M4 E09, o total líquido de depósitos de uma conta
  * ([netDeposits]); desde o M5 E02, o registro da caução do check-in ([registerCardPreAuthorization]); e, desde o M5
  * E04, o lançamento idempotente pela chave de origem ([NewPosting.sourceReference]), a leitura das cauções em aberto
- * ([unsettledCardPreAuthorizations]) e a liberação delas ([releaseCardPreAuthorization]).
+ * ([unsettledCardPreAuthorizations]) e a liberação delas ([releaseCardPreAuthorization]). Desde o M7 E27, a caução
+ * integrada do check-in e do walk-in: o pedido de caução por cartão ([requestCardAuthorization]), a caução Pix
+ * ([requestPixDeposit]) e o envio deles ao provedor depois da transação ([sendDeposit]); e o acerto da caução antes do
+ * check-out: se há caução a capturar ([hasCapturableDeposits]), o acerto de cada conta ([settleFolioDeposits]) e o
+ * envio dele depois da transação ([sendFolioDepositSettlement]); quem chama confere, além da sua, a permissão que o
+ * recurso do `billing` exige (`billing.payments.receive`).
  */
 @Suppress("TooManyFunctions") // a API pública inteira do módulo para os de cima
 interface BillingApi {
@@ -160,6 +166,173 @@ interface BillingApi {
 
     /** O mesmo de [netDeposits] para várias contas de uma vez (todas no mapa, zero as sem depósito). */
     fun netDeposits(folioIds: Collection<FolioId>): Map<FolioId, Money>
+
+    /**
+     * Pede a caução por cartão integrada de [amount] na conta [folioId] (M7 E27, D1: a caução do check-in e do
+     * walk-in), na transação de quem chama, auditada `billing.card-authorization-request.create`, com as regras de
+     * `POST /api/v1/folios/{folioId}/card-authorization-requests` **menos a permissão** (quem chama já conferiu
+     * `billing.payments.receive`): a conta travada e aberta (`404 FOLIO_NOT_FOUND`, `409 FOLIO_CLOSED`), sem turno de
+     * caixa; o [terminal] obrigatório no Smart POS e proibido no TEF (`400 VALIDATION_FAILED` em `card.terminal`), o
+     * apelido desconhecido `400 CARD_TERMINAL_UNKNOWN` em `card.terminal`; a janela [expiresInMinutes] de 1 a 60
+     * (padrão a do modo). Nada sai para o provedor aqui: a order do Smart POS sai em [sendDeposit], depois que a
+     * transação de quem chama retorna.
+     */
+    fun requestCardAuthorization(
+        folioId: FolioId,
+        amount: Money,
+        card: CardMode,
+        terminal: String?,
+        expiresInMinutes: Int?,
+    ): IntegratedDepositSummary
+
+    /**
+     * Pede a caução Pix de [amount] na conta [folioId] (M7 E27, D1): um pedido de recebimento Pix comum, sem a marca
+     * de sinal (`deposit = false`), na transação de quem chama, auditado `billing.receipt-request.request`, com as
+     * regras de `POST /api/v1/folios/{folioId}/receipt-requests` **menos a permissão**: o turno aberto do usuário
+     * corrente travado antes da conta (`422 CASHIER_SHIFT_REQUIRED`), a conta travada e aberta; a cobrança válida por
+     * [expiresInMinutes] (padrão 30). Nada sai para o provedor aqui: a cobrança sai em [sendDeposit].
+     */
+    fun requestPixDeposit(
+        folioId: FolioId,
+        amount: Money,
+        expiresInMinutes: Int?,
+    ): ReceiptRequestId
+
+    /**
+     * Envia ao provedor a caução pedida (M7 E27, D1): a order do Smart POS do pedido de caução
+     * [cardAuthorizationRequestId] (o TEF não tem nada a enviar) e a cobrança Pix do pedido de recebimento
+     * [receiptRequestId]. **Sem transação**: chame depois que a transação do pedido retornar, nunca dentro dela nem num
+     * `afterCommit` (ARCHITECTURE §12). **Nunca lança**: o envio que falha fica pendente (o job do `payments` repete)
+     * e vai ao log só com a classe da exceção.
+     */
+    fun sendDeposit(
+        cardAuthorizationRequestId: CardAuthorizationRequestId?,
+        receiptRequestId: ReceiptRequestId?,
+    )
+
+    /**
+     * Se alguma das contas [folioIds] tem caução por cartão integrada `AUTHORIZED` ou ainda `PENDING` (M7 E27, D2): o
+     * acerto que pode capturar exige o turno aberto de quem acerta, travado antes de qualquer lançamento (a pendente
+     * pode ser aprovada até o acerto travar a conta, e o turno nunca é travado depois da conta). Leitura sem trava.
+     */
+    fun hasCapturableDeposits(folioIds: Collection<FolioId>): Boolean
+
+    /**
+     * Acerta a caução por cartão da conta [folioId] antes do check-out (M7 E27, D2 e D3), na transação de escrita de
+     * quem chama, que já travou o turno se há caução a capturar ([requireOpenShift]). **Trava a conta** e, com ela
+     * travada: caução integrada `PENDING`, captura com a cobrança ainda pendente ou com o recebimento "a alocar", ou
+     * liberação Smart POS pedida e não concluída (inclusive com o envio `FAILED`/`DISMISSED`, até o retry ou a
+     * conciliação) → `409 DEPOSIT_SETTLEMENT_IN_PROGRESS` ([DepositSettlementInProgressException], com os ids) e
+     * nada muda; senão, com o saldo lido sob a trava, captura
+     * das cauções `AUTHORIZED`, por id crescente, só o devido (limitado ao ainda pré-autorizado; a sobra de uma
+     * captura parcial o `payments` libera), como `POST …/card-authorization-requests/{id}/capture`, e libera as que
+     * sobram e ainda seguram valor (Smart POS como `…/release`; TEF só listada,
+     * [DepositReleaseAction.TERMINAL_RELEASE]). Também seguram o acerto todo pedido de recebimento da conta (Pix,
+     * cartão TEF ou Smart POS) com a cobrança pendente ou "a alocar" e o pedido de reembolso `AWAITING_REFUND` ou
+     * `UNALLOCATED`. Na conta credora, o excedente é sugerido de volta pelos recebimentos Pix integrados, do mais
+     * antigo ao mais novo, até o
+     * reembolsável de cada um ([FolioDepositSettlement.refundSuggestions]); **nenhum reembolso é pedido aqui** (o
+     * cliente pede cada sugestão por `POST /folios/{folioId}/refund-requests`, com a aprovação dele).
+     * O devido que as cauções não cobrem (ou o crédito que os Pix não cobrem) volta em
+     * [FolioDepositSettlement.remaining]. Nada sai para o provedor aqui: o envio é de [sendFolioDepositSettlement].
+     * Conta inexistente `404 FOLIO_NOT_FOUND`.
+     */
+    fun settleFolioDeposits(folioId: FolioId): FolioDepositSettlement
+
+    /**
+     * Envia ao terminal as capturas e as liberações Smart POS do acerto [settlement] (M7 E27, D2). **Sem transação**:
+     * chame depois que a transação do acerto retornar, nunca dentro dela nem num `afterCommit` (ARCHITECTURE §12).
+     * **Nunca lança**: o envio que falha fica pendente (o job do `payments` repete) e vai ao log só com a classe.
+     */
+    fun sendFolioDepositSettlement(settlement: FolioDepositSettlement)
+
+    /**
+     * O que ainda resta do lançamento gravado com a chave de origem [sourceReference] (M7 E27, D4): o original mais os
+     * estornos e os ajustes dele (zero depois do estorno), como o estorno e o ajuste o calculam; nulo sem lançamento
+     * com a chave. O `frontdesk` confere por aqui o late check-out já lançado pelo acerto. Leitura sem trava.
+     */
+    fun lateCheckOutRemaining(sourceReference: String): Money?
+}
+
+/**
+ * Um pedido de caução por cartão integrada lido pela [BillingApi] (M7 E27): o pedido, a conta, o modo, a situação lida
+ * do `payments` e o valor pedido. Sem NSU, autorização nem dado do cartão.
+ */
+data class IntegratedDepositSummary(
+    val id: CardAuthorizationRequestId,
+    val folioId: FolioId,
+    val mode: CardMode,
+    val status: CardAuthorizationRequestStatus,
+    val amount: Money,
+)
+
+/**
+ * Como a caução que sobra é liberada no acerto (M7 E27, D2; a lista pode crescer): [SERVER_RELEASE], pelo servidor
+ * (Smart POS: o cancelamento da order sai depois da transação); [TERMINAL_RELEASE], no terminal TEF (o cliente libera e
+ * reporta em `…/card-authorization-requests/{id}/release-result`).
+ */
+enum class DepositReleaseAction {
+    SERVER_RELEASE,
+    TERMINAL_RELEASE,
+}
+
+/** Uma captura pedida pelo acerto: [amount] da caução, no pedido de recebimento [receiptRequestId]. */
+data class DepositCapture(
+    val cardAuthorizationRequestId: CardAuthorizationRequestId,
+    val receiptRequestId: ReceiptRequestId,
+    val mode: CardMode,
+    val amount: Money,
+)
+
+/** Uma caução liberada pelo acerto (ou, no TEF, a liberar no terminal). */
+data class DepositRelease(
+    val cardAuthorizationRequestId: CardAuthorizationRequestId,
+    val mode: CardMode,
+    val action: DepositReleaseAction,
+)
+
+/** Uma devolução sugerida pelo acerto da conta credora: [amount] do recebimento [paymentId] (M7 E27, D5). */
+data class DepositRefundSuggestion(
+    val paymentId: PaymentId,
+    val amount: Money,
+)
+
+/**
+ * O acerto da caução de uma conta (M7 E27, D2 e D5): o saldo lido com a conta travada, as capturas e as liberações
+ * pedidas, as devoluções sugeridas do excedente pelos recebimentos Pix integrados (o cliente as pede pela E17) e o que
+ * sobra ([remaining]: positivo, o devido que as cauções não cobrem; negativo, o crédito que as sugestões não cobrem),
+ * para o operador receber ou reembolsar pelo caminho de hoje.
+ */
+data class FolioDepositSettlement(
+    val folioId: FolioId,
+    val number: DocumentNumber,
+    val balance: Money,
+    val captures: List<DepositCapture>,
+    val releases: List<DepositRelease>,
+    val refundSuggestions: List<DepositRefundSuggestion>,
+    val remaining: Money,
+)
+
+/**
+ * O acerto da caução recusado (`409 DEPOSIT_SETTLEMENT_IN_PROGRESS`, M7 E27 D2): a conta tem caução, captura,
+ * liberação, cobrança ou devolução ainda em andamento; os ids dos que seguram o acerto vão no problema. Espere a
+ * confirmação (ou a alocação) e repita.
+ */
+class DepositSettlementInProgressException(
+    val cardAuthorizationRequestIds: List<CardAuthorizationRequestId>,
+    val receiptRequestIds: List<ReceiptRequestId>,
+    val refundRequestIds: List<RefundRequestId>,
+) : ConflictException(
+        BillingErrorCodes.DEPOSIT_SETTLEMENT_IN_PROGRESS,
+        "A conta tem caução, captura, liberação ou devolução em andamento: espere a confirmação e repita o acerto.",
+    ) {
+    override val problemProperties: Map<String, Any>
+        get() =
+            mapOf(
+                "cardAuthorizationRequestIds" to cardAuthorizationRequestIds.map { it.value.toString() },
+                "receiptRequestIds" to receiptRequestIds.map { it.value.toString() },
+                "refundRequestIds" to refundRequestIds.map { it.value.toString() },
+            )
 }
 
 /** Id de um código de lançamento. */

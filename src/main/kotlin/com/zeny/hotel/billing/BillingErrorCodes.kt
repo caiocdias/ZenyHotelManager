@@ -259,4 +259,11 @@ object BillingErrorCodes {
      * POS é confirmado pela consulta ao provedor (E04 do M7).
      */
     val CARD_AUTHORIZATION_REQUEST_NOT_TEF = ErrorCode("CARD_AUTHORIZATION_REQUEST_NOT_TEF")
+
+    /**
+     * 409: o acerto da caução antes do check-out (M7 E27) encontrou caução, captura, liberação, cobrança ou devolução
+     * ainda em andamento na conta; os ids vão em `cardAuthorizationRequestIds`, `receiptRequestIds` e
+     * `refundRequestIds`.
+     */
+    val DEPOSIT_SETTLEMENT_IN_PROGRESS = ErrorCode("DEPOSIT_SETTLEMENT_IN_PROGRESS")
 }

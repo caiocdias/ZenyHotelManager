@@ -1,6 +1,6 @@
 # Roadmap — M7 Pagamentos integrados e fiscal
 
-> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-01
+> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-02
 >
 > Marco 7 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · anterior: [M6 — Operação diária e fechamento](roadmap-m6-operacao-fechamento.md) · próximo: [M8 — Restaurante, distribuição e inauguração](roadmap-m8-restaurante-distribuicao.md)
 >
@@ -207,7 +207,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E23 | Pré-autorização no Smart POS | #concluida | E19, E24 | Pré-autorização pela porta do terminal e pelo `FAKE_PSP`, verificação pela consulta, vencimento com a order cancelada (H18, H20) |
 | E26 | Captura e liberação da pré-autorização no Smart POS | #concluida | E23 | Captura total ou parcial com a sobra liberada e liberação sem captura, pela porta do terminal e pelo `FAKE_PSP` (H20) |
 | E04 | Caução por cartão integrada na conta | #concluida | E02, E03, E15, E16, E17, E18, E19, E22, E23, E24, E25, E26 | Pré-autorização TEF ou Smart POS pedida na conta, captura registrada no turno (H4) e liberação, reembolso com aprovação (H21) |
-| E27 | Caução no check-in e no check-out, e caução Pix | #pendente | E04 | Check-in com caução integrada, check-out que captura o saldo devido e libera a sobra, caução Pix com devolução do excedente (H21) |
+| E27 | Caução no check-in e no check-out, e caução Pix | #concluida | E04 | Check-in com caução integrada, check-out que captura o saldo devido e libera a sobra, caução Pix com devolução do excedente (H21) |
 | E28 | Renovação da caução no fechamento do dia | #pendente | E04 | Etapa 600 do fechamento com as cauções perto do vencimento, idempotente, com alerta em falha (H21) |
 | E05 | Conciliação de pagamentos | #pendente | E02, E03, E18, E22 | Transações do provedor × pagamentos, com divergências destacadas |
 
@@ -1602,7 +1602,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E27 — Caução no check-in e no check-out, e caução Pix — #pendente
+## E27 — Caução no check-in e no check-out, e caução Pix — #concluida
 
 **Objetivo:** levar a caução integrada da E04 à recepção (RF-CTA-08): o check-in oferece a caução por cartão integrada, o check-out captura só o saldo devido, limitado ao pré-autorizado, e libera a sobra, e a caução por Pix é uma cobrança seguida da devolução do excedente (H21).
 
@@ -1619,11 +1619,11 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Critérios de aceite:**
 
-- [ ] Check-in com caução por cartão cria pré-autorização vinculada à conta da reserva (teste de módulo).
-- [ ] Caução por Pix gera cobrança e, no check-out, devolução do excedente.
-- [ ] Check-out captura só o saldo devido (limitado ao pré-autorizado) e libera a sobra; o saldo da conta fica zero (RN-06).
-- [ ] `ApplicationModules.verify()` passa; toda dependência nova segue a regra por camadas e está na tabela da ARCHITECTURE §3.1.
-- [ ] Build, testes e verificação do contrato oficiais passam.
+- [x] Check-in com caução por cartão cria pré-autorização vinculada à conta da reserva (teste de módulo).
+- [x] Caução por Pix gera cobrança e, no check-out, devolução do excedente.
+- [x] Check-out captura só o saldo devido (limitado ao pré-autorizado) e libera a sobra; o saldo da conta fica zero (RN-06).
+- [x] `ApplicationModules.verify()` passa; toda dependência nova segue a regra por camadas e está na tabela da ARCHITECTURE §3.1.
+- [x] Build, testes e verificação do contrato oficiais passam.
 
 **Validação obrigatória:**
 
@@ -1646,12 +1646,31 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- **Estado em 2026-12-02:** `#concluida` no décimo quarto lote do M7 (cadeia automática, sessão não interativa, uma etapa).
+- **Ajuste na conferência:** o check-out continua de uma transação só (§6.1) e não espera nem encadeia a captura assíncrona: entra um passo explícito, o **acerto da caução** (`POST /api/v1/reservations/{id}/deposit-settlement`), que lança as cobranças da noite da chegada e o late, captura das cauções por cartão só o saldo devido de cada conta, libera as que sobram e devolve sugestões de devolução do excedente Pix; o check-out vem depois, com tudo confirmado. A rota real é `/reservations/{id}` (o `StaysController` é mapeado em `/reservations`).
+- Plano: `docs/superpowers/plans/2026-12-01-m7-pagamentos-fiscal-e27.md`, 3 fatias, todas críticas (T1 autorização; T2 valor e autorização; T3 valor). Revisão de arquitetura (`revisor-arquitetura`, opus): **bloqueado** na rodada 0 com 1 Crítico, corrigido sem re-revisão (C1: a devolução Pix automática dentro do acerto não funcionava, porque o token de aprovação vale uma vez para um recebimento e um valor, §8.2, e punha ação sensível na `BillingApi`; o acerto passou a devolver `refundSuggestions`, pedidas pelo cliente no `refund-requests` da E17). 8 Importantes e 7 Menores aplicados (turno antes de lançar; o acerto trava a conta e serializa; "em andamento" com os "a alocar"; variantes `…Authorized` sem permissão na `BillingApi`; o cálculo numa operação por conta do `billing`; o late sobre o que resta da chave; `Riscos:` com parsing; DTOs na guarda de PAN; a D4 na Task 3).
+- Commits (`45e2058..e2b9678` e o commit de fechamento; plano em `7b0fe10`, `fad017d`):
+  - Task 1 (`deposit` no check-in e no walk-in: `CARD` TEF/Smart POS pela pré-autorização da E04 ou `PIX` pelo pedido de recebimento da E15, `billing.payments.receive` exigida, envio depois da transação): `c2336ee`, `84039ee`;
+  - Task 2 (acerto da caução por cartão: `FolioDepositSettlementRules` puro e `FolioDepositSettlementService` no `billing`, `DepositSettlementService` no `frontdesk`, `409 DEPOSIT_SETTLEMENT_IN_PROGRESS`): `afdb028`, `1d2b126`, `20c9a67`, `4c895b0`;
+  - Task 3 (sugestões de devolução do excedente Pix, late com a chave `frontdesk:late-check-out:<reservationId>` no acerto e no check-out com `409 LATE_CHECK_OUT_ALREADY_POSTED`, ARCHITECTURE §12.2 "Caução na recepção (M7 E27)" e §7): `5c23dcd`, `c68c3f7`, `d36956a`, `feba7cc`;
+  - fim da etapa: `34dfec6` (gate: `@Audited` no acerto, ação `billing.folio.deposit-settlement`), `9b8003c` e `063f4a3` (testador), `c70fe8b`, `fd49e37`, `e2b9678` (correção da revisão final).
+- Revisão final (`45e2058..063f4a3`, `revisor-seguranca`, opus): **aprovado com ressalvas**, 0 Crítico, 1 Importante e 9 Menores. I1 (um recebimento por cartão comum ainda pendente não segurava o acerto: cobrança em dobro) corrigido em `c70fe8b` (todo pedido de recebimento em andamento ou "a alocar" segura o acerto; teste vermelho antes da correção), conferido no diff pelo orquestrador, sem re-revisão (sem Crítico). M1 (corrida acerto × check-out no late), M2 (a caução `PENDING` também exige o turno antes de lançar), M3 (custo da liberação Smart POS com envio falho), M4 (`requestPixDeposit` recusa validade fora de 1 a 60 min), M5 (o late já lançado aceito sem a política), M7 (repetir o `409` com outra `Idempotency-Key`) e M8 (§7) corrigidos; M6 (teste escrito depois do código) e M9 (lacunas de teste declaradas) só registrados.
+- Testador de etapa (opus high): as duas listas-guarda (`PaymentsApiTest` com `cardAuthorizationRequestId`; `GUARDED_FRONTDESK_TYPES` com `StayDepositRequest` e `DepositSettlementRequest`) e 8 ataques (`FrontdeskDepositSettlementAttackTest`), todos verdes, nenhum defeito por teste. Não atacou: acerto × `card-result` da caução; acerto × pagamento (achado depois pela revisão, I1); walk-in com PAN em `deposit.card.terminal` pela API (coberto pela guarda de arquitetura); a trilha `frontdesk.stay` com `depositMethod`.
+- Verificação mecânica (`check_test_integrity.py --base 45e2058`): exit 0, sem apontamentos (também por fatia e depois da correção); avisos `SEM_SOUL` só nos dois commits do plano do orquestrador (trailer separado do `Co-Authored-By` por linha em branco), justificados pela revisora.
+- Scanner: `osv-scanner 2.7.1 scan source -L gradle.lockfile -L buildscript-gradle.lockfile` → 504 pacotes, "No issues found"; a etapa não muda dependências.
+- Gate: construção em `feba7cc` vermelho (6321 testes, 2 falhas em testes-guarda: `@Audited` e a lista do `PaymentsApiTest`), corrigido; `063f4a3` verde (6329, 0 falhas); **pós-correção em `e2b9678`: `./gradlew build` BUILD SUCCESSFUL in 25m 12s, 6331 testes, 0 falhas; `check-api-breaking.sh main`: nenhuma mudança `ERR` em `/api/v1`**. A `main` não andou desde `d0ca6ed`; nenhuma migração; o commit de fechamento só acrescenta docs.
+- Critérios verificados: (1) `FrontdeskCheckInDepositApiTest`, `FrontdeskWalkInApiTest`; (2) `FrontdeskPixDepositSettlementTest` (caução Pix 500,00, lançamentos 320,00, sugestão de 180,00, devolução confirmada e check-out com saldo zero) e `FolioDepositSettlementTest`; (3) `FrontdeskDepositSettlementApiTest` (TEF e Smart POS: 300,00 de 500,00, sobra 200,00, check-out com saldo zero; roteamento; recusada; "a alocar"; concorrência) e `FrontdeskDepositSettlementAttackTest`; (4) `ModularityTest` no gate, nenhuma aresta nova (`frontdesk` → `billing` já existia); (5) gate pós-correção.
+- Decisões para o usuário (tomadas pela opção recomendada e revisáveis):
+  - **D2 (fluxo do check-out):** o acerto da caução é um passo explícito do cliente antes do check-out, que lança o late e as cobranças da noite da chegada antes da saída; o hóspede que desiste do check-out fica com o late lançado (o operador estorna). Alternativas descartadas: check-out assíncrono (`202` e conclusão por evento) e check-out que espera a captura.
+  - **D5/C1 (devolução Pix):** o acerto só sugere as devoluções do excedente; o cliente pede cada uma pelo `refund-requests` da E17, com aprovação. O reembolso automático no acerto exigiria um token que aprove vários reembolsos (mudaria a §8.2): decisão de arquitetura, não tomada.
+  - **D1:** a caução no check-in exige também `billing.payments.receive`; a caução Pix tem validade de 1 a 60 min e exige turno aberto (sem turno, o check-in inteiro é desfeito).
+  - **D4:** o late tem a chave da reserva; um late de outro valor depois de lançado pelo acerto é `409 LATE_CHECK_OUT_ALREADY_POSTED`; depois de estornado, um late novo entra só pelo `billing` (custo aceito).
+- Notas para a próxima etapa:
+  - **E28:** a caução integrada da recepção é a mesma da E04 (`billing.card_authorization_request`); o acerto não renova nada. A liberação Smart POS com envio `FAILED`/`DISMISSED` segura o acerto e o encerramento até `retry` ou conciliação.
+  - **E05:** pré-autorizações `PENDING` seguras e pedidos de recebimento ou reembolso "a alocar" seguram o acerto (`409 DEPOSIT_SETTLEMENT_IN_PROGRESS` com os ids).
+  - Custos aceitos (§12.2 "Caução na recepção"): o desfazer check-in não libera a caução integrada nem o Pix pedidos no check-in; o extrato da conta segue só com as cauções manuais; a caução TEF é liberada no terminal pelo cliente (`TERMINAL_RELEASE`).
+  - Maior migração da branch: segue `billing/V2026_12_01_1600` (a etapa não criou migração).
+  - Captura do brain: ver o commit de fechamento.
 
 ---
 
@@ -2198,3 +2217,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-12-01 (orquestrador, décimo segundo lote, cadeia automática): E26 `#concluida` (captura e liberação da pré-autorização no Smart POS, no `payments`, e os pedidos com dono pré-autorização na API). Nenhuma tag de etapa não executada mudou.
 - 2026-12-01 (orquestrador, décimo terceiro lote, cadeia automática): H21 decidida por delegação do usuário: a E04 foi dividida (fica com a caução por cartão integrada na conta) e as etapas novas E27 (caução no check-in e no check-out, e caução Pix) e E28 (renovação da caução no fechamento do dia) criadas; o gate E12 passa a depender delas. O M7 passa a ter 28 etapas. E04 `#em-andamento`. Nenhuma tag de etapa não executada mudou.
 - 2026-12-01 (orquestrador, décimo terceiro lote, cadeia automática): E04 `#concluida` (caução por cartão integrada na conta, no `billing`). Nenhuma tag de etapa não executada mudou.
+- 2026-12-02 (orquestrador, décimo quarto lote, cadeia automática): E27 `#concluida` (caução no check-in e no walk-in, acerto da caução antes do check-out e caução Pix com sugestão de devolução do excedente). Nenhuma tag de etapa não executada mudou.

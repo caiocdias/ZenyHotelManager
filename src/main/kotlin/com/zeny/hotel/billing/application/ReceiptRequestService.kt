@@ -164,6 +164,33 @@ class ReceiptRequestService(
         terminal: String? = null,
     ): ReceiptRequestView {
         authorization.require(BillingPermissions.PAYMENTS_RECEIVE)
+        return requestOn(folioId, method, amount, deposit, expiresInMinutes, card, terminal)
+    }
+
+    /**
+     * O mesmo pedido sem conferir a permissão, para a `BillingApi` (M7 E27, D1 e D6: a caução Pix do check-in e do
+     * walk-in do `frontdesk`, que já conferiu `billing.payments.receive`), na transação de quem chama, com as mesmas
+     * travas (o turno aberto de quem pede antes da conta).
+     */
+    @Audited(BillingAudit.REQUEST_RECEIPT)
+    @Transactional
+    fun requestAuthorized(
+        folioId: FolioId,
+        method: String,
+        amount: Money,
+        deposit: Boolean,
+        expiresInMinutes: Int?,
+    ): ReceiptRequestView = requestOn(folioId, method, amount, deposit, expiresInMinutes, null, null)
+
+    private fun requestOn(
+        folioId: FolioId,
+        method: String,
+        amount: Money,
+        deposit: Boolean,
+        expiresInMinutes: Int?,
+        card: CardMode?,
+        terminal: String?,
+    ): ReceiptRequestView {
         requireTerminalFor(card, terminal)
         val form = requestedForm(method, card)
         PaymentDraft.requireAmount("amount", amount)

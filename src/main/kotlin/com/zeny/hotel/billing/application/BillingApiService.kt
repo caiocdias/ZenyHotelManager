@@ -1,24 +1,34 @@
 package com.zeny.hotel.billing.application
 
 import com.zeny.hotel.billing.BillingApi
+import com.zeny.hotel.billing.CardAuthorizationRequestId
+import com.zeny.hotel.billing.CardMode
 import com.zeny.hotel.billing.CardPreAuthorizationId
 import com.zeny.hotel.billing.CardPreAuthorizationSummary
 import com.zeny.hotel.billing.CashierShiftId
 import com.zeny.hotel.billing.CashierShiftSummary
+import com.zeny.hotel.billing.FolioDepositSettlement
 import com.zeny.hotel.billing.FolioId
 import com.zeny.hotel.billing.FolioOwner
 import com.zeny.hotel.billing.FolioSummary
+import com.zeny.hotel.billing.IntegratedDepositSummary
 import com.zeny.hotel.billing.NewCardPreAuthorization
 import com.zeny.hotel.billing.NewFolio
 import com.zeny.hotel.billing.NewPosting
 import com.zeny.hotel.billing.OwnerBalance
+import com.zeny.hotel.billing.PaymentMethod
 import com.zeny.hotel.billing.PostingSummary
+import com.zeny.hotel.billing.ReceiptRequestId
 import com.zeny.hotel.billing.TransactionCodeId
 import com.zeny.hotel.billing.TransactionCodeKey
 import com.zeny.hotel.billing.TransactionCodeSummary
+import com.zeny.hotel.billing.domain.PostingCorrections
 import com.zeny.hotel.shared.Audited
+import com.zeny.hotel.shared.ExceptionClasses
 import com.zeny.hotel.shared.Money
 import com.zeny.hotel.shared.UserId
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionSynchronizationManager
@@ -39,6 +49,11 @@ class BillingApiService(
     private val cashier: CashierStore,
     private val preAuthorizations: CardPreAuthorizationService,
     private val payments: PaymentLedger,
+    private val cardAuthorizations: CardAuthorizationRequestService,
+    private val cardAuthorizationSending: CardAuthorizationRequestSending,
+    private val receiptRequests: ReceiptRequestService,
+    private val receiptCharges: ReceiptRequestCharges,
+    private val depositSettlements: FolioDepositSettlementService,
 ) : BillingApi {
     @Transactional(readOnly = true)
     override fun transactionCode(id: TransactionCodeId): TransactionCodeSummary? =
@@ -153,8 +168,73 @@ class BillingApiService(
         return folioIds.associateWith { sums[it] ?: Money.ZERO }
     }
 
+    override fun requestCardAuthorization(
+        folioId: FolioId,
+        amount: Money,
+        card: CardMode,
+        terminal: String?,
+        expiresInMinutes: Int?,
+    ): IntegratedDepositSummary =
+        cardAuthorizations.requestAuthorized(folioId, amount, card, terminal, expiresInMinutes).let {
+            IntegratedDepositSummary(it.id, it.folioId, it.mode, it.status, it.amount)
+        }
+
+    override fun requestPixDeposit(
+        folioId: FolioId,
+        amount: Money,
+        expiresInMinutes: Int?,
+    ): ReceiptRequestId {
+        require(expiresInMinutes == null || expiresInMinutes in PIX_DEPOSIT_EXPIRY) {
+            "Validade da caução Pix fora de 1 a 60 minutos"
+        }
+        return receiptRequests.requestAuthorized(folioId, PaymentMethod.PIX.name, amount, false, expiresInMinutes).id
+    }
+
+    /**
+     * Sem `@Transactional`: o `payments` recusa transação ativa no envio. Cada envio ([CardAuthorizationRequestSending],
+     * [ReceiptRequestCharges]) já engole a falha dele; a releitura do pedido de caução antes do envio também pode
+     * falhar, e nada escapa daqui.
+     */
+    @Suppress("TooGenericExceptionCaught") // o envio nunca pode virar 500 depois de a caução existir
+    override fun sendDeposit(
+        cardAuthorizationRequestId: CardAuthorizationRequestId?,
+        receiptRequestId: ReceiptRequestId?,
+    ) {
+        cardAuthorizationRequestId?.let { id ->
+            try {
+                cardAuthorizationSending.sendAuthorization(cardAuthorizations.reread(id))
+            } catch (e: Exception) {
+                log.warn("Pedido de caução {}: envio da caução falhou ({})", id, ExceptionClasses.chain(e))
+            }
+        }
+        receiptRequestId?.let { id ->
+            try {
+                receiptCharges.send(id)
+            } catch (e: Exception) {
+                log.warn("Pedido de recebimento {}: envio da caução Pix falhou ({})", id, ExceptionClasses.chain(e))
+            }
+        }
+    }
+
+    override fun hasCapturableDeposits(folioIds: Collection<FolioId>): Boolean =
+        depositSettlements.hasCapturable(folioIds)
+
+    override fun settleFolioDeposits(folioId: FolioId): FolioDepositSettlement = depositSettlements.settle(folioId)
+
+    /** Sem `@Transactional`: o `payments` recusa transação ativa no envio; nada escapa (cada envio engole a falha). */
+    override fun sendFolioDepositSettlement(settlement: FolioDepositSettlement) = depositSettlements.send(settlement)
+
+    @Transactional(readOnly = true)
+    override fun lateCheckOutRemaining(sourceReference: String): Money? =
+        ledger.bySourceReference(sourceReference)?.let { PostingCorrections(it, ledger.correctionsOf(it.id)).remaining }
+
     private companion object {
+        /** A validade da caução Pix em minutos (M7 E27, D1): a `BillingApi` confere sozinha, além do DTO. */
+        val PIX_DEPOSIT_EXPIRY = 1..60
+
         /** O tamanho das páginas da leitura das contas de um dono (uma reserva tem poucas). */
         const val FOLIO_PAGE = 200
+
+        val log: Logger = LoggerFactory.getLogger(BillingApiService::class.java)
     }
 }

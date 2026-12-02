@@ -728,6 +728,9 @@ class PaymentsApiTest(
                             "cardtokensresponse", // E20: a lista de tokens da reserva
                             // E04: caução integrada; só bandeira, 4 últimos, NSU e autorização, sem número nem CVV
                             "cardauthorizationrequestresponse",
+                            // E27: o id (uuid) do pedido de caução na captura e na liberação do acerto e na caução
+                            // integrada do check-in (StayDepositResponse), sem dado de cartão
+                            "cardauthorizationrequestid",
                         )
                 }
                 keys.filter { key -> key == "pan" || SECRET_CARD_KEYS.any { key.contains(it) } } shouldBe emptyList()

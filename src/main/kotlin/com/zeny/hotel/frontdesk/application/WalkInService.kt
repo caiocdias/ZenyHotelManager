@@ -36,8 +36,8 @@ import java.time.LocalDate
  * O walk-in pedido à recepção (RF-REC-02, H24): o titular (nulo = o hóspede principal), a UH escolhida, o tipo de UH
  * (nulo = o da UH), o plano, a saída (a chegada é a data operacional; igual = day use), a ocupação, o segmento, os
  * pedidos especiais e os dados do check-in (os mesmos do check-in de uma reserva, inclusive a caução e o valor
- * cotado do early check-in, que o walk-in aceita porque chega na data operacional). Os hóspedes já
- * estão cadastrados no `guests` (H24).
+ * cotado do early check-in, que o walk-in aceita porque chega na data operacional, e, desde o M7 E27, a caução
+ * integrada). Os hóspedes já estão cadastrados no `guests` (H24).
  */
 data class WalkInCommand(
     val holderGuestId: GuestId?,
@@ -53,6 +53,7 @@ data class WalkInCommand(
     val guestCount: Int?,
     val preAuthorization: NewCardPreAuthorization?,
     val earlyCheckInFee: Money? = null,
+    val deposit: NewStayDeposit? = null,
 )
 
 /** O walk-in feito: a reserva agrupadora criada e o check-in da reserva dela. */
@@ -79,7 +80,10 @@ data class WalkInOutcome(
  * balcão; depósito: `422 DEPOSIT_INSUFFICIENT`, a conta acabou de nascer); e o fim do check-in da E02
  * ([CheckInSteps.complete]: a alocação, que trava a UH pela trava consultiva; a UH pronta; a transição, que trava a
  * reserva; a caução, que trava a conta; a ocupação, que trava a linha da UH). A reserva e a conta nascem nesta
- * transação, então ninguém mais as trava; a ordem inventário → UH é a mesma da alteração de uma reserva.
+ * transação, então ninguém mais as trava; a ordem inventário → UH é a mesma da alteração de uma reserva. Desde o M7
+ * E27, com a caução integrada, exige também `billing.payments.receive` logo depois das três permissões, e a caução é
+ * pedida no fim do check-in como no check-in de uma reserva (o Pix sem turno, `422 CASHIER_SHIFT_REQUIRED`, desfaz
+ * tudo); o envio ao provedor é de quem chama, depois da transação.
  */
 @Service
 class FrontdeskWalkInService(
@@ -95,6 +99,7 @@ class FrontdeskWalkInService(
         authorization.require(FrontdeskPermissions.STAYS_CHECK_IN)
         authorization.require(ReservationsPermissions.RESERVATIONS_MANAGE)
         authorization.require(ReservationsPermissions.ASSIGNMENTS_MANAGE)
+        steps.requireDepositPermission(command.deposit)
         val guestCount = StayRules.guestCount(command.guestCount, command.guests.size)
         val room =
             rooms.room(command.roomId)
@@ -120,6 +125,7 @@ class FrontdeskWalkInService(
                     guestCount,
                     command.preAuthorization,
                     command.earlyCheckInFee,
+                    command.deposit,
                 ),
                 guestCount,
                 prepared,
