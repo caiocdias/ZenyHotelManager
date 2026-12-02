@@ -26,6 +26,8 @@ import com.zeny.hotel.payments.CardAuthorizationStatus
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentsApi
+import com.zeny.hotel.shared.AuditContext
+import com.zeny.hotel.shared.Audited
 import com.zeny.hotel.shared.ExceptionClasses
 import com.zeny.hotel.shared.Money
 import org.slf4j.Logger
@@ -45,7 +47,7 @@ import com.zeny.hotel.payments.CardMode as PaymentsCardMode
  * sai para o provedor aqui: o envio é de [send], depois da transação.
  */
 @Service
-@Suppress("LongParameterList") // as portas do acerto
+@Suppress("LongParameterList", "TooManyFunctions") // as portas do acerto; uma leitura por coisa que o segura
 class FolioDepositSettlementService(
     private val store: BillingStore,
     private val ledger: PostingLedger,
@@ -58,6 +60,7 @@ class FolioDepositSettlementService(
     private val sending: CardAuthorizationRequestSending,
     private val receiptRequests: ReceiptRequestService,
     private val payments: PaymentsApi,
+    private val audit: AuditContext,
 ) {
     /** Se alguma das contas [folioIds] tem caução integrada `AUTHORIZED` (leitura sem trava). */
     @Transactional(readOnly = true)
@@ -66,6 +69,12 @@ class FolioDepositSettlementService(
             requests.allOf(folioId).any { authorizationOf(it).status == CardAuthorizationStatus.AUTHORIZED }
         }
 
+    /**
+     * Acerta a conta [folioId] (M7 E27). A trilha `billing.folio.deposit-settlement` registra na conta só os ids das
+     * capturas e das liberações pedidas (cada uma tem também a entrada própria da E04); sem captura nem liberação (só
+     * sugestões, que não gravam nada), nenhuma entrada (`noChanges`). A recusa `409` desfaz tudo e não fica na trilha.
+     */
+    @Audited(BillingAudit.SETTLE_FOLIO_DEPOSITS)
     @Transactional
     fun settle(folioId: FolioId): FolioDepositSettlement {
         val folio = store.folioForUpdate(folioId) ?: throw folioNotFound()
@@ -97,6 +106,7 @@ class FolioDepositSettlementService(
                 }
                 DepositRelease(it.depositId, it.mode, it.action)
             }
+        auditSettlement(folio.id, balance, captures, releases)
         return FolioDepositSettlement(
             folio.id,
             folio.number,
@@ -133,6 +143,29 @@ class FolioDepositSettlementService(
                 )
             }
         }
+    }
+
+    private fun auditSettlement(
+        folioId: FolioId,
+        balance: Money,
+        captures: List<DepositCapture>,
+        releases: List<DepositRelease>,
+    ) {
+        if (captures.isEmpty() && releases.isEmpty()) {
+            audit.noChanges()
+            return
+        }
+        audit.record(
+            BillingAudit.FOLIO,
+            folioId.value,
+            mapOf("balance" to balance.amount.toPlainString()),
+            mapOf(
+                "balance" to balance.amount.toPlainString(),
+                "captureReceiptRequestIds" to captures.map { it.receiptRequestId.value },
+                "capturedCardAuthorizationRequestIds" to captures.map { it.cardAuthorizationRequestId.value },
+                "releasedCardAuthorizationRequestIds" to releases.map { it.cardAuthorizationRequestId.value },
+            ),
+        )
     }
 
     /** Os pedidos de recebimento Pix da conta que podem segurar o acerto (aguardando a cobrança ou "a alocar"). */

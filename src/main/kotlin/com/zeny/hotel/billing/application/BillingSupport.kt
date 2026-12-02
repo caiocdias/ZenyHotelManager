@@ -107,6 +107,7 @@ object BillingAudit {
     const val CAPTURE_CARD_AUTHORIZATION_REQUEST = "billing.card-authorization-request.capture"
     const val RELEASE_CARD_AUTHORIZATION_REQUEST = "billing.card-authorization-request.release"
     const val REPORT_RELEASE_CARD_AUTHORIZATION_REQUEST = "billing.card-authorization-request.release-report"
+    const val SETTLE_FOLIO_DEPOSITS = "billing.folio.deposit-settlement"
 }
 
 /** Um código de lançamento lido. */
