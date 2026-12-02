@@ -150,9 +150,9 @@ object FolioDepositSettlementRules {
     ): List<DepositRefundSuggestion> {
         var left = excess
         val suggestions = mutableListOf<DepositRefundSuggestion>()
-        for (payment in pixPayments.sortedWith(compareBy({ it.receivedAt }, { it.paymentId.value.toString() }))) {
+        val oldestFirst = pixPayments.sortedWith(compareBy({ it.receivedAt }, { it.paymentId.value.toString() }))
+        for (payment in oldestFirst.filter { it.refundable.isPositive() }) {
             if (!left.isPositive()) break
-            if (!payment.refundable.isPositive()) continue
             val amount = minOf(left, payment.refundable)
             suggestions += DepositRefundSuggestion(payment.paymentId, amount)
             left -= amount

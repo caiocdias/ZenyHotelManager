@@ -50,9 +50,10 @@ data class DepositSettlementOutcome(
  * lançamento** ([BillingApi.requireOpenShift], `422 CASHIER_SHIFT_REQUIRED`); as cobranças pendentes da noite da
  * chegada ([CheckOutCharges.pending], com a chave de cada noite, como o check-out: nunca duas vezes) e o late com a
  * chave [lateCheckOutKey] ([CheckOutPostings.lateCheckOut]: repetido com o mesmo valor, nada novo; o que resta dele
- * diferente do pedido, `409 LATE_CHECK_OUT_ALREADY_POSTED`); e o acerto de cada conta ([BillingApi.settleFolioDeposits], que trava a conta), na ordem do
- * [BillingApi.balanceOf] (o roteamento já aplicado aos lançamentos). O `409 DEPOSIT_SETTLEMENT_IN_PROGRESS` do
- * `billing` sobe como está. O envio ao provedor é do controller, depois que a transação retorna.
+ * diferente do pedido, `409 LATE_CHECK_OUT_ALREADY_POSTED`); e o acerto de cada conta
+ * ([BillingApi.settleFolioDeposits], que trava a conta), na ordem do [BillingApi.balanceOf] (o roteamento já aplicado
+ * aos lançamentos). O `409 DEPOSIT_SETTLEMENT_IN_PROGRESS` do `billing` sobe como está. O envio ao provedor é do
+ * controller, depois que a transação retorna.
  */
 @Service
 @Suppress("LongParameterList") // as APIs públicas que o acerto orquestra

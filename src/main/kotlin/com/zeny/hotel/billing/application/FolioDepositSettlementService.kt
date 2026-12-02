@@ -135,7 +135,7 @@ class FolioDepositSettlementService(
         }
     }
 
-    /** Os pedidos de recebimento Pix da conta que ainda podem segurar o acerto (aguardando a cobrança ou "a alocar"). */
+    /** Os pedidos de recebimento Pix da conta que podem segurar o acerto (aguardando a cobrança ou "a alocar"). */
     private fun pixReceiptsOf(folioId: FolioId): List<DepositCaptureReceipt> =
         listOf(ReceiptRequestStatus.AWAITING_PAYMENT, ReceiptRequestStatus.UNALLOCATED)
             .flatMap { status ->

@@ -106,9 +106,15 @@ data class DepositSettlementReleaseResponse(
     }
 }
 
-@Schema(description = "Uma devolução sugerida do excedente da conta credora (peça-a pelo pedido de reembolso).")
+@Schema(
+    description =
+        "Uma devolução sugerida do excedente da conta credora: peça-a em `POST /api/v1/folios/{folioId}/" +
+            "refund-requests` com o `paymentId` e o `amount` (o acerto não pede reembolso).",
+)
 data class DepositSettlementRefundSuggestionResponse(
+    @field:Schema(description = "O recebimento Pix integrado da conta a devolver.")
     val paymentId: UUID,
+    @field:Schema(description = "O valor a devolver: o menor entre o excesso restante e o reembolsável do recebimento.")
     val amount: Money,
 ) {
     companion object {
@@ -126,11 +132,16 @@ data class DepositSettlementFolioResponse(
     val balance: Money,
     val captures: List<DepositSettlementCaptureResponse>,
     val releases: List<DepositSettlementReleaseResponse>,
+    @field:Schema(
+        description =
+            "Na conta credora, as devoluções do excedente pelos recebimentos Pix integrados, do mais antigo ao mais " +
+                "novo; vazia nas outras.",
+    )
     val refundSuggestions: List<DepositSettlementRefundSuggestionResponse>,
     @field:Schema(
         description =
-            "O que as cauções não cobrem: positivo, o devido a receber pelo caminho de hoje; negativo, o crédito a " +
-                "reembolsar; zero, nada.",
+            "O que as cauções e as sugestões não cobrem: positivo, o devido a receber pelo caminho de hoje; " +
+                "negativo, o crédito a reembolsar pelo caminho de hoje; zero, nada.",
     )
     val remaining: Money,
 ) {

@@ -109,7 +109,7 @@ class FrontdeskPixDepositSettlementTest(
 
     @Test
     @Suppress("LongMethod") // o fluxo inteiro: caução pendente, paga, sugestão, pedido, aprovação, devolução e saída
-    fun `a Pix deposit above the charges is suggested back, refunded through the refund request and checks out`(): Unit =
+    fun `a Pix deposit above the charges is suggested back, refunded by the refund request and checks out`(): Unit =
         with(billing) {
             val desk = operator()
             openShift(desk.auth)
