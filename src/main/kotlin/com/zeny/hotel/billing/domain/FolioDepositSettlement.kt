@@ -3,17 +3,21 @@ package com.zeny.hotel.billing.domain
 import com.zeny.hotel.billing.CardAuthorizationRequestId
 import com.zeny.hotel.billing.CardAuthorizationRequestStatus
 import com.zeny.hotel.billing.CardMode
+import com.zeny.hotel.billing.DepositRefundSuggestion
 import com.zeny.hotel.billing.DepositReleaseAction
+import com.zeny.hotel.billing.PaymentId
 import com.zeny.hotel.billing.ReceiptChargeStatus
 import com.zeny.hotel.billing.ReceiptRequestId
 import com.zeny.hotel.billing.ReceiptRequestStatus
 import com.zeny.hotel.billing.RefundRequestId
+import com.zeny.hotel.billing.RefundRequestState
 import com.zeny.hotel.shared.Money
 import com.zeny.hotel.shared.sum
+import java.time.Instant
 
 /**
- * O pedido de recebimento da captura mais recente de uma caução integrada: a situação do pedido e a da cobrança (a da
- * intenção de captura).
+ * Um pedido de recebimento como o acerto o vê: o da captura mais recente de uma caução integrada ou um Pix da conta (a
+ * caução Pix, D5), com a situação do pedido e a da cobrança (a da intenção).
  */
 data class DepositCaptureReceipt(
     val id: ReceiptRequestId,
@@ -39,6 +43,23 @@ data class SettlementDeposit(
     val releasePending: Boolean = false,
 )
 
+/** Um pedido de reembolso integrado da conta e a situação dele (E17): o `AWAITING_REFUND` e o "a alocar" seguram. */
+data class SettlementRefundRequest(
+    val id: RefundRequestId,
+    val status: RefundRequestState,
+)
+
+/**
+ * Um recebimento Pix **integrado** da conta (intenção fora do provedor `MANUAL`), com o [refundable] (o pago menos os
+ * reembolsos registrados e os pedidos em andamento) e o instante em que foi recebido ([receivedAt]), para a devolução
+ * do excedente (M7 E27, D5).
+ */
+data class RefundablePixPayment(
+    val paymentId: PaymentId,
+    val refundable: Money,
+    val receivedAt: Instant,
+)
+
 /** Uma captura a pedir: [amount] da caução [depositId]. */
 data class PlannedCapture(
     val depositId: CardAuthorizationRequestId,
@@ -54,13 +75,15 @@ data class PlannedRelease(
 )
 
 /**
- * O plano do acerto de uma conta: as capturas, as liberações e o que sobra ([remaining]: o saldo menos o capturado;
- * positivo, o devido que as cauções não cobrem; negativo, o crédito da conta).
+ * O plano do acerto de uma conta: as capturas, as liberações, as devoluções sugeridas do excedente Pix e o que sobra
+ * ([remaining]: o saldo menos o capturado, mais o sugerido; positivo, o devido que as cauções não cobrem; negativo, o
+ * crédito que os Pix integrados não cobrem).
  */
 data class DepositSettlementPlan(
     val captures: List<PlannedCapture>,
     val releases: List<PlannedRelease>,
     val remaining: Money,
+    val refundSuggestions: List<DepositRefundSuggestion> = emptyList(),
 )
 
 /**
@@ -74,19 +97,11 @@ data class DepositSettlementHolds(
 ) {
     fun isEmpty(): Boolean =
         cardAuthorizationRequestIds.isEmpty() && receiptRequestIds.isEmpty() && refundRequestIds.isEmpty()
-
-    /** Os de [other] somados a estes (o Pix e o reembolso entram por aqui, na Task 3). */
-    operator fun plus(other: DepositSettlementHolds) =
-        DepositSettlementHolds(
-            cardAuthorizationRequestIds + other.cardAuthorizationRequestIds,
-            receiptRequestIds + other.receiptRequestIds,
-            refundRequestIds + other.refundRequestIds,
-        )
 }
 
 /**
- * O cálculo do acerto da caução por cartão antes do check-out (M7 E27, D2 e D3), puro: só soma, subtrai e compara
- * valores já arredondados (nunca arredonda).
+ * O cálculo do acerto da caução antes do check-out (M7 E27, D2, D3 e D5), puro: só soma, subtrai e compara valores já
+ * arredondados (nunca arredonda).
  */
 object FolioDepositSettlementRules {
     /**
@@ -95,11 +110,14 @@ object FolioDepositSettlementRules {
      * restante e esse valor (a sobra da captura parcial o próprio `payments` libera); coberto o devido (ou com saldo
      * zero ou credor), cada caução que ainda segura valor é liberada: [DepositReleaseAction.SERVER_RELEASE] no Smart
      * POS, [DepositReleaseAction.TERMINAL_RELEASE] no TEF (o terminal libera e o cliente reporta). A caução vencida do
-     * TEF não segura nada e fica de fora.
+     * TEF não segura nada e fica de fora. Na conta credora (D5), o excesso é sugerido de volta pelos recebimentos Pix
+     * integrados [pixPayments], do mais antigo ao mais novo: de cada um, o menor entre o excesso restante e o
+     * reembolsável dele. Nada é pedido aqui: o cliente pede cada sugestão pelo pedido de reembolso (E17).
      */
     fun plan(
         balance: Money,
         deposits: List<SettlementDeposit>,
+        pixPayments: List<RefundablePixPayment> = emptyList(),
     ): DepositSettlementPlan {
         var due = if (balance.isPositive()) balance else Money.ZERO
         val captures = mutableListOf<PlannedCapture>()
@@ -116,23 +134,59 @@ object FolioDepositSettlementRules {
                 releases += PlannedRelease(deposit.id, deposit.mode, releaseActionOf(deposit.mode))
             }
         }
-        return DepositSettlementPlan(captures, releases, balance - captures.map { it.amount }.sum())
+        val afterCaptures = balance - captures.map { it.amount }.sum()
+        val suggestions = refundSuggestions(if (afterCaptures.isNegative()) -afterCaptures else Money.ZERO, pixPayments)
+        return DepositSettlementPlan(
+            captures,
+            releases,
+            afterCaptures + suggestions.map { it.amount }.sum(),
+            suggestions,
+        )
+    }
+
+    private fun refundSuggestions(
+        excess: Money,
+        pixPayments: List<RefundablePixPayment>,
+    ): List<DepositRefundSuggestion> {
+        var left = excess
+        val suggestions = mutableListOf<DepositRefundSuggestion>()
+        for (payment in pixPayments.sortedWith(compareBy({ it.receivedAt }, { it.paymentId.value.toString() }))) {
+            if (!left.isPositive()) break
+            if (!payment.refundable.isPositive()) continue
+            val amount = minOf(left, payment.refundable)
+            suggestions += DepositRefundSuggestion(payment.paymentId, amount)
+            left -= amount
+        }
+        return suggestions
     }
 
     /**
      * O que segura o acerto entre as cauções [deposits] (D2): a caução `PENDING`; a captura cujo pedido de recebimento
      * ainda espera a cobrança (`AWAITING_PAYMENT` com a cobrança `PENDING`: a recusada, vencida ou falha não segura,
-     * M2) ou está "a alocar" (`UNALLOCATED`); e a liberação Smart POS pedida e não concluída.
+     * M2) ou está "a alocar" (`UNALLOCATED`); e a liberação Smart POS pedida e não concluída. E, da conta (D5), o
+     * pedido de recebimento Pix [pixReceipts] na mesma condição (a caução Pix ainda não paga ou "a alocar") e o pedido
+     * de reembolso [refundRequests] `AWAITING_REFUND` ou `UNALLOCATED`.
      */
-    fun inProgress(deposits: List<SettlementDeposit>): DepositSettlementHolds {
+    fun inProgress(
+        deposits: List<SettlementDeposit>,
+        pixReceipts: List<DepositCaptureReceipt> = emptyList(),
+        refundRequests: List<SettlementRefundRequest> = emptyList(),
+    ): DepositSettlementHolds {
         val sorted = deposits.sortedBy { it.id.value.toString() }
         return DepositSettlementHolds(
             sorted
                 .filter { it.status == CardAuthorizationRequestStatus.PENDING || it.releasePending }
                 .map { it.id },
-            sorted.mapNotNull { deposit -> deposit.captureReceipt?.takeIf { it.inProgress() }?.id },
+            sorted.mapNotNull { deposit -> deposit.captureReceipt?.takeIf { it.inProgress() }?.id } +
+                pixReceipts.filter { it.inProgress() }.map { it.id }.sortedBy { it.value.toString() },
+            refundRequests
+                .filter { it.status in REFUNDS_IN_PROGRESS }
+                .map { it.id }
+                .sortedBy { it.value.toString() },
         )
     }
+
+    private val REFUNDS_IN_PROGRESS = setOf(RefundRequestState.AWAITING_REFUND, RefundRequestState.UNALLOCATED)
 
     private fun DepositCaptureReceipt.inProgress(): Boolean =
         status == ReceiptRequestStatus.UNALLOCATED ||

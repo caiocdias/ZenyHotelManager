@@ -22,6 +22,7 @@ import com.zeny.hotel.billing.ReceiptRequestId
 import com.zeny.hotel.billing.TransactionCodeId
 import com.zeny.hotel.billing.TransactionCodeKey
 import com.zeny.hotel.billing.TransactionCodeSummary
+import com.zeny.hotel.billing.domain.PostingCorrections
 import com.zeny.hotel.shared.Audited
 import com.zeny.hotel.shared.ExceptionClasses
 import com.zeny.hotel.shared.Money
@@ -218,6 +219,10 @@ class BillingApiService(
 
     /** Sem `@Transactional`: o `payments` recusa transação ativa no envio; nada escapa (cada envio engole a falha). */
     override fun sendFolioDepositSettlement(settlement: FolioDepositSettlement) = depositSettlements.send(settlement)
+
+    @Transactional(readOnly = true)
+    override fun lateCheckOutRemaining(sourceReference: String): Money? =
+        ledger.bySourceReference(sourceReference)?.let { PostingCorrections(it, ledger.correctionsOf(it.id)).remaining }
 
     private companion object {
         /** O tamanho das páginas da leitura das contas de um dono (uma reserva tem poucas). */

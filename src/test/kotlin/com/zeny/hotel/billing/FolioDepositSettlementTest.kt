@@ -4,10 +4,13 @@ import com.zeny.hotel.billing.domain.DepositCaptureReceipt
 import com.zeny.hotel.billing.domain.FolioDepositSettlementRules
 import com.zeny.hotel.billing.domain.PlannedCapture
 import com.zeny.hotel.billing.domain.PlannedRelease
+import com.zeny.hotel.billing.domain.RefundablePixPayment
 import com.zeny.hotel.billing.domain.SettlementDeposit
+import com.zeny.hotel.billing.domain.SettlementRefundRequest
 import com.zeny.hotel.shared.Money
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
+import java.time.Instant
 import java.util.UUID
 
 /**
@@ -210,5 +213,104 @@ class FolioDepositSettlementTest {
                 )
 
         FolioDepositSettlementRules.inProgress(deposits).isEmpty() shouldBe true
+    }
+
+    // --- Devolução do excedente Pix (D5) ------------------------------------------------------------------------
+
+    private val older = PaymentId(UUID.fromString("01900000-0000-7000-8000-0000000000a1"))
+    private val newer = PaymentId(UUID.fromString("01900000-0000-7000-8000-0000000000a2"))
+    private val earlier = Instant.parse("2026-12-01T10:00:00Z")
+    private val later = Instant.parse("2026-12-01T11:00:00Z")
+
+    @Test
+    fun `a credit is suggested back from the Pix payments, oldest first, up to each refundable`() {
+        val plan =
+            FolioDepositSettlementRules.plan(
+                Money.of("-180.00"),
+                emptyList(),
+                listOf(
+                    RefundablePixPayment(newer, Money.of("400.00"), later),
+                    RefundablePixPayment(older, Money.of("100.00"), earlier),
+                ),
+            )
+
+        plan.refundSuggestions shouldBe
+            listOf(
+                DepositRefundSuggestion(older, Money.of("100.00")),
+                DepositRefundSuggestion(newer, Money.of("80.00")),
+            )
+        plan.remaining shouldBe Money.ZERO
+    }
+
+    @Test
+    fun `a partially refundable Pix payment is suggested only up to its refundable`() {
+        val plan =
+            FolioDepositSettlementRules.plan(
+                Money.of("-180.00"),
+                emptyList(),
+                listOf(
+                    RefundablePixPayment(older, Money.of("30.00"), earlier),
+                    RefundablePixPayment(newer, Money.of("100.00"), later),
+                ),
+            )
+
+        plan.refundSuggestions shouldBe
+            listOf(
+                DepositRefundSuggestion(older, Money.of("30.00")),
+                DepositRefundSuggestion(newer, Money.of("100.00")),
+            )
+        plan.remaining shouldBe Money.of("-50.00")
+    }
+
+    @Test
+    fun `a credit paid only in cash suggests nothing and stays in remaining`() {
+        val plan = FolioDepositSettlementRules.plan(Money.of("-180.00"), emptyList(), emptyList())
+
+        plan.refundSuggestions shouldBe emptyList()
+        plan.remaining shouldBe Money.of("-180.00")
+    }
+
+    @Test
+    fun `a debit or zero balance suggests no refund`() {
+        val pix = listOf(RefundablePixPayment(older, Money.of("100.00"), earlier))
+
+        FolioDepositSettlementRules.plan(Money.of("50.00"), emptyList(), pix).refundSuggestions shouldBe emptyList()
+        FolioDepositSettlementRules.plan(Money.ZERO, emptyList(), pix).refundSuggestions shouldBe emptyList()
+    }
+
+    @Test
+    fun `a pending or unallocated Pix receipt and a refund in progress hold the settlement`() {
+        val pendingPix = ReceiptRequestId(UUID.fromString("01900000-0000-7000-8000-0000000000b1"))
+        val unallocatedPix = ReceiptRequestId(UUID.fromString("01900000-0000-7000-8000-0000000000b2"))
+        val awaiting = RefundRequestId(UUID.fromString("01900000-0000-7000-8000-0000000000c1"))
+        val unallocatedRefund = RefundRequestId(UUID.fromString("01900000-0000-7000-8000-0000000000c2"))
+        val pixReceipts =
+            listOf(
+                DepositCaptureReceipt(pendingPix, ReceiptRequestStatus.AWAITING_PAYMENT, ReceiptChargeStatus.PENDING),
+                DepositCaptureReceipt(unallocatedPix, ReceiptRequestStatus.UNALLOCATED, ReceiptChargeStatus.SUCCEEDED),
+                DepositCaptureReceipt(
+                    ReceiptRequestId(UUID.randomUUID()),
+                    ReceiptRequestStatus.AWAITING_PAYMENT,
+                    ReceiptChargeStatus.EXPIRED,
+                ),
+                DepositCaptureReceipt(
+                    ReceiptRequestId(UUID.randomUUID()),
+                    ReceiptRequestStatus.RECORDED,
+                    ReceiptChargeStatus.SUCCEEDED,
+                ),
+            )
+        val refunds =
+            listOf(
+                SettlementRefundRequest(awaiting, RefundRequestState.AWAITING_REFUND),
+                SettlementRefundRequest(unallocatedRefund, RefundRequestState.UNALLOCATED),
+                SettlementRefundRequest(RefundRequestId(UUID.randomUUID()), RefundRequestState.RECORDED),
+                SettlementRefundRequest(RefundRequestId(UUID.randomUUID()), RefundRequestState.FAILED),
+            )
+
+        val holds = FolioDepositSettlementRules.inProgress(emptyList(), pixReceipts, refunds)
+
+        holds.cardAuthorizationRequestIds shouldBe emptyList()
+        holds.receiptRequestIds shouldBe listOf(pendingPix, unallocatedPix)
+        holds.refundRequestIds shouldBe listOf(awaiting, unallocatedRefund)
     }
 }

@@ -225,9 +225,14 @@ interface BillingApi {
      * das cauções `AUTHORIZED`, por id crescente, só o devido (limitado ao ainda pré-autorizado; a sobra de uma
      * captura parcial o `payments` libera), como `POST …/card-authorization-requests/{id}/capture`, e libera as que
      * sobram e ainda seguram valor (Smart POS como `…/release`; TEF só listada,
-     * [DepositReleaseAction.TERMINAL_RELEASE]).
-     * O devido que as cauções não cobrem (ou o crédito) volta em [FolioDepositSettlement.remaining]. Nada sai para o
-     * provedor aqui: o envio é de [sendFolioDepositSettlement]. Conta inexistente `404 FOLIO_NOT_FOUND`.
+     * [DepositReleaseAction.TERMINAL_RELEASE]). Também seguram o acerto (D5) o pedido de recebimento Pix da conta com
+     * a cobrança pendente ou "a alocar" e o pedido de reembolso `AWAITING_REFUND` ou `UNALLOCATED`. Na conta credora,
+     * o excedente é sugerido de volta pelos recebimentos Pix integrados, do mais antigo ao mais novo, até o
+     * reembolsável de cada um ([FolioDepositSettlement.refundSuggestions]); **nenhum reembolso é pedido aqui** (o
+     * cliente pede cada sugestão por `POST /folios/{folioId}/refund-requests`, com a aprovação dele).
+     * O devido que as cauções não cobrem (ou o crédito que os Pix não cobrem) volta em
+     * [FolioDepositSettlement.remaining]. Nada sai para o provedor aqui: o envio é de [sendFolioDepositSettlement].
+     * Conta inexistente `404 FOLIO_NOT_FOUND`.
      */
     fun settleFolioDeposits(folioId: FolioId): FolioDepositSettlement
 
@@ -237,6 +242,13 @@ interface BillingApi {
      * **Nunca lança**: o envio que falha fica pendente (o job do `payments` repete) e vai ao log só com a classe.
      */
     fun sendFolioDepositSettlement(settlement: FolioDepositSettlement)
+
+    /**
+     * O que ainda resta do lançamento gravado com a chave de origem [sourceReference] (M7 E27, D4): o original mais os
+     * estornos e os ajustes dele (zero depois do estorno), como o estorno e o ajuste o calculam; nulo sem lançamento
+     * com a chave. O `frontdesk` confere por aqui o late check-out já lançado pelo acerto. Leitura sem trava.
+     */
+    fun lateCheckOutRemaining(sourceReference: String): Money?
 }
 
 /**
@@ -283,9 +295,10 @@ data class DepositRefundSuggestion(
 )
 
 /**
- * O acerto da caução de uma conta (M7 E27, D2): o saldo lido com a conta travada, as capturas e as liberações pedidas,
- * as devoluções sugeridas (vazias até a D5) e o que sobra ([remaining]: positivo, o devido que as cauções não cobrem;
- * negativo, o crédito), para o operador receber ou reembolsar pelo caminho de hoje.
+ * O acerto da caução de uma conta (M7 E27, D2 e D5): o saldo lido com a conta travada, as capturas e as liberações
+ * pedidas, as devoluções sugeridas do excedente pelos recebimentos Pix integrados (o cliente as pede pela E17) e o que
+ * sobra ([remaining]: positivo, o devido que as cauções não cobrem; negativo, o crédito que as sugestões não cobrem),
+ * para o operador receber ou reembolsar pelo caminho de hoje.
  */
 data class FolioDepositSettlement(
     val folioId: FolioId,
