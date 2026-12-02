@@ -82,7 +82,7 @@ class FolioDepositSettlementTest {
     }
 
     @Test
-    fun `a zero balance releases every deposit that holds value, by the server in Smart POS and on the terminal in TEF`() {
+    fun `a zero balance releases every deposit holding value, by the server in Smart POS and on the terminal in TEF`() {
         val expiredSmartPos =
             SettlementDeposit(
                 second,

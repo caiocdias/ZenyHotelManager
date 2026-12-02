@@ -90,12 +90,12 @@ data class DepositSettlementHolds(
  */
 object FolioDepositSettlementRules {
     /**
-     * Com o saldo [balance] da conta (travada por quem chama), as cauções [deposits] por id crescente: cada `AUTHORIZED`
-     * com valor ainda pré-autorizado (o pré-autorizado menos o capturado) captura o menor entre o devido restante e esse
-     * valor (a sobra da captura parcial o próprio `payments` libera); coberto o devido (ou com saldo zero ou credor),
-     * cada caução que ainda segura valor é liberada: [DepositReleaseAction.SERVER_RELEASE] no Smart POS,
-     * [DepositReleaseAction.TERMINAL_RELEASE] no TEF (o terminal libera e o cliente reporta). A caução vencida do TEF
-     * não segura nada e fica de fora.
+     * Com o saldo [balance] da conta (travada por quem chama), as cauções [deposits] por id crescente: cada
+     * `AUTHORIZED` com valor ainda pré-autorizado (o pré-autorizado menos o capturado) captura o menor entre o devido
+     * restante e esse valor (a sobra da captura parcial o próprio `payments` libera); coberto o devido (ou com saldo
+     * zero ou credor), cada caução que ainda segura valor é liberada: [DepositReleaseAction.SERVER_RELEASE] no Smart
+     * POS, [DepositReleaseAction.TERMINAL_RELEASE] no TEF (o terminal libera e o cliente reporta). A caução vencida do
+     * TEF não segura nada e fica de fora.
      */
     fun plan(
         balance: Money,
@@ -106,7 +106,9 @@ object FolioDepositSettlementRules {
         val releases = mutableListOf<PlannedRelease>()
         for (deposit in deposits.sortedBy { it.id.value.toString() }) {
             val available = deposit.amount - deposit.capturedAmount
-            if (deposit.status == CardAuthorizationRequestStatus.AUTHORIZED && due.isPositive() && available.isPositive()) {
+            if (deposit.status == CardAuthorizationRequestStatus.AUTHORIZED && due.isPositive() &&
+                available.isPositive()
+            ) {
                 val amount = minOf(due, available)
                 captures += PlannedCapture(deposit.id, deposit.mode, amount)
                 due -= amount

@@ -28,12 +28,19 @@ class ActiveCardAuthorizationRequests(
                 val id = CardAuthorizationId(it.cardAuthorizationId)
                 val read =
                     checkNotNull(payments.cardAuthorization(id)) { "Pré-autorização ${it.cardAuthorizationId} ausente" }
-                when (read.status) {
-                    CardAuthorizationStatus.AUTHORIZED, CardAuthorizationStatus.PENDING -> true
-                    CardAuthorizationStatus.EXPIRED -> read.holdsTerminalOrder(id)
-                    else -> false
-                }
+                read.status == CardAuthorizationStatus.PENDING || holdsValue(read)
             }.map { it.id }
+
+    /**
+     * Se a pré-autorização [read] ainda segura valor no cartão, fora a `PENDING` (também lida pelo acerto da caução, M7
+     * E27): a `AUTHORIZED` e, só no Smart POS, a vencida sem liberação pedida.
+     */
+    fun holdsValue(read: CardAuthorizationView): Boolean =
+        when (read.status) {
+            CardAuthorizationStatus.AUTHORIZED -> true
+            CardAuthorizationStatus.EXPIRED -> read.holdsTerminalOrder(read.id)
+            else -> false
+        }
 
     /** A vencida do Smart POS (com `validUntil`) sem liberação pedida ainda reserva o valor na order. */
     private fun CardAuthorizationView.holdsTerminalOrder(id: CardAuthorizationId): Boolean =

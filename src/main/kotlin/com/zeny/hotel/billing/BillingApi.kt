@@ -24,8 +24,10 @@ import java.util.UUID
  * E04, o lançamento idempotente pela chave de origem ([NewPosting.sourceReference]), a leitura das cauções em aberto
  * ([unsettledCardPreAuthorizations]) e a liberação delas ([releaseCardPreAuthorization]). Desde o M7 E27, a caução
  * integrada do check-in e do walk-in: o pedido de caução por cartão ([requestCardAuthorization]), a caução Pix
- * ([requestPixDeposit]) e o envio deles ao provedor depois da transação ([sendDeposit]); quem chama confere, além da
- * sua, a permissão que o recurso do `billing` exige (`billing.payments.receive`).
+ * ([requestPixDeposit]) e o envio deles ao provedor depois da transação ([sendDeposit]); e o acerto da caução antes do
+ * check-out: se há caução a capturar ([hasCapturableDeposits]), o acerto de cada conta ([settleFolioDeposits]) e o
+ * envio dele depois da transação ([sendFolioDepositSettlement]); quem chama confere, além da sua, a permissão que o
+ * recurso do `billing` exige (`billing.payments.receive`).
  */
 @Suppress("TooManyFunctions") // a API pública inteira do módulo para os de cima
 interface BillingApi {
@@ -207,6 +209,34 @@ interface BillingApi {
         cardAuthorizationRequestId: CardAuthorizationRequestId?,
         receiptRequestId: ReceiptRequestId?,
     )
+
+    /**
+     * Se alguma das contas [folioIds] tem caução por cartão integrada `AUTHORIZED` (M7 E27, D2): o acerto que vai
+     * capturar exige o turno aberto de quem acerta, travado antes de qualquer lançamento. Leitura sem trava.
+     */
+    fun hasCapturableDeposits(folioIds: Collection<FolioId>): Boolean
+
+    /**
+     * Acerta a caução por cartão da conta [folioId] antes do check-out (M7 E27, D2 e D3), na transação de escrita de
+     * quem chama, que já travou o turno se há caução a capturar ([requireOpenShift]). **Trava a conta** e, com ela
+     * travada: caução integrada `PENDING`, captura com a cobrança ainda pendente ou com o recebimento "a alocar", ou
+     * liberação Smart POS pedida e não concluída → `409 DEPOSIT_SETTLEMENT_IN_PROGRESS`
+     * ([DepositSettlementInProgressException], com os ids) e nada muda; senão, com o saldo lido sob a trava, captura
+     * das cauções `AUTHORIZED`, por id crescente, só o devido (limitado ao ainda pré-autorizado; a sobra de uma
+     * captura parcial o `payments` libera), como `POST …/card-authorization-requests/{id}/capture`, e libera as que
+     * sobram e ainda seguram valor (Smart POS como `…/release`; TEF só listada,
+     * [DepositReleaseAction.TERMINAL_RELEASE]).
+     * O devido que as cauções não cobrem (ou o crédito) volta em [FolioDepositSettlement.remaining]. Nada sai para o
+     * provedor aqui: o envio é de [sendFolioDepositSettlement]. Conta inexistente `404 FOLIO_NOT_FOUND`.
+     */
+    fun settleFolioDeposits(folioId: FolioId): FolioDepositSettlement
+
+    /**
+     * Envia ao terminal as capturas e as liberações Smart POS do acerto [settlement] (M7 E27, D2). **Sem transação**:
+     * chame depois que a transação do acerto retornar, nunca dentro dela nem num `afterCommit` (ARCHITECTURE §12).
+     * **Nunca lança**: o envio que falha fica pendente (o job do `payments` repete) e vai ao log só com a classe.
+     */
+    fun sendFolioDepositSettlement(settlement: FolioDepositSettlement)
 }
 
 /**

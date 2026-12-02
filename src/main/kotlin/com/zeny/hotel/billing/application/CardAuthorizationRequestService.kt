@@ -184,6 +184,26 @@ class CardAuthorizationRequestService(
         amount: Money,
     ): ReceiptRequestView {
         authorization.require(BillingPermissions.PAYMENTS_RECEIVE)
+        return captureOn(folioId, id, amount)
+    }
+
+    /**
+     * A mesma captura sem conferir a permissão, para o acerto da caução antes do check-out (M7 E27, D2 e D6: o
+     * `frontdesk` já conferiu `billing.payments.receive`), na transação de quem chama.
+     */
+    @Audited(BillingAudit.CAPTURE_CARD_AUTHORIZATION_REQUEST)
+    @Transactional
+    fun captureAuthorized(
+        folioId: FolioId,
+        id: CardAuthorizationRequestId,
+        amount: Money,
+    ): ReceiptRequestView = captureOn(folioId, id, amount)
+
+    private fun captureOn(
+        folioId: FolioId,
+        id: CardAuthorizationRequestId,
+        amount: Money,
+    ): ReceiptRequestView {
         PaymentDraft.requireAmount("amount", amount)
         val userId = currentActor.current().userId
         val shift = cashier.requireOpenShiftOf(userId)
@@ -233,6 +253,24 @@ class CardAuthorizationRequestService(
         id: CardAuthorizationRequestId,
     ): CardAuthorizationRequestView {
         authorization.require(BillingPermissions.PAYMENTS_RECEIVE)
+        return releaseOn(folioId, id)
+    }
+
+    /**
+     * A mesma liberação sem conferir a permissão, para o acerto da caução antes do check-out (M7 E27, D2 e D6: o
+     * `frontdesk` já conferiu `billing.payments.receive`), na transação de quem chama.
+     */
+    @Audited(BillingAudit.RELEASE_CARD_AUTHORIZATION_REQUEST)
+    @Transactional
+    fun releaseAuthorized(
+        folioId: FolioId,
+        id: CardAuthorizationRequestId,
+    ): CardAuthorizationRequestView = releaseOn(folioId, id)
+
+    private fun releaseOn(
+        folioId: FolioId,
+        id: CardAuthorizationRequestId,
+    ): CardAuthorizationRequestView {
         val row = requests.find(id)?.takeIf { it.folioId == folioId } ?: throw cardAuthorizationRequestNotFound()
         payments.releaseCardAuthorization(CardAuthorizationId(row.cardAuthorizationId))
         audit.noChanges()

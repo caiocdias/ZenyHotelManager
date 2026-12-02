@@ -7,6 +7,7 @@ import com.zeny.hotel.billing.CardPreAuthorizationId
 import com.zeny.hotel.billing.CardPreAuthorizationSummary
 import com.zeny.hotel.billing.CashierShiftId
 import com.zeny.hotel.billing.CashierShiftSummary
+import com.zeny.hotel.billing.FolioDepositSettlement
 import com.zeny.hotel.billing.FolioId
 import com.zeny.hotel.billing.FolioOwner
 import com.zeny.hotel.billing.FolioSummary
@@ -51,6 +52,7 @@ class BillingApiService(
     private val cardAuthorizationSending: CardAuthorizationRequestSending,
     private val receiptRequests: ReceiptRequestService,
     private val receiptCharges: ReceiptRequestCharges,
+    private val depositSettlements: FolioDepositSettlementService,
 ) : BillingApi {
     @Transactional(readOnly = true)
     override fun transactionCode(id: TransactionCodeId): TransactionCodeSummary? =
@@ -208,6 +210,14 @@ class BillingApiService(
             }
         }
     }
+
+    override fun hasCapturableDeposits(folioIds: Collection<FolioId>): Boolean =
+        depositSettlements.hasCapturable(folioIds)
+
+    override fun settleFolioDeposits(folioId: FolioId): FolioDepositSettlement = depositSettlements.settle(folioId)
+
+    /** Sem `@Transactional`: o `payments` recusa transação ativa no envio; nada escapa (cada envio engole a falha). */
+    override fun sendFolioDepositSettlement(settlement: FolioDepositSettlement) = depositSettlements.send(settlement)
 
     private companion object {
         /** O tamanho das páginas da leitura das contas de um dono (uma reserva tem poucas). */
