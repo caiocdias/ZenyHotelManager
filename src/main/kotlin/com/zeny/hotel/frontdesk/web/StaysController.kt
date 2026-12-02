@@ -167,7 +167,8 @@ class StaysController(
                 "lançado com a chave da reserva: já lançado pelo acerto, conta o que resta dele (depois dos " +
                 "estornos e ajustes) e, se difere do `lateCheckOutFee` (sem o campo, zero), 409 " +
                 "`LATE_CHECK_OUT_ALREADY_POSTED` com `postedFee`, nada muda (repita com o valor lançado ou estorne-o " +
-                "pelo `billing`); igual, nada é lançado de novo.",
+                "pelo `billing`); igual, nada é lançado de novo, e a política vigente não é conferida (o late foi " +
+                "aceito no acerto).",
     )
     fun checkOut(
         @PathVariable id: UUID,
@@ -209,14 +210,17 @@ class StaysController(
                 "`RESERVATION_TRANSITION_NOT_ALLOWED`, ação `CHECK_OUT`); late não oferecido 422 " +
                 "`EARLY_LATE_NOT_OFFERED`; valor diferente do vigente 409 `EARLY_LATE_FEE_CHANGED`; late já " +
                 "lançado com outro valor (o que resta dele) 409 `LATE_CHECK_OUT_ALREADY_POSTED`, com `postedFee`; " +
-                "com caução a " +
-                "capturar, sem turno de caixa aberto 422 `CASHIER_SHIFT_REQUIRED` (antes de lançar); caução " +
-                "`PENDING`, captura ainda pendente ou com o recebimento \"a alocar\", liberação Smart POS " +
-                "pedida e não concluída, cobrança Pix da conta ainda não paga ou com o recebimento \"a alocar\", " +
+                "com caução a capturar ou ainda `PENDING`, sem turno de caixa aberto 422 " +
+                "`CASHIER_SHIFT_REQUIRED` (antes de lançar); caução `PENDING`, captura ainda pendente ou com o " +
+                "recebimento \"a alocar\", liberação Smart POS pedida e não concluída (inclusive com o envio " +
+                "`FAILED` ou `DISMISSED`, até o retry ou a conciliação), qualquer pedido de recebimento da conta " +
+                "(Pix, cartão TEF ou Smart POS) com a cobrança ainda pendente ou com o recebimento \"a alocar\", " +
                 "ou pedido de reembolso da conta aguardando a devolução ou \"a alocar\" 409 " +
                 "`DEPOSIT_SETTLEMENT_IN_PROGRESS`, com os ids em `cardAuthorizationRequestIds`, " +
-                "`receiptRequestIds` e `refundRequestIds`, e nada muda (espere a confirmação e repita). Uma captura " +
-                "recusada ou vencida não segura o acerto: repetir recalcula com a caução como ela ficou.",
+                "`receiptRequestIds` e `refundRequestIds`, e nada muda: espere a confirmação e repita com outra " +
+                "`Idempotency-Key` (o 409 fica guardado pela chave). Uma captura recusada ou vencida não segura o " +
+                "acerto: repetir recalcula com a caução como ela ficou. Late já lançado pelo acerto: o pedido com " +
+                "exatamente o que resta dele passa mesmo que a política tenha mudado.",
     )
     fun settleDeposit(
         @PathVariable id: UUID,
