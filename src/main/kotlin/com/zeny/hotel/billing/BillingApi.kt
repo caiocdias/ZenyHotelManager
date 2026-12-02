@@ -1,6 +1,7 @@
 package com.zeny.hotel.billing
 
 import com.zeny.hotel.guests.CompanyId
+import com.zeny.hotel.shared.ConflictException
 import com.zeny.hotel.shared.DocumentNumber
 import com.zeny.hotel.shared.Money
 import com.zeny.hotel.shared.Percent
@@ -219,6 +220,74 @@ data class IntegratedDepositSummary(
     val status: CardAuthorizationRequestStatus,
     val amount: Money,
 )
+
+/**
+ * Como a caução que sobra é liberada no acerto (M7 E27, D2; a lista pode crescer): [SERVER_RELEASE], pelo servidor
+ * (Smart POS: o cancelamento da order sai depois da transação); [TERMINAL_RELEASE], no terminal TEF (o cliente libera e
+ * reporta em `…/card-authorization-requests/{id}/release-result`).
+ */
+enum class DepositReleaseAction {
+    SERVER_RELEASE,
+    TERMINAL_RELEASE,
+}
+
+/** Uma captura pedida pelo acerto: [amount] da caução, no pedido de recebimento [receiptRequestId]. */
+data class DepositCapture(
+    val cardAuthorizationRequestId: CardAuthorizationRequestId,
+    val receiptRequestId: ReceiptRequestId,
+    val mode: CardMode,
+    val amount: Money,
+)
+
+/** Uma caução liberada pelo acerto (ou, no TEF, a liberar no terminal). */
+data class DepositRelease(
+    val cardAuthorizationRequestId: CardAuthorizationRequestId,
+    val mode: CardMode,
+    val action: DepositReleaseAction,
+)
+
+/** Uma devolução sugerida pelo acerto da conta credora: [amount] do recebimento [paymentId] (M7 E27, D5). */
+data class DepositRefundSuggestion(
+    val paymentId: PaymentId,
+    val amount: Money,
+)
+
+/**
+ * O acerto da caução de uma conta (M7 E27, D2): o saldo lido com a conta travada, as capturas e as liberações pedidas,
+ * as devoluções sugeridas (vazias até a D5) e o que sobra ([remaining]: positivo, o devido que as cauções não cobrem;
+ * negativo, o crédito), para o operador receber ou reembolsar pelo caminho de hoje.
+ */
+data class FolioDepositSettlement(
+    val folioId: FolioId,
+    val number: DocumentNumber,
+    val balance: Money,
+    val captures: List<DepositCapture>,
+    val releases: List<DepositRelease>,
+    val refundSuggestions: List<DepositRefundSuggestion>,
+    val remaining: Money,
+)
+
+/**
+ * O acerto da caução recusado (`409 DEPOSIT_SETTLEMENT_IN_PROGRESS`, M7 E27 D2): a conta tem caução, captura,
+ * liberação, cobrança ou devolução ainda em andamento; os ids dos que seguram o acerto vão no problema. Espere a
+ * confirmação (ou a alocação) e repita.
+ */
+class DepositSettlementInProgressException(
+    val cardAuthorizationRequestIds: List<CardAuthorizationRequestId>,
+    val receiptRequestIds: List<ReceiptRequestId>,
+    val refundRequestIds: List<RefundRequestId>,
+) : ConflictException(
+        BillingErrorCodes.DEPOSIT_SETTLEMENT_IN_PROGRESS,
+        "A conta tem caução, captura, liberação ou devolução em andamento: espere a confirmação e repita o acerto.",
+    ) {
+    override val problemProperties: Map<String, Any>
+        get() =
+            mapOf(
+                "cardAuthorizationRequestIds" to cardAuthorizationRequestIds.map { it.value.toString() },
+                "receiptRequestIds" to receiptRequestIds.map { it.value.toString() },
+                "refundRequestIds" to refundRequestIds.map { it.value.toString() },
+            )
+}
 
 /** Id de um código de lançamento. */
 @JvmInline
