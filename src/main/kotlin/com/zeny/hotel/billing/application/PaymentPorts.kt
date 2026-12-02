@@ -131,6 +131,9 @@ interface CardAuthorizationRequestStore {
     /** O pedido, sem trava; `null` se não existe. */
     fun find(id: CardAuthorizationRequestId): CardAuthorizationRequest?
 
+    /** Os pedidos das pré-autorizações [authorizationIds] (`card_authorization_id`, único); os ausentes não vêm. */
+    fun ofAuthorizations(authorizationIds: Collection<UUID>): List<CardAuthorizationRequest>
+
     /** Todos os pedidos da conta, em ordem de registro (a conta tem poucos). */
     fun allOf(folioId: FolioId): List<CardAuthorizationRequest>
 

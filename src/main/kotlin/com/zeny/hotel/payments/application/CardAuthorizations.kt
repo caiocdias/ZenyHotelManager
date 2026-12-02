@@ -45,6 +45,15 @@ interface CardAuthorizationStore {
     /** A pré-autorização; `null` se não existe. */
     fun find(id: CardAuthorizationId): CardAuthorization?
 
+    /**
+     * Até [limit] pré-autorizações gravadas `AUTHORIZED` com `valid_until` antes de [to], em ordem de validade e id
+     * (a leitura do fechamento do dia, E28 do M7). Sem trava.
+     */
+    fun authorizedValidUntilBefore(
+        to: Instant,
+        limit: Int,
+    ): List<CardAuthorization>
+
     /** A pré-autorização com a linha travada (`SELECT … FOR UPDATE`); `null` se não existe. */
     fun findForUpdate(id: CardAuthorizationId): CardAuthorization?
 
@@ -514,6 +523,20 @@ class CardAuthorizations(
     @Transactional(readOnly = true)
     fun authorization(authorizationId: CardAuthorizationId): CardAuthorizationView? =
         authorizations.find(authorizationId)?.view(now(), intents.latestCaptureOf(authorizationId)?.id)
+
+    /** As `AUTHORIZED` gravadas de validade antes de [to] como estão em agora (E28 do M7). */
+    @Transactional(readOnly = true)
+    fun authorizedValidUntilBefore(
+        to: Instant,
+        limit: Int,
+    ): List<CardAuthorizationView> {
+        val now = now()
+        return authorizations
+            .authorizedValidUntilBefore(
+                to,
+                limit,
+            ).map { it.view(now, intents.latestCaptureOf(it.id)?.id) }
+    }
 
     /** O mesmo reporte de novo devolve o mesmo resultado, sem trilha; qualquer outro, conflito. */
     private fun repeated(

@@ -264,6 +264,17 @@ interface PaymentsApi {
     fun cardAuthorization(authorizationId: CardAuthorizationId): CardAuthorizationView?
 
     /**
+     * As pré-autorizações **gravadas** `AUTHORIZED` com a validade antes de [to] (exclusive), em ordem de validade e
+     * id, até [limit] (M7 E28, D4: o fechamento do dia lê as cauções perto do vencimento sem varrer os pedidos do
+     * `billing`). As de validade passada saem lidas `EXPIRED`, como em [cardAuthorization]; `PENDING`, `CAPTURED`,
+     * `RELEASED` e `DECLINED` nunca vêm. Sem trava e sem conferir permissão.
+     */
+    fun cardAuthorizationsValidUntilBefore(
+        to: Instant,
+        limit: Int,
+    ): List<CardAuthorizationView>
+
+    /**
      * Inicia a captura da pré-autorização [authorizationId] (E19 do M7): trava a pré-autorização e cria a intenção TEF
      * `PENDING` de [amount], com a [purpose] dada, o destino da pré-autorização e a validade de agora mais
      * `zeny.payments.tef.intent-validity`, ligada a ela (`payment_intent.card_authorization_id`; a
