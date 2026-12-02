@@ -62,11 +62,14 @@ class FolioDepositSettlementService(
     private val payments: PaymentsApi,
     private val audit: AuditContext,
 ) {
-    /** Se alguma das contas [folioIds] tem caução integrada `AUTHORIZED` (leitura sem trava). */
+    /**
+     * Se alguma das contas [folioIds] tem caução integrada `AUTHORIZED` ou ainda `PENDING` (leitura sem trava): a
+     * pendente pode ser aprovada até o acerto travar a conta, e o turno nunca é travado depois da conta.
+     */
     @Transactional(readOnly = true)
     fun hasCapturable(folioIds: Collection<FolioId>): Boolean =
         folioIds.any { folioId ->
-            requests.allOf(folioId).any { authorizationOf(it).status == CardAuthorizationStatus.AUTHORIZED }
+            requests.allOf(folioId).any { authorizationOf(it).status in CAPTURABLE }
         }
 
     /**
@@ -82,7 +85,7 @@ class FolioDepositSettlementService(
         val holds =
             FolioDepositSettlementRules.inProgress(
                 deposits,
-                pixReceiptsOf(folio.id),
+                receiptsInProgressOf(folio.id),
                 refundRequestsOf(folio.id),
             )
         if (!holds.isEmpty()) {
@@ -168,13 +171,15 @@ class FolioDepositSettlementService(
         )
     }
 
-    /** Os pedidos de recebimento Pix da conta que podem segurar o acerto (aguardando a cobrança ou "a alocar"). */
-    private fun pixReceiptsOf(folioId: FolioId): List<DepositCaptureReceipt> =
+    /**
+     * Os pedidos de recebimento da conta, de qualquer forma (Pix, cartão TEF ou Smart POS, inclusive os da captura),
+     * que podem segurar o acerto: aguardando a cobrança ou "a alocar".
+     */
+    private fun receiptsInProgressOf(folioId: FolioId): List<DepositCaptureReceipt> =
         listOf(ReceiptRequestStatus.AWAITING_PAYMENT, ReceiptRequestStatus.UNALLOCATED)
             .flatMap { status ->
                 allPages({ r: ReceiptRequest -> r.id.value }) { after -> receipts.page(folioId, status, after, PAGE) }
-            }.filter { it.method == PaymentMethod.PIX }
-            .map { it.settlementReceipt() }
+            }.map { it.settlementReceipt() }
 
     private fun ReceiptRequest.settlementReceipt(): DepositCaptureReceipt {
         val intentId = PaymentIntentId(paymentIntentId)
@@ -258,6 +263,9 @@ class FolioDepositSettlementService(
 
     private companion object {
         val log: Logger = LoggerFactory.getLogger(FolioDepositSettlementService::class.java)
+
+        /** A caução que o acerto pode capturar: a aprovada e a pendente (que pode ser aprovada antes da trava). */
+        val CAPTURABLE = setOf(CardAuthorizationStatus.AUTHORIZED, CardAuthorizationStatus.PENDING)
 
         /** O tamanho de cada página lida da conta (as linhas de uma conta são poucas: quase sempre uma página). */
         const val PAGE = 200

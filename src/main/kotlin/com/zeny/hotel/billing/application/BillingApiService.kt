@@ -183,8 +183,12 @@ class BillingApiService(
         folioId: FolioId,
         amount: Money,
         expiresInMinutes: Int?,
-    ): ReceiptRequestId =
-        receiptRequests.requestAuthorized(folioId, PaymentMethod.PIX.name, amount, false, expiresInMinutes).id
+    ): ReceiptRequestId {
+        require(expiresInMinutes == null || expiresInMinutes in PIX_DEPOSIT_EXPIRY) {
+            "Validade da caução Pix fora de 1 a 60 minutos"
+        }
+        return receiptRequests.requestAuthorized(folioId, PaymentMethod.PIX.name, amount, false, expiresInMinutes).id
+    }
 
     /**
      * Sem `@Transactional`: o `payments` recusa transação ativa no envio. Cada envio ([CardAuthorizationRequestSending],
@@ -225,6 +229,9 @@ class BillingApiService(
         ledger.bySourceReference(sourceReference)?.let { PostingCorrections(it, ledger.correctionsOf(it.id)).remaining }
 
     private companion object {
+        /** A validade da caução Pix em minutos (M7 E27, D1): a `BillingApi` confere sozinha, além do DTO. */
+        val PIX_DEPOSIT_EXPIRY = 1..60
+
         /** O tamanho das páginas da leitura das contas de um dono (uma reserva tem poucas). */
         const val FOLIO_PAGE = 200
 

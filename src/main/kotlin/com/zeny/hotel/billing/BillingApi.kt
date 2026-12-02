@@ -211,8 +211,9 @@ interface BillingApi {
     )
 
     /**
-     * Se alguma das contas [folioIds] tem caução por cartão integrada `AUTHORIZED` (M7 E27, D2): o acerto que vai
-     * capturar exige o turno aberto de quem acerta, travado antes de qualquer lançamento. Leitura sem trava.
+     * Se alguma das contas [folioIds] tem caução por cartão integrada `AUTHORIZED` ou ainda `PENDING` (M7 E27, D2): o
+     * acerto que pode capturar exige o turno aberto de quem acerta, travado antes de qualquer lançamento (a pendente
+     * pode ser aprovada até o acerto travar a conta, e o turno nunca é travado depois da conta). Leitura sem trava.
      */
     fun hasCapturableDeposits(folioIds: Collection<FolioId>): Boolean
 
@@ -220,14 +221,16 @@ interface BillingApi {
      * Acerta a caução por cartão da conta [folioId] antes do check-out (M7 E27, D2 e D3), na transação de escrita de
      * quem chama, que já travou o turno se há caução a capturar ([requireOpenShift]). **Trava a conta** e, com ela
      * travada: caução integrada `PENDING`, captura com a cobrança ainda pendente ou com o recebimento "a alocar", ou
-     * liberação Smart POS pedida e não concluída → `409 DEPOSIT_SETTLEMENT_IN_PROGRESS`
-     * ([DepositSettlementInProgressException], com os ids) e nada muda; senão, com o saldo lido sob a trava, captura
+     * liberação Smart POS pedida e não concluída (inclusive com o envio `FAILED`/`DISMISSED`, até o retry ou a
+     * conciliação) → `409 DEPOSIT_SETTLEMENT_IN_PROGRESS` ([DepositSettlementInProgressException], com os ids) e
+     * nada muda; senão, com o saldo lido sob a trava, captura
      * das cauções `AUTHORIZED`, por id crescente, só o devido (limitado ao ainda pré-autorizado; a sobra de uma
      * captura parcial o `payments` libera), como `POST …/card-authorization-requests/{id}/capture`, e libera as que
      * sobram e ainda seguram valor (Smart POS como `…/release`; TEF só listada,
-     * [DepositReleaseAction.TERMINAL_RELEASE]). Também seguram o acerto (D5) o pedido de recebimento Pix da conta com
-     * a cobrança pendente ou "a alocar" e o pedido de reembolso `AWAITING_REFUND` ou `UNALLOCATED`. Na conta credora,
-     * o excedente é sugerido de volta pelos recebimentos Pix integrados, do mais antigo ao mais novo, até o
+     * [DepositReleaseAction.TERMINAL_RELEASE]). Também seguram o acerto todo pedido de recebimento da conta (Pix,
+     * cartão TEF ou Smart POS) com a cobrança pendente ou "a alocar" e o pedido de reembolso `AWAITING_REFUND` ou
+     * `UNALLOCATED`. Na conta credora, o excedente é sugerido de volta pelos recebimentos Pix integrados, do mais
+     * antigo ao mais novo, até o
      * reembolsável de cada um ([FolioDepositSettlement.refundSuggestions]); **nenhum reembolso é pedido aqui** (o
      * cliente pede cada sugestão por `POST /folios/{folioId}/refund-requests`, com a aprovação dele).
      * O devido que as cauções não cobrem (ou o crédito que os Pix não cobrem) volta em

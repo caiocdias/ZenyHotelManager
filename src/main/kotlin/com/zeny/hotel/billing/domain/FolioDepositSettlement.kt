@@ -163,13 +163,14 @@ object FolioDepositSettlementRules {
     /**
      * O que segura o acerto entre as cauções [deposits] (D2): a caução `PENDING`; a captura cujo pedido de recebimento
      * ainda espera a cobrança (`AWAITING_PAYMENT` com a cobrança `PENDING`: a recusada, vencida ou falha não segura,
-     * M2) ou está "a alocar" (`UNALLOCATED`); e a liberação Smart POS pedida e não concluída. E, da conta (D5), o
-     * pedido de recebimento Pix [pixReceipts] na mesma condição (a caução Pix ainda não paga ou "a alocar") e o pedido
-     * de reembolso [refundRequests] `AWAITING_REFUND` ou `UNALLOCATED`.
+     * M2) ou está "a alocar" (`UNALLOCATED`); e a liberação Smart POS pedida e não concluída. E, da conta, todo pedido
+     * de recebimento [receipts] na mesma condição, de qualquer forma (a caução Pix ainda não paga, D5, e o recebimento
+     * por cartão TEF ou Smart POS ainda pendente, que se confirmaria junto com a captura e cobraria em dobro), sem
+     * repetir os da captura, e o pedido de reembolso [refundRequests] `AWAITING_REFUND` ou `UNALLOCATED`.
      */
     fun inProgress(
         deposits: List<SettlementDeposit>,
-        pixReceipts: List<DepositCaptureReceipt> = emptyList(),
+        receipts: List<DepositCaptureReceipt> = emptyList(),
         refundRequests: List<SettlementRefundRequest> = emptyList(),
     ): DepositSettlementHolds {
         val sorted = deposits.sortedBy { it.id.value.toString() }
@@ -177,8 +178,10 @@ object FolioDepositSettlementRules {
             sorted
                 .filter { it.status == CardAuthorizationRequestStatus.PENDING || it.releasePending }
                 .map { it.id },
-            sorted.mapNotNull { deposit -> deposit.captureReceipt?.takeIf { it.inProgress() }?.id } +
-                pixReceipts.filter { it.inProgress() }.map { it.id }.sortedBy { it.value.toString() },
+            (
+                sorted.mapNotNull { deposit -> deposit.captureReceipt?.takeIf { it.inProgress() }?.id } +
+                    receipts.filter { it.inProgress() }.map { it.id }.sortedBy { it.value.toString() }
+            ).distinct(),
             refundRequests
                 .filter { it.status in REFUNDS_IN_PROGRESS }
                 .map { it.id }

@@ -346,6 +346,36 @@ class FrontdeskDepositSettlementApiTest(
             postings(stay.folio).size shouldBe 1
         }
 
+    @Test
+    fun `a card receipt still pending on the folio holds the settlement and nothing is captured`(): Unit =
+        with(billing) {
+            val cashier = cashier()
+            val stay = checkedInWithDeposit(tef())
+            approveTef(stay)
+            prepayArrivalNight(stay, cashier)
+            post(stay.folio, codeId("MISCELLANEOUS"), "300.00")
+            orderCreated()
+            val pending =
+                call(
+                    POST,
+                    "/api/v1/folios/${stay.folio}/receipt-requests",
+                    cashier.auth,
+                    mapOf(
+                        "method" to "CREDIT_CARD",
+                        "amount" to "300.00",
+                        "card" to mapOf("mode" to "SMART_POS", "terminal" to "POS-1"),
+                    ),
+                ).expect(CREATED).uuid("id")
+
+            val problem = settle(stay, cashier).problem(409, "DEPOSIT_SETTLEMENT_IN_PROGRESS")
+
+            problem["receiptRequestIds"].values().map { it.asString() } shouldBe listOf(pending.toString())
+            captureReceipts(stay.folio) shouldBe 1L
+            val read = readDeposit(stay)
+            read["status"].asString() shouldBe "AUTHORIZED"
+            read["capturedAmount"].asString() shouldBe "0.00"
+        }
+
     // --- Smart POS ------------------------------------------------------------------------------------------------
 
     @Test
