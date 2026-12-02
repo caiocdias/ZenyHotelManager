@@ -103,14 +103,17 @@ class JdbcCardAuthorizationStore(
             .query { rs, _ -> CardAuthorizationId(checkNotNull(rs.getObject("id", UUID::class.java))) }
             .list()
 
-    override fun authorizedValidUntilBefore(
+    override fun toReview(
+        from: Instant,
         to: Instant,
         limit: Int,
     ): List<CardAuthorization> =
         jdbc
             .sql(
-                "$SELECT WHERE status = 'AUTHORIZED' AND valid_until < :to ORDER BY valid_until, id LIMIT :limit",
-            ).param("to", to.utc())
+                "$SELECT WHERE status = 'AUTHORIZED' AND valid_until < :to " +
+                    "AND (valid_until >= :from OR mode = 'SMART_POS') ORDER BY valid_until, id LIMIT :limit",
+            ).param("from", from.utc())
+            .param("to", to.utc())
             .param("limit", limit)
             .query { rs, _ -> rs.authorization() }
             .list()

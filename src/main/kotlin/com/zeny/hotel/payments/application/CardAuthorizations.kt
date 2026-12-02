@@ -46,10 +46,12 @@ interface CardAuthorizationStore {
     fun find(id: CardAuthorizationId): CardAuthorization?
 
     /**
-     * Até [limit] pré-autorizações gravadas `AUTHORIZED` com `valid_until` antes de [to], em ordem de validade e id
-     * (a leitura do fechamento do dia, E28 do M7). Sem trava.
+     * Até [limit] pré-autorizações gravadas `AUTHORIZED` com `valid_until` antes de [to] e, no TEF, a partir de [from]
+     * (a Smart POS vencida vem sempre), em ordem de validade e id (a leitura do fechamento do dia, E28 do M7). Sem
+     * trava.
      */
-    fun authorizedValidUntilBefore(
+    fun toReview(
+        from: Instant,
         to: Instant,
         limit: Int,
     ): List<CardAuthorization>
@@ -524,18 +526,15 @@ class CardAuthorizations(
     fun authorization(authorizationId: CardAuthorizationId): CardAuthorizationView? =
         authorizations.find(authorizationId)?.view(now(), intents.latestCaptureOf(authorizationId)?.id)
 
-    /** As `AUTHORIZED` gravadas de validade antes de [to] como estão em agora (E28 do M7). */
+    /** As `AUTHORIZED` gravadas a rever na janela como estão em agora (E28 do M7), ver [CardAuthorizationStore]. */
     @Transactional(readOnly = true)
-    fun authorizedValidUntilBefore(
+    fun toReview(
+        from: Instant,
         to: Instant,
         limit: Int,
     ): List<CardAuthorizationView> {
         val now = now()
-        return authorizations
-            .authorizedValidUntilBefore(
-                to,
-                limit,
-            ).map { it.view(now, intents.latestCaptureOf(it.id)?.id) }
+        return authorizations.toReview(from, to, limit).map { it.view(now, intents.latestCaptureOf(it.id)?.id) }
     }
 
     /** O mesmo reporte de novo devolve o mesmo resultado, sem trilha; qualquer outro, conflito. */

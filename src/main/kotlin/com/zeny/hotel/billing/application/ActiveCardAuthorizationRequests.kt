@@ -37,7 +37,7 @@ class ActiveCardAuthorizationRequests(
 
     /**
      * As cauções integradas perto do vencimento para o fechamento do dia (M7 E28, D3 b e c): da leitura do `payments`
-     * (as gravadas `AUTHORIZED` de validade antes de [to]), as de pedido de caução, sem liberação pedida no terminal,
+     * (as gravadas `AUTHORIZED` a rever na janela), as de pedido de caução, sem liberação pedida no terminal,
      * que são `AUTHORIZED` com a validade de [from] (inclusive) a [to] (exclusive) ou Smart POS vencidas que ainda
      * seguram valor ([holdsValue]).
      * Em ordem de validade e id, até [MAX_EXPIRING].
@@ -46,7 +46,7 @@ class ActiveCardAuthorizationRequests(
         from: Instant,
         to: Instant,
     ): List<IntegratedDepositExpiry> {
-        val reads = payments.cardAuthorizationsValidUntilBefore(to, MAX_EXPIRING)
+        val reads = payments.cardAuthorizationsToReview(from, to, MAX_EXPIRING)
         val requestOf = requests.ofAuthorizations(reads.map { it.id.value }).associateBy { it.cardAuthorizationId }
         return reads
             .mapNotNull { read -> requestOf[read.id.value]?.let { read to it } }

@@ -264,12 +264,14 @@ interface PaymentsApi {
     fun cardAuthorization(authorizationId: CardAuthorizationId): CardAuthorizationView?
 
     /**
-     * As pré-autorizações **gravadas** `AUTHORIZED` com a validade antes de [to] (exclusive), em ordem de validade e
-     * id, até [limit] (M7 E28, D4: o fechamento do dia lê as cauções perto do vencimento sem varrer os pedidos do
-     * `billing`). As de validade passada saem lidas `EXPIRED`, como em [cardAuthorization]; `PENDING`, `CAPTURED`,
-     * `RELEASED` e `DECLINED` nunca vêm. Sem trava e sem conferir permissão.
+     * As pré-autorizações **gravadas** `AUTHORIZED` a rever pelo fechamento do dia (M7 E28, D4): com a validade antes
+     * de [to] (exclusive) e, no TEF, a partir de [from] (inclusive), porque a TEF vencida o emissor já liberou e fica
+     * `AUTHORIZED` para sempre; a Smart POS vencida vem sempre, pois a order segura o valor até ser liberada. Em ordem
+     * de validade e id, até [limit]. As de validade passada saem lidas `EXPIRED`, como em [cardAuthorization];
+     * `PENDING`, `CAPTURED`, `RELEASED` e `DECLINED` nunca vêm. Sem trava e sem conferir permissão.
      */
-    fun cardAuthorizationsValidUntilBefore(
+    fun cardAuthorizationsToReview(
+        from: Instant,
         to: Instant,
         limit: Int,
     ): List<CardAuthorizationView>

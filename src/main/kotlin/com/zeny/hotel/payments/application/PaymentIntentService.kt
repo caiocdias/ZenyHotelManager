@@ -350,10 +350,11 @@ class PaymentIntentService(
     override fun cardAuthorization(authorizationId: CardAuthorizationId): CardAuthorizationView? =
         cardAuthorizations.authorization(authorizationId)
 
-    override fun cardAuthorizationsValidUntilBefore(
+    override fun cardAuthorizationsToReview(
+        from: Instant,
         to: Instant,
         limit: Int,
-    ): List<CardAuthorizationView> = cardAuthorizations.authorizedValidUntilBefore(to, limit)
+    ): List<CardAuthorizationView> = cardAuthorizations.toReview(from, to, limit)
 
     override fun startCardCapture(
         authorizationId: CardAuthorizationId,
