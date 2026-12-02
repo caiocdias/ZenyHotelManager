@@ -6,6 +6,8 @@ import com.zeny.hotel.billing.NewPosting
 import com.zeny.hotel.billing.PostingSource
 import com.zeny.hotel.billing.PostingSummary
 import com.zeny.hotel.billing.TransactionCodeId
+import com.zeny.hotel.frontdesk.EarlyLateOffer
+import com.zeny.hotel.frontdesk.domain.EarlyLateFeeRules
 import com.zeny.hotel.frontdesk.domain.LateCheckOutAlreadyPostedException
 import com.zeny.hotel.reservations.NightCharge
 import com.zeny.hotel.reservations.NightChargeKind
@@ -59,18 +61,37 @@ class CheckOutPostings(
         val key = lateCheckOutKey(id)
         val posted = billing.lateCheckOutRemaining(key)
         if (posted != null && posted != (fee ?: Money.ZERO)) throw LateCheckOutAlreadyPostedException(posted)
-        return fee?.let {
+        if (fee == null) return null
+        val late =
             billing.post(
                 folioId,
                 NewPosting(
                     roomCharge,
-                    it,
+                    fee,
                     description = LATE_CHECK_OUT,
                     source = PostingSource.MANUAL,
                     sourceReference = key,
                 ),
             )
-        }
+        // Lido sem trava: um acerto concorrente pode ter lançado a chave com outro valor entre a leitura e o `post`
+        // (que trava a conta e devolve o lançamento existente). Desfaz tudo em vez de aceitar o valor alheio.
+        if (posted == null && late.amount != fee) throw LateCheckOutAlreadyPostedException(late.amount)
+        return late
+    }
+
+    /**
+     * O late aceito para o pedido [quotedFee] da reserva [id]: o que resta do late já lançado pela chave dela, quando o
+     * pedido traz exatamente esse valor (o late foi aceito no acerto, e a política pode ter mudado depois); senão,
+     * [EarlyLateFeeRules.acceptedFee] sobre a oferta vigente [offer] (`422 EARLY_LATE_NOT_OFFERED`,
+     * `409 EARLY_LATE_FEE_CHANGED`).
+     */
+    fun acceptedLateFee(
+        id: ReservationId,
+        quotedFee: Money?,
+        offer: () -> EarlyLateOffer,
+    ): Money? {
+        if (quotedFee != null && billing.lateCheckOutRemaining(lateCheckOutKey(id)) == quotedFee) return quotedFee
+        return EarlyLateFeeRules.acceptedFee(offer(), quotedFee)
     }
 
     private companion object {

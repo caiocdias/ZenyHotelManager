@@ -98,10 +98,9 @@ class FrontdeskCheckOutService(
         val businessDate = hotel.currentBusinessDate()
         val pending = CheckOutCharges.pending(reservation, businessDate)
         val lateFee =
-            EarlyLateFeeRules.acceptedFee(
-                EarlyLateQuotes.late(hotel.policy(), reservation.departure, hotel.timezone()),
-                command.lateCheckOutFee,
-            )
+            postings.acceptedLateFee(id, command.lateCheckOutFee) {
+                EarlyLateQuotes.late(hotel.policy(), reservation.departure, hotel.timezone())
+            }
 
         val checkedOut = checkOutRead(reservation)
         val roomCharge = billing.transactionCode(TransactionCodeKey.ROOM_CHARGE).id

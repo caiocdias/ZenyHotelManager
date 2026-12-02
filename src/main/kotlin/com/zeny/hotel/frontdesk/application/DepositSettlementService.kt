@@ -79,10 +79,9 @@ class FrontdeskDepositSettlementService(
         val businessDate = hotel.currentBusinessDate()
         val pending = CheckOutCharges.pending(reservation, businessDate)
         val lateFee =
-            EarlyLateFeeRules.acceptedFee(
-                EarlyLateQuotes.late(hotel.policy(), reservation.departure, hotel.timezone()),
-                command.lateCheckOutFee,
-            )
+            postings.acceptedLateFee(id, command.lateCheckOutFee) {
+                EarlyLateQuotes.late(hotel.policy(), reservation.departure, hotel.timezone())
+            }
         val owner = FolioOwner(FolioOwnerType.RESERVATION, id.value)
         if (billing.hasCapturableDeposits(billing.foliosOf(owner).map { it.id })) {
             billing.requireOpenShift(currentActor.current().userId)
