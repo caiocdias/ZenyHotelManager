@@ -1,5 +1,7 @@
 package com.zeny.hotel.frontdesk
 
+import com.zeny.hotel.billing.BillingPermissions
+import com.zeny.hotel.billing.BillingTestSupport
 import com.zeny.hotel.files.TestImages
 import com.zeny.hotel.guests.GuestsTestSupport.Companion.newCpf
 import com.zeny.hotel.hotel.HotelApi
@@ -290,6 +292,52 @@ class FrontdeskWalkInApiTest(
         support.bookingCount(stay.type) shouldBe 0
     }
 
+    // --- Caução integrada (M7 E27) --------------------------------------------------------------------------------
+
+    @Test
+    fun `a walk-in with a TEF deposit requests the card authorization on the walk-in folio`(): Unit =
+        with(billing) {
+            val stay = stay()
+            stay.ready()
+            val deposit = mapOf("method" to "CARD", "amount" to "500.00", "card" to mapOf("mode" to "TEF"))
+
+            val response = walkIn(walkInBody(stay, listOf(primary(guest())), deposit = deposit)).expect(201)
+
+            val folio = response["reservation"]["folioId"].asString()
+            response["deposit"]["method"].asString() shouldBe "CARD"
+            response["deposit"]["folioId"].asString() shouldBe folio
+            val id = response["deposit"].uuid("cardAuthorizationRequestId")
+            val read = call(GET, "/api/v1/folios/$folio/card-authorization-requests/$id", admin).expect(200)
+            read["status"].asString() shouldBe "PENDING"
+            read["mode"].asString() shouldBe "TEF"
+            read["amount"].asString() shouldBe "500.00"
+        }
+
+    @Test
+    fun `a walk-in deposit requires billing payments receive and a Pix deposit an open shift, writing nothing`() {
+        val stay = stay()
+        stay.ready()
+        val before = snapshotOf(stay)
+        val card = mapOf("method" to "CARD", "amount" to "500.00", "card" to mapOf("mode" to "TEF"))
+        val pix = mapOf("method" to "PIX", "amount" to "300.00")
+
+        walkIn(walkInBody(stay, listOf(primary(guest())), deposit = card), operator().auth)
+            .problem(403, "PERMISSION_DENIED")
+        before.shouldBeUnchanged()
+        val receptionist =
+            ReservationsTestSupport.Operator(
+                iam.createUserWith(
+                    checkIn(),
+                    manage(),
+                    assignments(),
+                    TestGrant(BillingTestSupport.definition(BillingPermissions.PAYMENTS_RECEIVE), ALL),
+                ),
+            )
+        walkIn(walkInBody(stay, listOf(primary(guest())), deposit = pix), receptionist.auth)
+            .problem(422, "CASHIER_SHIFT_REQUIRED")
+        before.shouldBeUnchanged()
+    }
+
     @Test
     fun `the idempotency key and the three permissions are required, with nothing written`() {
         val stay = stay()
@@ -347,6 +395,8 @@ class FrontdeskWalkInApiTest(
                 "unidades vendidas hoje" to inventory.row(stay.type, today)!!.sold,
                 "contas de reserva" to support.reservationFolioCount(),
                 "cauções" to count("SELECT count(*) FROM billing.card_pre_authorization"),
+                "cauções integradas" to count("SELECT count(*) FROM billing.card_authorization_request"),
+                "pedidos de recebimento" to count("SELECT count(*) FROM billing.receipt_request"),
                 "alocações da UH" to assignmentsOf(stay.room),
                 "ReservationCreated do tipo" to createdOf(stay.type),
                 "walk-ins na trilha" to
@@ -456,6 +506,7 @@ class FrontdeskWalkInApiTest(
         preAuthorization: Map<String, Any?>? = null,
         plan: UUID = stay.plan,
         room: UUID = stay.room,
+        deposit: Map<String, Any?>? = null,
     ): Map<String, Any?> =
         mapOf(
             "holderGuestId" to holder,
@@ -467,6 +518,7 @@ class FrontdeskWalkInApiTest(
             "segment" to "LEISURE",
             "guests" to guests,
             "preAuthorization" to preAuthorization,
+            "deposit" to deposit,
         )
 
     private fun walkInRaw(

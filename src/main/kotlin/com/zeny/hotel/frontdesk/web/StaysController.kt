@@ -1,5 +1,6 @@
 package com.zeny.hotel.frontdesk.web
 
+import com.zeny.hotel.billing.BillingApi
 import com.zeny.hotel.frontdesk.application.FrontdeskCheckOutService
 import com.zeny.hotel.frontdesk.application.FrontdeskRoomMoveService
 import com.zeny.hotel.frontdesk.application.FrontdeskStayService
@@ -40,6 +41,7 @@ class StaysController(
     private val stays: FrontdeskStayService,
     private val checkOuts: FrontdeskCheckOutService,
     private val roomMoves: FrontdeskRoomMoveService,
+    private val billing: BillingApi,
 ) {
     @PostMapping("/{id}/check-in")
     @Idempotent
@@ -77,13 +79,30 @@ class StaysController(
                 "422 " +
                 "`EARLY_LATE_NOT_OFFERED`) e lançado na conta da reserva no código `ROOM_CHARGE` (origem " +
                 "`MANUAL`, descrição `Early check-in`) depois da caução, em `earlyCheckIn`; sem o campo, nada é " +
-                "lançado.",
+                "lançado. **Caução integrada** (`deposit`, M7 E27; não junto de `preAuthorization`: 400 " +
+                "`VALIDATION_FAILED` em `deposit`): exige também `billing.payments.receive` (403 antes de qualquer " +
+                "escrita). Na mesma transação, no lugar da caução manual: `CARD` pede a pré-autorização de cartão " +
+                "integrada na conta da reserva (TEF ou Smart POS, sem turno de caixa, como " +
+                "`POST /api/v1/folios/{folioId}/card-authorization-requests`); `PIX` pede o recebimento Pix na conta " +
+                "(sem a marca de sinal), no turno aberto de quem faz o check-in (sem turno, 422 " +
+                "`CASHIER_SHIFT_REQUIRED` e nada fica gravado). Formato (400 `VALIDATION_FAILED`): `card` " +
+                "obrigatório em `CARD` e proibido em `PIX` (`deposit.card`), `terminal` só e sempre no Smart POS " +
+                "(`deposit.card.terminal`), `expiresInMinutes` de 1 a 60; apelido de terminal desconhecido 400 " +
+                "`CARD_TERMINAL_UNKNOWN` em `deposit.card.terminal`; as demais recusas do `billing` com o campo em " +
+                "`deposit.…`. Depois que a transação retorna, a order do Smart POS e a cobrança Pix são enviadas ao " +
+                "provedor; o provedor fora do ar não muda a resposta (o envio fica pendente e é repetido). A " +
+                "resposta traz só os ids em `deposit`: leia a situação, o QR Code e o envio pelo `billing` " +
+                "(`GET /api/v1/folios/{folioId}/card-authorization-requests/{id}` ou " +
+                "`GET /api/v1/folios/{folioId}/receipt-requests/{id}`, com `billing.folios.read`). Desfazer o " +
+                "check-in não libera a caução integrada nem o Pix: libere ou reembolse pelo `billing`.",
     )
     fun checkIn(
         @PathVariable id: UUID,
         @Valid @RequestBody request: CheckInRequest,
     ): ResponseEntity<CheckInResponse> {
         val outcome = stays.checkIn(ReservationId(id), request.toCommand())
+        // Depois da transação do check-in, nunca dentro dela (ARCHITECTURE §12); o envio nunca lança.
+        outcome.deposit?.let { billing.sendDeposit(it.cardAuthorizationRequestId, it.receiptRequestId) }
         return ResponseEntity
             .ok()
             .eTag(ETags.of(outcome.reservation.version))

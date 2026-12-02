@@ -1,5 +1,6 @@
 package com.zeny.hotel.frontdesk.web
 
+import com.zeny.hotel.billing.BillingApi
 import com.zeny.hotel.frontdesk.application.FrontdeskWalkInService
 import com.zeny.hotel.shared.ApiV1Controller
 import com.zeny.hotel.shared.ETags
@@ -19,6 +20,7 @@ import java.net.URI
 @Tag(name = FRONTDESK_TAG, description = FRONTDESK_TAG_DESCRIPTION)
 class WalkInsController(
     private val walkIns: FrontdeskWalkInService,
+    private val billing: BillingApi,
 ) {
     @PostMapping
     @Idempotent
@@ -48,13 +50,19 @@ class WalkInsController(
                 "`preAuthorization.…`; 400 `CARD_NUMBER_NOT_ACCEPTED` para o valor que parece um número de cartão, " +
                 "isto é, passa no Luhn) e do early check-in (`earlyCheckInFee`, o valor cotado, conferido antes de " +
                 "criar a reserva com a chegada na data operacional: 409 `EARLY_LATE_FEE_CHANGED`, 422 " +
-                "`EARLY_LATE_NOT_OFFERED`; aceito, é lançado na conta como no check-in, em `earlyCheckIn`). " +
-                "Responde 201 com o `Location` da reserva e o `ETag` dela.",
+                "`EARLY_LATE_NOT_OFFERED`; aceito, é lançado na conta como no check-in, em `earlyCheckIn`). A " +
+                "caução integrada (`deposit`, M7 E27) é pedida como no check-in de uma reserva: exige também " +
+                "`billing.payments.receive` (403 antes de qualquer escrita), o Pix exige o turno aberto (422 " +
+                "`CASHIER_SHIFT_REQUIRED`, nada gravado), as recusas de formato com o campo em `deposit.…`, e a " +
+                "order do Smart POS e a cobrança Pix saem depois da transação; a resposta traz só os ids em " +
+                "`deposit`. Responde 201 com o `Location` da reserva e o `ETag` dela.",
     )
     fun walkIn(
         @Valid @RequestBody request: WalkInRequest,
     ): ResponseEntity<WalkInResponse> {
         val outcome = walkIns.walkIn(request.toCommand())
+        // Depois da transação do walk-in, nunca dentro dela (ARCHITECTURE §12); o envio nunca lança.
+        outcome.checkIn.deposit?.let { billing.sendDeposit(it.cardAuthorizationRequestId, it.receiptRequestId) }
         val reservation = outcome.checkIn.reservation
         return ResponseEntity
             .created(URI.create("/api/v1/reservations/${reservation.id.value}"))

@@ -1,5 +1,6 @@
 package com.zeny.hotel.frontdesk.web
 
+import com.zeny.hotel.billing.CardMode
 import com.zeny.hotel.billing.CardPreAuthorizationStatus
 import com.zeny.hotel.billing.CardPreAuthorizationSummary
 import com.zeny.hotel.billing.NewCardPreAuthorization
@@ -7,6 +8,9 @@ import com.zeny.hotel.frontdesk.EarlyLateOffer
 import com.zeny.hotel.frontdesk.application.CheckInCommand
 import com.zeny.hotel.frontdesk.application.CheckInOutcome
 import com.zeny.hotel.frontdesk.application.EarlyLateQuote
+import com.zeny.hotel.frontdesk.application.NewStayDeposit
+import com.zeny.hotel.frontdesk.application.StayDeposit
+import com.zeny.hotel.frontdesk.application.StayDepositMethod
 import com.zeny.hotel.frontdesk.application.UndoCheckInOutcome
 import com.zeny.hotel.guests.GuestId
 import com.zeny.hotel.guests.RestrictionAlert
@@ -23,6 +27,7 @@ import com.zeny.hotel.rooms.RoomStatus
 import com.zeny.hotel.shared.ErrorCodes
 import com.zeny.hotel.shared.ExtensibleEnum
 import com.zeny.hotel.shared.FieldViolation
+import com.zeny.hotel.shared.FieldViolationCodes
 import com.zeny.hotel.shared.InvalidInputException
 import com.zeny.hotel.shared.Money
 import com.zeny.hotel.shared.NoCardNumber
@@ -32,6 +37,7 @@ import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
+import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size
 import java.time.Instant
 import java.time.LocalDate
@@ -42,6 +48,9 @@ private const val UNKNOWN = "A lista pode crescer (`x-extensible-enum`): trate u
 private const val FNRH_CODE =
     "Código opaco do domínio da FNRH (letras, dígitos, `_`, `.` e `-`, até 40), conferido pelo `fnrh` no envio."
 private const val MAX_GUESTS = 40
+private const val MAX_DEPOSIT_MINUTES = 60L
+private const val TERMINAL_PATTERN = "^[A-Z0-9_-]{1,32}$"
+private const val TERMINAL_MAX_LENGTH = 32
 
 // --- Pedido ---------------------------------------------------------------------------------------------------------
 
@@ -143,11 +152,119 @@ data class CheckInPreAuthorizationRequest(
         )
 }
 
+@Schema(description = "O cartão da caução integrada: o modo e, só no Smart POS, o apelido do terminal.")
+data class StayDepositCardRequest(
+    @field:Schema(
+        description =
+            "`TEF` (o terminal do hotel; o cliente reporta a pré-autorização em " +
+                "`POST /api/v1/folios/{folioId}/card-authorization-requests/{id}/card-result`) ou `SMART_POS` (um " +
+                "terminal do adquirente, que recebe a order pelo provedor depois do check-in).",
+    )
+    @field:NotNull
+    val mode: CardMode?,
+    @field:Schema(
+        description =
+            "Só no `SMART_POS`, e obrigatório nele (no `TEF`, ou ausente no `SMART_POS`: 400 `VALIDATION_FAILED` " +
+                "em `deposit.card.terminal`): o apelido do terminal, um dos de `GET /card-terminals` " +
+                "(`[A-Z0-9_-]`, até 32). Apelido que não está configurado: 400 `CARD_TERMINAL_UNKNOWN` no campo. " +
+                "**Nunca** o número do cartão.",
+        nullable = true,
+        pattern = TERMINAL_PATTERN,
+        maxLength = TERMINAL_MAX_LENGTH,
+        example = "POS-1",
+    )
+    @field:Pattern(regexp = TERMINAL_PATTERN)
+    @field:NoCardNumber
+    val terminal: String? = null,
+)
+
+@Schema(
+    description =
+        "A caução integrada do check-in e do walk-in (M7 E27): a pré-autorização de cartão (`CARD`, TEF ou Smart " +
+            "POS, sem turno de caixa) ou o recebimento Pix (`PIX`, no turno aberto de quem faz o check-in) na conta " +
+            "da reserva. Exige também `billing.payments.receive`. Não vai junto da caução manual " +
+            "(`preAuthorization`). **Nunca** envie o número do cartão nem o CVV (PCI-DSS, RNF-10).",
+)
+data class StayDepositRequest(
+    @field:Schema(description = "`CARD` (com `card`) ou `PIX` (sem `card`).")
+    @field:NotNull
+    val method: StayDepositMethod?,
+    @field:Schema(description = "Valor da caução (0,01 a 1.000.000,00), como texto decimal.", example = "500.00")
+    @field:NotNull
+    val amount: Money?,
+    @field:Valid
+    @field:Schema(description = "Obrigatório em `CARD` e proibido em `PIX`.", nullable = true)
+    val card: StayDepositCardRequest? = null,
+    @field:Schema(
+        description =
+            "Inteiro de 1 a 60. No cartão, a janela para o terminal reportar ou a order ser verificada (padrão a " +
+                "do modo); no Pix, a validade da cobrança (padrão 30).",
+        minimum = "1",
+        maximum = "60",
+        nullable = true,
+    )
+    @field:Min(1)
+    @field:Max(MAX_DEPOSIT_MINUTES)
+    val expiresInMinutes: Int? = null,
+) {
+    /**
+     * A caução do comando: `card` obrigatório em `CARD` e proibido em `PIX`, e o terminal só (e sempre) no Smart POS
+     * (`400 VALIDATION_FAILED` no campo, com o prefixo `deposit.`).
+     */
+    fun toNew(): NewStayDeposit {
+        val method = checkNotNull(method)
+        val card = card
+        when {
+            method == StayDepositMethod.CARD && card == null -> {
+                refuse("deposit.card", FieldViolationCodes.REQUIRED, "Informe o cartão da caução.")
+            }
+
+            method == StayDepositMethod.PIX && card != null -> {
+                refuse("deposit.card", FieldViolationCodes.INVALID_VALUE, "A caução Pix não tem cartão.")
+            }
+
+            card?.mode == CardMode.SMART_POS && card.terminal == null -> {
+                refuse("deposit.card.terminal", FieldViolationCodes.REQUIRED, "Informe o terminal Smart POS.")
+            }
+
+            card != null && card.mode != CardMode.SMART_POS && card.terminal != null -> {
+                refuse("deposit.card.terminal", FieldViolationCodes.INVALID_VALUE, "O terminal é só do Smart POS.")
+            }
+        }
+        return NewStayDeposit(method, checkNotNull(amount), card?.mode, card?.terminal, expiresInMinutes)
+    }
+}
+
+/**
+ * A caução do pedido: a integrada ([deposit]) e a manual ([preAuthorization]) não vão juntas (`400 VALIDATION_FAILED`
+ * em `deposit`).
+ */
+internal fun depositOf(
+    deposit: StayDepositRequest?,
+    preAuthorization: CheckInPreAuthorizationRequest?,
+): NewStayDeposit? {
+    if (deposit != null && preAuthorization != null) {
+        refuse(
+            "deposit",
+            FieldViolationCodes.INVALID_VALUE,
+            "Peça a caução integrada ou registre a manual (`preAuthorization`), não as duas.",
+        )
+    }
+    return deposit?.toNew()
+}
+
+private fun refuse(
+    field: String,
+    code: String,
+    message: String,
+): Nothing =
+    throw InvalidInputException(ErrorCodes.VALIDATION_FAILED, message, listOf(FieldViolation(field, code, message)))
+
 @Schema(
     description =
         "O check-in: a lista **completa** dos hóspedes da estadia (exatamente um principal, até a ocupação da " +
-            "reserva), o número de pessoas na UH, a UH (opcional: aloca ou realoca antes), a caução opcional e o " +
-            "valor cotado do early check-in (opcional).",
+            "reserva), o número de pessoas na UH, a UH (opcional: aloca ou realoca antes), a caução manual ou a " +
+            "integrada (opcionais, não as duas) e o valor cotado do early check-in (opcional).",
 )
 data class CheckInRequest(
     @field:Schema(
@@ -172,6 +289,9 @@ data class CheckInRequest(
     val preAuthorization: CheckInPreAuthorizationRequest? = null,
     @field:Schema(description = EARLY_FEE_DESCRIPTION, nullable = true, example = "60.00")
     val earlyCheckInFee: Money? = null,
+    @field:Valid
+    @field:Schema(nullable = true)
+    val deposit: StayDepositRequest? = null,
 ) {
     fun toCommand() =
         CheckInCommand(
@@ -180,6 +300,7 @@ data class CheckInRequest(
             guestCount = guestCount,
             preAuthorization = preAuthorization?.toNew(),
             earlyCheckInFee = requirePositiveEarlyFee(earlyCheckInFee),
+            deposit = depositOf(deposit, preAuthorization),
         )
 }
 
@@ -371,6 +492,33 @@ data class StayPreAuthorizationResponse(
     }
 }
 
+@Schema(
+    description =
+        "A caução integrada pedida (M7 E27): só os ids. Leia o recurso do `billing` para a situação, o QR Code e o " +
+            "envio (`GET /api/v1/folios/{folioId}/card-authorization-requests/{id}` no cartão ou " +
+            "`GET /api/v1/folios/{folioId}/receipt-requests/{id}` no Pix, com `billing.folios.read`).",
+)
+data class StayDepositResponse(
+    @field:ExtensibleEnum
+    @field:Schema(description = "`CARD` ou `PIX`. $UNKNOWN")
+    val method: StayDepositMethod,
+    val folioId: UUID,
+    @field:Schema(description = "O pedido de caução por cartão (só em `CARD`).", nullable = true)
+    val cardAuthorizationRequestId: UUID?,
+    @field:Schema(description = "O pedido de recebimento Pix (só em `PIX`).", nullable = true)
+    val receiptRequestId: UUID?,
+) {
+    companion object {
+        fun of(deposit: StayDeposit) =
+            StayDepositResponse(
+                deposit.method,
+                deposit.folioId.value,
+                deposit.cardAuthorizationRequestId?.value,
+                deposit.receiptRequestId?.value,
+            )
+    }
+}
+
 @Schema(description = "Um hóspede da estadia na lista de restrição (não bloqueia o check-in).")
 data class StayRestrictionAlertResponse(
     val guestId: UUID,
@@ -385,8 +533,8 @@ data class StayRestrictionAlertResponse(
 @Schema(
     description =
         "O check-in feito: a reserva `IN_HOUSE`, a UH Ocupada, a caução registrada (nula sem caução) e os alertas da " +
-            "lista de restrição, mais o early check-in lançado (nulo sem ele). Nenhum número de documento nem dado " +
-            "sensível.",
+            "lista de restrição, mais o early check-in lançado (nulo sem ele) e a caução integrada pedida (nula sem " +
+            "ela). Nenhum número de documento nem dado sensível.",
 )
 data class CheckInResponse(
     val reservation: StayReservationResponse,
@@ -399,6 +547,8 @@ data class CheckInResponse(
         nullable = true,
     )
     val earlyCheckIn: CheckOutPostingResponse? = null,
+    @field:Schema(description = "A caução integrada pedida; nula sem `deposit`.", nullable = true)
+    val deposit: StayDepositResponse? = null,
 ) {
     companion object {
         fun of(outcome: CheckInOutcome) =
@@ -408,6 +558,7 @@ data class CheckInResponse(
                 outcome.preAuthorization?.let(StayPreAuthorizationResponse::of),
                 outcome.restrictionAlerts.map(StayRestrictionAlertResponse::of),
                 outcome.earlyCheckIn?.let(CheckOutPostingResponse::of),
+                outcome.deposit?.let(StayDepositResponse::of),
             )
     }
 }

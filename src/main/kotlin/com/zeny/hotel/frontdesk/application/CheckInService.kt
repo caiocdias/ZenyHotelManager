@@ -1,6 +1,9 @@
 package com.zeny.hotel.frontdesk.application
 
 import com.zeny.hotel.billing.BillingApi
+import com.zeny.hotel.billing.BillingPermissions
+import com.zeny.hotel.billing.CardAuthorizationRequestId
+import com.zeny.hotel.billing.CardMode
 import com.zeny.hotel.billing.CardPreAuthorizationSummary
 import com.zeny.hotel.billing.FolioId
 import com.zeny.hotel.billing.FolioStatus
@@ -8,6 +11,7 @@ import com.zeny.hotel.billing.NewCardPreAuthorization
 import com.zeny.hotel.billing.NewPosting
 import com.zeny.hotel.billing.PostingSource
 import com.zeny.hotel.billing.PostingSummary
+import com.zeny.hotel.billing.ReceiptRequestId
 import com.zeny.hotel.billing.TransactionCodeKey
 import com.zeny.hotel.files.FileId
 import com.zeny.hotel.files.FilesApi
@@ -78,7 +82,8 @@ object FrontdeskAudit {
 /**
  * O check-in pedido à recepção: a UH opcional (aloca ou realoca antes), a lista **completa** dos hóspedes da estadia
  * com os dados de check-in (como a `ReservationsApi` os recebe), o número de hóspedes na UH (nulo = o tamanho da
- * lista), a caução opcional e o valor do early check-in cotado (opcional, RN-11).
+ * lista), a caução manual opcional, o valor do early check-in cotado (opcional, RN-11) e, desde o M7 E27, a caução
+ * integrada opcional ([deposit]; nunca junto da manual, recusado por quem monta o comando).
  */
 data class CheckInCommand(
     val roomId: RoomId?,
@@ -86,11 +91,12 @@ data class CheckInCommand(
     val guestCount: Int?,
     val preAuthorization: NewCardPreAuthorization?,
     val earlyCheckInFee: Money? = null,
+    val deposit: NewStayDeposit? = null,
 )
 
 /**
  * O resultado do check-in: a reserva hospedada, a UH ocupada, a caução registrada, o early check-in lançado (nulo sem
- * `earlyCheckInFee`) e os alertas de restrição.
+ * `earlyCheckInFee`), os alertas de restrição e a caução integrada pedida (nula sem `deposit`).
  */
 data class CheckInOutcome(
     val reservation: ReservationSummary,
@@ -99,6 +105,40 @@ data class CheckInOutcome(
     val preAuthorization: CardPreAuthorizationSummary?,
     val restrictionAlerts: List<RestrictionAlert>,
     val earlyCheckIn: PostingSummary? = null,
+    val deposit: StayDeposit? = null,
+)
+
+/** Como a caução integrada do check-in e do walk-in é pedida (M7 E27, D1). */
+enum class StayDepositMethod {
+    /** Pré-autorização de cartão integrada (TEF ou Smart POS), sem turno de caixa. */
+    CARD,
+
+    /** Recebimento Pix na conta, no turno aberto de quem faz o check-in. */
+    PIX,
+}
+
+/**
+ * A caução integrada pedida no check-in ou no walk-in (M7 E27, D1): a forma, o valor, no cartão o [card] (obrigatório
+ * nele, ausente no Pix) e o [terminal] (o apelido do Smart POS; ausente no TEF) e a validade em minutos (1 a 60;
+ * nula, a padrão do `billing`). O formato é conferido por quem monta o comando.
+ */
+data class NewStayDeposit(
+    val method: StayDepositMethod,
+    val amount: Money,
+    val card: CardMode?,
+    val terminal: String?,
+    val expiresInMinutes: Int?,
+)
+
+/**
+ * A caução integrada pedida (M7 E27, D1): a forma, a conta da reserva e o id do recurso do `billing` (o pedido de
+ * caução no cartão, o pedido de recebimento no Pix). O cliente lê a situação, o QR Code e o envio pelo `billing`.
+ */
+data class StayDeposit(
+    val method: StayDepositMethod,
+    val folioId: FolioId,
+    val cardAuthorizationRequestId: CardAuthorizationRequestId?,
+    val receiptRequestId: ReceiptRequestId?,
 )
 
 /** O resultado do desfazer: a reserva de novo confirmada e a UH vaga. */
@@ -136,7 +176,11 @@ data class EarlyLateQuote(
  * é travada antes da conta e da UH, como no cancelamento (reserva → conta): sem deadlock com ele. Nenhum
  * pacote é lançado aqui (H14). O early check-in, se o pedido traz o valor cotado, é conferido com a política vigente
  * antes de qualquer escrita ([CheckInSteps.acceptedEarlyFee]) e lançado em [CheckInSteps.complete]. Os passos ficam em
- * [CheckInSteps], reusados pelo walk-in (E03, [FrontdeskWalkInService]).
+ * [CheckInSteps], reusados pelo walk-in (E03, [FrontdeskWalkInService]). Desde o M7 E27, com a caução integrada
+ * ([CheckInCommand.deposit]), exige também `billing.payments.receive` logo depois da própria permissão
+ * ([CheckInSteps.requireDepositPermission]), e a caução é pedida em [CheckInSteps.complete] no lugar da manual (o Pix
+ * trava o turno antes da conta: reserva → turno → conta → UH); o envio ao provedor é de quem chama, depois da
+ * transação (`BillingApi.sendDeposit`).
  */
 @Service
 class FrontdeskStayService(
@@ -154,6 +198,7 @@ class FrontdeskStayService(
         command: CheckInCommand,
     ): CheckInOutcome {
         authorization.require(FrontdeskPermissions.STAYS_CHECK_IN)
+        steps.requireDepositPermission(command.deposit)
         val guestCount = StayRules.guestCount(command.guestCount, command.guests.size)
         val reservation = steps.reservation(id)
         val businessDate = hotel.currentBusinessDate()
@@ -250,6 +295,14 @@ class CheckInSteps(
     private val authorization: Authorization,
     private val audit: AuditContext,
 ) {
+    /**
+     * Com a caução integrada [deposit], a permissão que o recurso do `billing` exige (`billing.payments.receive`;
+     * `403` antes de qualquer escrita): a `BillingApi` não confere permissão (M7 E27, D1).
+     */
+    fun requireDepositPermission(deposit: NewStayDeposit?) {
+        if (deposit != null) authorization.require(BillingPermissions.PAYMENTS_RECEIVE)
+    }
+
     /** A reserva lida sem trava; inexistente `404 RESERVATION_NOT_FOUND`. */
     fun reservation(id: ReservationId): ReservationSummary =
         reservations.reservation(id)
@@ -303,7 +356,10 @@ class CheckInSteps(
      * mudou (`ReservationsApi.assignRoom`, com `reservations.assignments.manage`; trava a reserva e a UH); a UH alocada
      * (`409 ROOM_NOT_ASSIGNED`) e pronta (`RoomsApi.isReadyForCheckIn`, `409 ROOM_NOT_READY`); a transição
      * (`ReservationsApi.checkIn`, que **trava a reserva** e confere a RN-24); a caução
-     * (`BillingApi.registerCardPreAuthorization`, que **trava a conta**); o early check-in já aceito em
+     * (`BillingApi.registerCardPreAuthorization`, que **trava a conta**) ou a caução integrada (M7 E27: no cartão,
+     * `BillingApi.requestCardAuthorization`, que trava a conta; no Pix, `BillingApi.requestPixDeposit`, que trava o
+     * turno de quem faz o check-in e depois a conta, `422 CASHIER_SHIFT_REQUIRED` sem turno; as recusas de campo com o
+     * prefixo `deposit.`); o early check-in já aceito em
      * [acceptedEarlyFee], o devolvido pela conferência (nunca o [CheckInCommand.earlyCheckInFee] sem conferir;
      * `BillingApi.post`, `ROOM_CHARGE`, origem `MANUAL`, também na conta, depois da caução); a ocupação
      * (`RoomsApi.markOccupiedIfReady`, que **trava a UH** e confere a RN-05 de novo com ela travada: dois check-ins
@@ -327,6 +383,7 @@ class CheckInSteps(
         val roomId = readyRoom(reservation, command.roomId)
         val checkedIn = reservations.checkIn(id, CheckIn(command.guests))
         val preAuthorization = command.preAuthorization?.let { registerPreAuthorization(checkedIn.folioId, it) }
+        val deposit = command.deposit?.let { requestDeposit(checkedIn.folioId, it) }
         val earlyCheckIn = acceptedEarlyFee?.let { postEarlyCheckIn(checkedIn.folioId, it) }
         val room = occupy(roomId, guestCount)
         audit.created(FrontdeskAudit.STAY, id.value) {
@@ -339,7 +396,7 @@ class CheckInSteps(
                 "earlyCheckInPostingId" to earlyCheckIn?.id?.value,
                 "restrictionAlerts" to prepared.restrictionAlerts.size,
                 "businessDate" to checkedIn.checkIn?.businessDate,
-            ) + trail
+            ) + depositTrail(deposit) + trail
         }
         return CheckInOutcome(
             checkedIn,
@@ -348,8 +405,51 @@ class CheckInSteps(
             preAuthorization,
             prepared.restrictionAlerts,
             earlyCheckIn,
+            deposit,
         )
     }
+
+    /** A caução integrada na trilha `frontdesk.stay`: a forma e o id do recurso do `billing` (nada sem caução). */
+    private fun depositTrail(deposit: StayDeposit?): Map<String, Any?> =
+        deposit
+            ?.let {
+                mapOf(
+                    "depositMethod" to it.method.name,
+                    "depositCardAuthorizationRequestId" to it.cardAuthorizationRequestId?.value,
+                    "depositReceiptRequestId" to it.receiptRequestId?.value,
+                )
+            }.orEmpty()
+
+    /**
+     * A caução integrada na conta da reserva (M7 E27, D1): no cartão, o pedido de caução (sem turno); no Pix, a caução
+     * Pix, sem a marca de sinal, no turno aberto de quem faz o check-in. As recusas de campo do `billing` voltam com o
+     * prefixo `deposit.`.
+     */
+    private fun requestDeposit(
+        folioId: FolioId,
+        deposit: NewStayDeposit,
+    ): StayDeposit =
+        withFieldPrefix(DEPOSIT_FIELD) {
+            when (deposit.method) {
+                StayDepositMethod.CARD -> {
+                    val card = checkNotNull(deposit.card) { "Caução por cartão sem o modo" }
+                    val requested =
+                        billing.requestCardAuthorization(
+                            folioId,
+                            deposit.amount,
+                            card,
+                            deposit.terminal,
+                            deposit.expiresInMinutes,
+                        )
+                    StayDeposit(deposit.method, folioId, requested.id, null)
+                }
+
+                StayDepositMethod.PIX -> {
+                    val requested = billing.requestPixDeposit(folioId, deposit.amount, deposit.expiresInMinutes)
+                    StayDeposit(deposit.method, folioId, null, requested)
+                }
+            }
+        }
 
     /** O early check-in na conta da reserva: `ROOM_CHARGE`, `Early check-in`, origem `MANUAL` (RN-03, RN-11). */
     private fun postEarlyCheckIn(
@@ -478,13 +578,20 @@ class CheckInSteps(
         folioId: FolioId,
         preAuthorization: NewCardPreAuthorization,
     ): CardPreAuthorizationSummary =
+        withFieldPrefix(PRE_AUTHORIZATION_FIELD) { billing.registerCardPreAuthorization(folioId, preAuthorization) }
+
+    /** Roda [block]; os campos de uma recusa de formato do `billing` voltam com o [prefix] (`deposit.amount`). */
+    private fun <T> withFieldPrefix(
+        prefix: String,
+        block: () -> T,
+    ): T =
         try {
-            billing.registerCardPreAuthorization(folioId, preAuthorization)
+            block()
         } catch (refused: InvalidInputException) {
             throw InvalidInputException(
                 refused.code,
                 refused.message,
-                refused.violations.map { it.copy(field = "preAuthorization.${it.field}") },
+                refused.violations.map { it.copy(field = "$prefix.${it.field}") },
                 refused,
             )
         }
@@ -499,6 +606,9 @@ class CheckInSteps(
     private companion object {
         /** A descrição do lançamento do early check-in (sem dado do hóspede). */
         const val EARLY_CHECK_IN = "Early check-in"
+
+        const val PRE_AUTHORIZATION_FIELD = "preAuthorization"
+        const val DEPOSIT_FIELD = "deposit"
     }
 }
 

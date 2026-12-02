@@ -12841,7 +12841,25 @@ paths:
         \ (409 `EARLY_LATE_FEE_CHANGED` com `currentFee`; 422 `EARLY_LATE_NOT_OFFERED`)\
         \ e lançado na conta da reserva no código `ROOM_CHARGE` (origem `MANUAL`,\
         \ descrição `Early check-in`) depois da caução, em `earlyCheckIn`; sem o campo,\
-        \ nada é lançado."
+        \ nada é lançado. **Caução integrada** (`deposit`, M7 E27; não junto de `preAuthorization`:\
+        \ 400 `VALIDATION_FAILED` em `deposit`): exige também `billing.payments.receive`\
+        \ (403 antes de qualquer escrita). Na mesma transação, no lugar da caução\
+        \ manual: `CARD` pede a pré-autorização de cartão integrada na conta da reserva\
+        \ (TEF ou Smart POS, sem turno de caixa, como `POST /api/v1/folios/{folioId}/card-authorization-requests`);\
+        \ `PIX` pede o recebimento Pix na conta (sem a marca de sinal), no turno aberto\
+        \ de quem faz o check-in (sem turno, 422 `CASHIER_SHIFT_REQUIRED` e nada fica\
+        \ gravado). Formato (400 `VALIDATION_FAILED`): `card` obrigatório em `CARD`\
+        \ e proibido em `PIX` (`deposit.card`), `terminal` só e sempre no Smart POS\
+        \ (`deposit.card.terminal`), `expiresInMinutes` de 1 a 60; apelido de terminal\
+        \ desconhecido 400 `CARD_TERMINAL_UNKNOWN` em `deposit.card.terminal`; as\
+        \ demais recusas do `billing` com o campo em `deposit.…`. Depois que a transaç\
+        ão retorna, a order do Smart POS e a cobrança Pix são enviadas ao provedor;\
+        \ o provedor fora do ar não muda a resposta (o envio fica pendente e é repetido).\
+        \ A resposta traz só os ids em `deposit`: leia a situação, o QR Code e o envio\
+        \ pelo `billing` (`GET /api/v1/folios/{folioId}/card-authorization-requests/{id}`\
+        \ ou `GET /api/v1/folios/{folioId}/receipt-requests/{id}`, com `billing.folios.read`).\
+        \ Desfazer o check-in não libera a caução integrada nem o Pix: libere ou reembolse\
+        \ pelo `billing`."
       operationId: checkInReservation
       parameters:
       - in: path
@@ -17621,7 +17639,12 @@ paths:
         \ early check-in (`earlyCheckInFee`, o valor cotado, conferido antes de criar\
         \ a reserva com a chegada na data operacional: 409 `EARLY_LATE_FEE_CHANGED`,\
         \ 422 `EARLY_LATE_NOT_OFFERED`; aceito, é lançado na conta como no check-in,\
-        \ em `earlyCheckIn`). Responde 201 com o `Location` da reserva e o `ETag`\
+        \ em `earlyCheckIn`). A caução integrada (`deposit`, M7 E27) é pedida como\
+        \ no check-in de uma reserva: exige também `billing.payments.receive` (403\
+        \ antes de qualquer escrita), o Pix exige o turno aberto (422 `CASHIER_SHIFT_REQUIRED`,\
+        \ nada gravado), as recusas de formato com o campo em `deposit.…`, e a order\
+        \ do Smart POS e a cobrança Pix saem depois da transação; a resposta traz\
+        \ só os ids em `deposit`. Responde 201 com o `Location` da reserva e o `ETag`\
         \ dela."
       operationId: createWalkIn
       parameters:
@@ -20744,9 +20767,13 @@ components:
       type: object
       description: "O check-in: a lista **completa** dos hóspedes da estadia (exatamente\
         \ um principal, até a ocupação da reserva), o número de pessoas na UH, a UH\
-        \ (opcional: aloca ou realoca antes), a caução opcional e o valor cotado do\
-        \ early check-in (opcional)."
+        \ (opcional: aloca ou realoca antes), a caução manual ou a integrada (opcionais,\
+        \ não as duas) e o valor cotado do early check-in (opcional)."
       properties:
+        deposit:
+          allOf:
+          - $ref: "#/components/schemas/StayDepositRequest"
+          nullable: true
         earlyCheckInFee:
           type: string
           format: decimal
@@ -20785,9 +20812,13 @@ components:
       type: object
       description: "O check-in feito: a reserva `IN_HOUSE`, a UH Ocupada, a cauçã\
         o registrada (nula sem caução) e os alertas da lista de restrição, mais o\
-        \ early check-in lançado (nulo sem ele). Nenhum número de documento nem dado\
-        \ sensível."
+        \ early check-in lançado (nulo sem ele) e a caução integrada pedida (nula\
+        \ sem ela). Nenhum número de documento nem dado sensível."
       properties:
+        deposit:
+          allOf:
+          - $ref: "#/components/schemas/StayDepositResponse"
+          nullable: true
         earlyCheckIn:
           allOf:
           - $ref: "#/components/schemas/CheckOutPostingResponse"
@@ -34349,6 +34380,106 @@ components:
       - expiresAt
       - id
       - status
+    StayDepositCardRequest:
+      type: object
+      description: "O cartão da caução integrada: o modo e, só no Smart POS, o apelido\
+        \ do terminal."
+      nullable: true
+      properties:
+        mode:
+          type: string
+          description: "`TEF` (o terminal do hotel; o cliente reporta a pré-autorizaç\
+            ão em `POST /api/v1/folios/{folioId}/card-authorization-requests/{id}/card-result`)\
+            \ ou `SMART_POS` (um terminal do adquirente, que recebe a order pelo provedor\
+            \ depois do check-in)."
+          enum:
+          - TEF
+          - SMART_POS
+          nullable: true
+        terminal:
+          type: string
+          description: "Só no `SMART_POS`, e obrigatório nele (no `TEF`, ou ausente\
+            \ no `SMART_POS`: 400 `VALIDATION_FAILED` em `deposit.card.terminal`):\
+            \ o apelido do terminal, um dos de `GET /card-terminals` (`[A-Z0-9_-]`,\
+            \ até 32). Apelido que não está configurado: 400 `CARD_TERMINAL_UNKNOWN`\
+            \ no campo. **Nunca** o número do cartão."
+          example: POS-1
+          maxLength: 32
+          nullable: true
+          pattern: "^[A-Z0-9_-]{1,32}$"
+      required:
+      - mode
+    StayDepositRequest:
+      type: object
+      description: "A caução integrada do check-in e do walk-in (M7 E27): a pré-autorizaç\
+        ão de cartão (`CARD`, TEF ou Smart POS, sem turno de caixa) ou o recebimento\
+        \ Pix (`PIX`, no turno aberto de quem faz o check-in) na conta da reserva.\
+        \ Exige também `billing.payments.receive`. Não vai junto da caução manual\
+        \ (`preAuthorization`). **Nunca** envie o número do cartão nem o CVV (PCI-DSS,\
+        \ RNF-10)."
+      nullable: true
+      properties:
+        amount:
+          type: string
+          format: decimal
+          description: Valor em reais (BRL) como decimal com até 2 casas.
+          example: "123.45"
+          nullable: true
+          pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        card:
+          allOf:
+          - $ref: "#/components/schemas/StayDepositCardRequest"
+          nullable: true
+        expiresInMinutes:
+          type: integer
+          format: int32
+          description: "Inteiro de 1 a 60. No cartão, a janela para o terminal reportar\
+            \ ou a order ser verificada (padrão a do modo); no Pix, a validade da\
+            \ cobrança (padrão 30)."
+          maximum: 60
+          minimum: 1
+          nullable: true
+        method:
+          type: string
+          description: '`CARD` (com `card`) ou `PIX` (sem `card`).'
+          enum:
+          - CARD
+          - PIX
+          nullable: true
+      required:
+      - amount
+      - method
+    StayDepositResponse:
+      type: object
+      description: "A caução integrada pedida (M7 E27): só os ids. Leia o recurso\
+        \ do `billing` para a situação, o QR Code e o envio (`GET /api/v1/folios/{folioId}/card-authorization-requests/{id}`\
+        \ no cartão ou `GET /api/v1/folios/{folioId}/receipt-requests/{id}` no Pix,\
+        \ com `billing.folios.read`)."
+      nullable: true
+      properties:
+        cardAuthorizationRequestId:
+          type: string
+          format: uuid
+          description: O pedido de caução por cartão (só em `CARD`).
+          nullable: true
+        folioId:
+          type: string
+          format: uuid
+        method:
+          type: string
+          description: "`CARD` ou `PIX`. A lista pode crescer (`x-extensible-enum`):\
+            \ trate um valor desconhecido sem falhar."
+          x-extensible-enum:
+          - CARD
+          - PIX
+        receiptRequestId:
+          type: string
+          format: uuid
+          description: O pedido de recebimento Pix (só em `PIX`).
+          nullable: true
+      required:
+      - folioId
+      - method
     StayGuestCheckInResponse:
       type: object
       description: "Um hóspede da estadia com os dados de check-in (só ids e códigos,\
@@ -35581,6 +35712,10 @@ components:
           description: "A saída. A chegada é a data operacional; a saída igual a ela\
             \ é um day use (sem pernoite, sem inventário)."
           nullable: true
+        deposit:
+          allOf:
+          - $ref: "#/components/schemas/StayDepositRequest"
+          nullable: true
         earlyCheckInFee:
           type: string
           format: decimal
@@ -35656,9 +35791,9 @@ components:
       description: "O walk-in feito: a reserva agrupadora criada (origem `FRONT_DESK`),\
         \ o total calculado, a reserva `IN_HOUSE`, a UH Ocupada, a caução registrada\
         \ (nula sem caução) e os alertas da lista de restrição (dos hóspedes e do\
-        \ titular) e o early check-in lançado (nulo sem ele). O detalhe da reserva,\
-        \ com as noites e os termos, é `GET /api/v1/reservations/{id}`. Nenhum nú\
-        mero de documento nem dado sensível."
+        \ titular), o early check-in lançado (nulo sem ele) e a caução integrada pedida\
+        \ (nula sem ela). O detalhe da reserva, com as noites e os termos, é `GET\
+        \ /api/v1/reservations/{id}`. Nenhum número de documento nem dado sensível."
       properties:
         bookingCode:
           type: string
@@ -35667,6 +35802,10 @@ components:
         bookingId:
           type: string
           format: uuid
+        deposit:
+          allOf:
+          - $ref: "#/components/schemas/StayDepositResponse"
+          nullable: true
         earlyCheckIn:
           allOf:
           - $ref: "#/components/schemas/CheckOutPostingResponse"
