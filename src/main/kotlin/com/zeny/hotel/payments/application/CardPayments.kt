@@ -254,14 +254,13 @@ class CardPayments(
     }
 
     /**
-     * A venda aprovada que a consulta da resolução de uma intenção segura achou (E29 do M7, D10), na transação do
-     * chamador (a mesma trava da intenção [intent], já lida `FOR UPDATE`): o mesmo registro do aprovado da verificação
-     * ([recordProviderApproval]), com a bandeira, os 4 últimos e a autorização da consulta, nunca do item da
-     * conciliação.
-     * Grava a venda `RECORDED` e confirma a intenção pendente, com `PaymentSucceeded` no outbox. O pagamento já gravado
-     * (a corrida no índice `card_transaction (provider_payment_id, kind)`) lança `DuplicateKeyException`.
+     * A venda aprovada que a consulta da resolução de uma intenção segura achou (E29 do M7, D10). Não abre transação
+     * nem é escrita autônoma: roda na transação do caso de uso `@Audited` da resolução, com a intenção [intent] já
+     * lida `FOR UPDATE`, e faz o mesmo registro do aprovado da verificação ([recordProviderApproval]), com a
+     * bandeira, os 4 últimos e a autorização da consulta, nunca do item da conciliação. Grava a venda `RECORDED` e
+     * confirma a intenção pendente, com `PaymentSucceeded` no outbox. O pagamento já gravado (a corrida no índice
+     * `card_transaction (provider_payment_id, kind)`) lança `DuplicateKeyException`.
      */
-    @Transactional(propagation = Propagation.MANDATORY)
     fun recordHeldApproval(
         intent: PaymentIntent,
         terminalAlias: String,

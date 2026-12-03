@@ -285,6 +285,7 @@ class AuthorizationTest(
                 "reporting.maintenance.read:ALL",
                 "reporting.pending.read:ALL",
                 "reporting.archive.read:ALL",
+                "payments.heldIntents.resolve:ALL",
                 "payments.integration.manage:ALL",
                 "payments.reconciliation.manage:ALL",
             )
