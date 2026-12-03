@@ -241,6 +241,7 @@ class PaymentsAppendOnlyTablesConfiguration {
                 "payments.reconciliation_run",
                 "payments.reconciliation_item",
                 "payments.reconciliation_resolution",
+                "payments.held_intent_resolution",
             )
         }
 }

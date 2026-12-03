@@ -75,7 +75,8 @@ interface PixChargeStore {
 
     /**
      * Se a intenção tem uma divergência que segura a intenção pendente (`HOLDING_PENDING` dos tipos de divergência: o
-     * dinheiro chegou, mas não a confirma, à espera da conciliação).
+     * dinheiro chegou, mas não a confirma, à espera da conciliação) e a resolução da E29 não a liberou: a
+     * confirmada e a encerrada sem transação de dinheiro sem dono (D3).
      */
     fun held(intentId: PaymentIntentId): Boolean
 
@@ -235,8 +236,9 @@ class PaymentPixCharges(
         copyAndPaste = copyAndPaste,
         status = status,
         requestStatus = PixChargeRequestStatus.valueOf(requestStatus.name),
-        // Só a pendente é segurada: a divergência de uma intenção já concluída não muda o que se mostra.
-        held = held && status == PaymentIntentStatus.PENDING,
+        // Só a pendente é segurada: a divergência de uma intenção já concluída não muda o que se mostra. A exceção é a
+        // encerrada (`FAILED`) pela resolução da E29 com dinheiro sem dono: `held` segue verdadeiro (o aviso).
+        held = held && (status == PaymentIntentStatus.PENDING || status == PaymentIntentStatus.FAILED),
     )
 
     private companion object {

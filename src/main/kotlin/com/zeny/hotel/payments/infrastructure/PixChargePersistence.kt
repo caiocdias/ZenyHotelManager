@@ -67,7 +67,11 @@ class JdbcPixChargeStore(
         jdbc
             .sql(
                 "SELECT EXISTS (SELECT 1 FROM payments.confirmation_discrepancy " +
-                    "WHERE intent_id = :intent AND kind IN (:kinds))",
+                    "WHERE intent_id = :intent AND kind IN (:kinds)) " +
+                    // A resolução da E29 (D3): a confirmada e a encerrada sem dinheiro sem dono não seguram mais; a
+                    // encerrada com a transação de valor diferente segue `held` (o dinheiro pode ter saído).
+                    "AND NOT EXISTS (SELECT 1 FROM payments.held_intent_resolution r WHERE r.intent_id = :intent " +
+                    "AND (r.action = 'CONFIRMED' OR r.reconciliation_item_id IS NULL))",
             ).param("intent", intentId.value)
             .param("kinds", ConfirmationDiscrepancyKind.HOLDING_PENDING.map { it.name })
             .query(Boolean::class.java)
