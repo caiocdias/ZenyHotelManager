@@ -4,12 +4,15 @@ import com.zeny.hotel.hotel.HotelApi
 import com.zeny.hotel.iam.IamTestConfiguration
 import com.zeny.hotel.iam.IamTestSupport
 import com.zeny.hotel.iam.TestGrant
+import com.zeny.hotel.payments.application.ProviderTransaction
+import com.zeny.hotel.payments.application.ProviderTransactionKind
 import com.zeny.hotel.payments.application.ReconciliationRequest
 import com.zeny.hotel.payments.application.ReconciliationRunView
 import com.zeny.hotel.payments.application.ReconciliationService
 import com.zeny.hotel.payments.application.ReconciliationStore
 import com.zeny.hotel.payments.domain.PaymentIdentifiers
 import com.zeny.hotel.shared.AppendOnlyTables
+import com.zeny.hotel.shared.Money
 import com.zeny.hotel.shared.PermissionScope
 import com.zeny.hotel.shared.UuidV7
 import com.zeny.hotel.testsupport.IntegrationTest
@@ -32,6 +35,8 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.web.servlet.request.RequestPostProcessor
 import tools.jackson.databind.JsonNode
 import java.sql.SQLException
+import java.sql.Types
+import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -220,6 +225,224 @@ class RecordedDiscrepancyTest(
                 }
             }
         }
+
+    /** Uma intenção Pix `PENDING` (fora dos candidatos do nosso lado) com a nossa referência; devolve id e referência. */
+    private fun pendingPix(): Pair<UUID, String> {
+        val id = UuidV7.generate()
+        val reference = PaymentIdentifiers.newServerReference()
+        jdbc
+            .sql(
+                """
+                INSERT INTO payments.payment_intent (id, purpose, target_type, target_id, amount, provider, status,
+                    provider_reference, created_at, version)
+                VALUES (:id, 'test.payment', 'test.target', gen_random_uuid(), 30.00, 'FAKE_PSP', 'PENDING',
+                    :reference, now(), 0)
+                """.trimIndent(),
+            ).param("id", id)
+            .param("reference", reference)
+            .update()
+        return id to reference
+    }
+
+    private fun discrepancy(
+        intent: UUID,
+        kind: String,
+        endToEndId: String?,
+        refund: UUID? = null,
+        cardTransaction: UUID? = null,
+    ): UUID {
+        val id = UuidV7.generate()
+        jdbc
+            .sql(
+                "INSERT INTO payments.confirmation_discrepancy (id, intent_id, kind, observed_amount, " +
+                    "observed_end_to_end_id, observed_at, refund_id, card_transaction_id) " +
+                    "VALUES (:id, :intent, :kind, 30.00, :e2e, now(), :refund, :card)",
+            ).param("id", id)
+            .param("intent", intent)
+            .param("kind", kind)
+            .param("e2e", endToEndId, Types.VARCHAR)
+            .param("refund", refund, Types.OTHER)
+            .param("card", cardTransaction, Types.OTHER)
+            .update()
+        return id
+    }
+
+    /** Uma pré-autorização Smart POS com o reporte do provedor `DISCREPANCY`; devolve o id do reporte. */
+    private fun smartPosAuthorizationReport(
+        paymentId: String?,
+        terminalRef: String?,
+    ): UUID {
+        val authorization = UuidV7.generate()
+        val approved = paymentId != null
+        jdbc
+            .sql(
+                """
+                INSERT INTO payments.card_authorization (id, purpose, target_type, target_id, amount, mode, status,
+                    report_expires_at, valid_until, terminal_id, provider_payment_id, created_at, updated_at, version)
+                VALUES (:id, 'test.deposit', 'test.target', gen_random_uuid(), 30.00, 'SMART_POS', :status,
+                    now() + interval '15 minutes', :validUntil, :terminal, :payment, now(), now(), 0)
+                """.trimIndent(),
+            ).param("id", authorization)
+            .param("status", if (approved) "AUTHORIZED" else "PENDING")
+            .param(
+                "validUntil",
+                if (approved) OffsetDateTime.now().plusDays(7) else null,
+                Types.TIMESTAMP_WITH_TIMEZONE,
+            ).param("terminal", if (approved) "POS1" else null, Types.VARCHAR)
+            .param("payment", paymentId, Types.VARCHAR)
+            .update()
+        if (terminalRef != null) {
+            jdbc
+                .sql(
+                    "INSERT INTO payments.terminal_authorization (authorization_id, terminal_alias, terminal_ref, " +
+                        "next_check_at, checks, created_at) VALUES (:id, 'POS1', :ref, now() + interval '1 day', 0, now())",
+                ).param("id", authorization)
+                .param("ref", terminalRef)
+                .update()
+        }
+        val id = UuidV7.generate()
+        jdbc
+            .sql(
+                """
+                INSERT INTO payments.card_authorization_report (id, authorization_id, kind, terminal_id, amount, result,
+                    outcome, reported_at, source)
+                VALUES (:id, :authorization, 'PRE_AUTHORIZATION', 'POS1', 30.00, 'APPROVED', 'DISCREPANCY', now(),
+                    'PROVIDER')
+                """.trimIndent(),
+            ).param("id", id)
+            .param("authorization", authorization)
+            .update()
+        return id
+    }
+
+    @Test
+    fun `each link key finds the item that carries the observation`(): Unit =
+        with(iam) {
+            val manager = asUser(manager())
+            val pix = ReconciliationRequest(PaymentProviderCode("FAKE_PSP"), null, support.day(426), support.day(426))
+
+            // Pix só pelo endToEndId observado: a intenção pendente não é candidata e a transação não traz txid.
+            val (byE2eIntent, _) = pendingPix()
+            val observed = support.newEndToEndId()
+            val byE2e = discrepancy(byE2eIntent, "PAID_AFTER_FAILURE", observed)
+            // Pix só pela nossa referência: outra transação (outro endToEndId) com o txid da intenção.
+            val (byReferenceIntent, txid) = pendingPix()
+            val byReference = discrepancy(byReferenceIntent, "PAID_AFTER_EXPIRY", support.newEndToEndId())
+            val carrying = support.newEndToEndId()
+            val pixRun =
+                support.reconcile(
+                    pix,
+                    listOf(
+                        support.pixTransaction(observed, "30.00", support.at(pix.from, 9, 0)),
+                        support.pixTransaction(carrying, "30.00", support.at(pix.from, 9, 5), txid = txid),
+                    ),
+                )
+            linkedItem(manager, "CONFIRMATION", byE2e) shouldBe itemOf(pixRun, observed)
+            linkedItem(manager, "CONFIRMATION", byReference) shouldBe itemOf(pixRun, carrying)
+
+            // Na mesma execução, o item da observação (B) vem antes do item que só é da mesma intenção (A).
+            val preferred = confirmation(430)
+            val preferredRun = preferred.reconcile()
+            val observedB =
+                jdbc
+                    .sql("SELECT observed_end_to_end_id FROM payments.confirmation_discrepancy WHERE id = :id")
+                    .param("id", preferred.id)
+                    .query(String::class.java)
+                    .single()
+            linkedItem(manager, "CONFIRMATION", preferred.id) shouldBe itemOf(preferredRun, observedB)
+
+            // Devolução (REFUNDED_AFTER_FAILURE): pela intenção paga, cujo item casou.
+            val day = support.day(427)
+            val paid = support.newEndToEndId()
+            val paidIntent = support.pix(paid, "30.00", support.at(day, 9, 0))
+            val refund = UuidV7.generate()
+            jdbc
+                .sql(
+                    "INSERT INTO payments.refund (id, intent_id, amount, reference, status, requested_at, version) " +
+                        "VALUES (:id, :intent, 30.00, :reference, 'REQUESTED', now(), 0)",
+                ).param("id", refund)
+                .param("intent", paidIntent)
+                .param("reference", PaymentIdentifiers.newServerReference())
+                .update()
+            val byRefund = discrepancy(paidIntent, "REFUNDED_AFTER_FAILURE", paid, refund = refund)
+            val refundRun =
+                support.reconcile(
+                    ReconciliationRequest(PaymentProviderCode("FAKE_PSP"), null, day, day),
+                    listOf(support.pixTransaction(paid, "30.00", support.at(day, 9, 0))),
+                )
+            linkedItem(manager, "CONFIRMATION", byRefund) shouldBe itemOf(refundRun, paid)
+
+            // Cartão (CARD_APPROVED_AFTER_FINAL): pela venda Smart POS.
+            val cardDay = support.day(428)
+            val payment = "PAY" + support.newNsu()
+            val sale = support.smartPosSale(payment, "30.00", support.at(cardDay, 9, 0))
+            val saleIntent =
+                jdbc
+                    .sql("SELECT intent_id FROM payments.card_transaction WHERE id = :id")
+                    .param("id", sale)
+                    .query(UUID::class.java)
+                    .single()
+            val byCard = discrepancy(saleIntent, "CARD_APPROVED_AFTER_FINAL", null, cardTransaction = sale)
+            val cardRun =
+                support.reconcile(
+                    ReconciliationRequest(PaymentProviderCode("FAKE_PSP"), null, cardDay, cardDay),
+                    listOf(support.cardTransaction(payment, "30.00", support.at(cardDay, 9, 0))),
+                )
+            linkedItem(manager, "CONFIRMATION", byCard) shouldBe itemOf(cardRun, payment)
+
+            // Pré-autorização Smart POS: pelo id do pagamento no adquirente e pelo terminal_ref.
+            val posDay = support.day(429)
+            val authorizedPayment = "PAY" + support.newNsu()
+            val byPayment = smartPosAuthorizationReport(authorizedPayment, null)
+            val terminalRef = PaymentIdentifiers.newServerReference()
+            val byTerminalRef = smartPosAuthorizationReport(null, terminalRef)
+            val other = "PAY" + support.newNsu()
+            val posRun =
+                support.reconcile(
+                    ReconciliationRequest(PaymentProviderCode("FAKE_PSP"), null, posDay, posDay),
+                    listOf(
+                        support.cardTransaction(authorizedPayment, "30.00", support.at(posDay, 9, 0)),
+                        ProviderTransaction(
+                            ProviderTransactionKind.CARD,
+                            other,
+                            Money.of("30.00"),
+                            support.at(posDay, 9, 5),
+                            ourReference = terminalRef,
+                        ),
+                    ),
+                )
+            linkedItem(manager, "CARD_AUTHORIZATION_REPORT", byPayment) shouldBe itemOf(posRun, authorizedPayment)
+            linkedItem(manager, "CARD_AUTHORIZATION_REPORT", byTerminalRef) shouldBe itemOf(posRun, other)
+            call(
+                POST,
+                "$BASE/CARD_AUTHORIZATION_REPORT/$byTerminalRef/resolution",
+                manager,
+                mapOf("reason" to "Ok, conferido"),
+            ).expectStatus(CREATED)!!["resolution"]["reconciliationItemId"]
+                .asString() shouldBe itemOf(posRun, other).toString()
+        }
+
+    private fun IamTestSupport.linkedItem(
+        auth: RequestPostProcessor,
+        source: String,
+        id: UUID,
+    ): UUID {
+        val link = call(GET, "$BASE/$source/$id", auth).ok()["reconciliation"]
+        withClue("$source $id sem item ligado") { link.isNull shouldBe false }
+        return UUID.fromString(link["itemId"].asString())
+    }
+
+    /** O item da execução cuja referência do provedor é [reference]. */
+    private fun itemOf(
+        run: ReconciliationRunView,
+        reference: String,
+    ): UUID =
+        jdbc
+            .sql("SELECT id FROM payments.reconciliation_item WHERE run_id = :run AND provider_reference = :reference")
+            .param("run", run.id)
+            .param("reference", reference)
+            .query(UUID::class.java)
+            .single()
 
     @Test
     fun `unknown is 404, a second resolution is 409, a bad reason is 400 and no permission is 403`(): Unit =

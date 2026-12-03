@@ -150,26 +150,30 @@ class JdbcRecordedDiscrepancyStore(
              WHERE r.outcome = 'DISCREPANCY'
             """.trimIndent()
 
-        /** O item mais recente que traz a divergência por alguma das chaves (cada ramo pelo seu índice). */
+        /**
+         * O item mais recente que traz a divergência por alguma das chaves (cada ramo pelo seu índice); na mesma
+         * execução, o que a traz por uma chave da observação (venda, `endToEndId`, NSU, id do pagamento, nossa
+         * referência) vem antes do que só é da mesma intenção.
+         */
         val LINK =
             """
             SELECT k.id AS item_id, k.run_id, k.result, run.executed_at
-              FROM (SELECT ri.id, ri.run_id, ri.result FROM payments.reconciliation_item ri
+              FROM (SELECT ri.id, ri.run_id, ri.result, 2 AS rank FROM payments.reconciliation_item ri
                      WHERE ri.intent_id = d.intent_id
-                    UNION
-                    SELECT ri.id, ri.run_id, ri.result FROM payments.reconciliation_item ri
+                    UNION ALL
+                    SELECT ri.id, ri.run_id, ri.result, 1 FROM payments.reconciliation_item ri
                      WHERE ri.card_transaction_id = d.card_transaction_id
-                    UNION
-                    SELECT ri.id, ri.run_id, ri.result FROM payments.reconciliation_item ri
+                    UNION ALL
+                    SELECT ri.id, ri.run_id, ri.result, 1 FROM payments.reconciliation_item ri
                      WHERE ri.transaction_kind = 'PIX' AND ri.provider_reference = d.end_to_end_id
-                    UNION
-                    SELECT ri.id, ri.run_id, ri.result FROM payments.reconciliation_item ri
+                    UNION ALL
+                    SELECT ri.id, ri.run_id, ri.result, 1 FROM payments.reconciliation_item ri
                      WHERE ri.transaction_kind = 'CARD' AND ri.provider_reference IN (d.nsu, d.payment_id)
-                    UNION
-                    SELECT ri.id, ri.run_id, ri.result FROM payments.reconciliation_item ri
+                    UNION ALL
+                    SELECT ri.id, ri.run_id, ri.result, 1 FROM payments.reconciliation_item ri
                      WHERE ri.provider_our_reference = d.our_reference) k
               JOIN payments.reconciliation_run run ON run.id = k.run_id
-             ORDER BY run.executed_at DESC, k.id DESC
+             ORDER BY run.executed_at DESC, k.rank, k.id DESC
              LIMIT 1
             """.trimIndent()
 
