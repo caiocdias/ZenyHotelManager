@@ -2,6 +2,7 @@ package com.zeny.hotel.endofday
 
 import com.zeny.hotel.billing.BillingTestSupport
 import com.zeny.hotel.endofday.domain.EndOfDayRunId
+import com.zeny.hotel.endofday.domain.EndOfDaySchedule
 import com.zeny.hotel.hotel.HotelApi
 import com.zeny.hotel.iam.IamTestSupport
 import com.zeny.hotel.iam.TestGrant
@@ -270,6 +271,29 @@ class CardPreAuthorizationsStepTest(
         }
     }
 
+    @Test
+    fun `the run of a date points out what expires in the first hours of the date after the next one`() {
+        val date = hotel.currentBusinessDate()
+        val window = window(date)
+        // O fechamento de D+1 roda às 03:00 de D+2 e cobre dali; a de D tem de cobrir a madrugada de D+2 antes dele.
+        val early =
+            date
+                .plusDays(2)
+                .atStartOfDay(hotel.timezone())
+                .toInstant()
+                .plus(HOUR)
+        check(early > window.from && early < window.to) { "Madrugada fora da janela: $early" }
+        val folio = billing.openFolio()
+        val manualId = registerManual(folio, early)
+        val tefId = deposit(folio, "TEF", "AUTHORIZED", early)
+        val run = closeKeepingFixtures()
+        try {
+            issues(run).map { it.second } shouldContainExactlyInAnyOrder listOf(manualId.toString(), tefId.toString())
+        } finally {
+            settleFixtures()
+        }
+    }
+
     // --- Apoio ------------------------------------------------------------------------------------------------
 
     private data class Window(
@@ -277,15 +301,12 @@ class CardPreAuthorizationsStepTest(
         val to: Instant,
     )
 
-    /** A janela da D2 com o horizonte padrão de um dia: de agora ao início do dia seguinte ao da data, mais um dia. */
+    /** A janela da D2 com o horizonte padrão de um dia: de agora ao vencimento do próximo fechamento, mais um dia. */
     private fun window(date: java.time.LocalDate): Window {
         val from = clock.instant().truncatedTo(ChronoUnit.SECONDS)
-        val to =
-            date
-                .plusDays(1)
-                .atStartOfDay(hotel.timezone())
-                .toInstant()
-                .plus(Duration.ofDays(1))
+        val nextDue =
+            EndOfDaySchedule.dueAt(date.plusDays(1), hotel.operationalSettings().endOfDayTime, hotel.timezone())
+        val to = maxOf(nextDue, from).plus(Duration.ofDays(1))
         check(to > from.plus(Duration.ofHours(4)) && to < from.plus(Duration.ofDays(60))) {
             "Janela fora do esperado: $from..$to"
         }

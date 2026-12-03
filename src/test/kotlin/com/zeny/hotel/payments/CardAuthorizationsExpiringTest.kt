@@ -3,6 +3,7 @@ package com.zeny.hotel.payments
 import com.zeny.hotel.shared.UuidV7
 import com.zeny.hotel.testsupport.IntegrationTest
 import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.jdbc.core.simple.JdbcClient
@@ -86,6 +87,22 @@ class CardAuthorizationsExpiringTest(
         payments.cardAuthorizationsToReview(FROM, validUntil.plusSeconds(1), 1).size shouldBe 1
     }
 
+    /** Libera as `AUTHORIZED` que o cenário criou: a Smart POS vencida vem sempre e não pode sobrar para os outros. */
+    @AfterEach
+    fun releaseOwnRows() {
+        created.forEach {
+            jdbc
+                .sql(
+                    "UPDATE payments.card_authorization SET status = 'RELEASED', released_amount = amount " +
+                        "WHERE id = :id AND status = 'AUTHORIZED'",
+                ).param("id", it)
+                .update()
+        }
+        created.clear()
+    }
+
+    private val created = mutableListOf<UUID>()
+
     private fun insert(
         status: String,
         validUntil: Instant?,
@@ -112,6 +129,7 @@ class CardAuthorizationsExpiringTest(
             .param("nsu", if (approved && mode == "TEF") letters("N") else null, Types.VARCHAR)
             .param("providerPayment", if (approved && mode == "SMART_POS") letters("PAY") else null, Types.VARCHAR)
             .update()
+        created += id
         return id
     }
 

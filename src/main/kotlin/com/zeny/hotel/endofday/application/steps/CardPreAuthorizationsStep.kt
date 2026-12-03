@@ -8,10 +8,12 @@ import com.zeny.hotel.endofday.application.CardPreAuthorizationsProperties
 import com.zeny.hotel.endofday.application.EndOfDayStepContext
 import com.zeny.hotel.endofday.application.EndOfDayStepHandler
 import com.zeny.hotel.endofday.application.EndOfDayStepOutcome
+import com.zeny.hotel.endofday.domain.EndOfDaySchedule
 import com.zeny.hotel.hotel.HotelApi
 import org.springframework.stereotype.Component
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 
 /**
  * A sexta etapa do fechamento (RF-FEC-01, M7 E28): **aponta** as cauções de cartão que vencem antes do próximo
@@ -19,9 +21,13 @@ import java.time.Instant
  * pede uma order nova com o cartão no terminal): a etapa levanta uma pendência por caução que precisa de ação e o motor
  * avisa as pendências dela agrupadas por tipo (`notifications.end-of-day-pending`, RF-NOT-01).
  *
- * A janela vai de agora (inclusive) ao início do dia seguinte ao da data que fecha, no fuso do hotel, mais o
- * `warning-horizon` (`to` exclusive). Três tipos de pendência, todos com a conta, o modo, a situação e a validade na
- * mensagem, e **nunca** NSU, autorização, bandeira, 4 últimos dígitos nem terminal (RN-13, RNF-10):
+ * A janela vai de agora (inclusive) ao vencimento do próximo fechamento (o da data seguinte, no horário e no fuso do
+ * hotel, [EndOfDaySchedule.dueAt]; já passado, agora) mais o `warning-horizon` (`to` exclusive): a execução de uma data
+ * cobre até onde a da seguinte começa a cobrir, sem buraco entre elas. Se uma leitura chega ao corte de [READ_LIMIT],
+ * uma pendência [KIND_TRUNCATED] (sem referência) avisa que pode haver caução fora da lista.
+ *
+ * Três tipos de pendência, todos com a conta, o modo, a situação e a validade na mensagem, e **nunca** NSU,
+ * autorização, bandeira, 4 últimos dígitos nem terminal (RN-13, RNF-10):
  * - [KIND_MANUAL]: a caução manual (M3) que vence na janela e ainda não venceu (a vencida o emissor já liberou); a
  *   referência é o id da caução;
  * - [KIND_INTEGRATED]: a caução integrada aprovada que vence na janela e sem liberação pedida; a referência é o id do
@@ -45,35 +51,42 @@ class CardPreAuthorizationsStep(
 
     override fun execute(context: EndOfDayStepContext): EndOfDayStepOutcome {
         val from = clock.instant()
-        val to =
-            context.businessDate
-                .plusDays(1)
-                .atStartOfDay(hotel.timezone())
-                .toInstant()
-                .plus(properties.warningHorizon)
+        val to = windowEnd(context.businessDate, from)
         var raised = 0
-        billing
-            .cardPreAuthorizationsExpiring(from, to)
+        val manual = billing.cardPreAuthorizationsExpiring(from, to)
+        manual
             .filter { it.status != CardPreAuthorizationStatus.EXPIRED }
             .forEach {
                 val text = message(KIND_MANUAL, it.folioId, "MANUAL", it.status, it.expiresAt)
                 context.issues.raise(KIND_MANUAL, it.id.toString(), text)
                 raised++
             }
-        billing.cardAuthorizationRequestsExpiring(from, to).forEach {
+        val integrated = billing.cardAuthorizationRequestsExpiring(from, to)
+        integrated.forEach {
             val kind =
-                if (it.status ==
-                    CardAuthorizationRequestStatus.EXPIRED
-                ) {
-                    KIND_EXPIRED_HOLDING
-                } else {
-                    KIND_INTEGRATED
-                }
+                if (it.status == CardAuthorizationRequestStatus.EXPIRED) KIND_EXPIRED_HOLDING else KIND_INTEGRATED
             val text = message(kind, it.folioId, it.mode.name, it.status, it.validUntil)
             context.issues.raise(kind, it.id.toString(), text)
             raised++
         }
+        if (manual.size >= READ_LIMIT || integrated.size >= READ_LIMIT) {
+            context.issues.raise(KIND_TRUNCATED, null, "$KIND_TRUNCATED: leitura cortada no limite de $READ_LIMIT")
+            raised++
+        }
         return if (raised == 0) EndOfDayStepOutcome.NOT_APPLICABLE else EndOfDayStepOutcome.DONE
+    }
+
+    /**
+     * O fim (exclusive) da janela (D2): o vencimento do próximo fechamento, o da data seguinte a [businessDate]
+     * ([EndOfDaySchedule.dueAt]; um fechamento atrasado, já depois dele, usa [now]), mais o horizonte do aviso.
+     */
+    private fun windowEnd(
+        businessDate: LocalDate,
+        now: Instant,
+    ): Instant {
+        val nextDue =
+            EndOfDaySchedule.dueAt(businessDate.plusDays(1), hotel.operationalSettings().endOfDayTime, hotel.timezone())
+        return maxOf(nextDue, now).plus(properties.warningHorizon)
     }
 
     /** `"<kind>: conta <id>, <modo>, <situação>, validade <instante ISO-8601 UTC>"`: só ids, códigos e instantes. */
@@ -97,6 +110,12 @@ class CardPreAuthorizationsStep(
 
         /** A caução integrada aprovada a vencer na janela, sem liberação pedida. */
         const val KIND_INTEGRATED = "CARD_AUTHORIZATION_EXPIRING"
+
+        /** A leitura chegou ao corte: pode haver caução a apontar que não veio (referência nula). */
+        const val KIND_TRUNCATED = "CARD_AUTHORIZATIONS_TRUNCATED"
+
+        /** O corte das duas leituras do `billing` (`MAX_EXPIRING`). */
+        const val READ_LIMIT = 1000
 
         /** A caução Smart POS vencida que ainda segura valor, sem liberação pedida. */
         const val KIND_EXPIRED_HOLDING = "CARD_AUTHORIZATION_EXPIRED_HOLDING"
