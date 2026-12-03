@@ -125,8 +125,8 @@ class HeldIntentTestSupport(
         amount: String = intent.amount,
         endToEndId: String = PaymentIntentFixtures.endToEndId(),
         ourReference: String? = intent.txid,
+        at: Instant = intent.createdAt.plusSeconds(1),
     ): ReconciliationItemDraft {
-        val at = intent.createdAt.plusSeconds(1)
         val transaction =
             ProviderTransaction(ProviderTransactionKind.PIX, endToEndId, Money.of(amount), at, ourReference)
         val result = ReconciliationResult.TRANSACTION_WITHOUT_PAYMENT
@@ -274,6 +274,25 @@ class HeldIntentTestSupport(
             token,
         )
 
+    fun confirm(
+        caller: Caller,
+        intent: UUID,
+        item: Any?,
+        reason: String = REASON,
+        key: String? = UuidV7.generate().toString(),
+        token: String? = null,
+    ): MockHttpServletResponse =
+        post(
+            caller,
+            "$PATH/$intent/confirmation",
+            mapOf(
+                "reconciliationItemId" to item,
+                "reason" to reason,
+            ),
+            key,
+            token,
+        )
+
     fun post(
         caller: Caller,
         path: String,
@@ -307,6 +326,23 @@ class HeldIntentTestSupport(
             .query(String::class.java)
             .single()
 
+    /** O instante da confirmação da intenção [id]. */
+    fun succeededAt(id: UUID): Instant =
+        jdbc
+            .sql("SELECT succeeded_at FROM payments.payment_intent WHERE id = :id")
+            .param("id", id)
+            .query { rs, _ -> rs.getObject(1, java.time.OffsetDateTime::class.java).toInstant() }
+            .single()
+
+    /** O `endToEndId` gravado na intenção [id]. */
+    fun endToEndId(id: UUID): String? =
+        jdbc
+            .sql("SELECT end_to_end_id FROM payments.payment_intent WHERE id = :id")
+            .param("id", id)
+            .query(String::class.java)
+            .optional()
+            .orElse(null)
+
     fun resolutions(id: UUID): Long =
         jdbc
             .sql("SELECT count(*) FROM payments.held_intent_resolution WHERE intent_id = :id")
@@ -316,6 +352,9 @@ class HeldIntentTestSupport(
 
     /** Quantos `PaymentFailed` da intenção [id] saíram depois do commit. */
     fun failedEvents(id: UUID): Long = events.failed.count { it == id }.toLong()
+
+    /** Quantos `PaymentSucceeded` da intenção [id] saíram depois do commit. */
+    fun succeededEvents(id: UUID): Long = events.succeeded.count { it == id }.toLong()
 
     private fun resolve() = grant(PaymentsPermissions.HELD_INTENTS_RESOLVE)
 
@@ -339,5 +378,12 @@ class HeldIntentEvents {
     @TransactionalEventListener
     fun on(event: PaymentFailed) {
         failed += event.intentId
+    }
+
+    val succeeded = CopyOnWriteArrayList<UUID>()
+
+    @TransactionalEventListener
+    fun on(event: PaymentSucceeded) {
+        succeeded += event.intentId
     }
 }

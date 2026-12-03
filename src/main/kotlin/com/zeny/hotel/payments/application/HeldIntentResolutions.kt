@@ -6,6 +6,7 @@ import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentsErrorCodes
 import com.zeny.hotel.payments.PaymentsPermissions
 import com.zeny.hotel.payments.domain.ConfirmationDiscrepancyKind
+import com.zeny.hotel.payments.domain.PaymentIdentifiers
 import com.zeny.hotel.payments.domain.PaymentIntent
 import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import com.zeny.hotel.shared.ApprovalRequiredException
@@ -27,6 +28,7 @@ import com.zeny.hotel.shared.SensitiveAction
 import com.zeny.hotel.shared.SensitiveAuthorization
 import com.zeny.hotel.shared.UuidV7
 import org.springframework.context.ApplicationEventPublisher
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -120,8 +122,8 @@ internal fun paysIntent(
         item.providerReference?.let { !paidAnother(it) } == true
 
 /**
- * A resolução das intenções de venda seguras (E29 do M7): a lista e o encerramento (a confirmação e o Smart POS vêm nas
- * etapas seguintes da E29), tudo no `payments` (a §3.1 proíbe `payments → billing`); o `billing` reage ao
+ * A resolução das intenções de venda seguras (E29 do M7): a lista, a confirmação e o encerramento (o Smart POS vem na
+ * etapa seguinte da E29), tudo no `payments` (a §3.1 proíbe `payments → billing`); o `billing` reage ao
  * `PaymentFailed` e à leitura da situação da intenção. Exige `payments.reconciliation.manage` e, para resolver, a
  * permissão sensível `payments.heldIntents.resolve` ou a aprovação de um superior (D7).
  *
@@ -150,6 +152,61 @@ class HeldIntentResolutions(
         return CursorPage.fromRows(resolutions.pending(after, page.limit + 1), page.limit) {
             PageCursor.of(it.intentId.toString())
         }
+    }
+
+    /**
+     * Confirma a intenção segura [intentId] com o item [itemId] da conciliação (D4, D6 e D7): `SUCCEEDED` com o valor
+     * da intenção, o instante do provedor limitado a `[criação, agora]` e, no Pix, o `endToEndId` do item;
+     * `PaymentSucceeded` pelo outbox (o `billing` registra no turno ou "a alocar"). A regra de divergência da
+     * confirmação automática não passa por aqui: a prova é o item. As recusas de regra vêm antes do consumo do token.
+     */
+    @Audited(PaymentsAudit.CONFIRM_HELD_INTENT)
+    @Transactional
+    fun confirm(
+        intentId: PaymentIntentId,
+        itemId: UUID,
+        reason: String,
+        approvalToken: String?,
+    ): HeldIntentResolutionView {
+        authorization.require(PaymentsPermissions.RECONCILIATION_MANAGE)
+        val action = sensitiveAction(PaymentsAudit.CONFIRM_HELD_INTENT, intentId)
+        requireApprovalPath(action, approvalToken)
+        val text = validReason(reason)
+        val (intent, holdReason) = lockedHeld(intentId)
+        val item = reconciliation.item(itemId) ?: throw unknownItem()
+        val run = providerRunOfItem(itemId, intent)
+        val endToEndId = provenPayment(intent, item, holdReason)
+        val outcome = authorization.requireOrApproval(action, approvalToken)
+        val now = clock.instant().truncatedTo(ChronoUnit.MICROS)
+        audit.track(PaymentsAudit.PAYMENT_INTENT, intent.id.value) { intent.auditState() }
+        val occurredAt = (item.providerOccurredAt ?: now).truncatedTo(ChronoUnit.MICROS)
+        intent.markSucceeded(
+            intent.providerReference,
+            occurredAt.coerceIn(intent.createdAt, maxOf(intent.createdAt, now)),
+            endToEndId,
+        )
+        try {
+            intents.flush()
+        } catch (e: DataIntegrityViolationException) {
+            // A corrida no índice do `endToEndId` com outra intenção (D6): conflito, nunca 500.
+            throw alreadyResolved().also { it.addSuppressed(e) }
+        }
+        events.publishEvent(intent.succeeded())
+        return record(
+            HeldIntentResolutionView(
+                UuidV7.generate(),
+                intentId.value,
+                HeldIntentAction.CONFIRMED,
+                holdReason,
+                run.id,
+                item.id,
+                text,
+                actor.current().userId.value,
+                (outcome as? SensitiveAuthorization.ByApproval)?.approverId?.value,
+                now,
+                intent.status,
+            ),
+        )
     }
 
     /**
@@ -226,6 +283,43 @@ class HeldIntentResolutions(
             )
         }
         return intent to holdReason
+    }
+
+    /** A execução do item, pela porta do provedor da intenção (nunca o extrato); senão `422`. */
+    private fun providerRunOfItem(
+        itemId: UUID,
+        intent: PaymentIntent,
+    ): ReconciliationRunView {
+        val run = reconciliation.runOfItem(itemId) ?: throw unknownItem()
+        if (run.source != ReconciliationSource.PROVIDER || run.provider != intent.provider) throw proofMismatch()
+        return run
+    }
+
+    /**
+     * O item prova a intenção (D4)? Devolve o `endToEndId` a gravar (Pix). O ramo do Smart POS (a consulta ao
+     * adquirente da D10) entra na Task 3 da E29; até lá, recusa.
+     */
+    private fun provenPayment(
+        intent: PaymentIntent,
+        item: ReconciliationItemView,
+        holdReason: HeldReason,
+    ): String {
+        val reference = checkNotNull(intent.providerReference) { "Intenção segura sem referência do provedor" }
+        val endToEndId = item.providerReference
+        val proven =
+            when (holdReason) {
+                HeldReason.AMOUNT_MISMATCH, HeldReason.DUPLICATE_END_TO_END_ID -> {
+                    endToEndId != null &&
+                        PaymentIdentifiers.isEndToEndId(endToEndId) &&
+                        paysIntent(item, intent, reference, paidAnotherOf(intent))
+                }
+
+                else -> {
+                    false
+                }
+            }
+        if (!proven) throw proofMismatch()
+        return checkNotNull(endToEndId)
     }
 
     /** A execução tem de ser da porta do provedor da intenção e cobrir a vida dela (D5); senão `422`. */
@@ -317,6 +411,15 @@ class HeldIntentResolutions(
             PaymentsErrorCodes.HELD_INTENT_UNKNOWN_RECONCILIATION_RUN,
             message,
             listOf(FieldViolation("reconciliationRunId", "UNKNOWN", message)),
+        )
+    }
+
+    private fun unknownItem(): InvalidInputException {
+        val message = "O item da conciliação não existe."
+        return InvalidInputException(
+            PaymentsErrorCodes.HELD_INTENT_UNKNOWN_RECONCILIATION_ITEM,
+            message,
+            listOf(FieldViolation("reconciliationItemId", "UNKNOWN", message)),
         )
     }
 
