@@ -73,12 +73,17 @@ class HeldIntentAttackTest(
         return body()
     }
 
-    /** Uma execução PROVIDER sem itens com a janela estrita exata `[start, end)`. */
+    /**
+     * Uma execução PROVIDER com a janela estrita exata `[start, end)` e só a transação do `endToEndId` observado na
+     * divergência (outro valor: o dinheiro sem dono), que a prova do encerramento da `AMOUNT_MISMATCH` exige (D5, I1).
+     */
     private fun runWithWindow(
         intent: HeldIntentTestSupport.Intent,
         start: Instant,
         end: Instant,
     ): UUID {
+        val observed = support.observedEndToEnd(intent.id)
+        val items = listOf(support.item(intent, amount = OBSERVED_AMOUNT, endToEndId = observed))
         val day = LocalDate.ofInstant(start, ZoneOffset.UTC)
         val id = UuidV7.generate()
         store.add(
@@ -93,14 +98,14 @@ class HeldIntentAttackTest(
                 ),
                 ReconciliationSource.PROVIDER,
                 ReconciliationWindow(start, end, start, end, ZoneOffset.UTC),
+                items.size,
                 0,
                 0,
-                0,
-                0,
+                items.size,
                 Instant.now(),
                 null,
             ),
-            emptyList(),
+            items,
         )
         return id
     }
@@ -150,10 +155,11 @@ class HeldIntentAttackTest(
         val approver = support.approver()
         val first = support.heldPix()
         val second = support.heldPix()
-        val required = support.close(finance, first.id, support.run(first)).problem(FORBIDDEN, "APPROVAL_REQUIRED")
+        val required =
+            support.close(finance, first.id, support.closureRun(first)).problem(FORBIDDEN, "APPROVAL_REQUIRED")
         val token = support.approval(finance, required, approver)
 
-        val response = support.close(finance, second.id, support.run(second), token = token)
+        val response = support.close(finance, second.id, support.closureRun(second), token = token)
 
         withClue(response.getContentAsString(Charsets.UTF_8)) { response.status shouldBe FORBIDDEN }
         assertSoftly {
@@ -217,7 +223,7 @@ class HeldIntentAttackTest(
     fun `a resolution that waits past the lock timeout is a concurrent update conflict and writes nothing`() {
         val manager = support.manager()
         val held = support.heldPix()
-        val run = support.run(held)
+        val run = support.closureRun(held)
         val locked = CountDownLatch(1)
         val release = CountDownLatch(1)
         val pool = Executors.newSingleThreadExecutor()
@@ -254,7 +260,7 @@ class HeldIntentAttackTest(
     fun `a closure that loses the lock to the automatic confirmation is refused as not held`() {
         val manager = support.manager()
         val held = support.heldPix()
-        val run = support.run(held)
+        val run = support.closureRun(held)
         val locked = CountDownLatch(1)
         val pool = Executors.newFixedThreadPool(2)
         try {
@@ -341,8 +347,9 @@ class HeldIntentAttackTest(
         val three = support.heldPix()
         val fiveHundred = support.heldPix()
 
-        val short = support.close(manager, three.id, support.run(three), reason = "abc")
-        val long = support.close(manager, fiveHundred.id, support.run(fiveHundred), reason = "a".repeat(MAX_REASON))
+        val short = support.close(manager, three.id, support.closureRun(three), reason = "abc")
+        val longRun = support.closureRun(fiveHundred)
+        val long = support.close(manager, fiveHundred.id, longRun, reason = "a".repeat(MAX_REASON))
 
         withClue(short.getContentAsString(Charsets.UTF_8)) { short.status shouldBe OK }
         withClue(long.getContentAsString(Charsets.UTF_8)) { long.status shouldBe OK }
@@ -359,5 +366,6 @@ class HeldIntentAttackTest(
         const val CONFIRMATION_DELAY_MILLIS = 1500L
         const val MAX_REASON = 500
         const val MAX_PAGES = 1000
+        const val OBSERVED_AMOUNT = "90.00"
     }
 }
