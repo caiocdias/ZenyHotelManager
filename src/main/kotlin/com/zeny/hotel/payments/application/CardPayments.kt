@@ -275,6 +275,30 @@ class CardPayments(
     }
 
     /**
+     * A captura que a consulta da resolução de uma pré-autorização segura achou (E30 do M7). Não abre transação nem é
+     * escrita autônoma: roda na transação do caso de uso `@Audited` da resolução, com a intenção de captura [intent] e
+     * a pré-autorização já travadas (nessa ordem), e faz o mesmo registro de [recordProviderCapture]: a transação
+     * `CAPTURE` `RECORDED`, a intenção confirmada com `PaymentSucceeded` no outbox e a pré-autorização `CAPTURED` com a
+     * sobra liberada. O pagamento já gravado (a corrida no índice `card_transaction (provider_payment_id, kind)`) lança
+     * `DuplicateKeyException`.
+     */
+    fun recordHeldCapture(
+        intent: PaymentIntent,
+        terminalAlias: String,
+        payment: TerminalPayment,
+    ) {
+        check(TransactionSynchronizationManager.isActualTransactionActive()) {
+            "A captura da pré-autorização segura se grava na transação da resolução."
+        }
+        require(intent.status == PaymentIntentStatus.PENDING) { "A captura resolvida está pendente" }
+        require(payment.amount == intent.amount) { "O capturado na order não é o valor da intenção ${intent.id}" }
+        val authorizationId = requireNotNull(intent.cardAuthorizationId) { "A intenção ${intent.id} não é de captura" }
+        val outcome = newProviderSale(intent, terminalAlias, payment, CardTransactionKind.CAPTURE)
+        check(outcome == ProviderApprovalOutcome.RECORDED) { "A captura pendente resolvida não foi gravada" }
+        capture(authorizationId, intent, now())
+    }
+
+    /**
      * Aplica a captura da pré-autorização Smart POS que a consulta à order achou (D5 da E26 do M7; ator: o sistema), em
      * transação própria, com a intenção de captura [intentId] travada e depois a pré-autorização dela (a ordem do
      * módulo). Idempotente pelo id do pagamento e o tipo `CAPTURE`, como [recordProviderApproval]. Com a intenção

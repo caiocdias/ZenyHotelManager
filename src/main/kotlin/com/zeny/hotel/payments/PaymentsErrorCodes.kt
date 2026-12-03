@@ -188,4 +188,10 @@ object PaymentsErrorCodes {
 
     /** 502: a consulta ao adquirente para a resolução da intenção segura falhou; nada foi gravado. */
     val HELD_INTENT_CONSULTATION_FAILED = ErrorCode("HELD_INTENT_CONSULTATION_FAILED")
+
+    /** 404: a pré-autorização Smart POS do caminho da resolução da pré-autorização segura (E30 do M7) não existe. */
+    val CARD_AUTHORIZATION_NOT_FOUND = ErrorCode("CARD_AUTHORIZATION_NOT_FOUND")
+
+    /** 422: a pré-autorização não está segura (ou já foi resolvida): nem confirmar nem encerrar (E30 do M7). */
+    val CARD_AUTHORIZATION_NOT_HELD = ErrorCode("CARD_AUTHORIZATION_NOT_HELD")
 }
