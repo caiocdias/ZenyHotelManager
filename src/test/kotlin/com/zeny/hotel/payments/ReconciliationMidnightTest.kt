@@ -14,6 +14,7 @@ import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.jdbc.core.simple.JdbcClient
+import java.time.LocalDate
 
 /**
  * A virada do dia no fuso do hotel (D4 da E05 do M7): um Pix confirmado às 23:58 do dia D, com horário do provedor às
@@ -74,7 +75,8 @@ class ReconciliationMidnightTest(
             val failure = shouldThrow<InvalidInputException> { service.window(request(day)) }
             failure.code shouldBe ErrorCodes.VALIDATION_FAILED
         }
-        service.window(request(support.day(1))).zone shouldBe support.zone
+        // Um dia já fechado pelo relógio, qualquer que seja a data operacional que outros testes do banco avançaram.
+        service.window(request(LocalDate.now(support.zone).minusDays(2))).zone shouldBe support.zone
     }
 
     @Test
