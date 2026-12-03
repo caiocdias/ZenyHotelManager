@@ -733,6 +733,8 @@ class PaymentsApiTest(
                             // E27: o id (uuid) do pedido de caução na captura e na liberação do acerto e na caução
                             // integrada do check-in (StayDepositResponse), sem dado de cartão
                             "cardauthorizationrequestid",
+                            // E31: o id (uuid) da pré-autorização na divergência gravada, sem dado de cartão
+                            "cardauthorizationid",
                         )
                 }
                 keys.filter { key -> key == "pan" || SECRET_CARD_KEYS.any { key.contains(it) } } shouldBe emptyList()
