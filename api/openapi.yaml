@@ -10043,6 +10043,215 @@ paths:
       summary: Consultar o status da integração com um provedor de pagamento
       tags:
       - payments
+  /api/v1/payments/held-card-authorizations:
+    get:
+      description: "Exige `payments.reconciliation.manage`. As pré-autorizações (cauç\
+        ões) Smart POS que a verificação segurou por divergência (a order não casou,\
+        \ não se entendeu ou não foi gravada), à espera da conciliação, da mais nova\
+        \ à mais antiga, por cursor: o motivo, a situação gravada e se há captura\
+        \ ou liberação pedida. Enquanto segura, a pré-autorização não é verificada,\
+        \ capturada nem liberada."
+      operationId: listPaymentHeldCardAuthorizations
+      parameters:
+      - description: Cursor opaco devolvido em `nextCursor` pela página anterior;
+          omita na primeira página.
+        in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - description: Quantidade máxima de itens na página.
+        in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 50
+          maximum: 200
+          minimum: 1
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CursorPageHeldCardAuthorizationResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Listar as pré-autorizações Smart POS seguras
+      tags:
+      - payments
+  /api/v1/payments/held-card-authorizations/{authorizationId}/closure:
+    post:
+      description: "Exige `payments.reconciliation.manage`. Exige `Idempotency-Key`\
+        \ e `payments.heldIntents.resolve` ou a aprovação de um superior (`X-Approval-Token`;\
+        \ sem nenhum dos dois, 403 `APPROVAL_REQUIRED`, antes de qualquer consulta).\
+        \ A execução não pode trazer transação de cartão da nossa referência (o valor\
+        \ foi capturado: 422 `HELD_INTENT_PROOF_MISMATCH`), e toda order achada tem\
+        \ de estar cancelada, expirada ou recusada, sem pagamento (senão 422 `HELD_INTENT_ORDER_NOT_FINAL`:\
+        \ cancele a order no terminal e tente de novo). Efeito: a pendente vira `DECLINED`\
+        \ (ou `EXPIRED`, se nenhuma order foi achada); a `AUTHORIZED` vira `RELEASED`\
+        \ e a captura pendente falha; a vencida (`EXPIRED`) não muda. Em todos, a\
+        \ pré-autorização deixa de ser segura. A execução `reconciliationRunId` tem\
+        \ de ser da porta do provedor da pré-autorização (nunca o extrato) e cobrir\
+        \ do início dela ao fim da janela do pedido; senão 422 `HELD_INTENT_PROOF_MISMATCH`,\
+        \ sem consumir o token. Execução inexistente: 400 `HELD_INTENT_UNKNOWN_RECONCILIATION_RUN`;\
+        \ pré-autorização Smart POS inexistente: 404 `CARD_AUTHORIZATION_NOT_FOUND`;\
+        \ não segura (inclusive já resolvida): 422 `CARD_AUTHORIZATION_NOT_HELD`.\
+        \ O servidor consulta antes o adquirente (a order gravada, ou a busca pela\
+        \ referência); a consulta que falha é 502 `HELD_INTENT_CONSULTATION_FAILED`,\
+        \ guardado 24 h pela `Idempotency-Key` (repetir exige chave nova)."
+      operationId: closePaymentHeldCardAuthorization
+      parameters:
+      - in: path
+        name: authorizationId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/IdempotencyKey"
+      - $ref: "#/components/parameters/ApprovalToken"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CloseHeldCardAuthorizationRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HeldCardAuthorizationResolutionResponse"
+          description: OK
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Ação sensível (RF-ACS-08). `APPROVAL_REQUIRED`: sem a permissã\
+            o (ou acima do limite); o problema traz `action`, `permission`, `resourceRef`\
+            \ e, se houver, `limit`, para `POST /api/v1/auth/approvals`. Com `X-Approval-Token`:\
+            \ `APPROVAL_TOKEN_INVALID`, `APPROVAL_TOKEN_EXPIRED`, `APPROVAL_TOKEN_USED`,\
+            \ `APPROVAL_TOKEN_MISMATCH` ou `APPROVER_NOT_ALLOWED`. Também `PERMISSION_DENIED`\
+            \ e os códigos da operação."
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_IN_USE`: a requisição com esta chave ainda\
+            \ está em andamento."
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_REUSED`: a chave já foi usada com outra requisiç\
+            ão."
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: "Encerrar uma pré-autorização segura: nada ficou retido no cartão"
+      tags:
+      - payments
+  /api/v1/payments/held-card-authorizations/{authorizationId}/confirmation:
+    post:
+      description: "Exige `payments.reconciliation.manage`. Exige `Idempotency-Key`\
+        \ e `payments.heldIntents.resolve` ou a aprovação de um superior (`X-Approval-Token`;\
+        \ sem nenhum dos dois, 403 `APPROVAL_REQUIRED`, antes de qualquer consulta).\
+        \ A order tem de ser exatamente a gravada (nossa referência, nosso terminal,\
+        \ o valor pré-autorizado, captura manual). Autorizada, sem `reconciliationItemId`\
+        \ e sem transação de cartão da nossa referência na execução: a pendente vira\
+        \ `AUTHORIZED`, e a autorizada segue `AUTHORIZED`, com a captura pendente\
+        \ (que não aconteceu) falha, aceitando captura e liberação de novo. Capturada\
+        \ pela captura pendente, com o `reconciliationItemId` da transação que a prova\
+        \ (o mesmo pagamento e o valor capturado): vira `CAPTURED`, a sobra é liberada\
+        \ e o recebimento do capturado entra na conta. A order ainda não autorizada,\
+        \ ou autorizada com a liberação já pedida ou a pré-autorização vencida: 422\
+        \ `HELD_INTENT_ORDER_NOT_FINAL` (cancele no terminal e encerre); a order nã\
+        o gravada (`ORDER_NOT_RECORDED`) ou qualquer outra divergência: 422 `HELD_INTENT_PROOF_MISMATCH`.\
+        \ Item inexistente: 400 `HELD_INTENT_UNKNOWN_RECONCILIATION_ITEM`. A execuç\
+        ão `reconciliationRunId` tem de ser da porta do provedor da pré-autorizaçã\
+        o (nunca o extrato) e cobrir do início dela ao fim da janela do pedido; senã\
+        o 422 `HELD_INTENT_PROOF_MISMATCH`, sem consumir o token. Execução inexistente:\
+        \ 400 `HELD_INTENT_UNKNOWN_RECONCILIATION_RUN`; pré-autorização Smart POS\
+        \ inexistente: 404 `CARD_AUTHORIZATION_NOT_FOUND`; não segura (inclusive já\
+        \ resolvida): 422 `CARD_AUTHORIZATION_NOT_HELD`. O servidor consulta antes\
+        \ o adquirente (a order gravada, ou a busca pela referência); a consulta que\
+        \ falha é 502 `HELD_INTENT_CONSULTATION_FAILED`, guardado 24 h pela `Idempotency-Key`\
+        \ (repetir exige chave nova)."
+      operationId: confirmPaymentHeldCardAuthorization
+      parameters:
+      - in: path
+        name: authorizationId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/IdempotencyKey"
+      - $ref: "#/components/parameters/ApprovalToken"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfirmHeldCardAuthorizationRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HeldCardAuthorizationResolutionResponse"
+          description: OK
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Ação sensível (RF-ACS-08). `APPROVAL_REQUIRED`: sem a permissã\
+            o (ou acima do limite); o problema traz `action`, `permission`, `resourceRef`\
+            \ e, se houver, `limit`, para `POST /api/v1/auth/approvals`. Com `X-Approval-Token`:\
+            \ `APPROVAL_TOKEN_INVALID`, `APPROVAL_TOKEN_EXPIRED`, `APPROVAL_TOKEN_USED`,\
+            \ `APPROVAL_TOKEN_MISMATCH` ou `APPROVER_NOT_ALLOWED`. Também `PERMISSION_DENIED`\
+            \ e os códigos da operação."
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_IN_USE`: a requisição com esta chave ainda\
+            \ está em andamento."
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`IDEMPOTENCY_KEY_REUSED`: a chave já foi usada com outra requisiç\
+            ão."
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Confirmar uma pré-autorização segura pelo que a order mostra
+      tags:
+      - payments
   /api/v1/payments/held-intents:
     get:
       description: "Exige `payments.reconciliation.manage`. As intenções de venda\
@@ -22491,6 +22700,24 @@ components:
       - name
       - requiresInspection
       - updatedAt
+    CloseHeldCardAuthorizationRequest:
+      type: object
+      description: A prova e o motivo do encerramento de uma pré-autorização segura.
+      properties:
+        reason:
+          type: string
+          description: "O motivo, de 3 a 500 caracteres; nunca um número de cartã\
+            o."
+          maxLength: 500
+          minLength: 3
+        reconciliationRunId:
+          type: string
+          format: uuid
+          description: A execução da conciliação (pela porta do provedor) que prova
+            que nada foi capturado.
+      required:
+      - reason
+      - reconciliationRunId
     CloseHeldIntentRequest:
       type: object
       description: A prova e o motivo do encerramento de uma intenção de venda segura.
@@ -22681,6 +22908,30 @@ components:
       - partsCost
       - thirdPartyCost
       - totalCost
+    ConfirmHeldCardAuthorizationRequest:
+      type: object
+      description: A prova e o motivo da confirmação de uma pré-autorização segura.
+      properties:
+        reason:
+          type: string
+          description: "O motivo, de 3 a 500 caracteres; nunca um número de cartã\
+            o."
+          maxLength: 500
+          minLength: 3
+        reconciliationItemId:
+          type: string
+          format: uuid
+          description: "Só na captura: o item da execução com a transação da captura\
+            \ (o pagamento e o valor)."
+          nullable: true
+        reconciliationRunId:
+          type: string
+          format: uuid
+          description: A execução da conciliação (pela porta do provedor) que cobre
+            a pré-autorização.
+      required:
+      - reason
+      - reconciliationRunId
     ConfirmHeldIntentRequest:
       type: object
       description: A prova e o motivo da confirmação de uma intenção de venda segura.
@@ -23312,6 +23563,20 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/GuestResponse"
+        nextCursor:
+          type: string
+          description: Cursor da próxima página; nulo quando esta é a última.
+          nullable: true
+      required:
+      - items
+    CursorPageHeldCardAuthorizationResponse:
+      type: object
+      description: Página de resultados paginada por cursor.
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/HeldCardAuthorizationResponse"
         nextCursor:
           type: string
           description: Cursor da próxima página; nulo quando esta é a última.
@@ -26581,6 +26846,108 @@ components:
       required:
       - id
       - restricted
+    HeldCardAuthorizationResolutionResponse:
+      type: object
+      description: A resolução de uma pré-autorização segura.
+      properties:
+        action:
+          type: string
+          description: "O que se decidiu: `CONFIRMED` ou `CLOSED`. A lista pode crescer\
+            \ (`x-extensible-enum`): trate um valor desconhecido sem falhar."
+          x-extensible-enum:
+          - CONFIRMED
+          - CLOSED
+        approvedBy:
+          type: string
+          format: uuid
+          description: "Quem aprovou, se foi por token de superior."
+          nullable: true
+        authorizationId:
+          type: string
+          format: uuid
+        holdReason:
+          type: string
+          description: "O motivo pelo qual estava segura. A lista pode crescer (`x-extensible-enum`):\
+            \ trate um valor desconhecido sem falhar."
+          x-extensible-enum:
+          - MISMATCH
+          - UNKNOWN_STATE
+          - ORDER_NOT_RECORDED
+        resolvedAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          description: "A situação da pré-autorização depois da resolução. A lista\
+            \ pode crescer (`x-extensible-enum`): trate um valor desconhecido sem\
+            \ falhar."
+          x-extensible-enum:
+          - PENDING
+          - AUTHORIZED
+          - DECLINED
+          - EXPIRED
+          - CAPTURED
+          - RELEASED
+      required:
+      - action
+      - authorizationId
+      - holdReason
+      - resolvedAt
+      - status
+    HeldCardAuthorizationResponse:
+      type: object
+      description: "Uma pré-autorização Smart POS segura, à espera de resolução."
+      properties:
+        amount:
+          type: string
+          format: decimal
+          description: Valor em reais (BRL) como decimal com até 2 casas.
+          example: "123.45"
+          pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        authorizationId:
+          type: string
+          format: uuid
+        captureInProgress:
+          type: boolean
+          description: Há uma captura pendente (a intenção de captura ainda não confirmada).
+        createdAt:
+          type: string
+          format: date-time
+        holdReason:
+          type: string
+          description: "Por que está segura: `MISMATCH`, `UNKNOWN_STATE` ou `ORDER_NOT_RECORDED`.\
+            \ A lista pode crescer (`x-extensible-enum`): trate um valor desconhecido\
+            \ sem falhar."
+          x-extensible-enum:
+          - MISMATCH
+          - UNKNOWN_STATE
+          - ORDER_NOT_RECORDED
+        provider:
+          type: string
+        releaseRequested:
+          type: boolean
+          description: A liberação (o cancelamento da order) já foi pedida.
+        status:
+          type: string
+          description: "A situação gravada: `PENDING`, `AUTHORIZED` ou `EXPIRED`.\
+            \ A lista pode crescer (`x-extensible-enum`): trate um valor desconhecido\
+            \ sem falhar."
+          x-extensible-enum:
+          - PENDING
+          - AUTHORIZED
+          - DECLINED
+          - EXPIRED
+          - CAPTURED
+          - RELEASED
+      required:
+      - amount
+      - authorizationId
+      - captureInProgress
+      - createdAt
+      - holdReason
+      - provider
+      - releaseRequested
+      - status
     HeldIntentResolutionResponse:
       type: object
       description: A resolução de uma intenção de venda segura.
