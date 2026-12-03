@@ -289,17 +289,9 @@ class RoomsAndPreAuthorizationStepsAttackTest(
     // --- Pré-autorizações ---------------------------------------------------------------------------------------
 
     @Test
-    fun `the pre-authorization step does not point the far away held authorization and leaves it untouched`() {
+    fun `the pre-authorization step points a held caution only inside the window and leaves it as is`() {
         val stay = frontdesk.stay()
-        val booked =
-            stay.checkedIn(
-                preAuthorization =
-                    frontdesk.preAuthorization(
-                        java.time.Instant
-                            .now()
-                            .plus(java.time.Duration.ofDays(80)),
-                    ),
-            )
+        val booked = stay.checkedIn(preAuthorization = frontdesk.preAuthorization())
         val before = frontdesk.preAuthorizations(booked.folio).single()
         val raised = mutableListOf<Triple<String, String, String>>()
         try {
@@ -313,7 +305,20 @@ class RoomsAndPreAuthorizationStepsAttackTest(
                 }
             // O banco é compartilhado: cauções de outros testes podem estar na janela; só a própria conta conta.
             outcome shouldBe if (raised.isEmpty()) EndOfDayStepOutcome.NOT_APPLICABLE else EndOfDayStepOutcome.DONE
-            raised.filter { it.third.contains(booked.folio.toString()) }.shouldBeEmpty()
+            // A data operacional do banco isolado avança com outros testes e a janela a acompanha: a caução cai fora
+            // dela só se vence a partir de `to` (hoje + 1 no fuso do hotel, mais P1D). Dentro, é apontada.
+            val to =
+                today
+                    .plusDays(1)
+                    .atStartOfDay(hotel.timezone())
+                    .toInstant()
+                    .plus(java.time.Duration.ofDays(1))
+            val mine = raised.filter { it.third.contains(booked.folio.toString()) }
+            if (java.time.Instant.parse(before["expiresAt"].asString()) >= to) {
+                mine.shouldBeEmpty()
+            } else {
+                mine.map { it.first } shouldBe listOf("CARD_PRE_AUTHORIZATION_EXPIRING")
+            }
             val run = EndOfDayTestRuns.closeCurrentDate(context)
             val step = stepOf(run, "card-pre-authorizations")
             step.first shouldBe "COMPLETED"
