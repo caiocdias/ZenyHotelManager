@@ -474,6 +474,11 @@ zeny:
       initial-delay: PT1M
       catch-up-window: PT24H
       wait: PT5S
+    # A etapa card-pre-authorizations aponta as cauções que vencem antes do vencimento do próximo fechamento (o da data
+    # seguinte; já passado, agora) mais este horizonte (de PT0S a P30D): com P1D, a execução de uma data cobre até um dia
+    # depois de onde a da seguinte começa.
+    card-pre-authorizations:
+      warning-horizon: P1D
     # As métricas do fechamento (EndOfDayMetrics: execuções FAILED e atraso) são relidas do banco neste intervalo; a
     # raspagem do /actuator/prometheus só lê a última leitura.
     metrics:

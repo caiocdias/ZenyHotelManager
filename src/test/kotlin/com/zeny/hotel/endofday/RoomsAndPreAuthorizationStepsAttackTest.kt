@@ -20,6 +20,7 @@ import com.zeny.hotel.shared.UuidV7
 import com.zeny.hotel.testsupport.EndOfDayIntegrationTest
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldBeIn
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotContain
 import org.junit.jupiter.api.Test
@@ -288,7 +289,7 @@ class RoomsAndPreAuthorizationStepsAttackTest(
     // --- Pré-autorizações ---------------------------------------------------------------------------------------
 
     @Test
-    fun `the pre-authorization step is not applicable, raises nothing and leaves a held authorization untouched`() {
+    fun `the pre-authorization step points a held caution only inside the window and leaves it as is`() {
         val stay = frontdesk.stay()
         val booked = stay.checkedIn(preAuthorization = frontdesk.preAuthorization())
         val before = frontdesk.preAuthorizations(booked.folio).single()
@@ -302,10 +303,26 @@ class RoomsAndPreAuthorizationStepsAttackTest(
                         },
                     )
                 }
-            outcome shouldBe EndOfDayStepOutcome.NOT_APPLICABLE
-            raised.shouldBeEmpty()
+            // O banco é compartilhado: cauções de outros testes podem estar na janela; só a própria conta conta.
+            outcome shouldBe if (raised.isEmpty()) EndOfDayStepOutcome.NOT_APPLICABLE else EndOfDayStepOutcome.DONE
+            // A data operacional do banco isolado avança com outros testes e a janela a acompanha: a caução cai fora
+            // dela só se vence a partir de `to` (hoje + 1 no fuso do hotel, mais P1D). Dentro, é apontada.
+            val to =
+                today
+                    .plusDays(1)
+                    .atStartOfDay(hotel.timezone())
+                    .toInstant()
+                    .plus(java.time.Duration.ofDays(1))
+            val mine = raised.filter { it.third.contains(booked.folio.toString()) }
+            if (java.time.Instant.parse(before["expiresAt"].asString()) >= to) {
+                mine.shouldBeEmpty()
+            } else {
+                mine.map { it.first } shouldBe listOf("CARD_PRE_AUTHORIZATION_EXPIRING")
+            }
             val run = EndOfDayTestRuns.closeCurrentDate(context)
-            stepOf(run, "card-pre-authorizations") shouldBe ("COMPLETED" to "NOT_APPLICABLE")
+            val step = stepOf(run, "card-pre-authorizations")
+            step.first shouldBe "COMPLETED"
+            step.second shouldBeIn listOf("NOT_APPLICABLE", "DONE")
             frontdesk.preAuthorizations(booked.folio).single() shouldBe before
         } finally {
             EndOfDayTestRuns.settle(context)

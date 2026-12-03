@@ -10,10 +10,11 @@ import org.springframework.context.annotation.Configuration
 
 /**
  * Publica as permissões do `endofday` no catálogo do `iam` (ARCHITECTURE §8.2) e o tópico do tempo real, e confere no
- * boot a configuração do gatilho automático ([EndOfDayTriggerProperties]).
+ * boot a configuração do gatilho automático ([EndOfDayTriggerProperties]) e a do horizonte do aviso das cauções
+ * ([CardPreAuthorizationsProperties]).
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(EndOfDayTriggerProperties::class)
+@EnableConfigurationProperties(EndOfDayTriggerProperties::class, CardPreAuthorizationsProperties::class)
 class EndOfDayConfiguration {
     @Bean
     fun endOfDayPermissions(): ModulePermissions = EndOfDayPermissions

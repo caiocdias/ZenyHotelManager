@@ -46,6 +46,17 @@ class JdbcCardAuthorizationRequests(
             .optional()
             .orElse(null)
 
+    override fun ofAuthorizations(authorizationIds: Collection<UUID>): List<CardAuthorizationRequest> =
+        if (authorizationIds.isEmpty()) {
+            emptyList()
+        } else {
+            jdbc
+                .sql("SELECT * FROM billing.card_authorization_request WHERE card_authorization_id IN (:ids)")
+                .param("ids", authorizationIds)
+                .query { rs, _ -> rs.request() }
+                .list()
+        }
+
     override fun allOf(folioId: FolioId): List<CardAuthorizationRequest> =
         jdbc
             .sql("SELECT * FROM billing.card_authorization_request WHERE folio_id = :folioId ORDER BY id")

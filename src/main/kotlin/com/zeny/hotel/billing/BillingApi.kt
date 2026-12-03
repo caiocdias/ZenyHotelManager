@@ -157,6 +157,18 @@ interface BillingApi {
     ): List<CardPreAuthorizationSummary>
 
     /**
+     * As cauções por cartão integradas perto do vencimento, para o fechamento do dia (M7 E28, D3 b e c): a `AUTHORIZED`
+     * com a validade em [from] (inclusive) a [to] (exclusive) e a Smart POS já vencida que ainda segura valor (a order
+     * reserva o valor até ser cancelada), ambas sem liberação pedida no terminal ([CardAuthorizationRequestStatus.EXPIRED]
+     * na vencida). Nunca a TEF vencida (o emissor já liberou), a `PENDING`, `CAPTURED`, `RELEASED` ou `DECLINED`, nem a
+     * pré-autorização que não é de um pedido de caução. Em ordem de validade e id, até 1000. Não confere permissão.
+     */
+    fun cardAuthorizationRequestsExpiring(
+        from: Instant,
+        to: Instant,
+    ): List<IntegratedDepositExpiry>
+
+    /**
      * O total líquido dos depósitos da conta (H13 do M4, M4 E09): os recebimentos marcados como depósito
      * (`deposit: true`) menos os reembolsos deles, nunca as capturas de caução nem os pagamentos comuns. Zero sem
      * depósito (ou com a conta inexistente). Lido sem trava e sem conferir permissão: a confirmação da pré-reserva (o
@@ -264,6 +276,20 @@ data class IntegratedDepositSummary(
     val mode: CardMode,
     val status: CardAuthorizationRequestStatus,
     val amount: Money,
+)
+
+/**
+ * Uma caução por cartão integrada perto do vencimento ([BillingApi.cardAuthorizationRequestsExpiring], M7 E28): o
+ * pedido, a conta, o modo, a situação lida ([CardAuthorizationRequestStatus.AUTHORIZED] a vencer ou
+ * [CardAuthorizationRequestStatus.EXPIRED], a Smart POS vencida que segura valor) e a validade. Sem NSU, autorização,
+ * bandeira, 4 últimos dígitos nem terminal.
+ */
+data class IntegratedDepositExpiry(
+    val id: CardAuthorizationRequestId,
+    val folioId: FolioId,
+    val mode: CardMode,
+    val status: CardAuthorizationRequestStatus,
+    val validUntil: Instant,
 )
 
 /**

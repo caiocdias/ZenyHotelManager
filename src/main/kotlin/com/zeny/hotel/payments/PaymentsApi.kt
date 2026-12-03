@@ -264,6 +264,19 @@ interface PaymentsApi {
     fun cardAuthorization(authorizationId: CardAuthorizationId): CardAuthorizationView?
 
     /**
+     * As pré-autorizações **gravadas** `AUTHORIZED` a rever pelo fechamento do dia (M7 E28, D4): com a validade antes
+     * de [to] (exclusive) e, no TEF, a partir de [from] (inclusive), porque a TEF vencida o emissor já liberou e fica
+     * `AUTHORIZED` para sempre; a Smart POS vencida vem sempre, pois a order segura o valor até ser liberada. Em ordem
+     * de validade e id, até [limit]. As de validade passada saem lidas `EXPIRED`, como em [cardAuthorization];
+     * `PENDING`, `CAPTURED`, `RELEASED` e `DECLINED` nunca vêm. Sem trava e sem conferir permissão.
+     */
+    fun cardAuthorizationsToReview(
+        from: Instant,
+        to: Instant,
+        limit: Int,
+    ): List<CardAuthorizationView>
+
+    /**
      * Inicia a captura da pré-autorização [authorizationId] (E19 do M7): trava a pré-autorização e cria a intenção TEF
      * `PENDING` de [amount], com a [purpose] dada, o destino da pré-autorização e a validade de agora mais
      * `zeny.payments.tef.intent-validity`, ligada a ela (`payment_intent.card_authorization_id`; a

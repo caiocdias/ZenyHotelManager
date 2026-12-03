@@ -11,6 +11,7 @@ import com.zeny.hotel.billing.FolioDepositSettlement
 import com.zeny.hotel.billing.FolioId
 import com.zeny.hotel.billing.FolioOwner
 import com.zeny.hotel.billing.FolioSummary
+import com.zeny.hotel.billing.IntegratedDepositExpiry
 import com.zeny.hotel.billing.IntegratedDepositSummary
 import com.zeny.hotel.billing.NewCardPreAuthorization
 import com.zeny.hotel.billing.NewFolio
@@ -54,6 +55,7 @@ class BillingApiService(
     private val receiptRequests: ReceiptRequestService,
     private val receiptCharges: ReceiptRequestCharges,
     private val depositSettlements: FolioDepositSettlementService,
+    private val activeCardAuthorizations: ActiveCardAuthorizationRequests,
 ) : BillingApi {
     @Transactional(readOnly = true)
     override fun transactionCode(id: TransactionCodeId): TransactionCodeSummary? =
@@ -157,6 +159,12 @@ class BillingApiService(
         from: Instant,
         to: Instant,
     ): List<CardPreAuthorizationSummary> = preAuthorizations.expiringBetween(from, to)
+
+    @Transactional(readOnly = true)
+    override fun cardAuthorizationRequestsExpiring(
+        from: Instant,
+        to: Instant,
+    ): List<IntegratedDepositExpiry> = activeCardAuthorizations.expiring(from, to)
 
     @Transactional(readOnly = true)
     override fun netDeposits(folioId: FolioId): Money = netDeposits(listOf(folioId)).getValue(folioId)
