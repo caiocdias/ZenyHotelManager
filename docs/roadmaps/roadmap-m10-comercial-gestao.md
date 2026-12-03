@@ -1,10 +1,12 @@
 # Roadmap — M10 Comercial e gestão: eventos, contas a receber, preventiva, relatórios gerenciais e LGPD
 
-> Arquivo: `docs/roadmaps/roadmap-m10-comercial-gestao.md` · branch de execução: `roadmap/m10-comercial-gestao` · criado em 2026-10-13 · última revisão 2026-11-28
+> Arquivo: `docs/roadmaps/roadmap-m10-comercial-gestao.md` · branch de execução: `roadmap/m10-comercial-gestao` · criado em 2026-10-13 · última revisão 2026-12-03
 >
 > Marco 10 de 11 (último) · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · marco anterior: [M9 — Suprimentos](roadmap-m9-suprimentos.md) · não há próximo marco: o gate deste roadmap fecha a v1.
 >
 > **Pré-requisito:** o gate do marco M9 (última etapa de `docs/roadmaps/roadmap-m9-suprimentos.md`) está `#concluida`. **Exceção controlada** (decisão do usuário em 2026-11-28, exceção à regra 1 de `docs/roadmaps/README.md`, para a cadeia automática de lotes avançar o máximo possível): as etapas deste marco podem começar quando todas as etapas do M9 que não dependem de fornecedor real estiverem `#concluida`, ou seja, todas menos o gate M9 E14, que exige o gate do M8 e, por ele, os fornecedores reais; até lá as integrações seguem nos adaptadores falsos de M7 e M8. O gate E14 deste marco não entra na exceção: continua exigindo o gate do M9 `#concluida`, com os fornecedores reais.
+>
+> **Lote sem etapa em 2026-12-03** (orquestrador, cadeia automática): nenhuma etapa deste roadmap é elegível, porque o pré-requisito do cabeçalho não está cumprido nem pela exceção controlada: no M9, E01–E13 seguem `#pendente` (o M9 espera o M8, que espera M7 E06–E08). Nenhuma tag deste roadmap mudou; o lote só criou a branch `roadmap/m10-comercial-gestao` a partir da `main` (`38d5ac2`) e integrou este registro. Próxima ação: concluir M7 E06–E08, depois as etapas elegíveis do M8 e do M9.
 >
 > **Sincronização:** este roadmap foi escrito antes do código existir. A sincronização com o código (regra 2 de `docs/roadmaps/README.md`) fica restrita à etapa em execução (decisão do usuário em 2026-11-28, cadeia automática de lotes): na conferência de cada etapa, o planejador confere caminhos, nomes de módulos, APIs públicas e convenções registrados nos handoffs de M0 a M9 e nas notas de tema do brain, ajusta a etapa ao código e registra o ajuste no handoff, sem parar. Não há sincronização do roadmap inteiro antes da primeira etapa.
 
