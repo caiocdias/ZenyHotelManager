@@ -22,8 +22,8 @@ import java.util.UUID
 /**
  * As etapas reais `card-pre-authorizations` (600) e `occupied-rooms-dirty` (700, RN-09) do M6 E11: a UH ocupada vira
  * Suja com a origem do fechamento e a vaga fica como está; a UH vaga entre a leitura e o item não gera pendência; a
- * etapa das pré-autorizações é "não aplicável" até o M7. Cada teste termina com [EndOfDayTestRuns.settle] e afirma só
- * sobre os próprios dados.
+ * etapa das pré-autorizações termina `DONE` com pendência ou "não aplicável" sem (M7 E28). Cada teste termina com
+ * [EndOfDayTestRuns.settle] e afirma só sobre os próprios dados.
  */
 @EndOfDayIntegrationTest
 @Import(EndOfDayRealStepsTestConfiguration::class)
@@ -82,11 +82,13 @@ class RoomsAndPreAuthorizationStepsTest(
     }
 
     @Test
-    fun `the pre-authorization step records not applicable`() {
+    fun `the pre-authorization step completes and is not applicable exactly when it raised no issue`() {
         try {
             val run = EndOfDayTestRuns.closeCurrentDate(context)
 
-            stepOf(run, "card-pre-authorizations") shouldBe ("COMPLETED" to "NOT_APPLICABLE")
+            val raised = cardIssueCount(run)
+            stepOf(run, "card-pre-authorizations") shouldBe
+                ("COMPLETED" to if (raised == 0) "NOT_APPLICABLE" else "DONE")
         } finally {
             EndOfDayTestRuns.settle(context)
         }
@@ -120,6 +122,15 @@ class RoomsAndPreAuthorizationStepsTest(
             .param("id", run.value)
             .param("name", name)
             .query { rs, _ -> rs.getString("status") to rs.getString("result") }
+            .single()
+
+    private fun cardIssueCount(run: EndOfDayRunId): Int =
+        jdbc
+            .sql(
+                "SELECT count(*) FROM endofday.run_issue WHERE run_id = :id " +
+                    "AND step_name = 'card-pre-authorizations' AND kind LIKE 'CARD\\_%'",
+            ).param("id", run.value)
+            .query(Int::class.java)
             .single()
 
     private fun issueCount(run: EndOfDayRunId): Int =
