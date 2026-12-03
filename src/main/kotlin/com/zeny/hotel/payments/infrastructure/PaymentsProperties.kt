@@ -3,6 +3,7 @@ package com.zeny.hotel.payments.infrastructure
 import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.PaymentProviderEnvironment
 import com.zeny.hotel.payments.application.PixWebhooks
+import com.zeny.hotel.payments.application.ProviderTransactionKind
 import com.zeny.hotel.payments.domain.PaymentRetryPolicy
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
@@ -10,6 +11,8 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import java.net.URI
 import java.time.Duration
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executor
 import java.util.concurrent.ThreadPoolExecutor
@@ -34,6 +37,8 @@ import java.util.concurrent.TimeUnit
  *   intenção, as margens da expiração e o job de verificação.
  * - [cardTokens]: o token de cartão para garantia (E20): a retenção depois da validade e depois do fim do dono, e o
  *   job do expurgo.
+ * - [reconciliation]: a conciliação de pagamentos (E05): os formatos de extrato CSV, a tolerância da borda do período
+ *   e o prazo da leitura pela porta.
  */
 @ConfigurationProperties("zeny.payments")
 data class PaymentsProperties(
@@ -47,7 +52,134 @@ data class PaymentsProperties(
     val tef: Tef = Tef(),
     val smartPos: SmartPos = SmartPos(),
     val cardTokens: CardTokenSettings = CardTokenSettings(),
+    val reconciliation: Reconciliation = Reconciliation(),
 ) {
+    /**
+     * A conciliação de pagamentos (`zeny.payments.reconciliation`, D2 a D4 da E05 do M7): [statementFormats] são os
+     * formatos de extrato CSV pelo nome (`[a-z][a-z0-9-]{0,31}`; o `default` sempre existe); [edgeTolerance] estende a
+     * janela do período nos dois lados para casar o que cruza a virada do dia, de zero a 2 horas; [readDeadline] é o
+     * prazo total da leitura pela porta, somando as páginas, de 5 segundos a 5 minutos. Valores fora disso derrubam
+     * o boot.
+     */
+    data class Reconciliation(
+        val statementFormats: Map<String, StatementFormat> = mapOf(DEFAULT_FORMAT to StatementFormat()),
+        val edgeTolerance: Duration = DEFAULT_EDGE_TOLERANCE,
+        val readDeadline: Duration = DEFAULT_READ_DEADLINE,
+        val daily: Daily = Daily(),
+    ) {
+        /**
+         * O job diário opcional (`zeny.payments.reconciliation.daily`, D10): [enabled] liga (padrão desligado); [time]
+         * é a hora local do hotel a partir da qual ele concilia o dia anterior; [interval] e [initialDelay] são a
+         * cadência do gatilho (de 1 minuto a 1 hora).
+         */
+        data class Daily(
+            val enabled: Boolean = false,
+            val time: LocalTime = DEFAULT_TIME,
+            val interval: Duration = DEFAULT_INTERVAL,
+            val initialDelay: Duration = DEFAULT_INITIAL_DELAY,
+        ) {
+            init {
+                require(interval in MIN_INTERVAL..MAX_INTERVAL) {
+                    "zeny.payments.reconciliation.daily.interval vai de PT1M a PT1H"
+                }
+            }
+
+            private companion object {
+                val DEFAULT_TIME: LocalTime = LocalTime.parse("06:30")
+                val DEFAULT_INTERVAL: Duration = Duration.ofMinutes(15)
+                val DEFAULT_INITIAL_DELAY: Duration = Duration.ofMinutes(5)
+                val MIN_INTERVAL: Duration = Duration.ofMinutes(1)
+                val MAX_INTERVAL: Duration = Duration.ofHours(1)
+            }
+        }
+
+        init {
+            require(edgeTolerance in Duration.ZERO..MAX_EDGE_TOLERANCE) {
+                "zeny.payments.reconciliation.edge-tolerance vai de PT0S a PT2H"
+            }
+            require(readDeadline in MIN_READ_DEADLINE..MAX_READ_DEADLINE) {
+                "zeny.payments.reconciliation.read-deadline vai de PT5S a PT5M"
+            }
+            require(DEFAULT_FORMAT in statementFormats) {
+                "zeny.payments.reconciliation.statement-formats precisa do formato $DEFAULT_FORMAT"
+            }
+            statementFormats.keys.forEach {
+                require(FORMAT_NAME.matches(it)) {
+                    "zeny.payments.reconciliation.statement-formats: nome de formato fora do padrão"
+                }
+            }
+        }
+
+        companion object {
+            const val DEFAULT_FORMAT = "default"
+            private val FORMAT_NAME = Regex("^[a-z][a-z0-9-]{0,31}$")
+            private val DEFAULT_EDGE_TOLERANCE: Duration = Duration.ofMinutes(15)
+            private val MAX_EDGE_TOLERANCE: Duration = Duration.ofHours(2)
+            private val DEFAULT_READ_DEADLINE: Duration = Duration.ofSeconds(60)
+            private val MIN_READ_DEADLINE: Duration = Duration.ofSeconds(5)
+            private val MAX_READ_DEADLINE: Duration = Duration.ofMinutes(5)
+        }
+    }
+
+    /**
+     * Um formato de extrato CSV (`zeny.payments.reconciliation.statement-formats.<nome>`, D3 da E05 do M7): o
+     * [delimiter] (`,` ou `;`), o cabeçalho obrigatório e as colunas pelo nome nele. O tipo vem da coluna [kind]
+     * (padrão `kind`) ou do [fixedKind] (nunca os dois); [reference], [amount] e [occurredAt] são obrigatórias e
+     * [ourReference], [terminal] e [authorization] opcionais. [decimalSeparator] é `.` ou `,` (sem separador de
+     * milhar). [occurredAtPattern] é um `DateTimeFormatter`; sem ele, o horário é ISO-8601 com deslocamento; um padrão
+     * sem deslocamento é lido no fuso do hotel. O filtro de linhas ([rowFilterColumn] e [rowFilterValues], só juntos)
+     * deixa fora do escopo a linha cujo valor na coluna não está na lista.
+     */
+    data class StatementFormat(
+        val delimiter: String = ",",
+        val kind: String? = null,
+        val fixedKind: ProviderTransactionKind? = null,
+        val reference: String = "reference",
+        val amount: String = "amount",
+        val occurredAt: String = "occurredAt",
+        val ourReference: String? = null,
+        val terminal: String? = null,
+        val authorization: String? = null,
+        val decimalSeparator: String = ".",
+        val occurredAtPattern: String? = null,
+        val rowFilterColumn: String? = null,
+        val rowFilterValues: Set<String> = emptySet(),
+    ) {
+        init {
+            require(delimiter == "," || delimiter == ";") { "statement-formats: delimiter é , ou ;" }
+            require(decimalSeparator == "." || decimalSeparator == ",") {
+                "statement-formats: decimal-separator é . ou ,"
+            }
+            require(!(delimiter == "," && decimalSeparator == ",")) {
+                "statement-formats: delimiter e decimal-separator não podem ser , ao mesmo tempo"
+            }
+            require(kind == null || fixedKind == null) { "statement-formats: kind e fixed-kind são excludentes" }
+            require(
+                listOfNotNull(kindColumn, reference, amount, occurredAt, ourReference, terminal, authorization)
+                    .all { it.isNotBlank() && delimiter !in it },
+            ) { "statement-formats: nome de coluna inválido" }
+            require((rowFilterColumn == null) == rowFilterValues.isEmpty()) {
+                "statement-formats: row-filter-column e row-filter-values vêm juntos"
+            }
+            require(rowFilterColumn == null || rowFilterColumn.isNotBlank()) {
+                "statement-formats: row-filter-column vazio"
+            }
+            requireNotNull(timeFormatter) { "statement-formats: occurred-at-pattern inválido" }
+        }
+
+        /** A coluna do tipo, ou `null` com [fixedKind]. */
+        val kindColumn: String? get() = if (fixedKind == null) kind ?: "kind" else null
+
+        /** O formatador do horário; `null` só se o padrão for inválido (o boot recusa). */
+        val timeFormatter: DateTimeFormatter?
+            get() =
+                if (occurredAtPattern == null) {
+                    DateTimeFormatter.ISO_OFFSET_DATE_TIME
+                } else {
+                    runCatching { DateTimeFormatter.ofPattern(occurredAtPattern) }.getOrNull()
+                }
+    }
+
     /**
      * O token de cartão para garantia (`zeny.payments.card-tokens`, D3 da E20 do M7): [retention] é quanto o token
      * ativo fica depois do fim da validade do cartão (o fim do mês, no fuso do hotel) antes de ser expurgado (o teto da

@@ -113,12 +113,17 @@ class JdbcCardTransactionStore(
             getObject("reported_by", UUID::class.java)?.let(::UserId),
             checkNotNull(getObject("reported_at", OffsetDateTime::class.java)).toInstant(),
             getString("provider_payment_id"),
+            getObject("reconciled_at", OffsetDateTime::class.java)?.toInstant(),
         )
 
     private companion object {
         const val SELECT =
             "SELECT id, intent_id, mode, kind, source, terminal_id, acquirer, nsu, authorization_code, brand, last4, " +
-                "amount, result, outcome, decline_code, reported_by, reported_at, provider_payment_id " +
+                "amount, result, outcome, decline_code, reported_by, reported_at, provider_payment_id, " +
+                // A primeira execução da conciliação que casou a venda (D8 da E05 do M7), na mesma consulta.
+                "(SELECT min(r.executed_at) FROM payments.reconciliation_item m " +
+                "JOIN payments.reconciliation_run r ON r.id = m.run_id " +
+                "WHERE m.card_transaction_id = card_transaction.id AND m.result = 'MATCHED') AS reconciled_at " +
                 "FROM payments.card_transaction"
     }
 }

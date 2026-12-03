@@ -131,4 +131,31 @@ object PaymentsErrorCodes {
 
     /** 422: o valor da captura passa do pré-autorizado. */
     val CARD_CAPTURE_EXCEEDS_AUTHORIZED = ErrorCode("CARD_CAPTURE_EXCEEDS_AUTHORIZED")
+
+    /**
+     * 422: a conciliação pela porta de um provedor que não dá as transações (o `MANUAL`, o `TEF`) ou que está sem
+     * conexão (desligado ou sem credencial).
+     */
+    val RECONCILIATION_SOURCE_UNAVAILABLE = ErrorCode("RECONCILIATION_SOURCE_UNAVAILABLE")
+
+    /** 502: a leitura das transações no provedor falhou ou estourou o prazo; nada foi gravado. */
+    val RECONCILIATION_SOURCE_FAILED = ErrorCode("RECONCILIATION_SOURCE_FAILED")
+
+    /**
+     * 400: o extrato CSV foi recusado inteiro (formato desconhecido, cabeçalho, linha inválida, tamanho ou célula com
+     * cara de número de cartão), com a lista de linhas e motivos fixos, nunca o conteúdo de uma célula.
+     */
+    val RECONCILIATION_STATEMENT_INVALID = ErrorCode("RECONCILIATION_STATEMENT_INVALID")
+
+    /** 422: resolver um item casado (`MATCHED`), que não é divergência. */
+    val RECONCILIATION_ITEM_NOT_DIVERGENT = ErrorCode("RECONCILIATION_ITEM_NOT_DIVERGENT")
+
+    /**
+     * 409: a divergência já foi resolvida (inclusive pela corrida de duas resoluções). Para quem repetiu o próprio
+     * pedido, equivale a concluída.
+     */
+    val RECONCILIATION_DIVERGENCE_ALREADY_RESOLVED = ErrorCode("RECONCILIATION_DIVERGENCE_ALREADY_RESOLVED")
+
+    /** 404: a execução ou o item da conciliação não existe. */
+    val RECONCILIATION_NOT_FOUND = ErrorCode("RECONCILIATION_NOT_FOUND")
 }

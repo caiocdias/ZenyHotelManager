@@ -1,6 +1,6 @@
 # Roadmap — M7 Pagamentos integrados e fiscal
 
-> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-03
+> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-03 (H22: E05 dividida, E29 nova)
 >
 > Marco 7 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · anterior: [M6 — Operação diária e fechamento](roadmap-m6-operacao-fechamento.md) · próximo: [M8 — Restaurante, distribuição e inauguração](roadmap-m8-restaurante-distribuicao.md)
 >
@@ -93,6 +93,7 @@ Integrar os meios de pagamento e a emissão fiscal ao servidor: cobrança Pix co
 | H19 | **Decidida pelo orquestrador em 2026-11-30, por delegação do usuário** (nono lote, cadeia automática; intervenção humana só para arquitetura), opção recomendada: a E24 foi **dividida por modo**. A E24 fica com o **Smart POS** (cancelar a order na porta do terminal e no `FAKE_PSP`, a order da intenção vencida cancelada no terminal, o estorno da venda Smart POS pela operação do adquirente com verificação pela consulta, o estorno pela conta com aprovação no pedido de reembolso integrado da E17, a regra da H14 c para o Smart POS e as notas obrigatórias da E22 no contrato); a etapa nova **E25** fica com o estorno da venda **TEF** reportado pelo cliente em duas fases (H14 a), pela conta com aprovação, e a H14 c para o TEF. A E04 e a E10 passam a depender também da E25. Motivo: a conferência no código mostrou cerca de cinco fatias (cancelamento da order e vencimento; estorno Smart POS na porta, no pedido e na verificação; estorno TEF reportado em duas fases no `payments`; `billing` para os dois modos; contrato), acima do teto de 3 (mesma razão da H9 à H18). Os dois modos de estorno não compartilham mecanismo no `payments` (o Smart POS é escrita no provedor pela order; o TEF é reporte do cliente pelo NSU), então a divisão por modo não repete código, ao contrário do caso que a H13 descartou. Alternativa descartada: dividir por camada (`payments` × `billing`), que deixaria o critério `403 APPROVAL_REQUIRED` sem caminho ponta a ponta na primeira etapa. | Só muda a organização; revisável pelo usuário. | E24, E25, E04, E10 |
 | H20 | **Decidida pelo orquestrador em 2026-12-01, por delegação do usuário** (décimo primeiro lote, cadeia automática; intervenção humana só para arquitetura), opção recomendada: a E23 foi **dividida**. A E23 fica com a pré-autorização no **Smart POS** (a operação de pré-autorizar na porta do terminal e no `FAKE_PSP`, a pré-autorização da E19 no modo `SMART_POS` enviada pelos pedidos da E14, a verificação pela consulta com polling e webhook, o vencimento da pendente com a order cancelada no terminal pela operação da E24 e o resultado incerto de cada uma conciliado pela consulta); a etapa nova **E26** fica com o fim da pré-autorização no Smart POS: a captura total ou parcial (a operação de capturar na porta e no `FAKE_PSP`, a intenção de captura ligada à pré-autorização como na E19, o `PaymentSucceeded` do capturado, a sobra liberada, a captura acima do autorizado com o mesmo erro da E19) e a liberação sem captura pela operação de cancelar a order. A E04 e a E10 passam a depender também da E26. Motivo: a conferência no código mostrou cerca de cinco fatias (porta e `FAKE_PSP` da pré-autorização; dono do pedido e envio; verificação, webhook e vencimento; porta e `FAKE_PSP` da captura; captura no `payments`; liberação), recontadas por arquivo no planejamento da E23, acima do teto de 3 (mesma razão da H9 à H19). A API Orders do adquirente de referência (Mercado Pago Point) não documenta pré-autorização nem captura manual para `type: point` (conferido em 2026-12-01): a porta fica neutra, o `FAKE_PSP` segue o padrão de captura manual das Orders online e a E10 confere. Alternativa descartada: dividir por camada de porta × `payments`, que deixaria a primeira etapa sem caminho ponta a ponta. | Só muda a organização; revisável pelo usuário. | E23, E26, E04, E10 |
 | H21 | **Decidida pelo orquestrador em 2026-12-01, por delegação do usuário** (décimo segundo lote, cadeia automática; intervenção humana só para arquitetura), opção recomendada: a E04 foi **dividida em três**. A E04 fica com a **caução por cartão integrada na conta** (`billing`): a pré-autorização TEF ou Smart POS do `payments` pedida na conta e vinculada a ela, o reporte TEF pela conta, a captura total ou parcial registrada como recebimento no turno da H4 (ou "a alocar") e a liberação sem captura, e o critério do reembolso com aprovação; a etapa nova **E27** fica com o `frontdesk` (check-in que oferece a caução integrada, check-out que captura só o saldo devido e libera a sobra) e com a caução Pix (cobrança seguida da devolução do excedente); a etapa nova **E28** fica com a renovação na etapa 600 do fechamento, com alerta em falha. O gate E12 passa a depender também da E27 e da E28. Motivo: a conferência no código mostrou cerca de seis fatias (o vínculo da pré-autorização na conta com o reporte TEF; a captura pela conta com o recebimento da H4; a liberação nos dois modos; o check-in e o check-out no `frontdesk`; a caução Pix; a renovação no fechamento com o alerta), acima do teto de 3 (mesma razão da H9 à H20). Alternativa descartada: dividir em duas (`billing` × `frontdesk` com a renovação), que deixaria a segunda com quatro fatias. | Só muda a organização; revisável pelo usuário. | E04, E27, E28, E12 |
+| H22 | **Decidida pelo orquestrador em 2026-12-03, por delegação do usuário** (cadeia automática de lotes; intervenção humana só para arquitetura), opção recomendada: a E05 foi **dividida**. A E05 fica com o **núcleo da conciliação**, como a seção dela o descreve: as transações do período pela porta (`TransactionSource` no `FAKE_PSP`) ou por extrato CSV com mapeamento configurável, a execução por período e provedor no fuso do hotel com o resultado gravado, os quatro tipos de divergência, a venda TEF casada marcada como conferida, a consulta e a resolução manual com motivo e trilha, e o job diário opcional com alerta. A etapa nova **E29** fica com as notas "E05" que os handoffs da E01 à E28 acumularam e que mudam estado de intenção, pré-autorização ou pedido: as intenções seguras (Pix `AMOUNT_MISMATCH`/`DUPLICATE_END_TO_END_ID`, Smart POS `MISMATCH`/`UNKNOWN_STATE`/`ORDER_NOT_RECORDED`) e as pré-autorizações seguras, o `PAID_AFTER_EXPIRY`, as divergências gravadas (`ConfirmationDiscrepancy`, `CARD_APPROVED_AFTER_FINAL`, `card_authorization_report` e `tef_refund_report` com `DISCREPANCY`, a M-3 da E24), os pedidos `AWAITING_REFUND` parados, o estorno recusado sem caminho manual, a corrida do par terminal+NSU entre tabelas, a condição do `hold` e os N+1 das listas. O gate E12 passa a depender também da E29. Motivo: a E05 original somava as quatro fatias do núcleo mais cerca de quatro de resolução (contadas pelas notas "E05" de 13 handoffs), acima do teto de 3 (mesma razão da H9 à H21). Na E05, essas situações já aparecem como divergência da execução (transação sem pagamento ou pagamento sem transação); o que muda o estado delas fica com a E29, que reconta e divide de novo se precisar. Alternativa descartada: E05 inteira, com cerca de oito fatias. | Só muda a organização; revisável pelo usuário. | E05, E29, E12 |
 | D1 | Q-05: qual PSP Pix. | Sem o fornecedor não há credenciais nem documentação para o adaptador real. | E09 (bloqueada) |
 | D2 | Q-05 e Q-13: adquirente e modo de cartão (TEF com biblioteca no cliente ou Smart POS com API em nuvem). | Define qual fluxo de cartão vai para produção e o adaptador real. | E10 (bloqueada) |
 | D3 | Q-05, Q-02 e Q-03: middleware fiscal, regime tributário, município (emissor nacional ou próprio, ISS, taxa de turismo). | Sem eles não há homologação de NFS-e/NFC-e nem validação do arredondamento (RN-02). | E11 (bloqueada) |
@@ -209,7 +210,8 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E04 | Caução por cartão integrada na conta | #concluida | E02, E03, E15, E16, E17, E18, E19, E22, E23, E24, E25, E26 | Pré-autorização TEF ou Smart POS pedida na conta, captura registrada no turno (H4) e liberação, reembolso com aprovação (H21) |
 | E27 | Caução no check-in e no check-out, e caução Pix | #concluida | E04 | Check-in com caução integrada, check-out que captura o saldo devido e libera a sobra, caução Pix com devolução do excedente (H21) |
 | E28 | Renovação da caução no fechamento do dia | #concluida | E04 | Etapa 600 do fechamento com as cauções perto do vencimento, idempotente, com alerta em falha (H21) |
-| E05 | Conciliação de pagamentos | #pendente | E02, E03, E18, E22 | Transações do provedor × pagamentos, com divergências destacadas |
+| E05 | Conciliação de pagamentos | #concluida | E02, E03, E18, E22 | Transações do provedor (porta ou extrato CSV) × pagamentos, com divergências destacadas, TEF conferido e resolução manual (H22) |
+| E29 | Resolução das intenções seguras e das divergências herdadas | #pendente | E05 | Intenções e pré-autorizações seguras, divergências gravadas desde a E02 e pedidos parados resolvidos a partir da conciliação (H22) |
 
 **Fiscal**
 
@@ -231,7 +233,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
-| E12 | Gate do marco M7 | #pendente | E04, E05, E09, E10, E11, E13, E20, E27, E28 | Definição global de pronto verificada ponta a ponta em homologação |
+| E12 | Gate do marco M7 | #pendente | E04, E05, E09, E10, E11, E13, E20, E27, E28, E29 | Definição global de pronto verificada ponta a ponta em homologação |
 
 ---
 
@@ -1746,7 +1748,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E05 — Conciliação de pagamentos — #pendente
+## E05 — Conciliação de pagamentos — #concluida
 
 **Objetivo:** confrontar as transações informadas pelo provedor com os pagamentos registrados (RF-PAG-05) e destacar divergências: pagamento sem transação, transação sem pagamento, valor diferente e TEF "não verificado" sem correspondência.
 
@@ -1765,12 +1767,12 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Critérios de aceite:**
 
-- [ ] Testes cobrem os quatro tipos de divergência com dados falsos.
-- [ ] Pagamento TEF com transação correspondente passa a "verificado".
-- [ ] A importação de CSV produz o mesmo resultado que a consulta pela porta para o mesmo conjunto de transações (teste).
-- [ ] Transações perto da meia-noite são comparadas no fuso do hotel, sem falso positivo (teste).
-- [ ] Resolução manual exige motivo, é auditada e não altera o pagamento original.
-- [ ] Build, testes e verificação do contrato oficiais passam.
+- [x] Testes cobrem os quatro tipos de divergência com dados falsos.
+- [x] Pagamento TEF com transação correspondente passa a "verificado".
+- [x] A importação de CSV produz o mesmo resultado que a consulta pela porta para o mesmo conjunto de transações (teste).
+- [x] Transações perto da meia-noite são comparadas no fuso do hotel, sem falso positivo (teste).
+- [x] Resolução manual exige motivo, é auditada e não altera o pagamento original.
+- [x] Build, testes e verificação do contrato oficiais passam.
 
 **Validação obrigatória:**
 
@@ -1789,6 +1791,84 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 **Riscos e mitigação:**
 
 - Formato do extrato depende do fornecedor: importação de CSV com mapeamento configurável, revisada em E09 e E10.
+
+**Evidências e handoff:**
+
+- **Estado em 2026-12-03:** `#concluida` no décimo sexto lote do M7 (cadeia automática, sessão não interativa, uma etapa), com dívida (abaixo).
+- **Ajuste na conferência (H22):** a E05 foi dividida; o núcleo da conciliação ficou aqui e as notas "E05" dos handoffs da E01 à E28 que mudam estado de intenção, pré-autorização ou pedido foram para a etapa nova E29. Nesta etapa essas situações já aparecem como divergência da execução.
+- Plano: `docs/superpowers/plans/2026-12-03-m7-pagamentos-fiscal-e05.md`, 3 fatias, nenhuma crítica; `Riscos:` autorização, dado pessoal (PAN no extrato), valor monetário, migração, concorrência e entrada externa. Revisão de arquitetura (`revisor-arquitetura`, opus, rodada 0): **bloqueado** por 1 Crítico (C1: a `divergence_key` do lado do provedor colidia entre adquirentes e entre NSUs reutilizados) e 9 Importantes, todos aplicados no plano sem re-revisão (**corrigido sem re-revisão**): chave v1 com adquirente e data local; Pix pelo endToEndId; Smart POS pelo aprovado no período; desempate do TEF; D11 registrada; cursor; `text/csv` em memória; job por gatilho frequente; prazo total e `correlationRef`.
+- Commits (`7b7a3ce..fd91d12` e o commit de fechamento):
+  - roadmap e plano: `092d496`, `0674555`, `e358d31`;
+  - Task 1 (fontes: `TransactionSource` no `FAKE_PSP` com `GET /pix` e pesquisa de pagamentos paginados, `StatementCsvParser` com formatos configuráveis e guarda de PAN em toda célula): `04fc3fb`;
+  - Task 2 (`ReconciliationService`, migração `payments/V2026_12_03_1000__create_reconciliations.sql` com três tabelas *append-only*, `reconciledAt` e `CardVerification.RECONCILED`): `e479b74`;
+  - Task 3 (seis endpoints em `/api/v1/payments/reconciliations`, permissão `payments.reconciliation.manage`, resolução auditada, `ReconciliationJob` `payments-reconciliation-daily`, ARCHITECTURE §3.1, §12.2 "Conciliação (M7 E05)" e §13): `dc23a84`;
+  - fim da etapa: `019dfa2` (correção do gate, só testes), `1d89bce` (testador), `b2f6301` (correção da revisão final), `fd91d12` (testador, teste contestado).
+- Revisão final (`7b7a3ce..019dfa2`, `revisor-seguranca`, opus): **aprovado com ressalvas**, 0 Crítico, 5 Importantes, 5 Menores. I1 (referência de cartão com 13+ dígitos dava 500 pelo `CHECK`, e o job parava a data sem alerta), I2 (`acquirer` com 13+ dígitos ou PAN dava 500), I3 (`provider` do extrato não conferido nem guardado contra PAN), I4 (motivo com espaços dava 500) e I5 (`POST …/statements` sem `requestBody` no contrato) corrigidos em `b2f6301`, conferidos pelo orquestrador no diff (sem Crítico, sem re-revisão); M1, M2, M3 e M5 corrigidos; M4 nas notas da E29.
+- Testador de etapa (opus, effort high): 10 testes novos (`StatementCsvParserAttackTest`, `ReconciliationHardeningTest`, `ReconciliationPortHardeningTest`); 3 defeitos de produção, os mesmos I1, I2 e I4, corrigidos no código; um teste contestado (extrato com `FAKE_PSP` desligado) corrigido por ele em `fd91d12`. Não atacou: o job concorrendo com a execução manual, a meia-noite além dos testes existentes, PAN no cabeçalho do CSV.
+- Verificação mecânica (`check_test_integrity.py --base 7b7a3ce`): exit 1, um apontamento justificado pela revisora (`ASSERCAO_REMOVIDA` em `PaymentProvidersSelectionTest`: `transactions(fake)` deixou de ser nulo e a asserção virou `shouldNotBeNull().code shouldBe fake`). Por fatia e na correção: exit 0.
+- Scanner: `osv-scanner scan source -L gradle.lockfile -L buildscript-gradle.lockfile` → 430 + 74 pacotes, "No issues found"; a etapa não muda dependências (o `settings-gradle.lockfile` não tem extrator no osv-scanner).
+- Gate: construção em `dc23a84` vermelho (6440 testes, 3 falhas: a lista de campos `card*` do teste de PAN sem o `cardTransactionId`, o teste da janela ancorado na data operacional do banco compartilhado e o `FnrhIntegrationLogAttackTest`, que passou isolado duas vezes e no gate seguinte), corrigido; `019dfa2` verde (6440, 0 falhas); **pós-correção em `fd91d12`: `./gradlew build` BUILD SUCCESSFUL in 27m 45s, 6456 testes, 0 falhas; `check-api-breaking.sh main`: "Nenhuma mudança incompatível (nível ERR) em /api/v1"**. Migração acima da maior da `main` (`billing/V2026_12_01_1600`); a `main` não andou desde `7b7a3ce`; o commit de fechamento só acrescenta docs.
+- Critérios verificados: (1) `ReconciliationClassificationTest` (os quatro tipos, casado, ambíguo, desempate e chave por adquirente e data); (2) `ReconciliationTefVerificationTest` (reporte TEF real, `reconciledAt` e `RECONCILED` no recebimento do `billing`, `card_transaction` intacta); (3) `StatementEquivalenceTest` e `ReconciliationSourceEquivalenceTest`; (4) `ReconciliationMidnightTest` (23:58 × 00:01 em `America/Sao_Paulo`, sem falso positivo nem `MATCHED` duplicado); (5) `ReconciliationResolutionTest` e `ReconciliationReviewFixesTest` (motivo obrigatório e aparado, trilha `payments.reconciliation.resolve`, intenção, venda e pagamento iguais antes e depois, `409` na corrida); (6) gate pós-correção e breaking check.
+- **Dívida** (abertos):
+  - `src/test/kotlin/com/zeny/hotel/architecture/CardNumberGuardArchitectureTest.kt`: a guarda de PAN só cobre `@RequestBody`; estendê-la aos `@RequestParam` `String` do `payments` exige `@NoCardNumber` no `format` de `ReconciliationController.runFromStatement` (o testador a escreveu e reverteu por isso). O `acquirer` fica como exceção explícita (recusado pelo serviço com `400 VALIDATION_FAILED`).
+  - O prazo total da leitura pela porta é conferido ao fim de cada página: uma página lenta passa do prazo por até um `read-timeout` (20 s).
+- Decisões para o usuário (tomadas pela opção recomendada e revisáveis):
+  - **H22 (divisão):** E05 com o núcleo; E29 com a resolução das intenções seguras e das divergências herdadas.
+  - **D11:** "pagamento registrado" é a intenção `SUCCEEDED` do `payments`, não o `billing.payment` (a §3.1 proíbe `payments → billing`); o evento abandonado no outbox ou recusado pelo `billing` sai `MATCHED`.
+  - **Regra do par:** o par pertence à janela estrita do instante do nosso lado (no Smart POS, o `reported_at`); a confirmação Smart POS atrasada perto da meia-noite pode apontar nos dois dias.
+  - **Referências de cartão:** id Smart POS com 13+ dígitos aceito (como `card_transaction.provider_payment_id`); só o NSU do TEF limitado a 12 dígitos.
+  - **Alerta:** `notifications.integration-failure` também para divergência (um tipo próprio exigiria mexer no catálogo do `notifications`).
+  - **Sem `Idempotency-Key`** nas execuções (só leem e gravam resultado interno) e `404 RECONCILIATION_NOT_FOUND` acrescentado.
+- Notas para a próxima etapa:
+  - **E29:** a resolução da E05 é só ciência com motivo e não encerra intenção segura; tratar a intenção `SUCCEEDED` sem pagamento no `billing` (evento abandonado ou recusado, D11); ligar as divergências gravadas desde a E02 ao item da conciliação pelo `provider_our_reference` (txid ou `external_reference`).
+  - **E09/E10:** conferir o formato real de `GET /pix` e da pesquisa de pagamentos do adquirente (o falso fixou o protocolo em `docs/payments/provider-port-matrix.md`) e os formatos de extrato.
+  - Maior migração da branch: `payments/V2026_12_03_1000__create_reconciliations.sql`.
+  - Captura do brain: `00 Inbox/2026-12-03 - ZenyHotelManager - atualização m7-pagamentos-fiscal E05 - 767badc0.md`.
+
+---
+
+## E29 — Resolução das intenções seguras e das divergências herdadas — #pendente
+
+**Objetivo:** dar caminho, a partir da conciliação da E05, a tudo o que os handoffs da E01 à E28 deixaram "para a E05" e que muda o estado de uma intenção, de uma pré-autorização ou de um pedido: resolver as intenções e pré-autorizações seguras, as divergências gravadas e os pedidos parados, com motivo, trilha e sem alterar o registro original (RN-03).
+
+**Por que agora:** nasceu da divisão da E05 (H22). Sem ela, uma intenção segura fica `PENDING` para sempre, segura o acerto e o encerramento da conta (R9 da E04, E27) e aparece todo dia no fechamento (E28).
+
+**Dependências:** E05.
+
+**Escopo:**
+
+- Intenções seguras: Pix com `AMOUNT_MISMATCH` ou `DUPLICATE_END_TO_END_ID` (E02) e Smart POS com `MISMATCH`, `UNKNOWN_STATE` ou `ORDER_NOT_RECORDED` (E18, E22, E24); pré-autorizações seguras (E23, E26), inclusive com captura ou liberação pendente e a Smart POS vencida que segura valor (`CARD_AUTHORIZATION_EXPIRED_HOLDING`, E28).
+- Divergências gravadas: `ConfirmationDiscrepancy` (deduplicação, `Failed` sobre `SUCCEEDED`, E01), `PAID_AFTER_EXPIRY` (E02, E15), `CARD_APPROVED_AFTER_FINAL` (E03, E19, E26), o aprovado contraditório a uma recusa (E03), `card_authorization_report` e `tef_refund_report` com `DISCREPANCY` (E19, E23, E25), a M-3 da E24; ligadas ao item da conciliação da E05 que as achou.
+- Pedidos parados: `AWAITING_REFUND` com o pedido ao provedor `FAILED`/`DISMISSED` (E17), `AWAITING_PAYMENT` de cartão com a intenção vencida (E03), e o estorno recusado pelo provedor sem caminho manual (E24, E25).
+- Corrida do par terminal+NSU entre `card_transaction`, `card_authorization_report` e `tef_refund_report` (E19, E25); `UPDATE` do `hold` condicionado ao pedido esgotado (E22); N+1 das listas de pagamentos e de pedidos (E03, E15, E17, E22); `PixChargeView.held` sem valor padrão (E15).
+
+**Fora de escopo:** o núcleo da conciliação (E05); adaptadores reais (E09, E10).
+
+**Critérios de aceite:**
+
+- [ ] Cada intenção e pré-autorização segura tem um caminho de resolução (confirmar com a prova da conciliação ou encerrar), com aprovação de superior quando mexe em dinheiro, motivo e trilha, e deixa de segurar o acerto, o encerramento e o fechamento (testes).
+- [ ] Cada divergência gravada listada no escopo aparece ligada à conciliação e tem resolução com motivo e trilha, sem alterar o registro original (testes).
+- [ ] Os pedidos parados listados no escopo têm caminho de saída, inclusive o reembolso manual com a prova da recusa do provedor (testes).
+- [ ] As listas citadas no escopo não fazem uma consulta por linha (teste com contagem de consultas).
+- [ ] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- Leia as notas "E05" dos handoffs da E01, E02, E15, E17, E03, E18, E22, E19, E24, E25, E23, E26, E04, E27 e E28 e o handoff da E05.
+- Da E05 (M4 da revisão final): a resolução da E05 é só ciência e não encerra intenção segura; tratar também a intenção `SUCCEEDED` sem pagamento no `billing` (evento abandonado no outbox ou recusado, D11 da E05). A etapa provavelmente passa de 3 fatias: o planejador reconta pelo código e divide de novo se precisar (como na H9 à H22).
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Confirmar uma intenção segura às cegas registra dinheiro que não entrou: a resolução só confirma com a prova da conciliação (transação do provedor casada pela referência e pelo valor) e encerra só com a prova de que nada saiu, como a §12.
 
 **Evidências e handoff:**
 
@@ -2155,7 +2235,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** é o critério de conclusão do marco; o gate final de M8 (inauguração) exige este gate concluído.
 
-**Dependências:** E04, E05, E09, E10, E11, E13, E20 (H14 d; as demais cobrem transitivamente o resto).
+**Dependências:** E04, E05, E09, E10, E11, E13, E20 (H14 d), E29 (H22; as demais cobrem transitivamente o resto).
 
 **Escopo:**
 
@@ -2239,3 +2319,5 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-12-01 (orquestrador, décimo terceiro lote, cadeia automática): E04 `#concluida` (caução por cartão integrada na conta, no `billing`). Nenhuma tag de etapa não executada mudou.
 - 2026-12-02 (orquestrador, décimo quarto lote, cadeia automática): E27 `#concluida` (caução no check-in e no walk-in, acerto da caução antes do check-out e caução Pix com sugestão de devolução do excedente). Nenhuma tag de etapa não executada mudou.
 - 2026-12-03 (orquestrador, décimo quinto lote, cadeia automática): E28 `#concluida` com dívida (etapa 600 do fechamento aponta e avisa as cauções a vencer, sem renovar; critérios 1 e 2 ajustados). Nenhuma tag de etapa não executada mudou.
+- 2026-12-03 (orquestrador, décimo sexto lote, cadeia automática): H22 decidida por delegação do usuário: a E05 foi dividida (fica com o núcleo da conciliação) e a etapa nova E29 (resolução das intenções seguras e das divergências herdadas) criada `#pendente`; o gate E12 passa a depender dela. O M7 passa a ter 29 etapas. E05 `#em-andamento`. Nenhuma tag de etapa não executada mudou.
+- 2026-12-03 (orquestrador, décimo sexto lote, cadeia automática): E05 `#concluida` com dívida (núcleo da conciliação de pagamentos). Nenhuma tag de etapa não executada mudou.

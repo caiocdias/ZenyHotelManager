@@ -4,11 +4,14 @@ package com.zeny.hotel.payments.infrastructure.fake
 
 import com.zeny.hotel.payments.application.ProviderIds
 import com.zeny.hotel.payments.application.ProviderRefundState
+import com.zeny.hotel.payments.application.ProviderTransaction
+import com.zeny.hotel.payments.application.ProviderTransactionKind
 import com.zeny.hotel.payments.application.TerminalCaptureMode
 import com.zeny.hotel.payments.application.TerminalOperationState
 import com.zeny.hotel.payments.application.TerminalOperationStatus
 import com.zeny.hotel.payments.application.TerminalPayment
 import com.zeny.hotel.payments.application.TerminalRefund
+import com.zeny.hotel.shared.CardNumbers
 import tools.jackson.databind.JsonNode
 import java.time.Instant
 
@@ -249,5 +252,48 @@ private fun paymentOf(item: JsonNode): TerminalPayment? {
         last4 = item.get("card")?.text("last_digits")?.takeIf(LAST4::matches),
         authorizationCode = item.text("authorization_code")?.uppercase()?.takeIf(TerminalPayment::isAuthorization),
         approvedAt = approvedAt,
+    )
+}
+
+/** As situações da pesquisa de pagamentos que contam como recebidas no período: aprovadas, mesmo já estornadas. */
+private val RECEIVED_STATUSES = setOf("approved", "refunded", "charged_back")
+
+/**
+ * A página que começa em [expectedOffset] da pesquisa de pagamentos por período (`GET /v1/payments/search`,
+ * `range=date_approved`): `paging.total` e `paging.offset`, e `results[]`. Cada pagamento aprovado (`approved`,
+ * `refunded` ou `charged_back`) vira uma transação com o `transaction_amount` original, o `date_approved` e o id
+ * (nunca com cara de número de cartão); o `external_reference` é opcional. Os outros pagamentos (recusados, pendentes)
+ * não são recebidos e ficam de fora sem leitura; um pagamento sem situação, ou um aprovado fora do formato, derruba a
+ * página (`null`). O `card` nunca é lido.
+ */
+@Suppress("ReturnCount", "ComplexCondition") // cada campo fora do formato derruba a página
+internal fun paymentsSearchPageOf(
+    tree: JsonNode?,
+    expectedOffset: Int,
+    pageSize: Int,
+): TransactionPage? {
+    val paging = tree?.get("paging")
+    val total = paging?.count("total")
+    val results = tree?.get("results")?.takeIf { it.isArray }
+    if (paging == null || results == null || total == null || paging.count("offset") != expectedOffset) return null
+    val transactions =
+        results.values().mapNotNull { item ->
+            val status = item.text("status") ?: return null
+            if (status in RECEIVED_STATUSES) receivedPaymentOf(item) ?: return null else null
+        }
+    return TransactionPage(transactions, (total + pageSize - 1) / pageSize)
+}
+
+private fun receivedPaymentOf(item: JsonNode): ProviderTransaction? {
+    val id = item.text("id")?.takeIf { ProviderIds.isPaymentId(it) && !CardNumbers.looksLikeCardNumber(it) }
+    val amount = money(item.text("transaction_amount"))
+    val approvedAt = item.text("date_approved")?.let(Instant::parse)
+    if (id == null || amount == null || approvedAt == null) return null
+    return ProviderTransaction(
+        kind = ProviderTransactionKind.CARD,
+        reference = id,
+        amount = amount,
+        occurredAt = approvedAt,
+        ourReference = item.text("external_reference")?.takeIf(ProviderTransaction::isOurReference),
     )
 }

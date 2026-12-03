@@ -909,6 +909,7 @@ data class CardTransactionView(
     val declineCode: String?,
     val reportedAt: Instant,
     val providerPaymentId: String? = null,
+    val reconciledAt: Instant? = null,
 ) {
     override fun toString(): String = "CardTransactionView(id=$id, intentId=$intentId, outcome=$outcome)"
 }

@@ -183,7 +183,8 @@ data class PaymentResponse(
     @field:Schema(
         description =
             "Só no recebimento por cartão no terminal TEF: o modo, o terminal, o adquirente e a verificação da venda " +
-                "(`UNVERIFIED`: reportada pelo cliente e ainda não conciliada).",
+                "(`UNVERIFIED`: reportada pelo cliente e ainda não conciliada; `RECONCILED`: casada com a " +
+                "transação do adquirente pela conciliação).",
         nullable = true,
     )
     val card: CardResponse?,

@@ -103,11 +103,16 @@ data class CardInfo(
 
 /**
  * O cartão da venda gravada, com a situação [chargeStatus] da intenção: a venda achada pela consulta ao provedor
- * (Smart POS) é `PROVIDER_CONFIRMED`; a reportada pelo cliente (TEF), `UNVERIFIED`.
+ * (Smart POS) é `PROVIDER_CONFIRMED`; a reportada pelo cliente (TEF), `RECONCILED` se a conciliação a casou
+ * (`reconciledAt`), senão `UNVERIFIED`.
  */
 internal fun CardTransactionView.cardInfo(chargeStatus: ReceiptChargeStatus): CardInfo {
-    val byProvider = source == CardTransactionSource.PROVIDER
-    val verification = if (byProvider) CardVerification.PROVIDER_CONFIRMED else CardVerification.UNVERIFIED
+    val verification =
+        when {
+            source == CardTransactionSource.PROVIDER -> CardVerification.PROVIDER_CONFIRMED
+            reconciledAt != null -> CardVerification.RECONCILED
+            else -> CardVerification.UNVERIFIED
+        }
     return CardInfo(CardMode.valueOf(mode.name), terminalId, acquirer, verification, chargeStatus)
 }
 
