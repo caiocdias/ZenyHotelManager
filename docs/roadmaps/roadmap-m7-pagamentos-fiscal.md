@@ -1,6 +1,6 @@
 # Roadmap — M7 Pagamentos integrados e fiscal
 
-> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-02
+> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-03
 >
 > Marco 7 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · anterior: [M6 — Operação diária e fechamento](roadmap-m6-operacao-fechamento.md) · próximo: [M8 — Restaurante, distribuição e inauguração](roadmap-m8-restaurante-distribuicao.md)
 >
@@ -208,7 +208,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E26 | Captura e liberação da pré-autorização no Smart POS | #concluida | E23 | Captura total ou parcial com a sobra liberada e liberação sem captura, pela porta do terminal e pelo `FAKE_PSP` (H20) |
 | E04 | Caução por cartão integrada na conta | #concluida | E02, E03, E15, E16, E17, E18, E19, E22, E23, E24, E25, E26 | Pré-autorização TEF ou Smart POS pedida na conta, captura registrada no turno (H4) e liberação, reembolso com aprovação (H21) |
 | E27 | Caução no check-in e no check-out, e caução Pix | #concluida | E04 | Check-in com caução integrada, check-out que captura o saldo devido e libera a sobra, caução Pix com devolução do excedente (H21) |
-| E28 | Renovação da caução no fechamento do dia | #em-andamento | E04 | Etapa 600 do fechamento com as cauções perto do vencimento, idempotente, com alerta em falha (H21) |
+| E28 | Renovação da caução no fechamento do dia | #concluida | E04 | Etapa 600 do fechamento com as cauções perto do vencimento, idempotente, com alerta em falha (H21) |
 | E05 | Conciliação de pagamentos | #pendente | E02, E03, E18, E22 | Transações do provedor × pagamentos, com divergências destacadas |
 
 **Fiscal**
@@ -1674,7 +1674,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E28 — Renovação da caução no fechamento do dia — #em-andamento
+## E28 — Renovação da caução no fechamento do dia — #concluida
 
 **Objetivo:** implementar o controle de validade da caução da RF-CTA-08 no fechamento do dia: a etapa 600 trata as cauções perto do vencimento, de forma idempotente, com alerta em falha (RF-NOT-01) (H21).
 
@@ -1690,10 +1690,10 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Critérios de aceite:**
 
-- [ ] A etapa de renovação do fechamento renova pré-autorizações que vencem antes da próxima data configurada e, retomada após falha, não renova de novo as já renovadas (teste).
-- [ ] Falha na renovação gera notificação via `notifications` (RF-NOT-01).
-- [ ] `ApplicationModules.verify()` passa; toda dependência nova segue a regra por camadas e está na tabela da ARCHITECTURE §3.1.
-- [ ] Build, testes e verificação do contrato oficiais passam.
+- [x] A etapa de renovação do fechamento renova pré-autorizações que vencem antes da próxima data configurada e, retomada após falha, não renova de novo as já renovadas (teste). **Ajustado (D1 do plano, ARCHITECTURE §12.2):** o servidor não renova (TEF, Smart POS e manual exigem o cartão ou o operador); a etapa 600 aponta cada caução que vence antes do próximo fechamento mais o horizonte e, retomada após falha, não aponta de novo para a mesma data.
+- [x] Falha na renovação gera notificação via `notifications` (RF-NOT-01). **Ajustado:** cada caução a renovar vira pendência da etapa 600, avisada agrupada por `notifications.end-of-day-pending`; a falha da própria etapa já gera pendência e aviso pelo motor.
+- [x] `ApplicationModules.verify()` passa; toda dependência nova segue a regra por camadas e está na tabela da ARCHITECTURE §3.1.
+- [x] Build, testes e verificação do contrato oficiais passam.
 
 **Validação obrigatória:**
 
@@ -1717,12 +1717,32 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- **Estado em 2026-12-03:** `#concluida` no décimo quinto lote do M7 (cadeia automática, sessão não interativa, uma etapa), com dívida (abaixo).
+- **Ajuste na conferência:** os critérios 1 e 2 foram ajustados de "renova" para "aponta e avisa", como as notas da etapa previam: a §12.2 já dizia que o servidor não renova o TEF, e o Smart POS e a caução manual também exigem o cartão no terminal ou o operador.
+- Plano: `docs/superpowers/plans/2026-12-02-m7-pagamentos-fiscal-e28.md`, 2 fatias, nenhuma crítica, `Riscos:` dado pessoal ou segredo. Revisão de arquitetura **dispensada** (a §12.2 já decidia listar e alertar; sem contrato público, migração, aresta nem peça de runtime nova); a revisora final conferiu a dispensa contra o diff: válida.
+- Commits (`48eab02..130508f` e o commit de fechamento):
+  - Task 1 (`PaymentsApi.cardAuthorizationsToReview(from, to, limit)`: gravadas `AUTHORIZED` com `valid_until < to` e (`valid_until >= from` ou Smart POS), até 1000; `BillingApi.cardAuthorizationRequestsExpiring(from, to)` com `IntegratedDepositExpiry`, só tipos do `billing`): `90eb374`, `62f1e7f`;
+  - Task 2 (`CardPreAuthorizationsStep` aponta as cauções; propriedade `zeny.endofday.card-pre-authorizations.warning-horizon`, padrão `P1D`, de `PT0S` a `P30D`; ARCHITECTURE §12.2 e §13): `2d49298`;
+  - fim da etapa: `915471d`, `d732eb1` (testador), `66d87ae` (correção da revisão final), `001ee40`/`f01bc33` (relatório do testador versionado por engano e tirado do índice), `99b10ae`, `130508f` (plano).
+- O que a etapa 600 faz: janela `[agora, max(vencimento do próximo fechamento, agora) + horizonte)` (o vencimento é o `EndOfDaySchedule.dueAt` de `businessDate + 1`, com o horário do fechamento e o fuso do hotel); uma pendência por caução: `CARD_PRE_AUTHORIZATION_EXPIRING` (manual não vencida), `CARD_AUTHORIZATION_EXPIRING` (integrada `AUTHORIZED` sem liberação pedida, TEF ou Smart POS), `CARD_AUTHORIZATION_EXPIRED_HOLDING` (Smart POS vencida que ainda segura valor) e `CARD_AUTHORIZATIONS_TRUNCATED` (uma leitura atingiu o corte de 1000); referência = id opaco; mensagem só com conta (id), modo, situação e validade. `DONE` com pendência, `NOT_APPLICABLE` sem. Só lê; a falha da leitura falha a etapa e a retomada a repete.
+- Revisão final (`48eab02..d732eb1`, `revisor-seguranca`, opus): **bloqueado**, 1 Crítico, 0 Importante, 5 Menores. C1 (a janela terminava no início de `businessDate + 1` mais o horizonte e deixava de fora, todo dia, as cauções que vencem entre 00:00 e o horário do fechamento, padrão 03:00; com o fechamento atrasado, a janela ficava vazia) corrigido em `66d87ae`, com a janela ancorada no próximo fechamento; M1 (corte silencioso), M3 (teste determinístico, `CardPreAuthorizationsStepWindowTest`), M4 (teste frágil no banco compartilhado) corrigidos; M5 (plano) corrigido em `130508f`; M2 (SPEC ainda diz "renovar") vai às decisões abaixo. **Re-revisão escopada** (`d732eb1..130508f`, opus): **aprovado com ressalvas**, 0 Crítico, 1 Importante (dívida), 1 Menor (dívida), C1 fechado sem buraco entre execuções (sobreposição = o horizonte).
+- Testador de etapa (sonnet, rodado antes do gate por ruling, para ajustar no mesmo despacho dois testes seus que afirmavam a 600 sempre `NOT_APPLICABLE`): 3 testes novos (situações nunca apontadas, TEF vencida acumulada não empurra a viva do corte, pendência e aviso sem dado do cartão), nenhum defeito de produção. Não atacou: captura manual pela API, boot do contexto com horizonte inválido, concorrência.
+- Verificação mecânica (`check_test_integrity.py --base 48eab02`): exit 1, dois apontamentos justificados pela revisora: `ASSERCAO_REMOVIDA` (`raised.shouldBeEmpty()` em `RoomsAndPreAuthorizationStepsAttackTest`, contrato antigo da 600) e `DEV_TESTE_DO_TESTADOR` (`window()` do `CardPreAuthorizationsStepTest`, pedido pelo C1). Por fatia: exit 0.
+- Scanner: `osv-scanner 2.7.1 scan source -L gradle.lockfile -L buildscript-gradle.lockfile` → 504 pacotes, "No issues found"; a etapa não muda dependências.
+- Gate: construção em `f01bc33` vermelho (6351 testes, 1 falha num teste do testador ancorado no relógio de parede), corrigido; `d732eb1` verde (6351, 0 falhas, 37m 24s); **pós-correção em `130508f`: `./gradlew build` BUILD SUCCESSFUL in 35m 32s, 6360 testes, 0 falhas; `check-api-breaking.sh main`: "No changes detected"**. Nenhuma migração; a `main` não andou desde `28e69a9`; o commit de fechamento só acrescenta docs.
+- Critérios verificados: (1) `CardPreAuthorizationsStepTest` (três tipos com o motor real, borda início(D+2)+1h, retomada após falha na 600 e na 700), `CardPreAuthorizationsStepWindowTest`, `CardAuthorizationRequestsExpiringTest`, `CardAuthorizationsExpiringTest`; (2) aviso agrupado `notifications.end-of-day-pending` no `CardPreAuthorizationsStepTest`; (3) `ModularityTest` no gate, nenhuma aresta nova; (4) gate pós-correção.
+- **Dívida** (Importante e Menor da re-revisão, abertos):
+  - `src/test/kotlin/com/zeny/hotel/endofday/RoomsAndPreAuthorizationStepsAttackTest.kt:310-321` (teste do testador) ainda calcula o fim da janela pela fórmula antiga (início de `today + 1` mais `P1D`): uma caução que vença entre o fim antigo e o novo é apontada e o teste espera lista vazia; pode falhar de forma intermitente. Correção: o testador troca pelo `dueAt` e pelo `max(agora)` da etapa.
+  - `CardPreAuthorizationsStep`: o corte da leitura integrada vale antes dos filtros do `billing` (sem pedido, liberação pedida), então 1000 lidas e menos sobreviventes não sinalizam `CARD_AUTHORIZATIONS_TRUNCATED`; e `READ_LIMIT` duplica os dois `MAX_EXPIRING`. Correção: o `billing` informa o corte. Risco baixo para 30 UHs.
+- Decisões para o usuário (tomadas pela opção recomendada e revisáveis):
+  - **D1 (aponta, não renova):** a etapa 600 aponta e avisa, sem renovar; a SPEC RF-CTA-08 ("renovação no fechamento do dia") e RF-FEC-02 (passo 6) ainda dizem "renovar" (M2 da revisão): proposta, ajustar o texto da SPEC para "controle de validade, com aviso das cauções a renovar no fechamento do dia". Alternativas descartadas: renovar a manual estendendo a validade (o servidor não sabe se o adquirente estendeu); `notifications.integration-failure` por caução (não há integração que falhou).
+  - **D2 (janela e horizonte):** `zeny.endofday.card-pre-authorizations.warning-horizon` padrão `P1D` (cada caução é avisada em dois fechamentos seguidos); revisto na E10 com a validade real do adquirente.
+  - **D4 (leitura):** a TEF vencida segue gravada `AUTHORIZED` no `payments` (lida `EXPIRED`); a leitura tem limite inferior para ela não ocupar o corte; a Smart POS vencida com liberação travada (`FAILED`/`DISMISSED`) ainda acumula (raro).
+- Notas para a próxima etapa:
+  - **E05:** a Smart POS vencida que segura valor aparece todo dia como `CARD_AUTHORIZATION_EXPIRED_HOLDING` até a liberação ou a conciliação.
+  - **E10:** rever o horizonte e a validade (`pre-authorization-validity`) com o adquirente real; a renovação de verdade, se o adquirente permitir estender, entra ali.
+  - Maior migração da branch: segue `billing/V2026_12_01_1600` (a etapa não criou migração).
+  - Captura do brain: `00 Inbox/2026-12-03 - ZenyHotelManager - atualização m7-pagamentos-fiscal E28 - 48caa0e5.md`.
 
 ---
 
@@ -2218,3 +2238,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-12-01 (orquestrador, décimo terceiro lote, cadeia automática): H21 decidida por delegação do usuário: a E04 foi dividida (fica com a caução por cartão integrada na conta) e as etapas novas E27 (caução no check-in e no check-out, e caução Pix) e E28 (renovação da caução no fechamento do dia) criadas; o gate E12 passa a depender delas. O M7 passa a ter 28 etapas. E04 `#em-andamento`. Nenhuma tag de etapa não executada mudou.
 - 2026-12-01 (orquestrador, décimo terceiro lote, cadeia automática): E04 `#concluida` (caução por cartão integrada na conta, no `billing`). Nenhuma tag de etapa não executada mudou.
 - 2026-12-02 (orquestrador, décimo quarto lote, cadeia automática): E27 `#concluida` (caução no check-in e no walk-in, acerto da caução antes do check-out e caução Pix com sugestão de devolução do excedente). Nenhuma tag de etapa não executada mudou.
+- 2026-12-03 (orquestrador, décimo quinto lote, cadeia automática): E28 `#concluida` com dívida (etapa 600 do fechamento aponta e avisa as cauções a vencer, sem renovar; critérios 1 e 2 ajustados). Nenhuma tag de etapa não executada mudou.
