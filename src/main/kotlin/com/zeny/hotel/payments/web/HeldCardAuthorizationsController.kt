@@ -69,6 +69,38 @@ class HeldCardAuthorizationsController(
         @Valid page: PageParams,
     ): CursorPage<HeldCardAuthorizationResponse> = held.list(page).map(HeldCardAuthorizationResponse::of)
 
+    @PostMapping("/{authorizationId}/confirmation")
+    @Idempotent
+    @Operation(
+        operationId = "confirmPaymentHeldCardAuthorization",
+        summary = "Confirmar uma pré-autorização segura pelo que a order mostra",
+        description =
+            "$PERMISSION $RESOLVE A order tem de ser exatamente a gravada (nossa referência, nosso terminal, o " +
+                "valor pré-autorizado, captura manual). Autorizada, sem `reconciliationItemId` e sem transação de " +
+                "cartão da nossa referência na execução: a pendente vira `AUTHORIZED`, e a autorizada segue " +
+                "`AUTHORIZED`, com a captura pendente (que não aconteceu) falha, aceitando captura e liberação de " +
+                "novo. Capturada pela captura pendente, com o `reconciliationItemId` da transação que a prova (o " +
+                "mesmo pagamento e o valor capturado): vira `CAPTURED`, a sobra é liberada e o recebimento do " +
+                "capturado entra na conta. A order ainda não autorizada, ou autorizada com a liberação já pedida ou " +
+                "a pré-autorização vencida: 422 `HELD_INTENT_ORDER_NOT_FINAL` (cancele no terminal e encerre); a " +
+                "order não gravada (`ORDER_NOT_RECORDED`) ou qualquer outra divergência: 422 " +
+                "`HELD_INTENT_PROOF_MISMATCH`. Item inexistente: 400 `HELD_INTENT_UNKNOWN_RECONCILIATION_ITEM`. $PROOF",
+    )
+    fun confirm(
+        @PathVariable authorizationId: UUID,
+        @RequestHeader(APPROVAL_TOKEN_HEADER, required = false) approvalToken: String?,
+        @Valid @RequestBody request: ConfirmHeldCardAuthorizationRequest,
+    ): HeldCardAuthorizationResolutionResponse =
+        HeldCardAuthorizationResolutionResponse.of(
+            held.confirm(
+                CardAuthorizationId(authorizationId),
+                request.reconciliationRunId,
+                request.reconciliationItemId,
+                request.reason,
+                approvalToken,
+            ),
+        )
+
     @PostMapping("/{authorizationId}/closure")
     @Idempotent
     @Operation(
@@ -96,6 +128,22 @@ class HeldCardAuthorizationsController(
             ),
         )
 }
+
+@Schema(description = "A prova e o motivo da confirmação de uma pré-autorização segura.")
+data class ConfirmHeldCardAuthorizationRequest(
+    @field:Schema(description = "A execução da conciliação (pela porta do provedor) que cobre a pré-autorização.")
+    val reconciliationRunId: UUID,
+    @field:Schema(
+        description = "Só na captura: o item da execução com a transação da captura (o pagamento e o valor).",
+        nullable = true,
+    )
+    val reconciliationItemId: UUID? = null,
+    @field:Schema(description = "O motivo, de 3 a 500 caracteres; nunca um número de cartão.")
+    @field:NotBlank
+    @field:Size(min = 3, max = 500)
+    @field:NoCardNumber
+    val reason: String,
+)
 
 @Schema(description = "A prova e o motivo do encerramento de uma pré-autorização segura.")
 data class CloseHeldCardAuthorizationRequest(

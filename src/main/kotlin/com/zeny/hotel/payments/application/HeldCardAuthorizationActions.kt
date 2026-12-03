@@ -41,6 +41,19 @@ class HeldCardAuthorizationActions(
         return resolutions.close(authorizationId, runId, reason, approvalToken, consult(target))
     }
 
+    /** Confirma a pré-autorização segura [authorizationId] pelo que a order mostra, com a execução [runId]. */
+    fun confirm(
+        authorizationId: CardAuthorizationId,
+        runId: UUID,
+        itemId: UUID?,
+        reason: String,
+        approvalToken: String?,
+    ): HeldCardAuthorizationResolutionView {
+        requireNoTransaction()
+        val target = resolutions.confirmationTarget(authorizationId, runId, itemId, reason, approvalToken)
+        return resolutions.confirm(authorizationId, runId, itemId, reason, approvalToken, consult(target))
+    }
+
     private fun requireNoTransaction() =
         check(!TransactionSynchronizationManager.isActualTransactionActive()) {
             "A consulta ao adquirente não pode rodar dentro de uma transação."

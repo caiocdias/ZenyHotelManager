@@ -130,6 +130,7 @@ class HeldCardAuthorizationResolutions(
     private val events: ApplicationEventPublisher,
     private val clock: Clock,
     private val properties: PaymentsProperties,
+    private val cards: CardPayments,
 ) {
     /** As pré-autorizações Smart POS seguras, da mais nova à mais antiga, por cursor. */
     fun list(page: PageParams): CursorPage<HeldCardAuthorizationView> {
@@ -203,6 +204,199 @@ class HeldCardAuthorizationResolutions(
         if (card.status != before) authorizations.update(card)
         return record(held, HeldCardAuthorizationAction.CLOSED, before, card.status, runId, null, text, outcome, now)
     }
+
+    /**
+     * A primeira fase da confirmação, antes da consulta: as recusas de regra (sem trava e sem consumir o token), a
+     * prova da execução [runId] (e do item [itemId], se veio) e a order a consultar.
+     */
+    @Transactional(readOnly = true)
+    fun confirmationTarget(
+        authorizationId: CardAuthorizationId,
+        runId: UUID,
+        itemId: UUID?,
+        reason: String,
+        approvalToken: String?,
+    ): HeldCardAuthorizationTarget {
+        authorization.require(PaymentsPermissions.RECONCILIATION_MANAGE)
+        val action = sensitiveAction(PaymentsAudit.CONFIRM_HELD_CARD_AUTHORIZATION, authorizationId)
+        requireApprovalPath(action, approvalToken)
+        validReason(reason)
+        val held = held(authorizationId, lock = false)
+        confirmationProof(held, runId, itemId)
+        return held.target
+    }
+
+    /**
+     * Confirma a pré-autorização segura [authorizationId] pelo que a order [consulted] mostra, com a prova da execução
+     * [runId]: a order autorizada que casa, sem transação da nossa referência na execução, deixa a pendente
+     * `AUTHORIZED` e a autorizada como está (a captura pendente, que não aconteceu, falha e uma nova é aceita); a order
+     * capturada pela nossa captura pendente, com o item [itemId] que a prova, grava a captura (`CAPTURED`, sobra
+     * liberada, `PaymentSucceeded` do capturado). Senão `422`, sem gravar.
+     */
+    @Audited(PaymentsAudit.CONFIRM_HELD_CARD_AUTHORIZATION)
+    @Transactional
+    @Suppress("LongParameterList") // a prova, o motivo, a aprovação e a consulta
+    fun confirm(
+        authorizationId: CardAuthorizationId,
+        runId: UUID,
+        itemId: UUID?,
+        reason: String,
+        approvalToken: String?,
+        consulted: ConsultedOrders?,
+    ): HeldCardAuthorizationResolutionView {
+        authorization.require(PaymentsPermissions.RECONCILIATION_MANAGE)
+        val action = sensitiveAction(PaymentsAudit.CONFIRM_HELD_CARD_AUTHORIZATION, authorizationId)
+        requireApprovalPath(action, approvalToken)
+        val text = validReason(reason)
+        val held = held(authorizationId, lock = true)
+        val item = confirmationProof(held, runId, itemId)
+        val shown = shownBy(held, item, consulted)
+        val outcome = authorization.requireOrApproval(action, approvalToken)
+        val now = now()
+        val card = held.authorization
+        val before = card.status
+        val after =
+            when (shown) {
+                is Shown.Authorized -> {
+                    audit.track(PaymentsAudit.CARD_AUTHORIZATION, card.id.value) { card.auditState() }
+                    held.capture?.let { fail(it, now) }
+                    if (before == CardAuthorizationStatus.PENDING) authorize(card, shown.payment, now)
+                    card.status
+                }
+
+                is Shown.Captured -> {
+                    cards.recordHeldCapture(checkNotNull(held.capture), terminalAliasOf(card), shown.payment)
+                    CardAuthorizationStatus.CAPTURED
+                }
+            }
+        return record(held, HeldCardAuthorizationAction.CONFIRMED, before, after, runId, item?.id, text, outcome, now)
+    }
+
+    /** O que a order consultada mostra e a confirmação aceita. */
+    private sealed interface Shown {
+        /** A order autorizada da pré-autorização: o valor segue reservado e nada foi capturado. */
+        data class Authorized(
+            val payment: TerminalPayment,
+        ) : Shown
+
+        /** A order capturada pela nossa captura pendente, provada pelo item da conciliação. */
+        data class Captured(
+            val payment: TerminalPayment,
+        ) : Shown
+    }
+
+    /**
+     * A prova da confirmação: com o item [itemId], ele existe (senão `400`), é da execução [runId] e é uma transação de
+     * cartão da nossa referência (a captura, conferida contra a order em [shownBy]); sem item, a execução não traz
+     * transação de cartão da nossa referência (nada capturado).
+     */
+    @Suppress("ThrowsCount") // cada prova que falta tem o seu código
+    private fun confirmationProof(
+        held: Held,
+        runId: UUID,
+        itemId: UUID?,
+    ): ReconciliationItemView? {
+        if (itemId == null) {
+            nothingCapturedProof(held, runId)
+            return null
+        }
+        val run = reconciliation.run(runId) ?: throw unknownRun()
+        requireProofRun(run, held)
+        val item = reconciliation.item(itemId) ?: throw unknownItem()
+        val sameRun = reconciliation.runOfItem(itemId)?.id == run.id
+        val ours =
+            item.transactionKind == ProviderTransactionKind.CARD &&
+                item.providerOurReference == held.target.reference
+        if (!sameRun || !ours) throw proofMismatch()
+        return item
+    }
+
+    /**
+     * O que a order consultada mostra, conferido contra a pré-autorização e a prova: exatamente a order gravada, da
+     * nossa referência, do nosso terminal, do valor pré-autorizado e de captura manual. Autorizada (sem item): a
+     * pendente ou a autorizada sem liberação pedida. Capturada (com item): a nossa captura pendente, o pagamento da
+     * pré-autorização no valor dela e o item com o mesmo pagamento e valor. A order ainda não autorizada, ou a
+     * autorizada com a liberação pedida ou a pré-autorização vencida, é `422 HELD_INTENT_ORDER_NOT_FINAL` (o operador
+     * cancela no terminal e encerra); qualquer outra, `422 HELD_INTENT_PROOF_MISMATCH`.
+     */
+    @Suppress("CyclomaticComplexMethod", "ThrowsCount") // cada caso da order tem a sua recusa
+    private fun shownBy(
+        held: Held,
+        item: ReconciliationItemView?,
+        consulted: ConsultedOrders?,
+    ): Shown {
+        val card = held.authorization
+        val target = held.target
+        // Sem a order gravada (`ORDER_NOT_RECORDED`) nada a captura nem a libera depois: só o encerramento resolve.
+        if (target.orderId == null) throw proofMismatch()
+        val order = consulted?.orders?.singleOrNull() ?: throw proofMismatch()
+        val same =
+            order.orderId == target.orderId &&
+                order.externalReference == target.reference &&
+                order.terminalRef == target.terminalRef &&
+                order.amount == card.amount &&
+                order.capture == TerminalCaptureMode.MANUAL
+        if (!same) throw proofMismatch()
+        val payment = order.payment
+        return when (order.state) {
+            TerminalOperationState.PENDING -> {
+                throw orderNotFinal()
+            }
+
+            TerminalOperationState.AUTHORIZED -> {
+                val ours =
+                    payment != null &&
+                        (card.providerPaymentId == null || payment.paymentId == card.providerPaymentId)
+                if (item != null || !ours) throw proofMismatch()
+                if (card.status == CardAuthorizationStatus.EXPIRED || held.releaseRequested) throw orderNotFinal()
+                Shown.Authorized(checkNotNull(payment))
+            }
+
+            TerminalOperationState.APPROVED -> {
+                val capture = held.capture
+                val ours =
+                    card.status == CardAuthorizationStatus.AUTHORIZED &&
+                        capture != null &&
+                        payment != null &&
+                        payment.paymentId == card.providerPaymentId &&
+                        payment.amount == capture.amount &&
+                        item != null &&
+                        item.providerReference == payment.paymentId &&
+                        item.providerAmount == capture.amount
+                if (!ours) throw proofMismatch()
+                Shown.Captured(checkNotNull(payment))
+            }
+
+            else -> {
+                throw proofMismatch()
+            }
+        }
+    }
+
+    /** A pendente aprovada pela order: `AUTHORIZED` com a validade da aprovação, como a verificação (D7 da E23). */
+    private fun authorize(
+        card: CardAuthorization,
+        payment: TerminalPayment,
+        now: Instant,
+    ) {
+        val approvedAt =
+            payment.approvedAt
+                .truncatedTo(ChronoUnit.MICROS)
+                .coerceIn(card.createdAt, maxOf(card.createdAt, now))
+        card.authorizeByProvider(
+            checkNotNull(terminals.find(card.id)) { "Pré-autorização Smart POS sem terminal" }.terminalAlias,
+            payment.paymentId,
+            payment.authorizationCode,
+            payment.brand,
+            payment.last4,
+            approvedAt + properties.smartPos.preAuthorizationValidity,
+            now,
+        )
+        authorizations.update(card)
+    }
+
+    private fun terminalAliasOf(card: CardAuthorization): String =
+        checkNotNull(terminals.find(card.id)) { "Pré-autorização Smart POS sem terminal" }.terminalAlias
 
     /** A pré-autorização segura lida (travada com [lock]), com o motivo e a captura pendente. */
     private data class Held(
@@ -414,6 +608,15 @@ class HeldCardAuthorizationResolutions(
             PaymentsErrorCodes.HELD_INTENT_UNKNOWN_RECONCILIATION_RUN,
             message,
             listOf(FieldViolation("reconciliationRunId", "UNKNOWN", message)),
+        )
+    }
+
+    private fun unknownItem(): InvalidInputException {
+        val message = "O item da conciliação não existe."
+        return InvalidInputException(
+            PaymentsErrorCodes.HELD_INTENT_UNKNOWN_RECONCILIATION_ITEM,
+            message,
+            listOf(FieldViolation("reconciliationItemId", "UNKNOWN", message)),
         )
     }
 
