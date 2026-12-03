@@ -24,6 +24,14 @@ object PaymentsAudit {
     const val CONFIRM_HELD_INTENT = "payments.held-intent.confirm"
     const val CLOSE_HELD_INTENT = "payments.held-intent.close"
 
+    /**
+     * A resolução (confirmação ou encerramento) de uma pré-autorização Smart POS segura (E30 do M7; ator: quem a
+     * resolveu, com a aprovação se foi por token). As ações são as da aprovação de superior.
+     */
+    const val HELD_CARD_AUTHORIZATION_RESOLUTION = "payments.held-card-authorization-resolution"
+    const val CONFIRM_HELD_CARD_AUTHORIZATION = "payments.held-card-authorization.confirm"
+    const val CLOSE_HELD_CARD_AUTHORIZATION = "payments.held-card-authorization.close"
+
     const val PAYMENT_INTENT = "payments.payment-intent"
     const val START_INTENT = "payments.payment-intent.start"
 
