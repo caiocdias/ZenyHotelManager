@@ -107,7 +107,8 @@ class CardPreAuthorizationsStepTest(
             val byKind = allIssues(run).groupBy { it.first }
             val notices = noticesOf(follower)
             notices.map { it.first }.toSet() shouldBe setOf(titleOf(date))
-            notices.map { it.second } shouldContainExactlyInAnyOrder
+            // O aviso lista também pendências de outras etapas deixadas por outros testes: só as CARD_.
+            notices.map { it.second }.filter { it.startsWith("CARD_") } shouldContainExactlyInAnyOrder
                 byKind.map { (kind, all) ->
                     if (all.size == 1) "$kind: ${all.single().second}" else "$kind: ${all.size} pendência(s)"
                 }
@@ -201,6 +202,70 @@ class CardPreAuthorizationsStepTest(
             issues(run).map { it.second } shouldContainExactlyInAnyOrder listOf(manualId.toString(), tefId.toString())
         } finally {
             readProbe.disarm()
+            settleFixtures()
+        }
+    }
+
+    @Test
+    fun `captured, released, declined and pending cautions inside the window are never pointed out`() {
+        val window = window(hotel.currentBusinessDate())
+        val folio = billing.openFolio()
+        val inside = window.from.plus(TWO_HOURS)
+        val live = deposit(folio, "TEF", "AUTHORIZED", inside)
+        deposit(folio, "TEF", "CAPTURED", inside)
+        deposit(folio, "SMART_POS", "CAPTURED", inside)
+        deposit(folio, "TEF", "RELEASED", inside)
+        deposit(folio, "SMART_POS", "RELEASED", inside)
+        deposit(folio, "TEF", "DECLINED", null)
+        deposit(folio, "SMART_POS", "PENDING", null)
+        val releasedManual = registerManual(folio, window.from.plus(HOUR))
+        with(billing) {
+            call(POST, "/api/v1/folios/$folio/card-pre-authorizations/$releasedManual/release", admin).expect(200)
+        }
+        val run = closeKeepingFixtures()
+        try {
+            issues(run).map { it.second } shouldBe listOf(live.toString())
+            stepOf(run) shouldBe ("COMPLETED" to "DONE")
+        } finally {
+            settleFixtures()
+        }
+    }
+
+    @Test
+    fun `a stuck TEF authorization long expired does not push a live one out and is not pointed out`() {
+        val window = window(hotel.currentBusinessDate())
+        val folio = billing.openFolio()
+        repeat(STUCK) { deposit(folio, "TEF", "AUTHORIZED", PAST.plusSeconds(it.toLong())) }
+        val live = deposit(folio, "TEF", "AUTHORIZED", window.from.plus(TWO_HOURS))
+        val run = closeKeepingFixtures()
+        try {
+            issues(run).map { it.second } shouldBe listOf(live.toString())
+        } finally {
+            settleFixtures()
+        }
+    }
+
+    @Test
+    fun `an issue carries only ids, codes and instants with the full card data in every caution`() {
+        val follower = follower()
+        val window = window(hotel.currentBusinessDate())
+        val folio = billing.openFolio()
+        registerManual(folio, window.from.plus(HOUR))
+        deposit(folio, "TEF", "AUTHORIZED", window.from.plus(TWO_HOURS))
+        deposit(folio, "SMART_POS", "AUTHORIZED", window.from.plus(TWO_HOURS))
+        val run = closeKeepingFixtures()
+        try {
+            val mine = issues(run)
+            mine.size shouldBe 3
+            val shape = Regex("^[A-Z_]+: conta [0-9a-f-]{36}, (MANUAL|TEF|SMART_POS), [A-Z_]+, validade \\S+Z$")
+            mine.forEach { (kind, reference, message) ->
+                (shape.matches(message)) shouldBe true
+                kind shouldBe message.substringBefore(":")
+                UUID.fromString(reference)
+            }
+            val text = noticesOf(follower).joinToString("\n") { "${it.first}|${it.second}" }
+            listOf("AUT778", "VISA", "4242", "POS-1", "NTEF", "PAYSMART", "300").forEach { text shouldNotContain it }
+        } finally {
             settleFixtures()
         }
     }
@@ -346,7 +411,7 @@ class CardPreAuthorizationsStepTest(
         }
 
     /** O pedido de caução (e a pré-autorização do `payments` dele); devolve o id do pedido. */
-    @Suppress("LongParameterList") // uma coluna por parâmetro
+    @Suppress("LongParameterList", "LongMethod") // uma coluna por parâmetro
     private fun deposit(
         folio: UUID,
         mode: String,
@@ -363,12 +428,14 @@ class CardPreAuthorizationsStepTest(
                     report_expires_at, valid_until, terminal_id, nsu, provider_payment_id, captured_amount,
                     released_amount, created_at, updated_at, version)
                 VALUES (:id, 'test.deposit', 'test.target', gen_random_uuid(), 10.00, :mode, :status,
-                    now() + interval '15 minutes', :validUntil, :terminal, :nsu, :providerPayment, 0.00, 0.00, now(),
+                    now() + interval '15 minutes', :validUntil, :terminal, :nsu, :providerPayment, :captured, :released, now(),
                     now(), 0)
                 """.trimIndent(),
             ).param("id", authorization)
             .param("mode", mode)
             .param("status", status)
+            .param("captured", if (status == "CAPTURED") java.math.BigDecimal("10.00") else java.math.BigDecimal.ZERO)
+            .param("released", if (status == "RELEASED") java.math.BigDecimal("10.00") else java.math.BigDecimal.ZERO)
             .param("validUntil", validUntil?.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE)
             .param("terminal", if (approved) "POS-1" else null, Types.VARCHAR)
             .param("nsu", if (approved && mode == "TEF") "NTEF" + letters() else null, Types.VARCHAR)
@@ -442,6 +509,7 @@ class CardPreAuthorizationsStepTest(
         val HOUR: Duration = Duration.ofHours(1)
         val TWO_HOURS: Duration = Duration.ofHours(2)
         const val LETTERS = 10
+        const val STUCK = 5
         const val REFERENCE_LETTERS = 32
         val PAST: Instant = Instant.parse("2000-01-01T00:00:00Z")
         val FAR: Instant = Instant.parse("2100-01-01T00:00:00Z")

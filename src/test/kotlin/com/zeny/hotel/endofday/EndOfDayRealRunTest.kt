@@ -125,7 +125,17 @@ class EndOfDayRealRunTest(
             val steps = stepsOf(run)
             steps.map { Triple(it.name, it.position, it.status) } shouldContainExactly
                 STEPS.map { (name, position) -> Triple(name, position, "COMPLETED") }
-            steps.single { it.name == "card-pre-authorizations" }.result shouldBe "NOT_APPLICABLE"
+            // Cauções de outros testes do banco isolado podem estar na janela (M7 E28): `DONE` só com pendência da 600.
+            val cardIssues =
+                jdbc
+                    .sql(
+                        "SELECT count(*) FROM endofday.run_issue WHERE run_id = :id " +
+                            "AND step_name = 'card-pre-authorizations'",
+                    ).param("id", run.value)
+                    .query(Int::class.java)
+                    .single()
+            steps.single { it.name == "card-pre-authorizations" }.result shouldBe
+                if (cardIssues == 0) "NOT_APPLICABLE" else "DONE"
             // O MutableClock fica parado durante a execução, então os instantes das etapas coincidem e esta conferência
             // só pega uma etapa começada antes de a anterior terminar se o relógio andar. A ordem é provada pelas
             // posições (a lista acima, por posição, toda COMPLETED, com o avanço por último) e pelo teste

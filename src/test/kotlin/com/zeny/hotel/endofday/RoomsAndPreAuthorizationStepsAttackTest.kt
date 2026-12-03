@@ -20,6 +20,7 @@ import com.zeny.hotel.shared.UuidV7
 import com.zeny.hotel.testsupport.EndOfDayIntegrationTest
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldBeIn
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotContain
 import org.junit.jupiter.api.Test
@@ -288,9 +289,17 @@ class RoomsAndPreAuthorizationStepsAttackTest(
     // --- Pré-autorizações ---------------------------------------------------------------------------------------
 
     @Test
-    fun `the pre-authorization step is not applicable, raises nothing and leaves a held authorization untouched`() {
+    fun `the pre-authorization step does not point the far away held authorization and leaves it untouched`() {
         val stay = frontdesk.stay()
-        val booked = stay.checkedIn(preAuthorization = frontdesk.preAuthorization())
+        val booked =
+            stay.checkedIn(
+                preAuthorization =
+                    frontdesk.preAuthorization(
+                        java.time.Instant
+                            .now()
+                            .plus(java.time.Duration.ofDays(80)),
+                    ),
+            )
         val before = frontdesk.preAuthorizations(booked.folio).single()
         val raised = mutableListOf<Triple<String, String, String>>()
         try {
@@ -302,10 +311,13 @@ class RoomsAndPreAuthorizationStepsAttackTest(
                         },
                     )
                 }
-            outcome shouldBe EndOfDayStepOutcome.NOT_APPLICABLE
-            raised.shouldBeEmpty()
+            // O banco é compartilhado: cauções de outros testes podem estar na janela; só a própria conta conta.
+            outcome shouldBe if (raised.isEmpty()) EndOfDayStepOutcome.NOT_APPLICABLE else EndOfDayStepOutcome.DONE
+            raised.filter { it.third.contains(booked.folio.toString()) }.shouldBeEmpty()
             val run = EndOfDayTestRuns.closeCurrentDate(context)
-            stepOf(run, "card-pre-authorizations") shouldBe ("COMPLETED" to "NOT_APPLICABLE")
+            val step = stepOf(run, "card-pre-authorizations")
+            step.first shouldBe "COMPLETED"
+            step.second shouldBeIn listOf("NOT_APPLICABLE", "DONE")
             frontdesk.preAuthorizations(booked.folio).single() shouldBe before
         } finally {
             EndOfDayTestRuns.settle(context)
