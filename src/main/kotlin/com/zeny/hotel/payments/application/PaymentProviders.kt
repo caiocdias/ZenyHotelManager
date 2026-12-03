@@ -677,6 +677,9 @@ class PaymentProviders(
     /** As transações do provedor de [code], escolhido ou não; `null` se ele não as dá. */
     fun transactions(code: PaymentProviderCode): TransactionSource? = transactionsByCode[code]
 
+    /** Os códigos dos provedores que dão as transações de um período (a conciliação pela porta). */
+    val transactionCodes: Set<PaymentProviderCode> get() = transactionsByCode.keys
+
     private companion object {
         fun <T> unique(
             what: String,

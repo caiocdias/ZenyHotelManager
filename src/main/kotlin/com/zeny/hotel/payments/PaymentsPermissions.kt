@@ -14,6 +14,8 @@ import com.zeny.hotel.shared.TemplateGrant
  * [SETTINGS_MANAGE] cuida da configuração e da credencial de cada provedor integrado; como a `fnrh.settings.manage`,
  * não tem modelo de role (só o Administrador, que recebe todas). [INTEGRATION_MANAGE] mostra o status da integração,
  * define quem recebe o alerta de falha e reenvia ou encerra pedidos ao provedor (Gerente e Financeiro).
+ * [RECONCILIATION_MANAGE] executa a conciliação, lê as divergências, recebe o alerta do job e as resolve (Gerente e
+ * Financeiro).
  */
 object PaymentsPermissions : ModulePermissions {
     override val module = "payments"
@@ -23,6 +25,9 @@ object PaymentsPermissions : ModulePermissions {
 
     /** Consultar o status da integração, receber o alerta de falha e reenviar ou encerrar pedidos ao provedor. */
     val INTEGRATION_MANAGE = PermissionCode("payments.integration.manage")
+
+    /** Executar a conciliação de pagamentos, consultar as divergências e resolvê-las com motivo (E05 do M7). */
+    val RECONCILIATION_MANAGE = PermissionCode("payments.reconciliation.manage")
 
     override val permissions =
         listOf(
@@ -34,6 +39,12 @@ object PaymentsPermissions : ModulePermissions {
             PermissionDefinition(
                 INTEGRATION_MANAGE,
                 "Acompanhar a integração com os provedores de pagamento e tratar as falhas dos pedidos",
+                setOf(ALL),
+                templates = listOf(RoleTemplate.MANAGER, RoleTemplate.FINANCE).associateWith { TemplateGrant(ALL) },
+            ),
+            PermissionDefinition(
+                RECONCILIATION_MANAGE,
+                "Conciliar os pagamentos com o provedor e resolver as divergências",
                 setOf(ALL),
                 templates = listOf(RoleTemplate.MANAGER, RoleTemplate.FINANCE).associateWith { TemplateGrant(ALL) },
             ),

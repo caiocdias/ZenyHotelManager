@@ -11,6 +11,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import java.net.URI
 import java.time.Duration
+import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executor
@@ -64,7 +65,34 @@ data class PaymentsProperties(
         val statementFormats: Map<String, StatementFormat> = mapOf(DEFAULT_FORMAT to StatementFormat()),
         val edgeTolerance: Duration = DEFAULT_EDGE_TOLERANCE,
         val readDeadline: Duration = DEFAULT_READ_DEADLINE,
+        val daily: Daily = Daily(),
     ) {
+        /**
+         * O job diário opcional (`zeny.payments.reconciliation.daily`, D10): [enabled] liga (padrão desligado); [time]
+         * é a hora local do hotel a partir da qual ele concilia o dia anterior; [interval] e [initialDelay] são a
+         * cadência do gatilho (de 1 minuto a 1 hora).
+         */
+        data class Daily(
+            val enabled: Boolean = false,
+            val time: LocalTime = DEFAULT_TIME,
+            val interval: Duration = DEFAULT_INTERVAL,
+            val initialDelay: Duration = DEFAULT_INITIAL_DELAY,
+        ) {
+            init {
+                require(interval in MIN_INTERVAL..MAX_INTERVAL) {
+                    "zeny.payments.reconciliation.daily.interval vai de PT1M a PT1H"
+                }
+            }
+
+            private companion object {
+                val DEFAULT_TIME: LocalTime = LocalTime.parse("06:30")
+                val DEFAULT_INTERVAL: Duration = Duration.ofMinutes(15)
+                val DEFAULT_INITIAL_DELAY: Duration = Duration.ofMinutes(5)
+                val MIN_INTERVAL: Duration = Duration.ofMinutes(1)
+                val MAX_INTERVAL: Duration = Duration.ofHours(1)
+            }
+        }
+
         init {
             require(edgeTolerance in Duration.ZERO..MAX_EDGE_TOLERANCE) {
                 "zeny.payments.reconciliation.edge-tolerance vai de PT0S a PT2H"

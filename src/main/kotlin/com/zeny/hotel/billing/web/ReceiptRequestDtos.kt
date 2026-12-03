@@ -131,8 +131,9 @@ data class CardResponse(
         description =
             "`UNVERIFIED`: a venda foi reportada pelo cliente (TEF) e ainda não foi conciliada com a fonte do " +
                 "adquirente. `PROVIDER_CONFIRMED`: a venda do Smart POS foi confirmada pela consulta ao provedor do " +
-                "adquirente. Nulo antes de haver venda gravada. A lista pode crescer (`x-extensible-enum`): trate um " +
-                "valor desconhecido sem falhar.",
+                "adquirente. `RECONCILED`: a venda do TEF foi casada com a transação do extrato do adquirente pela " +
+                "conciliação. Nulo antes de haver venda gravada. A lista pode crescer (`x-extensible-enum`): trate " +
+                "um valor desconhecido sem falhar.",
         nullable = true,
     )
     @field:ExtensibleEnum

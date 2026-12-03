@@ -10043,6 +10043,251 @@ paths:
       summary: Consultar o status da integração com um provedor de pagamento
       tags:
       - payments
+  /api/v1/payments/reconciliations:
+    get:
+      description: "Exige `payments.reconciliation.manage`. Paginação por cursor,\
+        \ da mais nova à mais antiga."
+      operationId: listPaymentReconciliations
+      parameters:
+      - description: Cursor opaco devolvido em `nextCursor` pela página anterior;
+          omita na primeira página.
+        in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - description: Quantidade máxima de itens na página.
+        in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 50
+          maximum: 200
+          minimum: 1
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CursorPageReconciliationRunResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Listar as execuções da conciliação
+      tags:
+      - payments
+    post:
+      description: "Exige `payments.reconciliation.manage`. O período (`from` e `to`,\
+        \ datas locais inclusivas, até 31 dias) tem de estar fechado. Provedor sem\
+        \ fonte de transações ou sem conexão: 422 `RECONCILIATION_SOURCE_UNAVAILABLE`;\
+        \ leitura que falha ou estoura o prazo: 502 `RECONCILIATION_SOURCE_FAILED`,\
+        \ sem nada gravado; período inválido ou janela não fechada: 400 `VALIDATION_FAILED`."
+      operationId: runPaymentReconciliation
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RunReconciliationRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReconciliationRunResponse"
+          description: Created
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Conciliar um período lendo as transações pela porta do provedor
+      tags:
+      - payments
+  /api/v1/payments/reconciliations/items/{itemId}/resolution:
+    post:
+      description: "Exige `payments.reconciliation.manage`. É ciência com motivo,\
+        \ auditada: não altera intenção, venda, pedido nem pagamento. Item casado:\
+        \ 422 `RECONCILIATION_ITEM_NOT_DIVERGENT`; inexistente: 404 `RECONCILIATION_NOT_FOUND`;\
+        \ divergência já resolvida (inclusive a corrida de duas resoluções): 409 `RECONCILIATION_DIVERGENCE_ALREADY_RESOLVED`\
+        \ (já resolvida; para quem repetiu o próprio pedido, equivale a concluída)."
+      operationId: resolvePaymentReconciliationItem
+      parameters:
+      - in: path
+        name: itemId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResolveReconciliationRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReconciliationResolutionResponse"
+          description: Created
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Resolver uma divergência da conciliação com um motivo
+      tags:
+      - payments
+  /api/v1/payments/reconciliations/statements:
+    post:
+      description: "Exige `payments.reconciliation.manage`. O corpo é o extrato `text/csv`\
+        \ (até 1 MB e 5 000 linhas), no formato nomeado em `format` (`zeny.payments.reconciliation.statement-formats`).\
+        \ Extrato inválido, grande demais, de formato desconhecido ou com célula que\
+        \ pareça número de cartão: 400 `RECONCILIATION_STATEMENT_INVALID` com as linhas\
+        \ e os motivos (nunca o conteúdo de uma célula), sem nada gravado. No TEF\
+        \ o `acquirer` é obrigatório; nos demais, não se informa."
+      operationId: runPaymentReconciliationFromStatement
+      parameters:
+      - description: Nome do formato de extrato configurado.
+        in: query
+        name: format
+        required: false
+        schema:
+          type: string
+          default: default
+          pattern: "^[a-z][a-z0-9-]{0,31}$"
+      - description: Código do provedor.
+        in: query
+        name: provider
+        required: true
+        schema:
+          type: string
+          pattern: "^[A-Z][A-Z0-9_]{0,29}$"
+      - description: O adquirente do extrato (obrigatório no TEF).
+        in: query
+        name: acquirer
+        required: false
+        schema:
+          type: string
+          pattern: "^[A-Z0-9_]{1,30}$"
+      - description: "No TEF, também as vendas sem adquirente gravado."
+        in: query
+        name: includeUnassigned
+        required: false
+        schema:
+          type: boolean
+          default: false
+      - in: query
+        name: from
+        required: true
+        schema:
+          type: string
+          format: date
+      - in: query
+        name: to
+        required: true
+        schema:
+          type: string
+          format: date
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReconciliationRunResponse"
+          description: Created
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Conciliar um período a partir de um extrato CSV
+      tags:
+      - payments
+  /api/v1/payments/reconciliations/{runId}:
+    get:
+      description: "Exige `payments.reconciliation.manage`. Inexistente: 404 `RECONCILIATION_NOT_FOUND`."
+      operationId: getPaymentReconciliation
+      parameters:
+      - in: path
+        name: runId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReconciliationRunResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Ler o resumo de uma execução da conciliação
+      tags:
+      - payments
+  /api/v1/payments/reconciliations/{runId}/items:
+    get:
+      description: "Exige `payments.reconciliation.manage`. Só os itens que não casaram,\
+        \ com a resolução se a divergência já foi resolvida (também por outra execuç\
+        ão que a achou de novo). Paginação por cursor, do mais novo ao mais antigo."
+      operationId: listPaymentReconciliationItems
+      parameters:
+      - in: path
+        name: runId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: Cursor opaco devolvido em `nextCursor` pela página anterior;
+          omita na primeira página.
+        in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - description: Quantidade máxima de itens na página.
+        in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 50
+          maximum: 200
+          minimum: 1
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CursorPageReconciliationItemResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Listar os itens divergentes de uma execução
+      tags:
+      - payments
   /api/v1/payments/webhooks/{code}/pix:
     post:
       description: "Chamado pelo provedor de pagamento, com o segredo do webhook dele\
@@ -20075,8 +20320,10 @@ components:
           description: "`UNVERIFIED`: a venda foi reportada pelo cliente (TEF) e ainda\
             \ não foi conciliada com a fonte do adquirente. `PROVIDER_CONFIRMED`:\
             \ a venda do Smart POS foi confirmada pela consulta ao provedor do adquirente.\
-            \ Nulo antes de haver venda gravada. A lista pode crescer (`x-extensible-enum`):\
-            \ trate um valor desconhecido sem falhar."
+            \ `RECONCILED`: a venda do TEF foi casada com a transação do extrato do\
+            \ adquirente pela conciliação. Nulo antes de haver venda gravada. A lista\
+            \ pode crescer (`x-extensible-enum`): trate um valor desconhecido sem\
+            \ falhar."
           nullable: true
           x-extensible-enum:
           - UNVERIFIED
@@ -23049,6 +23296,34 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ReceiptRequestResponse"
+        nextCursor:
+          type: string
+          description: Cursor da próxima página; nulo quando esta é a última.
+          nullable: true
+      required:
+      - items
+    CursorPageReconciliationItemResponse:
+      type: object
+      description: Página de resultados paginada por cursor.
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReconciliationItemResponse"
+        nextCursor:
+          type: string
+          description: Cursor da próxima página; nulo quando esta é a última.
+          nullable: true
+      required:
+      - items
+    CursorPageReconciliationRunResponse:
+      type: object
+      description: Página de resultados paginada por cursor.
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReconciliationRunResponse"
         nextCursor:
           type: string
           description: Cursor da próxima página; nulo quando esta é a última.
@@ -30866,6 +31141,172 @@ components:
       required:
       - amount
       - method
+    ReconciliationItemResponse:
+      type: object
+      description: Um item divergente da conciliação; o lado que não existe vem nulo.
+      properties:
+        cardTransactionId:
+          type: string
+          format: uuid
+          description: "A transação de cartão nossa, se houver."
+          nullable: true
+        divergenceKey:
+          type: string
+          description: A chave estável da divergência (`v1:...`).
+          nullable: true
+        id:
+          type: string
+          format: uuid
+        intentId:
+          type: string
+          format: uuid
+          description: "A intenção de pagamento nossa, se houver."
+          nullable: true
+        providerAmount:
+          type: string
+          format: decimal
+          description: Valor em reais (BRL) como decimal com até 2 casas.
+          example: "123.45"
+          nullable: true
+          pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        providerOccurredAt:
+          type: string
+          format: date-time
+          nullable: true
+        providerOurReference:
+          type: string
+          description: "A nossa referência que o provedor traz (txid, external_reference)."
+          nullable: true
+        providerReference:
+          type: string
+          description: "A referência da transação no provedor (endToEndId, id do pagamento\
+            \ ou NSU)."
+          nullable: true
+        recordedAmount:
+          type: string
+          format: decimal
+          description: Valor em reais (BRL) como decimal com até 2 casas.
+          example: "123.45"
+          nullable: true
+          pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        recordedAt:
+          type: string
+          format: date-time
+          nullable: true
+        resolution:
+          allOf:
+          - $ref: "#/components/schemas/ReconciliationResolutionResponse"
+          nullable: true
+        result:
+          type: string
+          description: "O tipo da divergência: `AMOUNT_MISMATCH`, `PAYMENT_WITHOUT_TRANSACTION`,\
+            \ `TRANSACTION_WITHOUT_PAYMENT` ou `TEF_UNVERIFIED_UNMATCHED` (e `MATCHED`,\
+            \ que a lista não traz). A lista pode crescer (`x-extensible-enum`): trate\
+            \ um valor desconhecido sem falhar."
+          x-extensible-enum:
+          - MATCHED
+          - AMOUNT_MISMATCH
+          - PAYMENT_WITHOUT_TRANSACTION
+          - TRANSACTION_WITHOUT_PAYMENT
+          - TEF_UNVERIFIED_UNMATCHED
+        transactionKind:
+          type: string
+          description: "`PIX` ou `CARD`. A lista pode crescer (`x-extensible-enum`):\
+            \ trate um valor desconhecido sem falhar."
+          x-extensible-enum:
+          - PIX
+          - CARD
+      required:
+      - id
+      - result
+      - transactionKind
+    ReconciliationResolutionResponse:
+      type: object
+      description: A resolução de uma divergência.
+      properties:
+        id:
+          type: string
+          format: uuid
+        itemId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+        resolvedAt:
+          type: string
+          format: date-time
+        resolvedBy:
+          type: string
+          format: uuid
+      required:
+      - id
+      - itemId
+      - reason
+      - resolvedAt
+      - resolvedBy
+    ReconciliationRunResponse:
+      type: object
+      description: "Uma execução da conciliação, com as contagens."
+      properties:
+        acquirer:
+          type: string
+          description: O adquirente (só no TEF).
+          nullable: true
+        divergenceCount:
+          type: integer
+          format: int32
+        executedAt:
+          type: string
+          format: date-time
+        from:
+          type: string
+          format: date
+        id:
+          type: string
+          format: uuid
+        matchedCount:
+          type: integer
+          format: int32
+        outOfScopeCount:
+          type: integer
+          format: int32
+          description: "Linhas do extrato fora do escopo (filtro, valor não positivo)."
+        provider:
+          type: string
+        source:
+          type: string
+          description: "De onde vieram as transações: `PROVIDER` ou `STATEMENT`. A\
+            \ lista pode crescer (`x-extensible-enum`): trate um valor desconhecido\
+            \ sem falhar."
+          x-extensible-enum:
+          - PROVIDER
+          - STATEMENT
+        to:
+          type: string
+          format: date
+        transactionCount:
+          type: integer
+          format: int32
+          description: Transações do provedor lidas (no escopo).
+        windowEnd:
+          type: string
+          format: date-time
+        windowStart:
+          type: string
+          format: date-time
+      required:
+      - divergenceCount
+      - executedAt
+      - from
+      - id
+      - matchedCount
+      - outOfScopeCount
+      - provider
+      - source
+      - to
+      - transactionCount
+      - windowEnd
+      - windowStart
     RecordScheduleEntriesRequest:
       type: object
       description: Atribuição ou exceção a lançar em cada data do período.
@@ -32131,6 +32572,18 @@ components:
           pattern: "\\d{4,8}"
       required:
       - newPin
+    ResolveReconciliationRequest:
+      type: object
+      description: O motivo da resolução de uma divergência.
+      properties:
+        reason:
+          type: string
+          description: "O motivo, de 3 a 500 caracteres; nunca um número de cartã\
+            o."
+          maxLength: 500
+          minLength: 3
+      required:
+      - reason
     RestrictGuestRequest:
       type: object
       description: A inclusão na lista de restrição.
@@ -33660,6 +34113,27 @@ components:
       - targetFolioId
       - transactionCodeIds
       - updatedAt
+    RunReconciliationRequest:
+      type: object
+      description: Pedido de conciliação de um período pela porta do provedor.
+      properties:
+        from:
+          type: string
+          format: date
+          description: "Primeiro dia do período (data local do hotel, inclusivo)."
+        provider:
+          type: string
+          description: Código do provedor integrado.
+          pattern: "^[A-Z][A-Z0-9_]{0,29}$"
+        to:
+          type: string
+          format: date
+          description: "Último dia do período (data local do hotel, inclusivo; até\
+            \ 31 dias)."
+      required:
+      - from
+      - provider
+      - to
     ScheduleEntriesResponse:
       type: object
       description: "As entradas lançadas, uma por data."

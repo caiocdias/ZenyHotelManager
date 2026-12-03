@@ -434,9 +434,17 @@ zeny:
     # deslocamento, lido no fuso do hotel; sem ele, ISO-8601 com deslocamento) e o filtro de linhas (row-filter-column e
     # row-filter-values). edge-tolerance (de PT0S a PT2H) estende a janela do período nos dois lados; read-deadline (de
     # PT5S a PT5M) é o prazo total da leitura pela porta, somando as páginas.
+    # daily: o job diário opcional (desligado por padrão): a partir de time (hora local do hotel) concilia, pela porta, o
+    # dia anterior de cada provedor integrado com conexão e recupera as datas puladas (até 7 por rodada); alerta quem
+    # tem payments.reconciliation.manage. O gatilho roda a cada interval, sob trava do ShedLock.
     reconciliation:
       edge-tolerance: PT15M
       read-deadline: PT60S
+      daily:
+        enabled: false
+        time: "06:30"
+        interval: PT15M
+        initial-delay: PT5M
       statement-formats:
         default:
           delimiter: ","

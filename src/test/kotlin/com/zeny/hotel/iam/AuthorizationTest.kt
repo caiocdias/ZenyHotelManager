@@ -286,6 +286,7 @@ class AuthorizationTest(
                 "reporting.pending.read:ALL",
                 "reporting.archive.read:ALL",
                 "payments.integration.manage:ALL",
+                "payments.reconciliation.manage:ALL",
             )
         grantsOf(RoleTemplate.ROOM_ATTENDANT) shouldContainExactlyInAnyOrder
             listOf(
