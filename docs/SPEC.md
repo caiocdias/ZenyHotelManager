@@ -38,7 +38,7 @@ As referências de mercado usadas para levantar funcionalidades foram:
 | Distribuição | Integração com **channel manager** de mercado; o motor de reservas do site vem dele |
 | Tarifas | Planos tarifários com derivação, restrições e pacotes |
 | Pagamentos | **Pix integrado**, **cartão integrado** (TEF/Smart POS com pré-autorização) e registro manual |
-| Fiscal | NFS-e e NFC-e emitidas por **middleware fiscal** |
+| Fiscal | NFS-e (Emissor Nacional) e NFC-e (SEFAZ-MG) emitidas **diretamente** pelo servidor (ADR 0027) |
 | Acesso | Roles **criadas pelo administrador** a partir de um catálogo fixo de permissões, com **escopo** (próprio/todos) e **aprovação de superior** para ações sensíveis |
 | Dispositivos | Funcionários usam o **celular pessoal**, com login individual |
 | Offline | O app operacional (governança, manutenção, checklists) funciona **offline**. Recepção e PDV exigem conexão. |
@@ -127,11 +127,11 @@ As roles são **dinâmicas**. O sistema vem com os modelos abaixo, que o adminis
 
 | Sistema | Papel |
 |---|---|
-| Channel manager (provedor a definir: HotelRunner, Omnibees…) | Distribui disponibilidade e tarifas para OTAs e motor do site; entrega as reservas |
+| Channel manager (HotelRunner, Q-05) | Distribui disponibilidade e tarifas para OTAs e motor do site; entrega as reservas |
 | Plataforma FNRH (MTur/Serpro) | Recebe o registro de hóspedes, check-in, check-out, no-show e cancelamento |
-| Middleware fiscal (PlugNotas, Focus NFe, NFE.io…) | Emite NFS-e e NFC-e |
-| PSP Pix | Cobranças Pix, confirmação e devolução |
-| Adquirente (TEF ou Smart POS) | Venda, pré-autorização, captura e cancelamento em cartão |
+| Emissor Nacional de NFS-e e SEFAZ-MG (emissão direta, ADR 0027) | Autorizam NFS-e e NFC-e |
+| PSP Pix (Itaú, Q-05) | Cobranças Pix, confirmação e devolução |
+| Adquirente (Smart POS Mercado Pago Point, Q-05) | Venda, pré-autorização, captura e cancelamento em cartão |
 | Agente de impressão (na rede do hotel) | Imprime comandas de produção, cupons, fichas e extratos |
 | Serviço de push (ex.: FCM) | Notificações aos celulares dos funcionários |
 
@@ -517,11 +517,11 @@ Na LGPD, o MTur é o controlador e o hotel é o operador. O pré-requisito é te
 - **RF-PAG-03** — **Registro manual** (maquininha não integrada, contingência): forma, valor e NSU/autorização.
 - **RF-PAG-04** — Tokenização de cartão para garantia de reserva pelo provedor. O sistema **nunca** armazena o número completo nem o CVV (PCI-DSS).
 - **RF-PAG-05** — Conciliação: transações do provedor × pagamentos registrados, com divergências destacadas.
-- **RF-PAG-06** — Provedores intercambiáveis. PSP e adquirente serão definidos depois (Q-05).
+- **RF-PAG-06** — Provedores intercambiáveis. PSP Itaú e adquirente Mercado Pago Point (Smart POS), decididos em 2026-12-03 (Q-05).
 
 ### 5.12 Fiscal (FIS) — Fase 2
 
-- **RF-FIS-01** — **NFS-e** via middleware fiscal para hospedagem (LC 116, item 9.01), locação de espaços, eventos e demais serviços.
+- **RF-FIS-01** — **NFS-e** emitida diretamente no Emissor Nacional (ADR 0027) para hospedagem (LC 116, item 9.01), locação de espaços, eventos e demais serviços.
 - **RF-FIS-02** — **NFC-e** (modelo 65) para A&B vendido ao público e para o consumo de A&B dos hóspedes. O momento de emissão para consumo lançado no quarto deve ser validado com o contador (Q-04).
 - **RF-FIS-03** — **Perfil fiscal** configurável por código de lançamento e por produto de venda:
   - código de serviço municipal/NBS;
@@ -535,7 +535,7 @@ Na LGPD, o MTur é o controlador e o hotel é o operador. O pré-requisito é te
 - **RF-FIS-05** — **Tomador**: pessoa física (CPF ou estrangeiro) ou empresa. A nota pode ser por conta ou por seleção de lançamentos. No PDV, nota sem identificação para consumidor final.
 - **RF-FIS-06** — Ciclo de vida da nota: pendente → processando → autorizada, ou rejeitada (com motivo, correção e reenvio) → cancelada. O cancelamento exige permissão e respeita o prazo legal.
 - **RF-FIS-07** — Armazena o XML e o PDF/DANFE, com reimpressão e download.
-- **RF-FIS-08** — Fila de emissão com reprocessamento quando o middleware, a SEFAZ ou a prefeitura estiver indisponível.
+- **RF-FIS-08** — Fila de emissão com reprocessamento quando o Emissor Nacional ou a SEFAZ estiver indisponível.
 - **RF-FIS-09** — Relatórios e exportação de XMLs para a contabilidade.
 
 ### 5.13 Fechamento do dia (FEC) — Fase 1
@@ -827,7 +827,7 @@ Na LGPD, o MTur é o controlador e o hotel é o operador. O pré-requisito é te
 **Tempo, valores e preços**
 
 - **RN-01 Data operacional** — Lançamentos, diárias e estatísticas referem-se à data operacional, que só avança no fechamento do dia. Instantes ficam em UTC no banco e são exibidos no fuso do hotel.
-- **RN-02 Dinheiro** — Valores em BRL, em decimal exato (nunca ponto flutuante), com 2 casas. A regra de arredondamento é única, centralizada e validada com o middleware fiscal.
+- **RN-02 Dinheiro** — Valores em BRL, em decimal exato (nunca ponto flutuante), com 2 casas. A regra de arredondamento é única, centralizada e validada contra as regras de validação da SEFAZ e do Emissor Nacional (ADR 0027).
 - **RN-03 Imutabilidade financeira** — Lançamentos, pagamentos e notas não são editados nem excluídos. Correções são feitas por estorno ou ajuste vinculado.
 - **RN-14 Preço congelado** — O preço é congelado por noite na criação ou alteração da reserva. Mudar a tarifa depois não afeta reservas existentes.
 - **RN-15 Política vigente** — Multa de cancelamento e de no-show segue a política vigente **no momento da reserva**.
@@ -2909,7 +2909,7 @@ stateDiagram-v2
   state "Cancelado" as Cancelled
 
   [*] --> Pending
-  Pending --> Processing : enviado ao middleware
+  Pending --> Processing : enviado ao autorizador
   Processing --> Authorized : autorizado
   Processing --> Rejected : rejeitado
   Rejected --> Pending : corrigido e reenviado
@@ -2939,21 +2939,21 @@ Não há data definida. As fases seguem a ordem de dependência. **Para a inaugu
 
 | ID | Questão | Padrão adotado até decidir |
 |---|---|---|
-| Q-01 | Financeiro administrativo (contas a pagar, fluxo de caixa, DRE, conciliação): construir no sistema ou usar ERP/contador? | Fora da v1; exportar dados |
-| Q-02 | Regime tributário do hotel (Simples Nacional, Lucro Presumido ou Real)? Afeta IBS/CBS a partir de 2027. | Configurável; middleware fiscal resolve |
-| Q-03 | Município do hotel: usa o emissor nacional de NFS-e ou sistema próprio? Qual a alíquota de ISS? Existe taxa municipal de turismo? | Middleware abstrai; taxa de turismo configurável e desligada |
-| Q-04 | Consumo de A&B lançado no quarto: NFC-e no consumo ou no check-out? Café incluso na diária entra na NFS-e (regime de hotelaria)? Validar com o contador. | NFC-e no check-out, agrupada; café incluso na NFS-e da hospedagem |
-| Q-05 | Fornecedores: channel manager (HotelRunner, Omnibees, outro), PSP Pix, adquirente (TEF ou Smart POS), middleware fiscal | Interfaces neutras; decidir antes da Fase 2 |
+| Q-01 | Financeiro administrativo (contas a pagar, fluxo de caixa, DRE, conciliação): construir no sistema ou usar ERP/contador? | **Decidida em 2026-12-03** (entrevista de decisões do usuário): fora da v1; o sistema exporta os dados |
+| Q-02 | Regime tributário do hotel (Simples Nacional, Lucro Presumido ou Real)? Afeta IBS/CBS a partir de 2027. | **Em aberto (2026-12-03): a confirmar com o contador.** Perfis fiscais configuráveis (H7 do M7); cobrado na homologação fiscal (M7) |
+| Q-03 | Município do hotel: usa o emissor nacional de NFS-e ou sistema próprio? Qual a alíquota de ISS? Existe taxa municipal de turismo? | **Município: Governador Valadares/MG** (usuário, 2026-12-03), com adoção anunciada do Emissor Nacional de NFS-e, a confirmar na tabela oficial de municípios conveniados. Alíquota de ISS e taxa de turismo: a confirmar com o contador; taxa de turismo configurável e desligada |
+| Q-04 | Consumo de A&B lançado no quarto: NFC-e no consumo ou no check-out? Café incluso na diária entra na NFS-e (regime de hotelaria)? Validar com o contador. | **Decidida em 2026-12-03** (entrevista de decisões do usuário): NFC-e no check-out, agrupada; café incluso na NFS-e da hospedagem. A validação com o contador fica como pendência da homologação fiscal (M7) |
+| Q-05 | Fornecedores: channel manager (HotelRunner, Omnibees, outro), PSP Pix, adquirente (TEF ou Smart POS), middleware fiscal | **Decidida em 2026-12-03** (entrevista de decisões do usuário): PSP Pix **Itaú** (API Pix padrão BCB); cartão **Smart POS Mercado Pago Point**; **sem middleware fiscal**: NFS-e pelo Emissor Nacional e NFC-e direto na SEFAZ-MG (ADR 0027); channel manager **HotelRunner**. Credenciais de homologação pendentes |
 | Q-06 | Onde roda o servidor: nuvem ou local? | **Decidida em 2026-11-27: VPS na nuvem, com HTTPS pelo Caddy e Let's Encrypt (D20 da ARCHITECTURE §2).** O código segue suportando o servidor no hotel (ARCHITECTURE §15.2) |
-| Q-07 | Retenção local dos dados sensíveis da FNRH (raça/cor, deficiência) e prazo de anonimização dos perfis | Expurgar 30 dias após o checkout; perfis anonimizados 5 anos após a última estadia |
-| Q-08 | Taxa de serviço: em quais pontos de venda? Incide sobre a diária? Qual % de retenção para encargos (até 20% no Simples, 33% nos demais)? | Apenas A&B; retenção configurável |
-| Q-09 | Política de overbooking | Proibido |
-| Q-10 | Idiomas: só pt-BR na v1? Extratos e confirmações em inglês/espanhol para estrangeiros? | Só pt-BR; i18n preparado |
+| Q-07 | Retenção local dos dados sensíveis da FNRH (raça/cor, deficiência) e prazo de anonimização dos perfis | **Decidida em 2026-12-03** (entrevista de decisões do usuário): expurgar 30 dias após o checkout; perfis anonimizados 5 anos após a última estadia (configuráveis) |
+| Q-08 | Taxa de serviço: em quais pontos de venda? Incide sobre a diária? Qual % de retenção para encargos (até 20% no Simples, 33% nos demais)? | **Decidida em 2026-12-03** (entrevista de decisões do usuário): apenas A&B, sem incidir na diária; retenção configurável, definida quando o contador confirmar o regime (Q-02) |
+| Q-09 | Política de overbooking | **Decidida em 2026-12-03** (entrevista de decisões do usuário): proibido |
+| Q-10 | Idiomas: só pt-BR na v1? Extratos e confirmações em inglês/espanhol para estrangeiros? | **Decidida em 2026-12-03** (entrevista de decisões do usuário): só pt-BR na v1; i18n preparado |
 | Q-11 | Nomes de classes e código em inglês, com glossário PT | Inglês |
-| Q-12 | Cadastur ativo e credencial da FNRH (pré-requisitos operacionais) | Responsabilidade do hotel antes da Fase 1 |
-| Q-13 | Tecnologias dos clientes (desktop, mobile, PDV) — fora deste repositório, mas afetam a integração TEF (biblioteca local) e o offline (banco local no app) | Definir antes da Fase 1 |
-| Q-14 | Turndown (abertura de cama) existe no serviço do hotel? | Tipo de limpeza disponível, desativado |
-| Q-15 | Cortesia e uso da casa contam como UH vendida nos indicadores? | Cortesia conta na ocupação e não no ADR; uso da casa não conta em nenhum dos dois |
+| Q-12 | Cadastur ativo e credencial da FNRH (pré-requisitos operacionais) | **Situação em 2026-12-03:** Cadastur ativo; falta gerar a credencial de homologação no Módulo Meio de Hospedagem (M5 E09 segue bloqueada por ela) |
+| Q-13 | Tecnologias dos clientes (desktop, mobile, PDV) — fora deste repositório, mas afetam a integração TEF (biblioteca local) e o offline (banco local no app) | Desktop em Compose Multiplatform (ADR 0001 do `ZenyHotelManager-DesktopFront`). **Com o Smart POS escolhido (Q-05, 2026-12-03), nenhum cliente precisa de biblioteca TEF**; o reporte TEF do servidor segue disponível |
+| Q-14 | Turndown (abertura de cama) existe no serviço do hotel? | **Decidida em 2026-12-03** (entrevista de decisões do usuário): tipo de limpeza disponível, desativado |
+| Q-15 | Cortesia e uso da casa contam como UH vendida nos indicadores? | **Decidida em 2026-12-03** (entrevista de decisões do usuário): cortesia conta na ocupação e não no ADR; uso da casa não conta em nenhum dos dois |
 
 ---
 

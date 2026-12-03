@@ -97,10 +97,10 @@ Deixar o hotel **pronto para inaugurar** (fim da Fase 2 da SPEC §9): restaurant
 | H3 | M5 entregou `printing` com impressoras, fila de jobs e templates ESC/POS reutilizáveis por outros módulos. | Se o template for específico da recepção, E03 generaliza dentro de `printing`. | E03 |
 | H4 | `reservations` (M4) guarda canal de origem, comissão e quem cobra na reserva, ou aceita esses campos pela API pública. | Se não aceitar, E08 acrescenta os campos em `reservations` (dependência permitida). | E08 |
 | H5 | `reservations`, dona da estadia, expõe por data se ela inclui café da manhã (pelo plano ou pacote). `pos` → `rates` é permitido pela regra por camadas, mas não é necessário se `reservations` já responder. | Se não expuser, E05 acrescenta a consulta em `reservations`; se só faltar o dado do plano, `pos` pode consultar `rates` e acrescentar a aresta à tabela §3.1. | E05 |
-| H6 | Q-08 segue o padrão da SPEC §10: taxa de serviço só em A&B, retenção para encargos configurável. | Mudar depois é configuração, sem código. | E04, E06 |
+| H6 | Q-08 segue o padrão da SPEC §10: taxa de serviço só em A&B, retenção para encargos configurável. **Confirmada pelo usuário em 2026-12-03**; a retenção é definida quando o contador confirmar o regime (Q-02). | Mudar depois é configuração, sem código. | E04, E06 |
 | H7 | Backup com pgBackRest ou WAL-G e cópia externa em storage compatível com S3; em desenvolvimento, um segundo MinIO simula o destino externo. | A ferramenta é trocável; o destino real depende de credenciais do usuário. | E10 |
 | H8 | Teste de desempenho com k6 ou Gatling, rodando contra o compose local com dados sintéticos. | Ferramenta trocável; números de produção são confirmados no ambiente final (E11). | E12 |
-| D1 | Q-05: qual channel manager (HotelRunner, Omnibees ou outro) e se ele oferece pull. | Sem o fornecedor não há credenciais nem documentação para o adaptador real. | E09 (bloqueada) |
+| D1 | Q-05: qual channel manager (HotelRunner, Omnibees ou outro) e se ele oferece pull. **Decidida pelo usuário em 2026-12-03 (opção recomendada): HotelRunner** (API REST aberta com pull e push, token gerado na extranet, sandbox de PMS, sem conector certificado). Descartados: Omnibees (conector certificado com prazo) e operar sem channel manager na v1. Credenciais de sandbox pendentes. | Sem o fornecedor não há credenciais nem documentação para o adaptador real. | E09 (bloqueada) |
 | D2 | Q-06: servidor na nuvem (VPS) ou no hotel. **Decidida em 2026-11-27 pelo usuário: servidor na nuvem (VPS) com HTTPS (Caddy com Let's Encrypt).** | Define TLS (Let's Encrypt), modo das integrações (webhook possível), destino do backup (storage S3 da nuvem, com credencial do usuário) e procedimento de implantação na VPS; o caminho do servidor no hotel (ARCHITECTURE §15.2) fica sem uso. | E10, E11 (desbloqueada em 2026-11-27) |
 
 **Notas herdadas do M2** (sincronização do roadmap do M2 com o código do M1, 2026-10-15; conferir de novo na sincronização deste marco):
@@ -748,14 +748,14 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Bloqueios:**
 
-- **Causa:** o channel manager não foi escolhido (SPEC Q-05).
-- **Evidência:** SPEC §3.2 e §10 Q-05 listam o provedor como "a definir" (HotelRunner, Omnibees…); ARCHITECTURE §18 registra o risco; não há credenciais.
+- **Causa:** o channel manager foi escolhido em 2026-12-03 (D1: HotelRunner), mas não há credenciais de sandbox de PMS; a etapa também depende da E08, ainda `#pendente`.
+- **Evidência:** entrevista de decisões de 2026-12-03 (SPEC §10 Q-05); nenhuma credencial entregue.
 - **Impacto:** impede o adaptador real e a homologação da distribuição e, por consequência, o gate de inauguração E13.
-- **Ação de desbloqueio:** o usuário escolhe o channel manager (considerando suporte a pull para servidor local) e obtém credenciais de homologação; registrar a decisão em D1 e trocar a tag desta etapa para `#pendente` (índice e título).
+- **Ação de desbloqueio:** o usuário obtém a conta de sandbox de PMS do HotelRunner (token e `hr_id`) e a entrega fora do repositório; trocar a tag desta etapa para `#pendente` (índice e título). Se a espera atrasar o gate, avalie dividir a etapa em adaptador e homologação, como a H25 do M7.
 
 **Riscos e mitigação:**
 
-- Omnibees exige conector certificado com prazo (ARCHITECTURE §18): se for o escolhido, iniciar a certificação assim que D1 for decidida.
+- Documentação da API do HotelRunner incompleta em público (`developers.hotelrunner.com`): confirmar caminhos, paginação e confirmação de reservas na sandbox antes do plano.
 
 **Evidências e handoff:**
 
@@ -1540,3 +1540,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-11-30 — **tag de inauguração móvel** (decisão do usuário; skill `development-roadmap`, modo atualização): até a linha de corte, a tag `inauguracao-2026-12-03` acompanha a `main` verde (`docs/roadmaps/README.md`), e a build de 29/11 fica em `inauguracao-2026-12-03-base`. Itens "Entrega da build" e "Tag de inauguração" do recorte atualizados. Etapas inalteradas.
 - 2026-12-01 — orquestrador, lote sem etapa (cadeia automática): recorte concluído e M7 E04–E08 pendentes, então nenhuma etapa elegível pelo pré-requisito do cabeçalho; tag `inauguracao-2026-12-03` movida de `1772346` para `db424c5` (merge da M7 E19), com as condições conferidas no estado do recorte. Nenhuma tag de etapa mudou.
 - 2026-12-01 — orquestrador, segundo lote sem etapa do dia (cadeia automática): M7 E04–E08 continuam pendentes, então nenhuma etapa elegível; tag `inauguracao-2026-12-03` movida de `db424c5` para `2f1b8bf` (merge da M7 E23; entram as M7 E24, E25 e E23), com as condições conferidas no recorte. Etapas inalteradas.
+- 2026-12-03 (entrevista de decisões do usuário, fora de lote): D1 decidida (HotelRunner); a E09 segue `#bloqueada`, agora pelas credenciais de sandbox (e pela E08). H6 (Q-08) confirmada. Nenhuma outra tag mudou.

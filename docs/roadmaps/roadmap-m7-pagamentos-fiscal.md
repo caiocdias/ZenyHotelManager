@@ -1,6 +1,6 @@
 # Roadmap — M7 Pagamentos integrados e fiscal
 
-> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-03 (H23: E29 dividida, E30 a E33 novas; E29 concluída; H24: E30 dividida, E34 nova)
+> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-03 (H23: E29 dividida, E30 a E33 novas; E29 concluída; H24: E30 dividida, E34 nova; entrevista de decisões: D1 a D3, H25 e H26, E35 a E38 novas)
 >
 > Marco 7 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · anterior: [M6 — Operação diária e fechamento](roadmap-m6-operacao-fechamento.md) · próximo: [M8 — Restaurante, distribuição e inauguração](roadmap-m8-restaurante-distribuicao.md)
 >
@@ -16,14 +16,14 @@ Inicie uma sessão limpa do Claude Code na raiz do repositório com `claude --ag
 
 ## Objetivo
 
-Integrar os meios de pagamento e a emissão fiscal ao servidor: cobrança Pix com confirmação automática e devolução, cartão integrado (TEF ou Smart POS) com pré-autorização, captura e cancelamento, caução no check-in, tokenização para garantia, conciliação, e emissão de NFS-e e NFC-e por middleware fiscal com IBS/CBS. Tudo atrás de portas neutras, com adaptadores falsos testados por WireMock primeiro; os adaptadores reais de cada fornecedor só são escritos depois que a SPEC Q-05 for decidida. Ao fim do marco, contas e check-out emitem nota e recebem pagamentos sem digitação.
+Integrar os meios de pagamento e a emissão fiscal ao servidor: cobrança Pix com confirmação automática e devolução, cartão integrado (TEF ou Smart POS) com pré-autorização, captura e cancelamento, caução no check-in, tokenização para garantia, conciliação, e emissão de NFS-e e NFC-e com IBS/CBS, direto no Emissor Nacional e na SEFAZ-MG (ADR 0027). Tudo atrás de portas neutras, com adaptadores falsos testados por WireMock primeiro; os adaptadores reais de cada fornecedor só são escritos depois que a SPEC Q-05 for decidida. Ao fim do marco, contas e check-out emitem nota e recebem pagamentos sem digitação.
 
 ## Contexto confirmado
 
 - Requisitos: SPEC §5.11 (RF-PAG-01 a 06), §5.12 (RF-FIS-01 a 09), §5.10 (RF-CTA-06 a 08, RF-CTA-10 e RF-CTA-15: pagamentos, caução, caixa e reembolso).
 - Modelo de domínio: SPEC §8.2.7 (`Folio`, `Payment`, `CashierShift`, `CardPreAuthorization` em contas) e §8.2.8 (`PaymentIntent`, `PixCharge`, `CardTransaction`, `CardToken`, `PaymentProvider`, `FiscalProfile`, `FiscalDocument`, `FiscalDocumentItem`, `TaxAmount`, `FiscalProvider`).
 - Máquina de estados do documento fiscal: SPEC §8.4. Eventos `PaymentSucceeded` e `FiscalDocumentAuthorized`/`Rejected`: SPEC §8.3.
-- Regras: RN-02 (arredondamento único validado com o middleware), RN-03 (imutabilidade financeira), RN-12 (ações sensíveis), RNF-02 (sem portas abertas com servidor local), RNF-10 (PCI-DSS).
+- Regras: RN-02 (arredondamento único validado contra as regras oficiais de validação, ADR 0027), RN-03 (imutabilidade financeira), RN-12 (ações sensíveis), RNF-02 (sem portas abertas com servidor local), RNF-10 (PCI-DSS).
 - Revisão de arquitetura dos roadmaps: `docs/superpowers/specs/2026-11-06-revisao-arquitetura-roadmaps-design.md`.
 - Arquitetura: módulos `payments` (depende de `shared`, `notifications` e `hotel`; a aresta `payments` → `hotel`, Plataforma, entra na E20 para o fuso da validade do token de cartão, pela `HotelApi`), `fiscal` (depende de `shared`, `hotel`, `files`, `notifications`), `billing` (depende de `payments` e `fiscal`), `frontdesk` (depende de `payments`, `fiscal`, `billing`) e `endofday` (depende de `payments`, `billing`) — ARCHITECTURE §3.1. Padrão de integração, tabela de integrações e conciliação de TEF: ARCHITECTURE §12. Jobs de polling e renovação de pré-autorizações: §13. Idempotência: §7. PCI e cifragem de credenciais: §8.3. XMLs fiscais no armazenamento de arquivos: §14. Regra por camadas da §3.1: qualquer módulo pode chamar os serviços de plataforma (`files`, `notifications`, `printing`, `hotel`) e depender de camadas inferiores sem aprovação, desde que o grafo siga acíclico e a aresta nova seja acrescentada à tabela §3.1 na mesma mudança. **No código (conferido em 2026-11-27, na E20)**, o `PaymentsModule` tem `shared`, `notifications` e `hotel` (a aresta da E20), o `BillingModule` tem `payments` e não tem `fiscal`, o `ReservationsModule` tem `payments` (E20, H16), e as arestas que o M7 ainda não usou seguem de fora: `FrontdeskModule` não tem `payments` nem `fiscal`; `EndOfDayModule` não tem `payments`. Cada etapa que usar uma delas a acrescenta ao módulo e ao `ModularityTest`, que confere as arestas exatas.
 - Convenções herdadas (ler nos handoffs e nas notas de tema do brain): M0 (API, erros, `Money`, IDs, `Idempotency-Key`, outbox, ShedLock, CI), M1 (autorização, step-up por PIN, auditoria, `hotel`, `files`), M2 (notificações), M3 (`billing` e `payments` com registro manual e `PaymentIntent` neutro), M5 (padrão de integração porta + adaptador + outbox + WireMock da FNRH, credenciais de serviço), M6 (etapas do fechamento do dia, trava da data operacional, entrada estrita, `409 CONCURRENT_UPDATE`, gate em `docker/gate/`).
@@ -43,7 +43,7 @@ Integrar os meios de pagamento e a emissão fiscal ao servidor: cobrança Pix co
 
 ## Escopo
 
-**Incluído:** portas `PaymentProvider` e `FiscalProvider` com adaptadores falsos; Pix (cobrança, confirmação por webhook e por polling, devolução); cartão TEF reportado pelo cliente e Smart POS pela API do adquirente; pré-autorização, captura, cancelamento; tokenização para garantia; caução no check-in e renovação no fechamento; reembolso com aprovação; conciliação; perfis fiscais; ciclo de vida do documento fiscal com fila e reprocessamento; NFS-e da hospedagem no check-out; NFC-e de A&B como serviço para o PDV; relatórios e exportação de XMLs; adaptadores reais (bloqueados até Q-05); manutenção herdada do M6 (métricas do fechamento no primeiro boot e Menores dos roteiros do gate, H8).
+**Incluído:** portas `PaymentProvider` e `FiscalProvider` com adaptadores falsos; Pix (cobrança, confirmação por webhook e por polling, devolução); cartão TEF reportado pelo cliente e Smart POS pela API do adquirente; pré-autorização, captura, cancelamento; tokenização para garantia; caução no check-in e renovação no fechamento; reembolso com aprovação; conciliação; perfis fiscais; ciclo de vida do documento fiscal com fila e reprocessamento; NFS-e da hospedagem no check-out; NFC-e de A&B como serviço para o PDV; relatórios e exportação de XMLs; adaptadores reais (fornecedores decididos em 2026-12-03, homologações bloqueadas até as credenciais, H25); manutenção herdada do M6 (métricas do fechamento no primeiro boot e Menores dos roteiros do gate, H8).
 
 **Fora de escopo:**
 
@@ -78,7 +78,7 @@ Integrar os meios de pagamento e a emissão fiscal ao servidor: cobrança Pix co
 | H4 | Pix confirmado de forma assíncrona é registrado no turno de caixa de quem criou a cobrança (RF-CTA-10). | **Decidida pelo usuário em 2026-11-21 (entrevista de abertura, opção recomendada): turno aberto ou a alocar.** Usa o turno guardado na cobrança se ainda estiver aberto; senão, o turno aberto do mesmo operador; se ele não tiver nenhum, a confirmação fica "a alocar" (intenção paga, pagamento ainda fora da conta), aparece na conta e nas pendências do fechamento, e quem tem `billing.payments.receive` a aloca no próprio turno aberto, com trilha. O turno fechado não muda e `billing.payment.cashier_shift_id` segue `NOT NULL`. Alternativas descartadas: pagamento integrado sem turno (muda o formato persistido e tira o Pix da conferência do turno); sempre o turno original, mesmo fechado (altera turno já conferido, contra a RN-03). | E15 (H10) |
 | H5 | Decidido em 2026-10-13: `fiscal` depende de `files` para guardar XML e PDF (ARCHITECTURE §14); a aresta já consta na tabela §3.1. | Nenhum: deixou de ser hipótese. | E07 |
 | H6 | Q-04 segue o padrão adotado na SPEC §10: NFC-e do consumo de A&B lançado no quarto emitida no check-out, agrupada; café incluso entra na NFS-e da hospedagem. | Mudar depois troca o momento de emissão; a API de E08 aceita os dois. | E07, E08 |
-| H7 | Q-02/Q-03: regime tributário e regras municipais ficam em perfis fiscais configuráveis; o middleware resolve o layout. | Sem a decisão, a homologação real não fecha (E11). | E06, E11 |
+| H7 | Q-02/Q-03: regime tributário e regras municipais ficam em perfis fiscais configuráveis. **Atualizada em 2026-12-03 (entrevista de decisões do usuário):** não há middleware; o layout da NFS-e (Emissor Nacional) e da NFC-e (SEFAZ-MG) fica nos adaptadores próprios (ADR 0027). Município: Governador Valadares/MG; regime a confirmar com o contador. | Sem o regime, a homologação fiscal não fecha (E38). | E06, E11, E35, E38 |
 | H8 | **Decidida pelo usuário em 2026-11-21 (entrevista do `arquiteto` na sincronização), pelas opções recomendadas:** (a) o `WARN` do `EndOfDayMetrics` no primeiro boot com banco novo e os Menores dos roteiros do gate deixados pela M6 E12 entram numa **etapa nova do M7, antes da E01** (**E13**, bloco "Manutenção herdada do M6"), para as métricas de `payments` e `fiscal` (E01, E06) já nascerem tratando "hotel ainda não criado" como "sem dado" e o `m7-roteiro.sh` do gate nascer sobre a `lib-roteiro.sh` corrigida; (b) os advisories do `osv-scanner` anteriores ao M7 (`commons-lang3` 3.16.0 no buildscript, `logback-core` 1.3.16 na configuração do `ktlint`) entram na **M8 E17**, que já é dona do `opentelemetry-api` 1.62.0, para as dependências ficarem numa etapa só. Alternativas descartadas: (a) distribuir o `WARN` na E04 e os Menores no gate E12, que depende da Q-05 sem data, ou adiar tudo ao M8; (b) corrigir as três dependências na E13 ou aceitar as duas de build como risco sem etapa. | (a) só muda a organização; (b) até a M8 E17, o scanner segue com 2 Medium e 3 Low, nenhum High ou Critical. | E13, M8 E17 |
 | H9 | **Decidida pelo usuário em 2026-11-21** (entrevista do orquestrador no primeiro lote, opção recomendada): a E01 foi **dividida**. O envio de pedidos ao provedor (pedido idempotente, job com ShedLock, retry com backoff, resultado incerto com conciliação pela consulta, `retry`/`dismiss` de domínio e alerta por `notifications`) virou a etapa nova **E14**, entre a E01 e a E02; a E02 e a E03 passam a depender dela. Motivo: os critérios da E01 não cabiam em 3 fatias de até ~60 min e 12 arquivos (revisão de arquitetura do plano da E01). Alternativa descartada: uma exceção de 4 fatias na E01, com uma única revisão final sobre um diff bem maior. Na mesma entrevista, o usuário confirmou o adaptador falso (`FAKE_PSP`) na imagem de produção, só com `zeny.payments.allow-fake-provider=true` e recusando `PRODUCTION` (alternativa descartada: só em `src/test`, que obrigaria a E12 a simular o PSP de outro jeito). | Nenhum: só muda a organização. | E01, E14, E02, E03 |
 | H10 | **Decidida pelo orquestrador em 2026-11-23, por delegação do usuário** ("pode substituir a revisão humana pela opção recomendada", segundo lote), opção recomendada: a E02 foi **dividida**. A E02 fica com o lado `payments` (cobrança pela `PaymentsApi`, webhook por credencial de serviço com confirmação pela consulta, polling, expiração, `retry`/`dismiss` dos pedidos) e mantém a revisão humana do webhook; a etapa nova **E15** fica com o `billing` (recebimento Pix na conta e no sinal, turno da H4 ou "a alocar", pendência do fechamento, devolução com aprovação) e a E04 passa a depender dela. Motivo: os critérios da E02 cruzavam `payments`, `billing`, `reporting`, `endofday` e a cadeia de segurança e não cabiam em 3 fatias de até ~60 min e 12 arquivos (mesma razão da H9). Alternativa descartada: E02 inteira com 5 ou 6 fatias. Até a E15, a E02 não emite `PaymentSucceeded` com alvo do `billing` (o `PaymentSucceededListener` ainda falha de propósito, H1). | Só muda a organização; revisável pelo usuário. | E02, E15, E04 |
@@ -96,9 +96,11 @@ Integrar os meios de pagamento e a emissão fiscal ao servidor: cobrança Pix co
 | H22 | **Decidida pelo orquestrador em 2026-12-03, por delegação do usuário** (cadeia automática de lotes; intervenção humana só para arquitetura), opção recomendada: a E05 foi **dividida**. A E05 fica com o **núcleo da conciliação**, como a seção dela o descreve: as transações do período pela porta (`TransactionSource` no `FAKE_PSP`) ou por extrato CSV com mapeamento configurável, a execução por período e provedor no fuso do hotel com o resultado gravado, os quatro tipos de divergência, a venda TEF casada marcada como conferida, a consulta e a resolução manual com motivo e trilha, e o job diário opcional com alerta. A etapa nova **E29** fica com as notas "E05" que os handoffs da E01 à E28 acumularam e que mudam estado de intenção, pré-autorização ou pedido: as intenções seguras (Pix `AMOUNT_MISMATCH`/`DUPLICATE_END_TO_END_ID`, Smart POS `MISMATCH`/`UNKNOWN_STATE`/`ORDER_NOT_RECORDED`) e as pré-autorizações seguras, o `PAID_AFTER_EXPIRY`, as divergências gravadas (`ConfirmationDiscrepancy`, `CARD_APPROVED_AFTER_FINAL`, `card_authorization_report` e `tef_refund_report` com `DISCREPANCY`, a M-3 da E24), os pedidos `AWAITING_REFUND` parados, o estorno recusado sem caminho manual, a corrida do par terminal+NSU entre tabelas, a condição do `hold` e os N+1 das listas. O gate E12 passa a depender também da E29. Motivo: a E05 original somava as quatro fatias do núcleo mais cerca de quatro de resolução (contadas pelas notas "E05" de 13 handoffs), acima do teto de 3 (mesma razão da H9 à H21). Na E05, essas situações já aparecem como divergência da execução (transação sem pagamento ou pagamento sem transação); o que muda o estado delas fica com a E29, que reconta e divide de novo se precisar. Alternativa descartada: E05 inteira, com cerca de oito fatias. | Só muda a organização; revisável pelo usuário. | E05, E29, E12 |
 | H23 | **Decidida pelo orquestrador em 2026-12-03, por delegação do usuário** (décimo sétimo lote, cadeia automática; intervenção humana só para arquitetura), opção recomendada: a E29 foi **dividida em cinco**, como a nota dela previa. A E29 fica com as **intenções seguras de venda** que estão `PENDING` (Pix `AMOUNT_MISMATCH`/`DUPLICATE_END_TO_END_ID`; Smart POS `MISMATCH`/`UNKNOWN_STATE`/`ORDER_NOT_RECORDED`): confirmar com a prova da conciliação ou encerrar com a prova de que a transação do provedor não paga a intenção, com aprovação de superior, motivo e trilha, e o efeito na conta (pedido de recebimento, acerto e encerramento). As etapas novas: **E30** (pré-autorizações seguras, inclusive com captura ou liberação pendente e a Smart POS vencida que segura valor, e a intenção `SUCCEEDED` sem pagamento no `billing`, D11 da E05); **E31** (divergências gravadas desde a E01 ligadas ao item da conciliação, com resolução, e as intenções seguras depois de finais); **E32** (pedidos parados: `AWAITING_REFUND` com o pedido `FAILED`/`DISMISSED`, `AWAITING_PAYMENT` de cartão com a intenção vencida e o estorno recusado sem caminho manual); **E33** (corrida do par terminal+NSU entre tabelas, `UPDATE` do `hold` condicionado, N+1 das listas e `PixChargeView.held` sem valor padrão). O gate E12 passa a depender também da E30 à E33. Motivo: recontada pelo código, a E29 somava cerca de onze fatias (núcleo e encerramento Pix; confirmação Pix; Smart POS; duas de pré-autorização; a intenção sem pagamento no `billing`; duas de divergências gravadas; duas de pedidos parados; uma técnica), acima do teto de 3 (mesma razão da H9 à H22). Alternativa descartada: dividir por camada (`payments` × `billing`), que deixaria a primeira etapa sem caminho ponta a ponta. | Só muda a organização; revisável pelo usuário. | E29, E30, E31, E32, E33, E12 |
 | H24 | **Decidida na execução da E30 em 2026-12-03 (sessão `/dev:etapa`), opção recomendada:** a E30 foi **dividida**. A E30 fica com as **pré-autorizações Smart POS seguras** (`terminal_authorization.held_reason`, inclusive com captura ou liberação pendente e a vencida cuja liberação travou), resolvidas no `payments` com a prova da conciliação e uma consulta nova ao adquirente, como a E29; a etapa nova **E34** fica com a **intenção `SUCCEEDED` sem pagamento na conta** (D11 da E05: evento abandonado no outbox ou recusado pelo `billing`), que é do `billing` e não compartilha mecanismo com a primeira. O gate E12 passa a depender também da E34. Motivo: a conferência no código mostrou cerca de três fatias só nas pré-autorizações (recusas e encerramento; confirmação e captura; contrato e docs) e mais uma ou duas no `billing` (busca dos pedidos de recebimento parados com a intenção paga, registro único, trilha e job), acima do que cabe numa sessão com uma revisão final. Alternativa descartada: E30 inteira, com um diff que cruza `payments` e `billing` sem relação entre as partes. | Só muda a organização; revisável pelo usuário. | E30, E34, E12 |
-| D1 | Q-05: qual PSP Pix. | Sem o fornecedor não há credenciais nem documentação para o adaptador real. | E09 (bloqueada) |
-| D2 | Q-05 e Q-13: adquirente e modo de cartão (TEF com biblioteca no cliente ou Smart POS com API em nuvem). | Define qual fluxo de cartão vai para produção e o adaptador real. | E10 (bloqueada) |
-| D3 | Q-05, Q-02 e Q-03: middleware fiscal, regime tributário, município (emissor nacional ou próprio, ISS, taxa de turismo). | Sem eles não há homologação de NFS-e/NFC-e nem validação do arredondamento (RN-02). | E11 (bloqueada) |
+| H25 | **Decidida pelo usuário em 2026-12-03** (entrevista de decisões, opção recomendada): cada adaptador real foi **dividido** entre o código e a homologação. E09 (Itaú), E10 (Mercado Pago Point) e E11 (NFS-e Nacional) passam a `#pendente`, com os testes de contrato a partir da documentação oficial; a etapa nova **E35** fica com a NFC-e na SEFAZ-MG (a emissão direta da ADR 0027 tem dois destinos); as etapas novas **E36**, **E37** e **E38** ficam com as homologações, `#bloqueada` até as credenciais. O gate E12 passa a depender das três homologações. Alternativas descartadas: etapas inteiras já `#pendente` (fechariam bloqueadas no critério de homologação); manter tudo bloqueado até as credenciais. | Só muda a organização. | E09, E10, E11, E35, E36, E37, E38, E12 |
+| H26 | **Ratificadas pelo usuário em 2026-12-03, em bloco** (entrevista de decisões, opção recomendada): as decisões tomadas pelo orquestrador por delegação (H10 a H13, H15, H17 a H24) e as "Decisões para o usuário" dos handoffs da E01 à E30 ficam aceitas pelo usuário. Qualquer uma pode ser reaberta por um ADR novo. Na mesma entrevista, a **H11 b** foi confirmada: sem `cobv` na v1. | Nenhum. | — |
+| D1 | Q-05: qual PSP Pix. **Decidida pelo usuário em 2026-12-03: Itaú** (banco atual do hotel, API Pix padrão BCB). Descartadas: Efí Bank (recomendada pela sandbox, mas exigiria conta nova) e Mercado Pago (Pix fora do padrão BCB). | Credenciais de sandbox pendentes (E36). | E09, E36 |
+| D2 | Q-05 e Q-13: adquirente e modo de cartão. **Decidida pelo usuário em 2026-12-03 (opção recomendada): Smart POS Mercado Pago Point**; nenhum cliente integra biblioteca TEF (o reporte TEF do servidor continua disponível). Descartadas: TEF com PinPad (biblioteca nativa no desktop Compose e homologação da automação), outro Smart POS (conferência da API do zero) e os dois modos (homologação dobrada). | Captura manual depende de ativação comercial (E10, E37). | E10, E37 |
+| D3 | Q-05, Q-02 e Q-03: middleware fiscal, regime tributário, município (emissor nacional ou próprio, ISS, taxa de turismo). **Decidida pelo usuário em 2026-12-03 em parte:** emissão **direta, sem middleware** (pedido de opção gratuita; ADR 0027): NFS-e pelo Emissor Nacional e NFC-e na SEFAZ-MG; município Governador Valadares/MG; regime e ISS **a confirmar com o contador**; Q-04 no padrão (NFC-e agrupada no check-out, café na NFS-e), a validar com o contador na E38. Descartados: Focus NFe, PlugNotas, NFE.io (mensalidade) e só a NFS-e direta. | Sem regime, certificado e credenciamento não há homologação nem validação do arredondamento (RN-02). | E11, E35, E38 |
 
 ## Definição global de pronto
 
@@ -106,7 +108,7 @@ Integrar os meios de pagamento e a emissão fiscal ao servidor: cobrança Pix co
 - [ ] Cartão: venda, pré-autorização, captura e cancelamento funcionam no modo escolhido (TEF ou Smart POS) em homologação, sem número de cartão no servidor.
 - [ ] Caução: pré-autorização no check-in, captura total ou parcial no check-out, liberação da sobra e renovação no fechamento.
 - [ ] Conciliação aponta divergências entre transações do provedor e pagamentos registrados.
-- [ ] NFS-e da hospedagem emitida no check-out e NFC-e de A&B disponível para o PDV, com IBS/CBS, autorizadas pelo middleware escolhido em homologação.
+- [ ] NFS-e da hospedagem emitida no check-out e NFC-e de A&B disponível para o PDV, com IBS/CBS, autorizadas em homologação pelo Emissor Nacional e pela SEFAZ-MG, emitidas diretamente (ADR 0027).
 - [ ] Rejeições e falhas de integração ficam na fila, são reprocessadas e geram alerta.
 - [ ] Manutenção herdada do M6 (E13): o primeiro boot com banco novo não registra `WARN` das métricas do fechamento, e os Menores dos roteiros do gate estão corrigidos.
 - [ ] Build, testes (incluindo WireMock e Testcontainers), verificação de módulos e verificação do contrato passam; `api/openapi.yaml` atualizado sem *breaking change*.
@@ -232,15 +234,19 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
-| E09 | Adaptador real do PSP Pix | #bloqueada | E02 | Adaptador do PSP escolhido homologado |
-| E10 | Adaptador real do adquirente | #bloqueada | E03, E18, E19, E22, E23, E24, E25, E26 | Adaptador TEF ou Smart POS do adquirente escolhido homologado |
-| E11 | Adaptador real do middleware fiscal | #bloqueada | E08 | NFS-e e NFC-e homologadas no middleware escolhido |
+| E09 | Adaptador do PSP Pix Itaú | #pendente | E02 | Adaptador do Itaú (API Pix padrão BCB, OAuth2 e mTLS) com testes de contrato a partir da documentação (D1, H25) |
+| E10 | Adaptador do Smart POS Mercado Pago Point | #pendente | E03, E18, E19, E22, E23, E24, E25, E26 | Adaptador da API Orders do Point (venda, pré-autorização, captura, cancelamento, estorno) com testes de contrato (D2, H25) |
+| E11 | Adaptador da NFS-e no Emissor Nacional | #pendente | E08 | DPS assinada com o A1, envio, consulta e cancelamento direto no Emissor Nacional, sem middleware (D3, ADR 0027, H25) |
+| E35 | Adaptador da NFC-e na SEFAZ-MG | #pendente | E08 | NFC-e 4.00 direto na SEFAZ-MG, QR Code com CSC e contingência offline, sem middleware (D3, ADR 0027, H25) |
+| E36 | Homologação do Pix no Itaú | #bloqueada | E09 | Roteiro de homologação com as credenciais de sandbox do Itaú (H25) |
+| E37 | Homologação do Smart POS no Mercado Pago | #bloqueada | E10 | Roteiro de homologação com terminal Point em modo PDV e captura manual ativada (H25) |
+| E38 | Homologação fiscal: NFS-e Nacional e NFC-e SEFAZ-MG | #bloqueada | E11, E35 | NFS-e e NFC-e autorizadas em homologação, perfis fiscais iniciais e arredondamento validado (H25) |
 
 **Encerramento**
 
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
-| E12 | Gate do marco M7 | #pendente | E04, E05, E09, E10, E11, E13, E20, E27, E28, E29, E30, E31, E32, E33, E34 | Definição global de pronto verificada ponta a ponta em homologação |
+| E12 | Gate do marco M7 | #pendente | E04, E05, E13, E20, E27, E28, E29, E30, E31, E32, E33, E34, E36, E37, E38 | Definição global de pronto verificada ponta a ponta em homologação |
 
 ---
 
@@ -2182,11 +2188,11 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - Módulo `fiscal/` (a criar, depende de `shared`, `hotel` e `files`; `notifications` para alertas), schema e migrações próprios.
 - `FiscalProfile` (código de serviço municipal/NBS, NCM, CFOP, ISS, CST e cClassTrib de IBS/CBS, regime específico) com CRUD protegido por permissão; vínculo por código de lançamento e por produto de venda (referência por ID).
 - `FiscalDocument`, `FiscalRecipient`, `FiscalDocumentItem`, `TaxAmount` (SPEC §8.2.8); estados pendente → processando → autorizado/rejeitado → cancelado; correção e reenvio de rejeitado; cancelamento sensível (step-up) e dentro do prazo legal configurável.
-- Porta `FiscalProvider` (`submit`, `queryStatus`, `cancel`); adaptador falso com WireMock; webhook de status e job de polling com ShedLock; fila com retry e backoff quando o middleware, a SEFAZ ou a prefeitura estiverem indisponíveis.
+- Porta `FiscalProvider` (`submit`, `queryStatus`, `cancel`); adaptador falso com WireMock; webhook de status e job de polling com ShedLock; fila com retry e backoff quando o Emissor Nacional ou a SEFAZ estiverem indisponíveis.
 - Eventos `FiscalDocumentAuthorized` e `FiscalDocumentRejected`; alerta de rejeição (RF-NOT-01) enviado por `fiscal`, chamando `notifications` diretamente (aresta já na tabela §3.1).
 - API pública do módulo para solicitar emissão a partir de itens já calculados (sem conhecer `billing` nem `pos`).
 
-**Fora de escopo:** montagem da NFS-e a partir da conta (E07); NFC-e e relatórios (E08); middleware real (E11).
+**Fora de escopo:** montagem da NFS-e a partir da conta (E07); NFC-e e relatórios (E08); adaptadores reais (E11 e E35).
 
 **Critérios de aceite:**
 
@@ -2194,11 +2200,11 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - [ ] Documento autorizado não pode ser alterado; correção só por cancelamento e nova emissão.
 - [ ] Adaptador falso testado com WireMock: autorizado publica `FiscalDocumentAuthorized`; rejeitado publica `FiscalDocumentRejected` com motivo; indisponível fica na fila e é reprocessado com backoff até autorizar.
 - [ ] Reenvio após timeout usa a mesma referência idempotente e não cria segundo documento no provedor (teste).
-- [ ] Status chega por webhook autenticado e, com o webhook desligado, por polling.
+- [ ] Status chega por polling da consulta (os autorizadores escolhidos não têm webhook, ADR 0027); a porta admite webhook autenticado para um adaptador futuro que o ofereça, sem fluxo que dependa dele.
 - [ ] Cancelamento sem aprovação → `403 APPROVAL_REQUIRED`; fora do prazo configurado → erro com `code` estável; cancelamento válido é auditado.
 - [ ] CRUD de perfis fiscais exige permissão própria e audita alterações.
 - [ ] `ApplicationModules.verify()` passa; `fiscal` depende só de `shared`, `hotel`, `files` e `notifications`, como na tabela da ARCHITECTURE §3.1.
-- [ ] O desenho da porta consta numa matriz em `docs/`, que cruza cada operação com a documentação pública de ao menos dois middlewares.
+- [ ] O desenho da porta consta numa matriz em `docs/`, que cruza cada operação com a API do Emissor Nacional de NFS-e e com os webservices da NFC-e (ADR 0027).
 - [ ] Nota rejeitada gera notificação via `notifications` (RF-NOT-01).
 - [ ] Build, testes e verificação do contrato oficiais passam.
 
@@ -2212,7 +2218,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 **Notas para o plano:**
 
 - H2, H3 e H7; leia o handoff de E01 e os da M5 E07 e E08 sobre o padrão de integração.
-- Modele a porta `FiscalProvider` a partir de ao menos dois middlewares conhecidos (PlugNotas, Focus NFe, NFE.io): envio, status, cancelamento e webhooks; os campos de IBS/CBS (CST, cClassTrib) seguem o que a NFS-e nacional exige desde 01/10/2026 (RF-FIS-04), no perfil fiscal, sem regra fixa em código.
+- Modele a porta `FiscalProvider` a partir dos dois destinos reais da ADR 0027 (API do Emissor Nacional de NFS-e e webservices da NFC-e da SEFAZ-MG): envio, consulta, cancelamento, contingência e inutilização; um middleware pago deve continuar cabendo como adaptador; os campos de IBS/CBS (CST, cClassTrib) seguem o que a NFS-e nacional exige desde 01/10/2026 (RF-FIS-04), no perfil fiscal, sem regra fixa em código.
 - Módulo novo: a captura de atualização do brain desta etapa propõe a nota de tema nova `ZenyHotelManager - Módulo fiscal`; as arestas novas do `fiscal` entram na tabela da ARCHITECTURE §3.1 na mesma mudança.
 - O `billing` já guarda em `TransactionCode` uma classificação fiscal em texto livre (`fiscal_classification`, H2 do M3), à espera do vínculo com `FiscalProfile` sem migração destrutiva.
 - Migrações na pasta `fiscal` (a criar), com versão posterior à última da `main` (hoje `V2026_11_20_1002`). As métricas da fila fiscal seguem o padrão registrado pela E13.
@@ -2221,7 +2227,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Riscos e mitigação:**
 
-- Porta acoplada a um middleware específico: modelar a partir de dois middlewares na investigação.
+- Porta acoplada a um destino específico: modelar a partir dos dois destinos da ADR 0027, que já são bem diferentes (JSON com XML compactado × SOAP).
 - Mudanças de IBS/CBS (ARCHITECTURE §18): campos no perfil fiscal, sem regra fixa em código.
 
 **Evidências e handoff:**
@@ -2246,7 +2252,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 **Escopo:**
 
 - `billing`: montagem dos itens da nota a partir dos lançamentos (perfil fiscal por código de lançamento), tomador pessoa física (CPF ou estrangeiro) ou empresa, separação por regime (hospedagem, A&B, eventos, outros); chamada à API pública de `fiscal`; consumo de `FiscalDocumentAuthorized`/`Rejected` para vincular a nota aos lançamentos.
-- `frontdesk`: check-out oferece a emissão da NFS-e (padrão: emitir; configurável), sem bloquear o check-out se o middleware estiver fora (a nota fica na fila).
+- `frontdesk`: check-out oferece a emissão da NFS-e (padrão: emitir; configurável), sem bloquear o check-out se o autorizador estiver fora (a nota fica na fila).
 - `fiscal`: guarda de XML e PDF no armazenamento de arquivos (H5), com download por URL assinada e reimpressão.
 - Café incluso na NFS-e da hospedagem (H6).
 
@@ -2257,7 +2263,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - [ ] Emissão por conta inteira e por seleção de lançamentos, com tomador CPF, estrangeiro ou CNPJ (testes).
 - [ ] Itens separados por regime (hospedagem, A&B, eventos, outros), cada um com o perfil fiscal do código de lançamento e `TaxAmount` de ISS e IBS/CBS.
 - [ ] Um lançamento já vinculado a nota autorizada ou em processamento não entra em nova nota → erro com `code` estável.
-- [ ] Check-out com o middleware indisponível conclui; a nota fica pendente na fila e é emitida quando ele volta (teste com WireMock).
+- [ ] Check-out com o autorizador indisponível conclui; a nota fica pendente na fila e é emitida quando ele volta (teste com WireMock).
 - [ ] `FiscalDocumentAuthorized` vincula a nota aos lançamentos na conta; `FiscalDocumentRejected` gera alerta.
 - [ ] XML e PDF ficam no armazenamento de arquivos e são baixados só por URL assinada; o acesso é auditado.
 - [ ] Totais calculados só com a função de arredondamento de `Money`.
@@ -2354,48 +2360,43 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E09 — Adaptador real do PSP Pix — #bloqueada
+## E09 — Adaptador do PSP Pix Itaú — #pendente
 
-**Objetivo:** implementar e homologar o adaptador do PSP Pix escolhido atrás da porta `PaymentProvider`, com cobrança, webhook, consulta e devolução reais em ambiente de homologação.
+**Objetivo:** implementar o adaptador do PSP Pix escolhido (D1: **Itaú**, API Pix padrão BCB) atrás da porta `PaymentProvider`, com cobrança, consulta, webhook, devolução e a fonte de transações da conciliação, coberto por testes de contrato com WireMock gravados a partir da documentação oficial. A homologação com credenciais reais é a E36 (H25).
 
-**Por que agora:** é a primeira integração real de pagamento; sem ela a definição de pronto do marco não fecha.
+**Por que agora:** é a primeira integração real de pagamento; o código não depende das credenciais, só a homologação.
 
-**Dependências:** E02. Independente de E10 e E11 (podem rodar em branches separadas); conflito de edição na configuração de integrações.
+**Dependências:** E02. Independente de E10, E11 e E35; conflito de edição na configuração de integrações.
 
-**Escopo:** adaptador do PSP (a criar em `payments/infrastructure/`), autenticação (OAuth2/mTLS, conforme o PSP), mapeamento de erros, testes de contrato com WireMock gravados a partir da documentação, teste manual em homologação, configuração por variáveis de ambiente, atualização do mapeamento de CSV da conciliação (E05).
+**Escopo:** adaptador do Itaú (a criar em `payments/infrastructure/`) para `PixChargeProvider`, `RefundProvider` e `TransactionSource`; autenticação OAuth2 (client credentials) com certificado de cliente mTLS; autenticador próprio do webhook conforme o que o Itaú envia (H3: o corpo segue só como aviso, e a confirmação vem da consulta); mapeamento de erros; configuração por variáveis de ambiente e Docker secret; ambiente (sandbox ou produção) escolhido na configuração; mapeamento do extrato do Itaú para a conciliação por CSV (E05), se a fonte pela porta não bastar.
 
-**Fora de escopo:** troca de PSP no futuro (a porta já permite).
+**Fora de escopo:** a homologação com credenciais reais (E36); cobrança com vencimento (`cobv`), fora da v1 (H11 b, decidida pelo usuário em 2026-12-03); troca de PSP no futuro (a porta já permite).
 
 **Critérios de aceite:**
 
-- [ ] Testes de contrato com WireMock cobrem cobrança, consulta, webhook, devolução e os erros documentados do PSP.
-- [ ] Roteiro de homologação executado: cobrança criada, pagamento confirmado (webhook ou polling) e refletido na conta, devolução concluída — evidências no handoff.
-- [ ] Credenciais e certificados só por variável de ambiente ou secret; nada no repositório.
+- [ ] Testes de contrato com WireMock, a partir da documentação oficial do Itaú, cobrem cobrança, consulta, webhook, devolução, listagem de Pix recebidos e os erros documentados.
+- [ ] Todo erro do PSP vira falha ou retry, nunca sucesso; resposta fora do esperado falha fechado (`UNKNOWN_OUTCOME`), como na matriz `docs/payments/provider-port-matrix.md`.
+- [ ] O webhook real é recusado sem a credencial ou a prova de origem que o adaptador define, e nunca confirma pagamento pelo corpo (H3).
+- [ ] Credenciais, certificado e chave só por variável de ambiente ou secret; nada no repositório; documentado em `docs/platform/ambiente-e-build.md` e em `docs/operacao/implantacao.md`.
+- [ ] A matriz `docs/payments/provider-port-matrix.md` ganha a coluna do Itaú.
 - [ ] Build e testes oficiais passam.
 
 **Validação obrigatória:**
 
 - Comandos oficiais de build e teste → sucesso.
-- Roteiro de homologação → evidências registradas (IDs de transação de homologação, sem dados pessoais).
 
 **Revisão humana:** sim
 
 **Notas para o plano:**
 
-- D1 registrada e credenciais de homologação fora do repositório antes de começar; os testes de contrato com WireMock partem da documentação oficial do PSP.
-- O webhook real valida a origem (H3) e todo erro do PSP vira falha ou retry, nunca sucesso; se o PSP exigir mTLS, o certificado vai como Docker secret, documentado no `README.md`.
-- Cobrança com vencimento (`cobv`) do sinal de reserva (H11 b, adiada da E15): decida com o usuário se o hotel precisa dela (vencimento além de 7 dias, multa, juros) e, se sim, como o devedor (CPF ou CNPJ e nome) chega ao PSP.
+- D1 decidida pelo usuário em 2026-12-03 (Itaú). Leia o portal de desenvolvedores do Itaú (API Pix) antes do plano: escopos, formato do certificado, webhook (cabeçalho, mTLS ou outro esquema) e limites de consulta. Se o webhook do Itaú exigir mTLS no nosso endpoint, a terminação TLS é do Caddy (D20): decida no plano entre validar o certificado do Itaú no proxy só nessa rota ou desligar o webhook e confirmar só por polling, que já funciona (RNF-02); é decisão de arquitetura, para o usuário.
+- O certificado mTLS vai como Docker secret, documentado no `README.md` e no procedimento de implantação.
 
-**Bloqueios:**
-
-- **Causa:** o PSP Pix não foi escolhido (SPEC Q-05).
-- **Evidência:** SPEC §10 Q-05 e RF-PAG-06 dizem que o PSP "será definido depois"; não há credenciais de homologação.
-- **Impacto:** impede o adaptador real e a homologação do Pix (critérios 1 a 3) e, por consequência, o gate E12.
-- **Ação de desbloqueio:** o usuário escolhe o PSP e obtém credenciais de homologação; registrar a decisão em D1 e trocar a tag desta etapa para `#pendente` (índice e título).
+**Bloqueios:** Nenhum bloqueio conhecido.
 
 **Riscos e mitigação:**
 
-- PSP exige mTLS com certificado: guardar como Docker secret e documentar no `README.md`.
+- Documentação do PSP divergente do comportamento real: os testes de contrato partem da documentação, e a E36 confere em homologação e corrige o adaptador.
 
 **Evidências e handoff:**
 
@@ -2408,49 +2409,43 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E10 — Adaptador real do adquirente — #bloqueada
+## E10 — Adaptador do Smart POS Mercado Pago Point — #pendente
 
-**Objetivo:** implementar e homologar a integração de cartão com o adquirente escolhido, no modo decidido (TEF com biblioteca no cliente ou Smart POS com API em nuvem), incluindo pré-autorização, captura, cancelamento e tokenização.
+**Objetivo:** implementar o adaptador do adquirente escolhido (D2: **Mercado Pago Point**, modo **Smart POS**, API Orders em nuvem) atrás da porta `TerminalProvider`, com venda, pré-autorização com captura manual, captura, liberação, cancelamento, estorno, busca por referência e a fonte de transações da conciliação, coberto por testes de contrato com WireMock. A homologação com o terminal real é a E37 (H25).
 
-**Por que agora:** é a primeira integração real com adquirente; caução e PDV dependem dela em produção.
+**Por que agora:** caução e PDV dependem dele em produção; o código não depende das credenciais, só a homologação.
 
-**Dependências:** E03, E18 e E19 (H13), E22 (H17), E23 e E24 (H18), E25 (H19), E26 (H20). Independente de E09 e E11 (podem rodar em branches separadas); conflito de edição na configuração de integrações.
+**Dependências:** E03, E18 e E19 (H13), E22 (H17), E23 e E24 (H18), E25 (H19), E26 (H20). Independente de E09, E11 e E35; conflito de edição na configuração de integrações.
 
-**Escopo:** Smart POS: adaptador (a criar em `payments/infrastructure/`) com testes de contrato e homologação. TEF: ajustes no contrato de reporte do cliente conforme a biblioteca escolhida (SiTef, PayGo ou outra) e documentação para o repositório do cliente; importação do extrato do adquirente para a conciliação (E05). Tokenização pelo componente do provedor. Validade real da pré-autorização para a renovação (E04).
+**Escopo:** adaptador da API Orders do Mercado Pago (a criar em `payments/infrastructure/`) para todas as operações de `TerminalProvider` e para `TransactionSource` (`/v1/payments/search`); webhook do terminal com o autenticador próprio do adaptador (H3); `X-Idempotency-Key` em toda escrita; pré-autorização com `processing_mode=manual` e captura por `POST /v1/orders/{id}/capture` (total ou uma única parcial); validade real da pré-autorização para a renovação (E04, E28); configuração por variáveis de ambiente.
 
-**Fora de escopo:** implementação da biblioteca TEF no cliente (repositório do cliente).
+**Fora de escopo:** a homologação com terminal e credenciais reais (E37); TEF (o reporte do cliente continua disponível, mas nenhum cliente vai integrar biblioteca TEF: Q-13); tokenização para garantia pelo Mercado Pago, se a API do Point não a oferecer (registre no handoff e decida com o usuário).
 
 **Critérios de aceite:**
 
-- [ ] Testes de contrato cobrem as operações e erros documentados do adquirente no modo escolhido.
-- [ ] Roteiro de homologação executado: venda, pré-autorização, captura parcial, cancelamento e tokenização — evidências no handoff.
-- [ ] Extrato do adquirente importado na conciliação de E05 sem divergência para as transações de homologação.
-- [ ] Antecedência de renovação da pré-autorização configurada conforme o prazo do adquirente.
+- [ ] Testes de contrato cobrem as operações e os erros documentados da API Orders do Point, inclusive `409` de idempotência repetida, cancelamento fora de `created`/`at_terminal` e captura acima do autorizado.
+- [ ] A segunda captura parcial na mesma order é recusada antes de ir ao adquirente, com `code` estável (a API não aceita mais de uma).
+- [ ] Antecedência de renovação da pré-autorização configurada conforme o prazo documentado do adquirente e dentro de `CardPreAuthorization.MAX_VALIDITY`.
 - [ ] Nenhum dado de cartão além de token, bandeira e 4 últimos chega ao servidor; nenhum segredo no repositório.
+- [ ] A matriz `docs/payments/provider-port-matrix.md` sai de "a E10 confere" para o comportamento documentado do Point em cada linha.
 - [ ] Build e testes oficiais passam.
 
 **Validação obrigatória:**
 
 - Comandos oficiais de build e teste → sucesso.
-- Roteiro de homologação → evidências registradas.
 
 **Revisão humana:** sim
 
 **Notas para o plano:**
 
-- D2 (adquirente e modo) registrada e credenciais de homologação disponíveis antes de começar; Q-13 afeta a biblioteca TEF dos clientes.
-- A caução manual do M3 limita a validade a 90 dias (`CardPreAuthorization.MAX_VALIDITY`): o prazo real do adquirente precisa caber nela e na antecedência de renovação de E04.
+- D2 decidida pelo usuário em 2026-12-03. Conferido em 2026-12-03: a referência do Point documenta `POST /v1/orders/{order_id}/capture`, com captura parcial única e valor até o autorizado; o modo de captura manual precisa ser **ativado pela equipe comercial do Mercado Pago** e vale só para terminais em modo PDV, e a expiração da order nesse modo fica entre `PT30S` e `PT3M` (tempo no terminal, não da retenção no cartão: confira o prazo da retenção). A Checkout API online diz que só captura o valor integral: confirme com o comercial qual regra vale para a conta do hotel.
+- A caução manual do M3 limita a validade a 90 dias (`CardPreAuthorization.MAX_VALIDITY`): o prazo real precisa caber nela e na antecedência de renovação da E04.
 
-**Bloqueios:**
-
-- **Causa:** adquirente e modo de cartão não foram escolhidos (SPEC Q-05; Q-13 afeta a biblioteca TEF nos clientes).
-- **Evidência:** SPEC §10 Q-05 e Q-13 e ARCHITECTURE §18 ("TEF vs. Smart POS") estão em aberto; não há credenciais de homologação.
-- **Impacto:** impede o adaptador real e a homologação de cartão e caução, e por consequência o gate E12.
-- **Ação de desbloqueio:** o usuário escolhe o adquirente e o modo (TEF ou Smart POS) e obtém credenciais de homologação; registrar a decisão em D2 e trocar a tag desta etapa para `#pendente` (índice e título).
+**Bloqueios:** Nenhum bloqueio conhecido.
 
 **Riscos e mitigação:**
 
-- TEF depende do cliente desktop/PDV ainda não pronto: homologar o contrato de reporte com um cliente de teste e registrar a pendência no handoff.
+- Captura manual não ativada na conta: a caução por cartão fica sem caminho real; a caução Pix (E27) e a manual seguem como alternativa, e o usuário pede a ativação antes da E37.
 
 **Evidências e handoff:**
 
@@ -2463,44 +2458,234 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E11 — Adaptador real do middleware fiscal — #bloqueada
+## E11 — Adaptador da NFS-e no Emissor Nacional — #pendente
 
-**Objetivo:** implementar e homologar o adaptador do middleware fiscal escolhido atrás da porta `FiscalProvider`, emitindo NFS-e da hospedagem e NFC-e de A&B em homologação com as regras do município e do regime tributário do hotel.
+**Objetivo:** implementar o adaptador da NFS-e atrás da porta `FiscalProvider`, emitindo direto na API do Emissor Nacional (Sefin Nacional/ADN), sem middleware (D3, ADR 0027): DPS em XML assinada com o certificado A1 do hotel, envio, consulta, cancelamento e obtenção da DANFSe, coberto por testes de contrato com WireMock. A homologação (produção restrita) é a E38 (H25).
 
-**Por que agora:** é a primeira integração fiscal real; sem ela o hotel não emite nota pelo sistema.
+**Por que agora:** a NFS-e da hospedagem é o grosso do faturamento; o código não depende do certificado, só a homologação.
 
-**Dependências:** E08. Independente de E09 e E10 (podem rodar em branches separadas); conflito de edição na configuração de integrações.
+**Dependências:** E08. Independente de E09, E10 e E35; conflito de edição na configuração de integrações.
 
-**Escopo:** adaptador (a criar em `fiscal/infrastructure/`), autenticação, envio, consulta, cancelamento, webhook; perfis fiscais iniciais do hotel conforme o regime e o município; validação da regra de arredondamento (RN-02) com o middleware; testes de contrato; roteiro de homologação de NFS-e e NFC-e (autorização, rejeição corrigida e reenviada, cancelamento).
+**Escopo:** adaptador (a criar em `fiscal/infrastructure/`) com a montagem da DPS a partir do `FiscalDocument` e dos perfis fiscais (IBS/CBS conforme RF-FIS-04), assinatura XML com o A1, compactação GZip e base64, envio em JSON, consulta, cancelamento (evento) e DANFSe; mapeamento das rejeições para o fluxo de correção e reenvio da E06; certificado A1 e senha fora do repositório (cifrados em campo ou Docker secret); ambiente (produção restrita ou produção) na configuração.
 
-**Fora de escopo:** certificados e cadastros na prefeitura/SEFAZ (responsabilidade do hotel).
+**Fora de escopo:** a homologação (E38); a NFC-e (E35); perfis fiscais iniciais do hotel, que dependem do regime (Q-02, em aberto com o contador) e são configurados na E38.
 
 **Critérios de aceite:**
 
-- [ ] Testes de contrato com WireMock cobrem envio, consulta, cancelamento, webhook e erros documentados.
-- [ ] Em homologação: NFS-e de hospedagem autorizada, NFC-e de A&B autorizada, uma rejeição corrigida e reenviada até autorizar e um cancelamento — evidências no handoff.
-- [ ] Os totais calculados pelo servidor batem com os do middleware nas notas de homologação; a regra de arredondamento está registrada.
-- [ ] Perfis fiscais iniciais do hotel configurados conforme D3.
+- [ ] Testes de contrato com WireMock, a partir dos manuais oficiais do Emissor Nacional, cobrem envio, consulta, cancelamento, DANFSe e as rejeições documentadas.
+- [ ] A DPS gerada valida contra o XSD oficial na versão vigente, e a assinatura confere com um certificado de teste.
+- [ ] Reenvio depois de timeout não gera segunda NFS-e (consulta pela identificação da DPS antes de repetir).
+- [ ] Nenhum certificado, senha ou chave no repositório; build e testes oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+
+**Revisão humana:** sim
+
+**Notas para o plano:**
+
+- ADR 0027 e H7. Município: Governador Valadares/MG (Q-03), com adoção anunciada do Emissor Nacional: confirme na tabela oficial de municípios conveniados do `gov.br/nfse` antes do plano; se não aderiu, pare e leve ao usuário.
+- Biblioteca de assinatura XML (se precisar de uma além do JDK) entra pelo catálogo, com lockfiles regravados e sem High ou Critical novo no scanner.
+- A regra única de arredondamento é `Money.round` (`Money.ROUNDING_MODE`, hoje `HALF_EVEN`): se as regras de validação do Emissor Nacional (RN-02) exigirem mudá-la, a mudança é transversal e vale como decisão do usuário.
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Mudanças de layout da reforma tributária (IBS/CBS): sem middleware, ficam com este adaptador (ADR 0027); XSD versionado no repositório e revisão anual com o contador.
+
+**Evidências e handoff:**
+
+- Plano: —
+- Commits: —
+- Revisão final: —
+- Critérios verificados: —
+- Decisões para o usuário: —
+- Notas para a próxima etapa: —
+
+---
+
+## E35 — Adaptador da NFC-e na SEFAZ-MG — #pendente
+
+**Objetivo:** implementar o adaptador da NFC-e (modelo 65, layout 4.00) atrás da porta `FiscalProvider`, emitindo direto nos webservices da SEFAZ-MG, sem middleware (D3, ADR 0027), com QR Code pelo CSC, contingência offline, consulta, cancelamento e DANFE NFC-e, coberto por testes de contrato com WireMock. A homologação é a E38 (H25).
+
+**Por que agora:** o PDV (M8) e a NFC-e agrupada no check-out (E08, Q-04) dependem dele em produção.
+
+**Dependências:** E08. Independente de E09, E10 e E11; conflito de edição na configuração de integrações.
+
+**Escopo:** adaptador (a criar em `fiscal/infrastructure/`) sobre uma biblioteca Java de código aberto (Java-NFe ou equivalente, escolhida no plano pela licença, pela manutenção e pelo suporte à SEFAZ-MG e ao IBS/CBS); autorização, consulta, cancelamento e inutilização de numeração; QR Code com o CSC; contingência offline (emissão em contingência e transmissão no prazo legal pela fila da E06); DANFE NFC-e entregue ao `printing` (ESC/POS) e guardado em `files`; certificado A1, senha e CSC fora do repositório.
+
+**Fora de escopo:** a homologação (E38); o credenciamento do hotel como emissor no SIARE e a geração do CSC (responsabilidade do hotel).
+
+**Critérios de aceite:**
+
+- [ ] Testes de contrato com WireMock cobrem autorização, consulta, cancelamento, inutilização e as rejeições documentadas da SEFAZ-MG.
+- [ ] O XML gerado valida contra o XSD do layout vigente, e o QR Code segue a versão exigida pela SEFAZ-MG.
+- [ ] Com a SEFAZ indisponível, a NFC-e sai em contingência e é transmitida quando ela volta, sem duplicar numeração (teste).
+- [ ] A biblioteca entra pelo catálogo, com lockfiles regravados e sem High ou Critical novo no scanner.
+- [ ] Nenhum certificado, senha, CSC ou chave no repositório; build e testes oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+
+**Revisão humana:** sim
+
+**Notas para o plano:**
+
+- ADR 0027 e H7. A etapa pode passar de 3 fatias (biblioteca e montagem; contingência; impressão e cancelamento): reconte no plano e divida se precisar, como na H9 à H24.
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Biblioteca de código aberto parada ou sem suporte a uma nota técnica nova: encapsulada no adaptador, trocável sem mudar o domínio; um middleware pago continua possível como mais um adaptador (ADR 0027).
+
+**Evidências e handoff:**
+
+- Plano: —
+- Commits: —
+- Revisão final: —
+- Critérios verificados: —
+- Decisões para o usuário: —
+- Notas para a próxima etapa: —
+
+---
+
+## E36 — Homologação do Pix no Itaú — #bloqueada
+
+**Objetivo:** executar o roteiro de homologação do adaptador da E09 com as credenciais de sandbox do Itaú e corrigir o que divergir da documentação.
+
+**Por que agora:** fecha o critério de Pix da definição global de pronto.
+
+**Dependências:** E09.
+
+**Escopo:** configuração das credenciais e do certificado no ambiente de homologação; roteiro: cobrança criada, pagamento confirmado por webhook e por polling e refletido na conta, devolução concluída, conciliação do período sem divergência; correções no adaptador.
+
+**Fora de escopo:** funcionalidade nova.
+
+**Critérios de aceite:**
+
+- [ ] Roteiro de homologação executado, com evidências no handoff (IDs de transação de homologação, sem dados pessoais).
+- [ ] Testes de contrato atualizados com o que a homologação mostrou de diferente da documentação.
+- [ ] Credenciais e certificados só por variável de ambiente ou secret; nada no repositório; build e testes oficiais passam.
+
+**Validação obrigatória:**
+
+- Roteiro de homologação → evidências registradas.
+- Comandos oficiais de build e teste → sucesso.
+
+**Revisão humana:** sim
+
+**Notas para o plano:** H25.
+
+**Bloqueios:**
+
+- **Causa:** não há credenciais de sandbox do Itaú (client id, secret e certificado).
+- **Evidência:** entrevista de decisões de 2026-12-03: o PSP foi escolhido (D1), mas as credenciais não foram entregues.
+- **Impacto:** impede o critério de Pix da definição global de pronto e, por consequência, o gate E12.
+- **Ação de desbloqueio:** o usuário habilita a API Pix na conta PJ do Itaú, obtém as credenciais de sandbox e as entrega fora do repositório; trocar a tag desta etapa para `#pendente` (índice e título).
+
+**Riscos e mitigação:**
+
+- Sandbox indisponível ou divergente da produção: registrar as tentativas e repetir em outro horário.
+
+**Evidências e handoff:**
+
+- Plano: —
+- Commits: —
+- Revisão final: —
+- Critérios verificados: —
+- Decisões para o usuário: —
+- Notas para a próxima etapa: —
+
+---
+
+## E37 — Homologação do Smart POS no Mercado Pago — #bloqueada
+
+**Objetivo:** executar o roteiro de homologação do adaptador da E10 com as credenciais de teste do Mercado Pago e um terminal Point em modo PDV, e corrigir o que divergir da documentação.
+
+**Por que agora:** fecha os critérios de cartão e de caução da definição global de pronto.
+
+**Dependências:** E10.
+
+**Escopo:** credenciais e terminal no ambiente de teste; roteiro: venda, pré-autorização, captura parcial com a sobra liberada, liberação sem captura, cancelamento, estorno, extrato do adquirente importado na conciliação sem divergência; validade real da pré-autorização registrada para a renovação (E28); correções no adaptador.
+
+**Fora de escopo:** funcionalidade nova.
+
+**Critérios de aceite:**
+
+- [ ] Roteiro de homologação executado, com evidências no handoff.
+- [ ] Extrato do adquirente importado na conciliação da E05 sem divergência para as transações de homologação.
+- [ ] Antecedência de renovação ajustada à validade real observada.
+- [ ] Nenhum dado de cartão além de token, bandeira e 4 últimos nos logs; build e testes oficiais passam.
+
+**Validação obrigatória:**
+
+- Roteiro de homologação → evidências registradas.
+- Comandos oficiais de build e teste → sucesso.
+
+**Revisão humana:** sim
+
+**Notas para o plano:** H25.
+
+**Bloqueios:**
+
+- **Causa:** não há credenciais de teste do Mercado Pago nem terminal Point em modo PDV com a captura manual ativada.
+- **Evidência:** entrevista de decisões de 2026-12-03: o adquirente e o modo foram escolhidos (D2), mas nada foi entregue; a captura manual depende de ativação comercial (nota da E10).
+- **Impacto:** impede os critérios de cartão e de caução da definição global de pronto e, por consequência, o gate E12.
+- **Ação de desbloqueio:** o usuário obtém as credenciais de teste, um terminal Point em modo PDV e a ativação comercial da captura manual, entregues fora do repositório; trocar a tag desta etapa para `#pendente` (índice e título).
+
+**Riscos e mitigação:**
+
+- Captura manual negada pelo adquirente: levar ao usuário a escolha entre outro adquirente Smart POS e a caução só por Pix ou manual.
+
+**Evidências e handoff:**
+
+- Plano: —
+- Commits: —
+- Revisão final: —
+- Critérios verificados: —
+- Decisões para o usuário: —
+- Notas para a próxima etapa: —
+
+---
+
+## E38 — Homologação fiscal: NFS-e Nacional e NFC-e SEFAZ-MG — #bloqueada
+
+**Objetivo:** homologar a NFS-e (E11) na produção restrita do Emissor Nacional e a NFC-e (E35) na homologação da SEFAZ-MG, com os perfis fiscais iniciais do hotel, e validar o arredondamento (RN-02).
+
+**Por que agora:** fecha o critério fiscal da definição global de pronto.
+
+**Dependências:** E11 e E35.
+
+**Escopo:** certificado A1 e CSC de homologação configurados; perfis fiscais iniciais conforme o regime (Q-02) e o município (Q-03); roteiro: NFS-e da hospedagem autorizada, NFC-e de A&B autorizada, uma rejeição corrigida e reenviada até autorizar, um cancelamento de cada, uma NFC-e em contingência transmitida depois; totais do servidor conferidos com os da validação oficial; correções nos adaptadores.
+
+**Fora de escopo:** funcionalidade nova; certificados e cadastros na prefeitura e na SEFAZ (responsabilidade do hotel).
+
+**Critérios de aceite:**
+
+- [ ] Roteiro de homologação executado, com evidências no handoff (números e chaves de homologação).
+- [ ] Os totais calculados pelo servidor batem com as regras de validação oficiais nas notas de homologação; a regra de arredondamento está registrada.
+- [ ] Perfis fiscais iniciais do hotel configurados conforme o regime confirmado pelo contador, e a Q-04 validada com ele.
 - [ ] Nenhuma credencial ou certificado no repositório; build e testes oficiais passam.
 
 **Validação obrigatória:**
 
+- Roteiro de homologação → evidências registradas.
 - Comandos oficiais de build e teste → sucesso.
-- Roteiro de homologação → evidências registradas (números e chaves de homologação).
 
 **Revisão humana:** sim
 
-**Notas para o plano:**
-
-- D3 (middleware, regime e município) e H7; investigue se o município do hotel usa o emissor nacional de NFS-e.
-- A regra única de arredondamento é `Money.round` (`Money.ROUNDING_MODE`, hoje `HALF_EVEN`): se a validação com o middleware (RN-02) exigir mudá-la, a mudança é transversal a todos os módulos e vale como decisão do usuário.
+**Notas para o plano:** H25, H7 e ADR 0027.
 
 **Bloqueios:**
 
-- **Causa:** middleware fiscal, regime tributário e regras do município não foram definidos (SPEC Q-05, Q-02, Q-03).
-- **Evidência:** SPEC §10 Q-02, Q-03 e Q-05 estão em aberto; não há credenciais de homologação.
-- **Impacto:** impede a emissão real de NFS-e e NFC-e e a validação do arredondamento (RN-02), e por consequência o gate E12.
-- **Ação de desbloqueio:** o usuário escolhe o middleware, confirma regime e município com o contador e obtém credenciais de homologação; registrar a decisão em D3 e trocar a tag desta etapa para `#pendente` (índice e título).
+- **Causa:** faltam o certificado A1 do hotel, o credenciamento como emissor de NFC-e no SIARE (com o CSC de homologação), a confirmação do regime tributário pelo contador (Q-02) e a confirmação da adesão de Governador Valadares ao Emissor Nacional (Q-03).
+- **Evidência:** entrevista de decisões de 2026-12-03: emissão direta escolhida (D3, ADR 0027); regime "a confirmar com o contador".
+- **Impacto:** impede o critério fiscal da definição global de pronto e, por consequência, o gate E12.
+- **Ação de desbloqueio:** o hotel adquire o certificado A1, faz o credenciamento no SIARE e gera o CSC, e o usuário confirma o regime e o ISS com o contador; registrar em D3 e trocar a tag desta etapa para `#pendente` (índice e título).
 
 **Riscos e mitigação:**
 
@@ -2523,7 +2708,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** é o critério de conclusão do marco; o gate final de M8 (inauguração) exige este gate concluído.
 
-**Dependências:** E04, E05, E09, E10, E11, E13, E20 (H14 d), E29 (H22), E30, E31, E32 e E33 (H23), E34 (H24; as demais cobrem transitivamente o resto).
+**Dependências:** E04, E05, E13, E20 (H14 d), E29 (H22), E30, E31, E32 e E33 (H23), E34 (H24), E36, E37 e E38 (H25; cobrem E09, E10, E11 e E35; as demais cobrem transitivamente o resto).
 
 **Escopo:**
 
@@ -2554,7 +2739,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - **Do gate do M6 (handoff da M6 E12):** o roteiro do compose é um `docker/gate/m7-roteiro.sh` sobre a `lib-roteiro.sh`, com a sua lista `WARN_ALLOWED` e o `run-gate.sh … m7` (o `run-gate.sh` hoje só aceita `m5` e `m6`); o teste do marco segue o `MilestoneM6EndToEndTest` (raiz do pacote de testes, `@EndOfDayIntegrationTest` se o cenário roda o fechamento com a renovação, operadores pelos modelos de role, provedores falsos em WireMock e relógio devolvido no `finally`). Os roteiros do M5 e do M6 rodam de novo, porque compartilham a biblioteca. Os gates nesta máquina levam até 54 min: `timeout 3600` e o resolvedor ajustado (ver "Base técnica herdada do M6").
 - A captura de atualização do brain do gate registra o M7 concluído em `ZenyHotelManager - Estado por marco`.
 
-**Bloqueios:** Nenhum bloqueio conhecido. Esta etapa só fica disponível depois que E09, E10 e E11 forem desbloqueadas e concluídas.
+**Bloqueios:** Nenhum bloqueio conhecido. Esta etapa só fica disponível depois que as homologações E36, E37 e E38 forem desbloqueadas e concluídas.
 
 **Riscos e mitigação:**
 
@@ -2611,3 +2796,4 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-12-03 (orquestrador, décimo sexto lote, cadeia automática): E05 `#concluida` com dívida (núcleo da conciliação de pagamentos). Nenhuma tag de etapa não executada mudou.
 - 2026-12-03 (orquestrador, décimo sétimo lote, cadeia automática): H23 decidida por delegação do usuário: a E29 foi dividida (fica com as intenções seguras de venda `PENDING`) e as etapas novas E30 (pré-autorizações seguras e intenção confirmada sem pagamento na conta), E31 (divergências gravadas), E32 (pedidos parados) e E33 (corridas, `hold` e N+1) criadas `#pendente`; o gate E12 passa a depender delas. O M7 passa a ter 33 etapas. E29 `#em-andamento`. Nenhuma tag de etapa não executada mudou.
 - 2026-12-03 (orquestrador, décimo sétimo lote, cadeia automática): E29 `#concluida` com dívida (intenções seguras de venda Pix e Smart POS confirmadas com a prova da conciliação ou encerradas, com aprovação de superior). Nenhuma tag de etapa não executada mudou.
+- 2026-12-03 (entrevista de decisões do usuário, fora de lote): D1 (Itaú), D2 (Smart POS Mercado Pago Point) e D3 (emissão fiscal direta, sem middleware, ADR 0027; município Governador Valadares/MG; regime a confirmar com o contador) decididas; H7 atualizada; H11 b confirmada (sem `cobv`); H25: E09, E10 e E11 passam de `#bloqueada` a `#pendente` como adaptadores com testes de contrato, e as etapas novas E35 (NFC-e na SEFAZ-MG, `#pendente`), E36, E37 e E38 (homologações, `#bloqueada` até as credenciais) criadas; o gate E12 passa a depender de E36 a E38. H26: decisões delegadas ratificadas em bloco. E06 ajustada aos destinos da ADR 0027 (porta pela API do Emissor Nacional e pela NFC-e; status por polling). O M7 passa a ter 38 etapas.

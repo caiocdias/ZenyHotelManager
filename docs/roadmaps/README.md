@@ -32,7 +32,7 @@ flowchart LR
 A ordem segue as camadas de módulos da ARCHITECTURE §3.2: um marco só usa módulos de marcos anteriores. A sequência é linear por segurança, mas há folgas possíveis se houver mais de uma pessoa no projeto:
 
 - M3 não usa nada de M2 além do que M1 entrega, então pode começar logo após M1, desde que cada um rode em seu próprio worktree.
-- Em M7 e M8, os adaptadores de fornecedores ficam bloqueados até a SPEC Q-05 ser decidida, mas as portas neutras e os demais trabalhos podem avançar.
+- Em M7 e M8, os fornecedores foram decididos em 2026-12-03 (Q-05); só as homologações ficam bloqueadas até as credenciais, e as portas neutras, os adaptadores e os demais trabalhos podem avançar.
 
 Cinco exceções controladas à regra "um marco por vez", registradas nos próprios roadmaps:
 
@@ -64,7 +64,6 @@ Desde 2026-11-28 (decisão do usuário), as cadeias automáticas de lotes (uma s
 
 | Etapa | O que revisar antes de implantar |
 |---|---|
-| M8 E14 (migrações fora da `api`) | O procedimento de migração: o container de uso único com o dono dos schemas, a `api` sem `ZENY_DB_MIGRATION_*` e os passos novos de instalação, atualização e rollback em `docs/operacao/implantacao.md` e no checklist mínimo de inauguração. |
 | M8 E16 (expurgo dos dados sensíveis da FNRH) | A simulação do expurgo, antes da primeira execução real. O job nasce em modo simulação ou desligado em produção e só apaga dado depois que o usuário o liga, o que deixa a irreversibilidade sob controle dele. |
 
 ## Regras para todos os marcos
@@ -104,17 +103,17 @@ Os roadmaps e handoffs escritos entre 2026-10-22 e 2026-12-03 citam notas de tem
 
 ## Questões em aberto que travam marcos
 
-| Questão (SPEC §10) | Marco afetado | Decidir até |
+| Questão (SPEC §10) | Marco afetado | Situação (entrevista de decisões de 2026-12-03) |
 |---|---|---|
-| Q-12 Cadastur e credencial da FNRH | M5 E09 e, por ela, o gate do M8 | **prazo vencido** (início de M5) |
-| Q-13 Tecnologias dos clientes (afeta a biblioteca TEF e o offline) | M7 E10 | **prazo vencido** (SPEC: antes da Fase 1) |
-| Q-07 Prazos de retenção (padrão da SPEC: 30 dias e 5 anos) | M8 E16, M10 E13 | início de M8 |
-| Q-05 Fornecedores: PSP Pix, adquirente (TEF ou Smart POS), middleware fiscal | M7 | início de M7 |
-| Q-02, Q-03, Q-04 Regime tributário, município e regras fiscais de A&B | M7 | início de M7 |
-| Q-05 Channel manager | M8 | início de M7 (SPEC: antes da Fase 2) |
-| Q-06 Servidor na nuvem ou no hotel | M8 (implantação e backup) | **decidida em 2026-11-27**: nuvem (VPS) com HTTPS (M8 D2) |
-| Exportação contábil (RF-REL-08, formato a definir com o contador) | M10 E12 e, por consequência, o gate da v1 | início de M10 |
-| Q-01 Financeiro administrativo | fora da v1 | — |
+| Q-12 Cadastur e credencial da FNRH | M5 E09 e, por ela, o gate do M8 | Cadastur ativo; **falta a credencial de homologação** (M5 E09 segue `#bloqueada`) |
+| Q-13 Tecnologias dos clientes (afeta a biblioteca TEF e o offline) | M7 E10 | **Resolvida para o servidor:** desktop em Compose Multiplatform e cartão por Smart POS, sem biblioteca TEF nos clientes |
+| Q-07 Prazos de retenção | M8 E16, M10 E13 | **Decidida:** 30 dias (sensíveis da FNRH) e 5 anos (perfis) |
+| Q-05 Fornecedores de pagamento e fiscal | M7 | **Decidida:** PSP Itaú, Smart POS Mercado Pago Point, emissão fiscal direta sem middleware (ADR 0027). Homologações (M7 E36 a E38) bloqueadas até as credenciais, o certificado A1 e o credenciamento na SEFAZ-MG |
+| Q-02, Q-03, Q-04 Regime tributário, município e regras fiscais de A&B | M7 | Município Governador Valadares/MG; Q-04 no padrão; **regime e ISS a confirmar com o contador** (cobrado na M7 E38) |
+| Q-05 Channel manager | M8 | **Decidida:** HotelRunner; M8 E09 bloqueada até as credenciais de sandbox |
+| Q-06 Servidor na nuvem ou no hotel | M8 (implantação e backup) | **Decidida em 2026-11-27**: nuvem (VPS) com HTTPS (M8 D2) |
+| Exportação contábil (RF-REL-08, formato a definir com o contador) | M10 E12 e, por consequência, o gate da v1 | **Adiada** até o início do M10 |
+| Q-01, Q-08, Q-09, Q-10, Q-14, Q-15 | — | **Padrões da SPEC confirmados** (Q-01 fora da v1) |
 
 ## Divergências entre SPEC e ARCHITECTURE (resolvidas em 2026-10-13)
 
@@ -162,3 +161,4 @@ A ARCHITECTURE §3.1 e a SPEC §8.3 já foram atualizadas com essas decisões.
 - 2026-11-28 — **preparação da cadeia automática de lotes do servidor** (decisões do usuário): a ordem da cadeia é o recorte de inauguração do M8, o M7, o resto do M8, o M9 e o M10. Etapa nova **M8 E20** (correções da verificação independente de 2026-11-28 sobre `ab32050`), na segunda leva do recorte, antes da E18; o M8 passa a ter 20 etapas. **Tag de inauguração** `inauguracao-2026-12-03` como origem da build de 03/12, com `hotfix/inauguracao` para correções depois dela. M8 E14 e E16 com "Revisão humana: não" e a lista nova "Revisões antes de implantar". Exceções controladas **M8 → M9** e **M9 → M10** (o marco seguinte começa com as etapas sem fornecedor real concluídas; os gates seguem exigindo os fornecedores reais). Regra 2 com a sincronização restrita à etapa em execução em M7 a M10. Tabela de Papéis do template atual e limite de 1 etapa nos prompts do M8, M9 e M10. No M7 (branch `roadmap/m7-pagamentos-fiscal`), a renumeração das migrações da E20 acima de `V2026_11_27_1800` antes do merge e a restrição de produção.
 - 2026-11-30 — **tag de inauguração móvel** (decisão do usuário: "tanto o servidor entregue quanto o front devem ser o mais desenvolvidos possíveis em questões de funcionalidades desde que esteja rodando"; skill `development-roadmap`, modo atualização). A tag `inauguracao-2026-12-03` passa a acompanhar a `main` verde até a linha de corte, em qualquer marco, com as condições da seção "Tag de inauguração móvel"; a build de 29/11 fica na tag `inauguracao-2026-12-03-base` (`1772346`), como plano B. O front adota a mesma regra e só leva um servidor fixado que esteja dentro desta tag. Etapas inalteradas.
 - 2026-12-03 — **referência técnica no repositório e execução por `/dev:etapa`** (decisões do usuário; ADR 0001 e ADR 0002): convenções em `docs/platform/`, um doc por módulo em `docs/modules/`, decisões posteriores à ARCHITECTURE §2 em `docs/adr/` e regras por caminho em `.claude/rules/`; o hook que carregava as notas de tema saiu do `.claude/settings.json`. As citações antigas valem pela tabela "Referências antigas a notas de tema". Etapas, tags e handoffs inalterados.
+- 2026-12-03 — **entrevista de decisões do usuário** sobre todas as pendências: Q-05 decidida (PSP Itaú, Smart POS Mercado Pago Point, emissão fiscal direta sem middleware pela [ADR 0027](../adr/0027-emissao-fiscal-direta-sem-middleware.md), channel manager HotelRunner); município Governador Valadares/MG, regime a confirmar com o contador; Q-01, Q-04, Q-07, Q-08, Q-09, Q-10, Q-14 e Q-15 confirmadas no padrão; Q-12 com Cadastur ativo e credencial pendente; exportação contábil adiada até o M10. No M7, E09 a E11 passam a `#pendente` como adaptadores, com E35 (NFC-e) nova e as homologações E36 a E38 `#bloqueada` até as credenciais (H25); decisões delegadas do M7 ratificadas em bloco (H26). Revisão antes de implantar da M8 E14 feita pelo usuário (sai da lista); a da M8 E16 continua.

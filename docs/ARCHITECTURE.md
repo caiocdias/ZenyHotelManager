@@ -44,7 +44,7 @@ flowchart LR
   subgraph Externos["Serviços externos"]
     CM["Channel manager"]
     FN["FNRH<br/>MTur / Serpro"]
-    FI["Middleware fiscal"]
+    FI["Emissor Nacional NFS-e<br/>SEFAZ-MG (NFC-e)"]
     PSP["PSP Pix"]
     ACQ["Adquirente"]
     FCM["Push (FCM)"]
@@ -553,12 +553,12 @@ Os testes de contrato usam WireMock.
 
 | Integração | Módulo | Saída | Entrada | Funciona com servidor local sem portas abertas? |
 |---|---|---|---|---|
-| Channel manager | `distribution` | ARI incremental | Reservas por **pull periódico** (padrão) ou webhook | Sim, em modo pull. HotelRunner suporta pull; Omnibees, a confirmar. |
+| Channel manager (HotelRunner, Q-05 decidida em 2026-12-03) | `distribution` | ARI incremental | Reservas por **pull periódico** (padrão) ou webhook | Sim, em modo pull. HotelRunner suporta pull e push. |
 | FNRH (Serpro) | `fnrh` | REST, Basic Auth; header `cpf_solicitante` só nas operações de pessoa e de hospedagem completa (API v2.4, levantamento em `docs/fnrh/api-fnrh-v2.4.md`) | — | Sim (só saída) |
-| Middleware fiscal | `fiscal` | Emissão e cancelamento | Status por webhook **ou polling** | Sim, com polling |
-| PSP Pix | `payments` | Cobrança (`cob`/`cobv`) e devolução | Confirmação por webhook **ou consulta periódica** da cobrança | Sim, com polling (confirmação mais lenta). Webhook pede túnel. |
+| Fiscal, emissão direta (ADR 0027) | `fiscal` | NFS-e pela API do Emissor Nacional (DPS assinada com o certificado A1) e NFC-e pelos webservices da SEFAZ-MG; emissão, consulta e cancelamento | Status pela **consulta** (polling) | Sim (só saída) |
+| PSP Pix (Itaú, Q-05 decidida em 2026-12-03) | `payments` | Cobrança (`cob`; `cobv` fora da v1, H11 b do M7) e devolução | Confirmação por webhook **ou consulta periódica** da cobrança | Sim, com polling (confirmação mais lenta). Webhook pede túnel. |
 | Cartão — TEF | `payments` + cliente | O servidor cria o `PaymentIntent`; o cliente desktop/PDV executa o TEF pela biblioteca local (SiTef/PayGo) e reporta o resultado | — | Sim |
-| Cartão — Smart POS | `payments` | Pedido enviado ao terminal pela API em nuvem do adquirente, quando houver | Resultado por webhook/polling | Sim, com polling |
+| Cartão — Smart POS (Mercado Pago Point, modo escolhido em 2026-12-03) | `payments` | Pedido enviado ao terminal pela API Orders em nuvem do adquirente; pré-autorização com `processing_mode=manual`, que o adquirente ativa na conta e só vale com o terminal em modo PDV | Resultado por webhook/polling | Sim, com polling |
 | Push | `notifications` | FCM HTTP v1 (conta de serviço em `ZENY_FCM_CREDENTIALS`; vazia, push desligado) | — | Sim |
 | E-mail (opcional) | `notifications` | SMTP (relatórios do fechamento à gerência) | — | Sim |
 | Impressão | `printing` | Jobs por SSE para o agente, ou por long-poll (`GET /print-agents/me/jobs?wait=`), que cobre proxy que não aceita SSE | Confirmação do agente (`POST …/jobs/{id}/ack`) | Sim (o agente inicia a conexão) |
@@ -1037,10 +1037,10 @@ A CI (GitHub Actions, `.github/workflows/ci.yml`) roda build, testes, verificaç
 |---|---|---|
 | ~~Servidor local ou nuvem ainda indefinido (Q-06)~~ **Decidido: VPS na nuvem (D20, 2026-11-27)** | Integrações via webhook; backup no S3 da nuvem; acesso por HTTPS público | Override de produção, `preflight.sh`, smoke test e `docs/operacao/implantacao.md` (M8 E11); a arquitetura segue suportando o servidor no hotel |
 | Recorte de inauguração (03/12/2026): sem re-cifragem (E15), sem alerta entregue (E18) | Uma chave de cifragem comprometida não sai do anel; ninguém é avisado de uma falha | Risco aceito pelo usuário; monitor externo simples e verificação diária do backup (`docs/operacao/implantacao.md`); as duas etapas entram logo depois da inauguração |
-| Escolha do channel manager (Q-05) | Omnibees exige conector certificado (prazo); HotelRunner tem API pública com pull | Porta neutra `ChannelManagerProvider`; começar pelo provedor com API aberta |
-| TEF vs. Smart POS (Q-05, Q-13) | TEF exige biblioteca nos clientes desktop/PDV; Smart POS pode ser só servidor | `PaymentIntent` neutro; resultado do terminal sempre reportado à API |
+| ~~Escolha do channel manager (Q-05)~~ **Decidido: HotelRunner (2026-12-03)** | Credenciais de homologação (sandbox de PMS) ainda pendentes | Porta neutra `ChannelManagerProvider`; adaptador na M8 E09 |
+| ~~TEF vs. Smart POS (Q-05, Q-13)~~ **Decidido: Smart POS Mercado Pago Point (2026-12-03)** | Pré-autorização e captura (caução) dependem da ativação comercial do adquirente; uma só captura parcial por order | `PaymentIntent` neutro; o reporte TEF segue disponível; a homologação confere a pré-autorização real |
 | Evolução da API FNRH (v2.x) e tramitação dos PDLs no Senado | Mudanças de campos ou obrigatoriedade | Adapter isolado; validação contra os domínios oficiais; monitorar o MTur |
-| Reforma tributária (IBS/CBS, Simples a partir de 2027) | Campos e regras fiscais mudando | Middleware fiscal absorve o layout; perfis fiscais configuráveis por código |
+| Reforma tributária (IBS/CBS, Simples a partir de 2027) | Campos e regras fiscais mudando; sem middleware (ADR 0027), cada nota técnica muda os nossos adaptadores | Perfis fiscais configuráveis por código; adaptadores isolados atrás de `FiscalProvider`; revisão anual do layout com o contador; um middleware pago continua possível como mais um adaptador |
 | Atrito Kotlin + JPA (classes finais, construtor sem argumentos, lazy loading) | Produtividade | Plugins `kotlin-jpa` e `allopen`; agregados pequenos; leituras via SQL; jOOQ como plano B |
 | Conflitos de sincronização offline | Inconsistência de status | Comandos factuais e idempotentes; servidor decide; sinalização para a governanta |
 | Volume de escopo (sistema completo) para equipe pequena | Prazo | Fases do SPEC §9; módulos independentes; fundação primeiro |
