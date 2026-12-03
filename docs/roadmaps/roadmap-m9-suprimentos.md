@@ -1,10 +1,12 @@
 # Roadmap — M9 Suprimentos: estoque, compras, rouparia e fichas técnicas
 
-> Arquivo: `docs/roadmaps/roadmap-m9-suprimentos.md` · branch de execução: `roadmap/m9-suprimentos` · criado em 2026-10-13 · última revisão 2026-11-28
+> Arquivo: `docs/roadmaps/roadmap-m9-suprimentos.md` · branch de execução: `roadmap/m9-suprimentos` · criado em 2026-10-13 · última revisão 2026-12-03
 >
 > Marco 9 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · marco anterior: [M8 — Restaurante, distribuição e inauguração](roadmap-m8-restaurante-distribuicao.md) · próximo marco: [M10 — Comercial e gestão](roadmap-m10-comercial-gestao.md)
 >
 > **Pré-requisito:** o gate do marco M8 (última etapa de `docs/roadmaps/roadmap-m8-restaurante-distribuicao.md`) está `#concluida`. **Exceção controlada** (decisão do usuário em 2026-11-28, exceção à regra 1 de `docs/roadmaps/README.md`, para a cadeia automática de lotes avançar o máximo possível): as etapas deste marco podem começar quando todas as etapas do M8 que não dependem de fornecedor real estiverem `#concluida`, ou seja, todas menos a M8 E09 (adaptador real do channel manager, bloqueado pela Q-05), o gate M8 E13 e as que dependem delas (hoje, nenhuma além do gate); até lá as integrações seguem nos adaptadores falsos de M7 e M8. O gate E14 deste marco não entra na exceção: continua exigindo o gate do M8 `#concluida`, com os fornecedores reais.
+>
+> **Lote sem etapa em 2026-12-03** (orquestrador, cadeia automática): nenhuma etapa deste roadmap é elegível, porque o pré-requisito do cabeçalho não está cumprido nem pela exceção controlada: no M8, E01–E08, E12 e E15 seguem `#pendente` (e o módulo `pos`, que a E12 usa, ainda não existe). O M8, por sua vez, espera M7 E06–E08 `#concluida`. Nenhuma tag deste roadmap mudou; o lote só criou a branch `roadmap/m9-suprimentos` a partir da `main` (`9b9227b`) e integrou este registro. Próxima ação: concluir M7 E06–E08 e depois as etapas elegíveis do M8.
 
 ## Como usar
 
