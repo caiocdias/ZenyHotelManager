@@ -1,5 +1,8 @@
 package com.zeny.hotel.payments
 
+import com.github.tomakehurst.wiremock.client.WireMock.aResponse
+import com.github.tomakehurst.wiremock.client.WireMock.get
+import com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo
 import com.zeny.hotel.iam.IamTestConfiguration
 import com.zeny.hotel.iam.IamTestSupport
 import com.zeny.hotel.payments.TerminalAuthorizationTestSupport.Companion.authorizedOrder
@@ -15,11 +18,16 @@ import com.zeny.hotel.testsupport.IntegrationTest
 import com.zeny.hotel.testsupport.MutableClockConfiguration
 import io.kotest.assertions.assertSoftly
 import io.kotest.assertions.withClue
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldNotContain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.mock.web.MockHttpServletResponse
@@ -36,6 +44,7 @@ import tools.jackson.databind.json.JsonMapper
  * `CAPTURED` e o `PaymentSucceeded` do capturado sai uma vez). O que não casa não grava nada.
  */
 @IntegrationTest
+@ExtendWith(OutputCaptureExtension::class)
 @Import(IamTestConfiguration::class, MutableClockConfiguration::class, HeldIntentEvents::class)
 @TestPropertySource(
     properties = [CARD_PROVIDER_FAKE_PSP, SMART_POS_TERMINALS, SMART_POS_SECOND_TERMINAL, FAKE_PSP_SHORT_READ_TIMEOUT],
@@ -262,8 +271,99 @@ class HeldCardAuthorizationConfirmationTest(
         }
     }
 
+    @Test
+    fun `a failed consultation answers 502 and writes nothing`() {
+        val manager = held.manager()
+        val sent = authorizations.sent()
+        support.hold(sent.id, "UNKNOWN_STATE")
+        FakePspTestServer.server.stubFor(
+            get(urlEqualTo("${TerminalOperationTestSupport.ORDERS}/${sent.orderId}"))
+                .willReturn(aResponse().withStatus(SERVER_ERROR)),
+        )
+        val run = support.run(support.authorizationOf(sent.id))
+
+        support.confirm(manager, sent.id, run).code(BAD_GATEWAY, "HELD_INTENT_CONSULTATION_FAILED")
+        support.close(manager, sent.id, run).code(BAD_GATEWAY, "HELD_INTENT_CONSULTATION_FAILED")
+
+        assertSoftly {
+            authorizations.statusOf(sent.id) shouldBe "PENDING"
+            support.heldReason(sent.id) shouldBe "UNKNOWN_STATE"
+            support.resolutions(sent.id) shouldBe 0
+        }
+    }
+
+    @Test
+    fun `a reply with a card-like id is refused without echoing it`(output: CapturedOutput) {
+        val manager = held.manager()
+        val sent = authorizations.sent()
+        support.hold(sent.id, "UNKNOWN_STATE")
+        authorizations.stubOrder(
+            sent.orderId,
+            authorizedOrder(
+                sent.reference,
+                sent.orderId,
+                payment = authorizedPayment(TerminalCheckTestSupport.TEST_PAN),
+            ),
+        )
+        val run = support.run(support.authorizationOf(sent.id))
+
+        val confirmation = support.confirm(manager, sent.id, run)
+        val closure = support.close(manager, sent.id, run)
+
+        confirmation.code(UNPROCESSABLE, "HELD_INTENT_PROOF_MISMATCH")
+        closure.code(UNPROCESSABLE, "HELD_INTENT_ORDER_NOT_FINAL")
+        assertSoftly {
+            support.heldReason(sent.id) shouldBe "UNKNOWN_STATE"
+            support.resolutions(sent.id) shouldBe 0
+            confirmation.getContentAsString(Charsets.UTF_8) shouldNotContain TerminalCheckTestSupport.TEST_PAN
+            closure.getContentAsString(Charsets.UTF_8) shouldNotContain TerminalCheckTestSupport.TEST_PAN
+            output.all shouldNotContain TerminalCheckTestSupport.TEST_PAN
+        }
+    }
+
+    @Test
+    fun `the confirmation asks approval before the consultation and a refusal keeps the token`() {
+        val finance = held.finance()
+        val sent = authorizations.sent()
+        support.hold(sent.id, "UNKNOWN_STATE")
+        authorizations.stubOrder(
+            sent.orderId,
+            authorizedOrder(sent.reference, sent.orderId, payment = authorizedPayment(newPaymentId())),
+        )
+        val auth = support.authorizationOf(sent.id)
+        val run = support.run(auth)
+        FakePspTestServer.server.resetRequests()
+
+        val required = support.confirm(finance, sent.id, run)
+        required.code(FORBIDDEN, "APPROVAL_REQUIRED")
+        FakePspTestServer.server.allServeEvents.shouldBeEmpty()
+
+        val approver = held.approver()
+        val token = held.approval(finance, required.body(), approver)
+        // A recusa pela order consultada (depois da prova, antes da escrita) não gasta o token.
+        authorizations.stubOrder(sent.orderId, order(sent.reference, status = "canceled", id = sent.orderId))
+        support.confirm(finance, sent.id, run, token = token).code(UNPROCESSABLE, "HELD_INTENT_PROOF_MISMATCH")
+        authorizations.stubOrder(
+            sent.orderId,
+            authorizedOrder(sent.reference, sent.orderId, payment = authorizedPayment(newPaymentId())),
+        )
+        val response = support.confirm(finance, sent.id, run, token = token)
+
+        response.ok()
+        assertSoftly {
+            response.body()["approvedBy"].asString() shouldBe
+                approver.first.id.value
+                    .toString()
+            authorizations.statusOf(sent.id) shouldBe "AUTHORIZED"
+            support.resolutions(sent.id) shouldBe 1
+        }
+    }
+
     private companion object {
         const val OK = 200
+        const val FORBIDDEN = 403
         const val UNPROCESSABLE = 422
+        const val SERVER_ERROR = 500
+        const val BAD_GATEWAY = 502
     }
 }
