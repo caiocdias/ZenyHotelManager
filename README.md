@@ -9,7 +9,10 @@ Servidor do Zeny Hotel Manager: PMS e operações de um único hotel de até 30 
 - [`docs/SPEC.md`](docs/SPEC.md): requisitos, regras de negócio, modelo de domínio, fases e questões em aberto.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): decisões arquiteturais, módulos, convenções de API, segurança, persistência e integrações.
 - [`docs/roadmaps/`](docs/roadmaps/README.md): plano de execução em 11 marcos (M0–M10), com um roadmap por marco.
-- [`CLAUDE.md`](CLAUDE.md): guia mínimo para o Claude Code (projeto, comandos, roadmaps e git). A referência técnica detalhada (convenções, banco, segurança, cada módulo) fica no Second Brain do mantenedor, fora do repositório, carregada nas sessões pelo hook do `.claude/settings.json` (script `load-brain.py` da skill `development-roadmap`).
+- [`docs/platform/`](docs/platform/): convenções transversais (estrutura de módulos, API, persistência, eventos e jobs, tempo real, offline, testes, ambiente e build, Docker e observabilidade).
+- [`docs/modules/`](docs/modules/): um doc por módulo, com regras, invariantes, armadilhas e integrações que o código não mostra.
+- [`docs/adr/`](docs/adr/): decisões de arquitetura posteriores às D1–D20 da ARCHITECTURE §2.
+- [`CLAUDE.md`](CLAUDE.md): guia mínimo para o Claude Code (comandos, armadilhas, onde está cada doc, roadmaps e git); regras por caminho em `.claude/rules/`.
 
 ## Pré-requisitos
 
@@ -35,7 +38,7 @@ Profiles disponíveis: `local` e `prod`. As versões de dependências e plugins 
 
 ## Banco de dados
 
-PostgreSQL 18, com um schema por módulo e migrações Flyway em `src/main/resources/db/migration/<módulo>/V<aaaa>_<mm>_<dd>_<hhmm>__<descricao>.sql` (passo a passo para um módulo novo na nota "Schemas, migrações e views de relatório" do Second Brain do projeto).
+PostgreSQL 18, com um schema por módulo e migrações Flyway em `src/main/resources/db/migration/<módulo>/V<aaaa>_<mm>_<dd>_<hhmm>__<descricao>.sql` (passo a passo para um módulo novo em [`docs/platform/persistencia.md`](docs/platform/persistencia.md)).
 
 O banco tem **três papéis** (ARCHITECTURE §11), cada um com credencial própria e em um só lugar:
 
@@ -66,7 +69,7 @@ Dados sensíveis são cifrados com AES-256-GCM (ARCHITECTURE §8.3). As chaves v
 export ZENY_ENCRYPTION_KEYS="dev:$(openssl rand -base64 32)" ZENY_ENCRYPTION_ACTIVE_KEY_ID=dev
 ```
 
-As mesmas chaves derivam (por HKDF) as chaves dos índices cegos, que permitem buscar por igualdade num campo cifrado (o número de documento do hóspede) sem decifrar a tabela. Na rotação, acrescente a chave nova e aponte a ativa para ela; um job re-cifra e reindexa os documentos de hóspede a cada hora (terminou quando a métrica `zeny_guests_documents_rekey_pending` chega a zero). Os outros valores cifrados ainda não têm job: mantenha a chave antiga até re-cifrá-los (passo a passo em "Chaves de cifragem" na nota "Ambiente, banco, chaves e build" do Second Brain do projeto).
+As mesmas chaves derivam (por HKDF) as chaves dos índices cegos, que permitem buscar por igualdade num campo cifrado (o número de documento do hóspede) sem decifrar a tabela. Na rotação, acrescente a chave nova e aponte a ativa para ela; um job re-cifra e reindexa os documentos de hóspede a cada hora (terminou quando a métrica `zeny_guests_documents_rekey_pending` chega a zero). Os outros valores cifrados ainda não têm job: mantenha a chave antiga até re-cifrá-los (passo a passo em [`docs/platform/ambiente-e-build.md`](docs/platform/ambiente-e-build.md)).
 
 ## Anexos (armazenamento S3)
 
@@ -206,7 +209,7 @@ O procedimento completo (pré-requisitos, instalação com o staging do Let's En
 ## Observabilidade
 
 - Health: `GET /actuator/health/liveness` (processo vivo) e `GET /actuator/health/readiness` (pronto para tráfego; `DOWN` com o banco fora). São os únicos caminhos do actuator abertos, junto com o `/actuator/prometheus`; os demais endpoints não existem.
-- Métricas: `GET /actuator/prometheus`, só na rede interna do compose (`http://api:8080/actuator/prometheus`; o proxy responde 404). Além das técnicas (JVM, HTTP, pool do banco), `zeny_outbox_publications{state="pending|failed|abandoned"}` e `zeny_outbox_publications_oldest_age_seconds` medem o outbox de eventos (reenvio com backoff de 1 min a 1 h, abandono depois de 24 h e expurgo das concluídas depois de 7 dias), `zeny_realtime_connections` conta as conexões do canal de tempo real (uma publicação abandonada só volta pelo reenvio manual descrito na nota "Eventos e jobs" do Second Brain do projeto); o fechamento do dia (M6 E10) expõe `zeny_endofday_run_duration_seconds_*` (por chamada que termina a execução, tags `outcome` e `resumed`), `zeny_endofday_run_failures_total`, `zeny_endofday_runs_failed` (execuções `FAILED`) e `zeny_endofday_overdue_seconds` (atraso desde o horário do fechamento da data corrente; `0` antes do horário e sem etapas registradas), com os alertas `ZenyEndOfDayFailed`, `ZenyEndOfDayNotRun` e `ZenyEndOfDayMetricsUnavailable` (a entrega a uma pessoa é da M8 E18); regras de alerta em [`docker/prometheus/alerts.yaml`](docker/prometheus/alerts.yaml).
+- Métricas: `GET /actuator/prometheus`, só na rede interna do compose (`http://api:8080/actuator/prometheus`; o proxy responde 404). Além das técnicas (JVM, HTTP, pool do banco), `zeny_outbox_publications{state="pending|failed|abandoned"}` e `zeny_outbox_publications_oldest_age_seconds` medem o outbox de eventos (reenvio com backoff de 1 min a 1 h, abandono depois de 24 h e expurgo das concluídas depois de 7 dias), `zeny_realtime_connections` conta as conexões do canal de tempo real (uma publicação abandonada só volta pelo reenvio manual descrito em [`docs/platform/eventos-e-jobs.md`](docs/platform/eventos-e-jobs.md)); o fechamento do dia (M6 E10) expõe `zeny_endofday_run_duration_seconds_*` (por chamada que termina a execução, tags `outcome` e `resumed`), `zeny_endofday_run_failures_total`, `zeny_endofday_runs_failed` (execuções `FAILED`) e `zeny_endofday_overdue_seconds` (atraso desde o horário do fechamento da data corrente; `0` antes do horário e sem etapas registradas), com os alertas `ZenyEndOfDayFailed`, `ZenyEndOfDayNotRun` e `ZenyEndOfDayMetricsUnavailable` (a entrega a uma pessoa é da M8 E18); regras de alerta em [`docker/prometheus/alerts.yaml`](docker/prometheus/alerts.yaml).
 - Logs: no profile `prod`, uma linha JSON por evento (formato ECS), com `traceId` e `spanId` nas requisições e, nas autenticadas, `userId` e `deviceSessionId` (nunca login, senha ou token); o servidor aceita e propaga o cabeçalho `traceparent` (W3C). No `local`, texto legível.
 - Valores do banco não vão para o log: numa violação de restrição (login repetido, por exemplo), nem o servidor (`db` do compose com `log_error_verbosity=terse` e `log_min_error_statement=panic`) nem a aplicação (driver com `logServerErrorDetail=false`) registram o DETAIL do PostgreSQL, que traz os valores da linha.
 
@@ -284,7 +287,7 @@ Operação e fechamento (M6):
 
 - **Consultas do fechamento** (M6 E10, módulo `endofday`; todas exigem `endofday.runs.read`, que o Gerente, o Recepcionista e o Financeiro têm no modelo): `GET /api/v1/end-of-day/runs` lista as execuções por cursor (`limit`, `cursor`; a data operacional mais nova primeiro, desempate pelo id), sem filtros; `GET /api/v1/end-of-day/runs/{id}` devolve a execução com as etapas em ordem de posição e a `ETag` da versão dela; `GET /api/v1/end-of-day/runs/{id}/issues` lista as pendências por cursor (da mais antiga, por `createdAt` e id) com `id`, `runId`, `stepName`, `kind`, `reference`, `message`, `resolved` e `createdAt`. Id inexistente `404 END_OF_DAY_RUN_NOT_FOUND`; cursor adulterado `400 INVALID_CURSOR`.
 
-Como escrever um controller, lançar erro de domínio, paginar, marcar um endpoint idempotente, declarar e checar permissões e auditar um caso de uso: notas "Convenções de API", "Segurança, autenticação e autorização" e "Auditoria" do Second Brain do projeto.
+Como escrever um controller, lançar erro de domínio, paginar, marcar um endpoint idempotente, declarar e checar permissões e auditar um caso de uso: [`docs/platform/api.md`](docs/platform/api.md), [`docs/modules/iam.md`](docs/modules/iam.md) e [`docs/modules/audit.md`](docs/modules/audit.md).
 
 ## Integração contínua
 

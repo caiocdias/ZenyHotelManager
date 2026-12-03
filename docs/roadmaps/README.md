@@ -4,9 +4,9 @@
 
 O desenvolvimento do servidor está dividido em **11 marcos**. Cada marco entrega um conjunto de módulos do monólito modular que funciona sozinho, com build e testes verdes. O marco seguinte só acrescenta código: não reabre o que o anterior entregou.
 
-Cada marco tem seu próprio roadmap, com etapas pequenas e um gate final. Desde 2026-10-22, M5 a M10 seguem o formato da skill `development-roadmap`: um único "Prompt de execução" por roadmap, que executa um lote de etapas na branch `roadmap/<slug>`, cada etapa planejada pelo plugin superpowers e, desde 2026-10-27, executada pelas souls do Second Brain numa sessão iniciada com `claude --agent orquestrador`. Desde 2026-10-29, o orquestrador também submete o plano de cada etapa à revisão do `revisor-arquitetura` antes de executar. M0 a M4, concluídos, ficaram no formato antigo, com um prompt por etapa: são registro histórico, não se executam, e o verificador continua acusando neles a falta do "Prompt de execução". O gate de um marco é o critério de entrada do próximo.
+Cada marco tem seu próprio roadmap, com etapas pequenas e um gate final. Desde 2026-10-22, M5 a M10 seguem o formato da skill `development-roadmap`: um único "Prompt de execução" por roadmap, que executa um lote de etapas na branch `roadmap/<slug>`, cada etapa planejada pelo plugin superpowers e, desde 2026-10-27, executada pelas souls do Second Brain numa sessão iniciada com `claude --agent orquestrador`. Desde 2026-10-29, o orquestrador também submete o plano de cada etapa à revisão do `revisor-arquitetura` antes de executar. M0 a M4, concluídos, ficaram no formato antigo, com um prompt por etapa: são registro histórico, não se executam, e o verificador continua acusando neles a falta do "Prompt de execução". O gate de um marco é o critério de entrada do próximo. **Desde 2026-12-03** (decisão do usuário, [ADR 0002](../adr/0002-execucao-de-roadmaps-com-dev-etapa.md)), cada etapa é executada com `/dev:etapa <roadmap>`: o protocolo e o prompt de execução escritos nos roadmaps (orquestrador, souls, captura de atualização) ficam como registro e não valem mais; valem o cabeçalho, o índice, as etapas e os handoffs.
 
-**Quem faz o quê:** `claude --agent arquiteto` desenha e revê (spec, ARCHITECTURE, roadmaps) e não escreve código nem plano; `claude --agent orquestrador` escreve o plano de cada etapa, submete-o ao `revisor-arquitetura` e executa. A revisão de arquitetura de 2026-11-06, que deu a forma atual a M5–M10, está em [`docs/superpowers/specs/2026-11-06-revisao-arquitetura-roadmaps-design.md`](../superpowers/specs/2026-11-06-revisao-arquitetura-roadmaps-design.md).
+**Quem faz o quê:** até 2026-12-03, `claude --agent arquiteto` desenhava e revia (spec, ARCHITECTURE, roadmaps) e `claude --agent orquestrador` planejava e executava cada etapa; desde então a execução é da skill `/dev:etapa` e o desenho e a revisão de roadmap ficam com a skill `dev:roadmap`. A revisão de arquitetura de 2026-11-06, que deu a forma atual a M5–M10, está em [`docs/superpowers/specs/2026-11-06-revisao-arquitetura-roadmaps-design.md`](../superpowers/specs/2026-11-06-revisao-arquitetura-roadmaps-design.md).
 
 ## Mapa dos marcos
 
@@ -71,9 +71,36 @@ Desde 2026-11-28 (decisão do usuário), as cadeias automáticas de lotes (uma s
 
 1. **Um marco por vez.** Comece o marco N só quando o gate do marco N−1 estiver `#concluida`.
 2. **Sincronize antes de começar.** Os roadmaps de M1 em diante foram escritos antes do código existir. Antes de executar a primeira etapa de um marco, peça ao Claude Code para atualizar aquele roadmap com a skill `development-roadmap`, conferindo caminhos, comandos e convenções reais registrados nos handoffs dos marcos anteriores. **Exceção desde 2026-11-28** (decisão do usuário, cadeias automáticas de lotes): em M7, M8, M9 e M10, a sincronização fica restrita à etapa em execução: na conferência, o planejador ajusta a etapa ao código e registra o ajuste no handoff, sem parar, e não há sincronização do roadmap inteiro antes da primeira etapa.
-3. **Comandos oficiais** de build, teste e lint são definidos na etapa E01 de M0 e registrados no `CLAUDE.md` e no `README.md` da raiz. Os roadmaps seguintes mandam lê-los lá. Desde 2026-10-22 (M5, depois da E03) o resto da referência técnica que os roadmaps citam como "seção do `CLAUDE.md`" vive no Second Brain (nota de projeto `ZenyHotelManager` e notas de tema, carregadas pelo hook do `.claude/settings.json`, que roda o `load-brain.py` da skill `development-roadmap`), e o orquestrador de cada lote publica, no fechamento de cada etapa que muda algo descrito no brain, a captura `ZenyHotelManager - atualização <slug> Eyy` no `00 Inbox/` do brain (M5 a M10 já trazem isso no protocolo; "atualizar o `CLAUDE.md`" num handoff antigo quer dizer essa captura).
-4. **Push e deploy ficam com você.** A execução de um roadmap commita por tarefa na branch `roadmap/<slug>` (o superpowers). No fim do lote, com o gate verde, o orquestrador faz o merge local na `main` e deixa pronto o `git push origin main`; nenhuma sessão faz push nem deploy (decisão do usuário, 2026-11-06, que substitui a de 2026-10-22). Fora dos roadmaps, commit só a pedido.
+3. **Comandos oficiais** de build, teste e lint estão no `CLAUDE.md` e no `README.md` da raiz; os roadmaps mandam lê-los lá. A referência técnica fica em `docs/platform/`, `docs/modules/` e `docs/adr/` desde 2026-12-03 ([ADR 0001](../adr/0001-conhecimento-do-projeto-no-repositorio.md)): a etapa que muda comportamento descrito ali atualiza o doc no mesmo commit. Entre 2026-10-22 e 2026-12-03 essa referência ficou fora do repositório, em notas de tema; as citações delas e de "seção X do `CLAUDE.md`" nos roadmaps e handoffs valem pela tabela "Referências antigas a notas de tema", abaixo.
+4. **Push e deploy ficam com você.** A execução de uma etapa commita na branch `roadmap/<slug>` e, com o gate verde, faz o merge local na `main` e deixa pronto o `git push origin main`; nenhuma sessão faz push nem deploy (decisão do usuário, 2026-11-06, que substitui a de 2026-10-22). Fora dos roadmaps, commit só a pedido.
 5. **Questões em aberto** da SPEC §10 que travam etapas aparecem como `#bloqueada` no roadmap do marco afetado, com a ação de desbloqueio.
+
+## Referências antigas a notas de tema
+
+Os roadmaps e handoffs escritos entre 2026-10-22 e 2026-12-03 citam notas de tema pelo nome (e, antes disso, "seção X do `CLAUDE.md`"). Correspondência com os docs atuais:
+
+| Nota citada | Doc no repositório |
+|---|---|
+| `ZenyHotelManager` (hub) e `ZenyHotelManager - Estado por marco` | este README e o "Evidências e handoff" de cada etapa |
+| `ZenyHotelManager - Arquitetura e estrutura de módulos` | `docs/platform/estrutura-de-modulos.md` e `docs/ARCHITECTURE.md` §3–§4 |
+| `ZenyHotelManager - Ambiente, banco, chaves e build` | `docs/platform/ambiente-e-build.md` |
+| `ZenyHotelManager - Schemas, migrações e views de relatório` | `docs/platform/persistencia.md` |
+| `ZenyHotelManager - Tipos do kernel` | `docs/modules/shared.md` |
+| `ZenyHotelManager - Convenções de API` | `docs/platform/api.md` |
+| `ZenyHotelManager - Segurança, autenticação e autorização` | `docs/modules/iam.md` |
+| `ZenyHotelManager - Auditoria` | `docs/modules/audit.md` |
+| `ZenyHotelManager - Eventos e jobs` | `docs/platform/eventos-e-jobs.md` |
+| `ZenyHotelManager - Tempo real (SSE)` | `docs/platform/tempo-real.md` |
+| `ZenyHotelManager - Sincronização offline` | `docs/platform/offline.md` |
+| `ZenyHotelManager - Testes de integração` | `docs/platform/testes.md` |
+| `ZenyHotelManager - Docker, observabilidade e CI` | `docs/platform/docker-e-observabilidade.md` |
+| `ZenyHotelManager - Módulos hotel e staff` | `docs/modules/hotel.md` e `docs/modules/staff.md` |
+| `ZenyHotelManager - Módulo billing (…)` (as duas) | `docs/modules/billing.md` (e `docs/modules/payments.md` para os pagamentos integrados) |
+| `ZenyHotelManager - Módulo reservations (…)` (as duas) | `docs/modules/reservations.md` |
+| `ZenyHotelManager - Hospedagem e recepção` | `docs/modules/frontdesk.md` |
+| `ZenyHotelManager - Módulo <nome>` | `docs/modules/<nome>.md` |
+| Nota proposta para módulo novo (`inventory`, `linen`, `pos`, `fiscal`…) | `docs/modules/<nome>.md`, criado pela etapa que cria o módulo |
+| Captura de atualização `ZenyHotelManager - atualização <slug> Eyy` | atualização dos docs acima no commit da etapa; não se publica mais nada fora do repositório |
 
 ## Questões em aberto que travam marcos
 
@@ -134,3 +161,4 @@ A ARCHITECTURE §3.1 e a SPEC §8.3 já foram atualizadas com essas decisões.
 - 2026-11-28 — **extensão do recorte de inauguração do M8** (decisão do usuário): com E10, E11 e E19 concluídas, segunda leva antes de 03/12 na ordem E18, E17, E14 e E16, coberta pela exceção controlada do recorte (nenhuma depende de pagamento integrado nem do fiscal). A E14 passa a atualizar o procedimento de implantação da E11. Linha de corte e entrega da build inalteradas. Detalhes no roadmap do M8.
 - 2026-11-28 — **preparação da cadeia automática de lotes do servidor** (decisões do usuário): a ordem da cadeia é o recorte de inauguração do M8, o M7, o resto do M8, o M9 e o M10. Etapa nova **M8 E20** (correções da verificação independente de 2026-11-28 sobre `ab32050`), na segunda leva do recorte, antes da E18; o M8 passa a ter 20 etapas. **Tag de inauguração** `inauguracao-2026-12-03` como origem da build de 03/12, com `hotfix/inauguracao` para correções depois dela. M8 E14 e E16 com "Revisão humana: não" e a lista nova "Revisões antes de implantar". Exceções controladas **M8 → M9** e **M9 → M10** (o marco seguinte começa com as etapas sem fornecedor real concluídas; os gates seguem exigindo os fornecedores reais). Regra 2 com a sincronização restrita à etapa em execução em M7 a M10. Tabela de Papéis do template atual e limite de 1 etapa nos prompts do M8, M9 e M10. No M7 (branch `roadmap/m7-pagamentos-fiscal`), a renumeração das migrações da E20 acima de `V2026_11_27_1800` antes do merge e a restrição de produção.
 - 2026-11-30 — **tag de inauguração móvel** (decisão do usuário: "tanto o servidor entregue quanto o front devem ser o mais desenvolvidos possíveis em questões de funcionalidades desde que esteja rodando"; skill `development-roadmap`, modo atualização). A tag `inauguracao-2026-12-03` passa a acompanhar a `main` verde até a linha de corte, em qualquer marco, com as condições da seção "Tag de inauguração móvel"; a build de 29/11 fica na tag `inauguracao-2026-12-03-base` (`1772346`), como plano B. O front adota a mesma regra e só leva um servidor fixado que esteja dentro desta tag. Etapas inalteradas.
+- 2026-12-03 — **referência técnica no repositório e execução por `/dev:etapa`** (decisões do usuário; ADR 0001 e ADR 0002): convenções em `docs/platform/`, um doc por módulo em `docs/modules/`, decisões posteriores à ARCHITECTURE §2 em `docs/adr/` e regras por caminho em `.claude/rules/`; o hook que carregava as notas de tema saiu do `.claude/settings.json`. As citações antigas valem pela tabela "Referências antigas a notas de tema". Etapas, tags e handoffs inalterados.

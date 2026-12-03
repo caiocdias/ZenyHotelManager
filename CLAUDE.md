@@ -1,59 +1,69 @@
-# CLAUDE.md
+# Zeny Hotel Manager — servidor
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Servidor do PMS e das operações de **um único hotel** de até 30 UHs: monólito modular em Kotlin 2.4 / JDK 25, Spring Boot 4.1, Spring Modulith 2.1, PostgreSQL 18. Este repositório contém **só o servidor**; os clientes (desktop, mobile, PDV, tela de produção, agente de impressão) ficam em outros repositórios e geram seus SDKs do contrato `api/openapi.yaml` (gerado; nunca edite à mão).
 
-## Projeto
+Documentação, mensagens ao usuário e commits em pt-BR. Código, API e banco em inglês (D17); o glossário da SPEC §4 mapeia os termos.
 
-Servidor do Zeny Hotel Manager: PMS e operações de **um único hotel** de até 30 UHs. Este repositório contém **só o servidor**. Os clientes (desktop, mobile, PDV, tela de produção e agente de impressão) ficam em outros repositórios e geram seus SDKs a partir do contrato OpenAPI (`api/openapi.yaml`, gerado; nunca edite à mão).
+## Comandos
 
-- `docs/SPEC.md` diz **o quê**: requisitos `RF-<MÓDULO>-NN`, regras `RN-NN`, modelo de domínio (§8), fases (§9) e questões em aberto `Q-NN` (§10).
-- `docs/ARCHITECTURE.md` diz **como**: decisões D1–D19 (§2), módulos e dependências (§3), convenções de API (§7), segurança (§8), offline (§9), persistência (§11) e integrações (§12).
-- `docs/roadmaps/` traz o plano de execução: `README.md` com o mapa dos 11 marcos (M0–M10) e um `roadmap-mN-*.md` por marco.
+Na raiz, sempre com `./gradlew` (o `gradle` do apt é antigo demais). Docker é obrigatório para `build`/`test` (Testcontainers sobe `postgres:18` e MinIO) e para o compose.
 
-Documentação, mensagens ao usuário e commits ficam em pt-BR. Código, API e banco ficam em inglês (D17); o glossário da SPEC §4 faz o mapeamento dos termos.
+| Para | Comando |
+|---|---|
+| Build | `./gradlew build` (compila, testes com `ModularityTest` e ArchUnit, detekt, ktlint, `checkOpenApi`, `koverVerify`) |
+| Teste de uma classe | `./gradlew test --tests 'com.zeny.hotel.<pacote>.<Classe>'` |
+| Verificação rápida | `./gradlew lint test --tests 'com.zeny.hotel.ModularityTest'` (também em `.claude/verificacao.json`) |
+| Gate do projeto | `./gradlew build` e `.github/scripts/check-api-breaking.sh` (verdes antes de integrar e de cada push) |
+| Lint / formatação | `./gradlew lint` / `./gradlew ktlintFormat` |
+| Contrato OpenAPI | `./gradlew checkOpenApi` confere; `./gradlew updateOpenApi` regrava `api/openapi.yaml` (versione junto com a mudança da API) |
+| Cobertura | `./gradlew koverHtmlReport` (`build/reports/kover/html/`) |
+| Subir a aplicação | `./gradlew bootRun --args='--spring.profiles.active=local'` (PostgreSQL, chaves e administrador inicial: `docs/platform/ambiente-e-build.md`) |
+| Subir o ambiente | `docker compose -f docker/compose.yaml up -d --build` (`http://localhost`; precisa do `docker/.env`; `down -v` apaga os volumes) |
+| Só a imagem | `docker build -f docker/Dockerfile -t zeny-hotel-manager .` |
 
-## Conhecimento do projeto no Second Brain (obrigatório)
+Profiles: `local` e `prod`, sem padrão; informe sempre um. O `check-api-breaking.sh [ref]` compara com `origin/main` por padrão e falha em mudança `ERR` em `/api/v1`.
 
-Este arquivo guarda só o mínimo. A referência técnica do projeto (estado por marco, arquitetura e estrutura de módulos, banco e migrações, tipos do kernel, convenções de API, segurança e autorização, auditoria, tempo real, offline, eventos e jobs, testes, Docker e CI, e cada módulo) vive no Second Brain: na nota de projeto do ZenyHotelManager em `10 Projects/` (o hub) e nas notas ligadas a ela.
+## Armadilhas
 
-- **Hook obrigatório:** `.claude/settings.json` roda o `load-brain.py` da skill `development-roadmap` (do Second Brain, em `~/.claude/skills/`) em `SessionStart` e `SubagentStart`. Ele injeta o hub e a lista das capturas pendentes do projeto, com a linha `BRAIN: carregado (ZenyHotelManager)`. Se essa linha não estiver no seu contexto, ou se aparecer `BRAIN: indisponível`, **pare antes de qualquer alteração** e peça ao usuário para configurar a máquina (`/configurar-maquina` numa sessão do vault) ou o vault (`SECOND_BRAIN_VAULT`). Não trabalhe de memória nem por suposição.
-- **Antes de mexer num tema**, leia a nota do brain dele (link no hub) e as capturas pendentes do projeto que tratem dele: elas são mais novas que as notas e ainda não foram integradas. Vale também para subagentes.
-- **Limites:** sessões deste repositório são agente externo do vault (skill `second-brain`): leem notas e só criam capturas novas em `00 Inbox/`; nunca editam notas, capturas existentes nem processam a Inbox.
-- **Atualização:** ao fim de cada etapa de roadmap que mude algo descrito no brain (inclusive o estado), o orquestrador publica a captura `ZenyHotelManager - atualização <slug> Eyy` (o slug é o do arquivo do roadmap, como `m5-recepcao-fnrh`) com o texto novo ou alterado de cada nota afetada, dizendo qual nota ele substitui ou complementa. O curador consolida quando o usuário processar a Inbox. "Seção X do `CLAUDE.md`" num roadmap ou handoff antigo é a nota de tema correspondente.
+- O gate leva de 25 a 55 min nesta máquina. Não rode dois Gradle nem `docker build` ao mesmo tempo, e nunca `./gradlew --stop` (mata os daemons de outras sessões).
+- Relógio e DNS do WSL desajustados dão falsos vermelhos no gate (`docs/platform/ambiente-e-build.md`).
+- Banco de testes compartilhado: afirme só sobre os próprios dados, datas a partir de `HotelApi.currentBusinessDate()`, devolva relógio e configuração no `finally`; job novo é adiado nos testes (`docs/platform/testes.md`).
+- Migração com versão abaixo da maior existente, ou editada depois de aplicada, derruba o boot; view e tabela append-only novas precisam de `REVOKE` na mesma migração (ADR 0005).
+- Valor novo de enum gravado no banco quebra o rollback da `api` (`valueOf`); migração só aditiva.
+- O outbox só grava evento que tem ouvinte; mudar a forma de um evento com publicações guardadas quebra o reenvio (ADR 0007).
+- Travas sempre na ordem que o doc do módulo dá (deadlock `40P01` já se repetiu); depois da trava, releia do banco, não do contexto JPA; no Hibernate 7, travar entidade já carregada é `find` + `refresh(PESSIMISTIC_WRITE)`.
+- Autoinvocação (`this.`) pula o proxy de `@Transactional` e `@Audited`. `REQUIRES_NEW` não vê o que a transação de fora não confirmou, e capturar exceção de bean `REQUIRED` dá `UnexpectedRollbackException`.
+- Referência inexistente no corpo é `400 …_UNKNOWN_…`; regra violada é `422`. Corrida otimista sem `If-Match` cai como `412`.
+- Nenhum dado de hóspede nem texto livre em trilha, log, evento, view `report_*` ou notificação.
+- Mapa de propriedade por variável de ambiente perde `_` e caixa da chave: use colchetes, arquivo ou `SPRING_APPLICATION_JSON`.
+- Chamada a provedor externo (Serpro, PSP, FCM) nunca dentro de transação nem em `afterCommit`.
 
-## Stack e comandos
+## Onde está cada coisa (leia quando…)
 
-Stack: Kotlin 2.4 sobre JDK 25, Spring Boot 4.1, Spring Modulith 2.1, Spring Security 7, springdoc 3.1, Hibernate 7.4, Flyway 12, ShedLock 7, Testcontainers 2, Gradle 9.8 pelo wrapper. Use sempre `./gradlew`; não use o `gradle` do apt, que é antigo demais. Docker é obrigatório para `./gradlew build`/`test` (os testes de integração sobem um `postgres:18` e um MinIO pelo Testcontainers) e para o `docker/compose.yaml`.
+- `docs/SPEC.md` diz **o quê**: requisitos `RF-<MÓDULO>-NN`, regras `RN-NN`, domínio (§8), fases (§9), questões `Q-NN` (§10).
+- `docs/ARCHITECTURE.md` diz **como**: decisões D1–D20 (§2), módulos (§3), API (§7), segurança (§8), offline (§9), persistência (§11), integrações e pagamentos (§12), jobs (§13). As dependências reais entre módulos são as do `allowedDependencies` de cada `*Module.kt` (a §3.1 diverge em algumas arestas).
+- Antes de criar módulo ou dependência → `docs/platform/estrutura-de-modulos.md`.
+- Controller, erro, paginação, concorrência, idempotência → `docs/platform/api.md`.
+- Migração, schema, privilégios, views → `docs/platform/persistencia.md`.
+- Evento, listener, job → `docs/platform/eventos-e-jobs.md`; SSE → `docs/platform/tempo-real.md`; offline → `docs/platform/offline.md`.
+- Teste de integração → `docs/platform/testes.md`; ambiente, chaves, dependências → `docs/platform/ambiente-e-build.md`; Docker, métricas, alertas, CI → `docs/platform/docker-e-observabilidade.md`.
+- Mexeu em `src/main/kotlin/com/zeny/hotel/<módulo>/` → `docs/modules/<módulo>.md` (kernel: `docs/modules/shared.md`; permissões: `iam.md`; trilha: `audit.md`).
+- Antes de mudar fronteira de módulo, contrato público, banco ou dependência → `docs/adr/` (decisões posteriores à §2; decisão nova vira ADR novo, ADR superado ganha um com `Substitui: NNNN`).
+- Implantação, backup e inauguração → `docs/operacao/`; provedores de pagamento → `docs/payments/`; API da FNRH → `docs/fnrh/`.
+- Mudou comportamento descrito num doc → atualize o doc no mesmo commit.
 
-**Comandos oficiais** (na raiz do repositório):
+## Roadmaps
 
-| Para quê | Comando | O que roda |
-|---|---|---|
-| Build completo | `./gradlew build` | compilação, testes (inclui `ModularityTest` e ArchUnit), detekt com e sem resolução de tipos, ktlint, `checkOpenApi` e `koverVerify` |
-| Testes | `./gradlew test` | todos os testes; um só: `./gradlew test --tests 'com.zeny.hotel.ModularityTest'` |
-| Lint | `./gradlew lint` | `detekt`, `detektMain`, `detektTest` e `ktlintCheck` |
-| Corrigir formatação | `./gradlew ktlintFormat` | aplica o ktlint nos fontes |
-| Cobertura | `./gradlew koverHtmlReport` | relatório em `build/reports/kover/html/` |
-| Conferir o contrato | `./gradlew checkOpenApi` | gera o contrato da aplicação (`generateOpenApi`) e falha se `api/openapi.yaml` estiver diferente; já roda no `build` |
-| Regenerar o contrato | `./gradlew updateOpenApi` | regrava `api/openapi.yaml`; versione-o junto com a mudança da API |
-| Subir a aplicação | `./gradlew bootRun --args='--spring.profiles.active=local'` | fica rodando até Ctrl+C; precisa de um PostgreSQL, das chaves de cifragem e JWT e, no primeiro boot, do administrador inicial (nota de ambiente no brain) |
-| Subir o ambiente completo | `docker compose -f docker/compose.yaml up -d --build` | `api`, `db`, `storage` (+ `storage-init`) e `proxy` em `http://localhost` (porta 80); precisa do `docker/.env`; derrube com `docker compose -f docker/compose.yaml down` (`down -v` apaga os volumes) |
-| Só a imagem | `docker build -f docker/Dockerfile -t zeny-hotel-manager .` | build multi-estágio a partir da raiz (contexto filtrado pelo `.dockerignore`) |
-| Breaking change na API | `.github/scripts/check-api-breaking.sh [ref]` | oasdiff entre o `api/openapi.yaml` do merge-base com `ref` (padrão `origin/main`) e o da árvore de trabalho; falha em mudança de nível `ERR` em `/api/v1`. Precisa de git e Docker |
-
-Profiles: `local` (desenvolvimento) e `prod` (implantação), em `src/main/resources/application.yaml`. Não há profile padrão: informe sempre o profile. Antes de cada push, rode `./gradlew build` e `.github/scripts/check-api-breaking.sh` (push direto na `main` não é bloqueado pela CI).
-
-## Como trabalhar com os roadmaps
-
-- Os roadmaps ficam em `docs/roadmaps/`, um por marco (M5 a M10 no formato da skill `development-roadmap` com o plugin superpowers; M0 a M4, concluídos, no formato antigo). Para executar, inicie uma sessão limpa com `claude --agent orquestrador` (souls do Second Brain) e cole o "Prompt de execução" do roadmap: ela segue o "Protocolo de execução" dele, planeja cada etapa com `superpowers:writing-plans`, submete o plano à revisão de arquitetura do `revisor-arquitetura` antes de executar, executa com `superpowers:subagent-driven-development` pelas souls (`desenvolvedor` → `testador` → verificação mecânica dos testes → `revisor-seguranca`) na branch `roadmap/<slug>`, para no limite de etapas do lote e integra o lote na `main` com merge local. A tag de cada etapa (`#pendente`, `#em-andamento`, `#concluida` ou `#bloqueada`) e o "Evidências e handoff" ficam em dia na branch. Desenho e revisão de roadmap ficam com `claude --agent arquiteto`, que não escreve código nem plano de etapa.
-- Um marco só começa quando o gate do marco anterior estiver `#concluida`. As exceções estão em `docs/roadmaps/README.md`.
-- Antes da primeira etapa de um marco, sincronize o roadmap com o código real usando a skill `development-roadmap` no modo atualização.
-- Valide qualquer roadmap editado com `python3 ~/.claude/skills/development-roadmap/scripts/check_roadmap.py <arquivo>`.
+- `docs/roadmaps/README.md` tem o mapa dos marcos M0–M10, as regras e a tabela que liga as referências antigas dos handoffs aos docs atuais; um `roadmap-mN-*.md` por marco.
+- Execute uma etapa com `/dev:etapa docs/roadmaps/roadmap-mN-<slug>.md` (ADR 0002). O protocolo antigo escrito nos roadmaps (orquestrador, souls, capturas) não vale mais; valem cabeçalho, índice, etapas e handoffs.
+- Um marco só começa com o gate do anterior `#concluida`, salvo as exceções do `docs/roadmaps/README.md`.
+- Valide um roadmap editado com o `check_roadmap.py` do plugin `dev` (`python3 -I <plugin>/scripts/check_roadmap.py <arquivo>`).
 
 ## Decisões do usuário
 
-Pontos que cabem ao usuário decidir (hipóteses, trade-offs, escolhas de versão ou ferramenta, "Revisão humana" de uma etapa) viram entrevista com `AskUserQuestion`, cada pergunta com a opção recomendada em primeiro lugar e o rótulo "(Recomendado)", até 4 por chamada, conforme a metodologia "Decidir pendências do usuário por entrevista com opção recomendada" do brain. Registre as decisões no handoff da etapa, nas hipóteses do roadmap ou na ARCHITECTURE, e as que mudam a referência do projeto também na captura de atualização. Subagentes não entrevistam: devolvem os pontos ao orquestrador.
+Pontos que cabem ao usuário (hipóteses, trade-offs, versões e ferramentas, "Revisão humana" de etapa) viram entrevista com `AskUserQuestion`, até 4 perguntas por chamada, a opção recomendada em primeiro com o rótulo "(Recomendado)". Registre a decisão no handoff da etapa, nas hipóteses do roadmap ou num ADR. Subagentes não entrevistam: devolvem os pontos a quem os chamou.
 
 ## Git
 
-Fora da execução de roadmap, trabalhe direto na branch `main`, sem criar branch de feature, salvo pedido explícito, e faça commit e push só quando o usuário pedir. A execução de roadmap é a exceção (decisão do usuário, 2026-11-06, que substitui a de 2026-10-22): roda na branch `roadmap/<slug>`, com os commits por tarefa do superpowers; no fim do lote, com o gate verde, o orquestrador faz o merge local na `main` (`superpowers:finishing-a-development-branch`) e deixa pronto o `git push origin main`. Push e deploy são sempre do usuário.
+- Fora de roadmap: trabalhe direto na `main`, sem branch de feature salvo pedido; commit e push só quando o usuário pedir.
+- Roadmap: branch `roadmap/<slug>`; no fim, com o gate verde, merge local na `main` (decisão do usuário, 2026-11-06). Push e deploy são sempre do usuário; push direto na `main` não é bloqueado pela CI, então rode o gate antes.

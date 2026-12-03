@@ -1217,7 +1217,7 @@ No fim, preencha "Evidências e handoff" de E06 (snapshot, arquivos alterados, d
 
 **Objetivo:** completar o módulo `files` com o que as fotos de checklist (E07) e a primeira finalidade sensível (M3) precisam: desvincular e apagar anexos pela `FilesApi`, expurgar os órfãos, aceitar um upload idempotente com id gerado pelo cliente para o app offline e reencodar as imagens das finalidades que pedirem (H10, H11, H12).
 
-**Por que agora:** decisão da revisão humana do M1 (handoff da E09, Q2): expurgo de órfãos e `detach`/`delete` no M2, junto com as fotos de checklist, prontos antes do M3. Hoje repetir um upload cria outro anexo, que fica órfão para sempre.
+**Por que agora:** decisão do usuário na revisão do M1 (handoff da E09, Q2): expurgo de órfãos e `detach`/`delete` no M2, junto com as fotos de checklist, prontos antes do M3. Hoje repetir um upload cria outro anexo, que fica órfão para sempre.
 
 **Dependências e paralelismo:** nenhuma dentro deste marco. Pode correr em paralelo com E01 a E06 e E12 (em worktree separado); conflito de edição em `api/openapi.yaml`, `src/main/resources/application.yaml`, `CLAUDE.md` e `README.md`.
 

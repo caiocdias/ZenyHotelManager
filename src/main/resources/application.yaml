@@ -193,7 +193,7 @@ zeny:
       # dobrando a cada tentativa até max-backoff (1, 2, 4… min, depois 1 h), contada do último reenvio
       # (ou da publicação). Uma tentativa feita give-up-after ou mais depois da publicação que falha deixa a
       # publicação abandonada: continua FAILED, sai do reenvio automático e aparece na métrica
-      # (state="abandoned"); o reenvio é manual (CLAUDE.md). No máximo batch-size reenvios por execução.
+      # (state="abandoned"); o reenvio é manual (docs/platform/eventos-e-jobs.md). No máximo batch-size reenvios por execução.
       interval: PT1M
       initial-delay: PT1M
       initial-backoff: PT1M

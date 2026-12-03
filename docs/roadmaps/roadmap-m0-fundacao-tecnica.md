@@ -867,7 +867,7 @@ No fim, preencha "Evidências e handoff" de E05 (snapshot, arquivos alterados, d
 - Actuator: liveness, readiness e Prometheus expostos; demais endpoints fechados.
 - Logs estruturados em JSON (logging estruturado nativo do Spring Boot) no profile `prod`, com `traceId`; logs legíveis no `local`.
 - Métricas técnicas via Micrometer; métrica de eventos pendentes no outbox.
-- Métrica e alerta das publicações `FAILED` do outbox (`shared.event_publication`): contagem e idade da mais antiga, expostas no Prometheus para alerta. Decisão da revisão humana da E02: o reprocessamento segue sem limite de tentativas; limite e arquivamento ficam para M1, quando houver listeners reais.
+- Métrica e alerta das publicações `FAILED` do outbox (`shared.event_publication`): contagem e idade da mais antiga, expostas no Prometheus para alerta. Decisão do usuário na revisão da E02: o reprocessamento segue sem limite de tentativas; limite e arquivamento ficam para M1, quando houver listeners reais.
 - `README.md`: como subir o ambiente.
 
 **Fora de escopo:** backup, TLS público e decisão nuvem × local (M8); métricas de negócio por integração (marcos das integrações).

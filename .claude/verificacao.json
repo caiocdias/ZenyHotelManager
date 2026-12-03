@@ -1,0 +1,1 @@
+{"rapida": "./gradlew lint test --tests 'com.zeny.hotel.ModularityTest'", "gate": "./gradlew build", "timeout_s": 600, "filtrar": ["./gradlew", "docker compose", "docker build", ".github/scripts/check-api-breaking.sh"]}
