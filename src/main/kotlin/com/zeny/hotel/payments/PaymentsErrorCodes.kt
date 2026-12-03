@@ -159,6 +159,18 @@ object PaymentsErrorCodes {
     /** 404: a execução ou o item da conciliação não existe. */
     val RECONCILIATION_NOT_FOUND = ErrorCode("RECONCILIATION_NOT_FOUND")
 
+    /** 404: a divergência gravada do caminho (fonte e id) não existe (E31 do M7). */
+    val RECORDED_DISCREPANCY_NOT_FOUND = ErrorCode("RECORDED_DISCREPANCY_NOT_FOUND")
+
+    /** 422: nenhuma execução da conciliação cobriu a divergência gravada; concilie o período antes de resolvê-la. */
+    val RECORDED_DISCREPANCY_NOT_RECONCILED = ErrorCode("RECORDED_DISCREPANCY_NOT_RECONCILED")
+
+    /**
+     * 409: a divergência gravada já foi resolvida (inclusive pela corrida de duas resoluções). Para quem repetiu o
+     * próprio pedido, equivale a concluída.
+     */
+    val RECORDED_DISCREPANCY_ALREADY_RESOLVED = ErrorCode("RECORDED_DISCREPANCY_ALREADY_RESOLVED")
+
     /** 404: a intenção do caminho da resolução de uma intenção segura (E29 do M7) não existe. */
     val PAYMENT_INTENT_NOT_FOUND = ErrorCode("PAYMENT_INTENT_NOT_FOUND")
 

@@ -10701,6 +10701,139 @@ paths:
       summary: Listar os itens divergentes de uma execução
       tags:
       - payments
+  /api/v1/payments/recorded-discrepancies:
+    get:
+      description: "Exige `payments.reconciliation.manage`. As divergências que o\
+        \ servidor gravou ao receber do provedor ou do terminal uma observação que\
+        \ não casou (confirmação, pré-autorização ou liberação, estorno TEF), da mais\
+        \ nova à mais antiga, por cursor. `resolved` filtra as resolvidas (`true`)\
+        \ ou as abertas (`false`); sem ele, todas."
+      operationId: listRecordedPaymentDiscrepancies
+      parameters:
+      - description: Só as resolvidas (`true`) ou só as abertas (`false`).
+        in: query
+        name: resolved
+        required: false
+        schema:
+          type: boolean
+      - description: Cursor opaco devolvido em `nextCursor` pela página anterior;
+          omita na primeira página.
+        in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - description: Quantidade máxima de itens na página.
+        in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 50
+          maximum: 200
+          minimum: 1
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CursorPageRecordedDiscrepancyResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: "Listar as divergências gravadas, com o item da conciliação e a resoluç\
+        ão"
+      tags:
+      - payments
+  /api/v1/payments/recorded-discrepancies/{source}/{id}:
+    get:
+      description: "Exige `payments.reconciliation.manage`. Inexistente: 404 `RECORDED_DISCREPANCY_NOT_FOUND`."
+      operationId: getRecordedPaymentDiscrepancy
+      parameters:
+      - in: path
+        name: source
+        required: true
+        schema:
+          type: string
+          enum:
+          - CONFIRMATION
+          - CARD_AUTHORIZATION_REPORT
+          - TEF_REFUND_REPORT
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecordedDiscrepancyResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Ler uma divergência gravada
+      tags:
+      - payments
+  /api/v1/payments/recorded-discrepancies/{source}/{id}/resolution:
+    post:
+      description: "Exige `payments.reconciliation.manage`. É ciência com motivo,\
+        \ auditada, ligada ao item da conciliação que cobre a divergência (o mais\
+        \ recente): não altera a divergência, a intenção, a venda nem a devolução.\
+        \ Sem execução da conciliação que a cubra: 422 `RECORDED_DISCREPANCY_NOT_RECONCILED`;\
+        \ inexistente: 404 `RECORDED_DISCREPANCY_NOT_FOUND`; já resolvida (inclusive\
+        \ a corrida de duas resoluções): 409 `RECORDED_DISCREPANCY_ALREADY_RESOLVED`\
+        \ (para quem repetiu o próprio pedido, equivale a concluída)."
+      operationId: resolveRecordedPaymentDiscrepancy
+      parameters:
+      - in: path
+        name: source
+        required: true
+        schema:
+          type: string
+          enum:
+          - CONFIRMATION
+          - CARD_AUTHORIZATION_REPORT
+          - TEF_REFUND_REPORT
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResolveRecordedDiscrepancyRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecordedDiscrepancyResponse"
+          description: Created
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Erro no formato RFC 9457, com `code` estável."
+      summary: Resolver uma divergência gravada com um motivo
+      tags:
+      - payments
   /api/v1/payments/webhooks/{code}/pix:
     post:
       description: "Chamado pelo provedor de pagamento, com o segredo do webhook dele\
@@ -23849,6 +23982,20 @@ components:
           nullable: true
       required:
       - items
+    CursorPageRecordedDiscrepancyResponse:
+      type: object
+      description: Página de resultados paginada por cursor.
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RecordedDiscrepancyResponse"
+        nextCursor:
+          type: string
+          description: Cursor da próxima página; nulo quando esta é a última.
+          nullable: true
+      required:
+      - items
     CursorPageRefundRequestResponse:
       type: object
       description: Página de resultados paginada por cursor.
@@ -32054,6 +32201,131 @@ components:
       - employeeId
       - from
       - kind
+    RecordedDiscrepancyLinkResponse:
+      type: object
+      description: O item da conciliação que cobre a divergência (o da execução mais
+        recente que a trouxe).
+      nullable: true
+      properties:
+        executedAt:
+          type: string
+          format: date-time
+        itemId:
+          type: string
+          format: uuid
+        result:
+          type: string
+          description: "O resultado do item: `MATCHED`, `AMOUNT_MISMATCH`, `PAYMENT_WITHOUT_TRANSACTION`,\
+            \ `TRANSACTION_WITHOUT_PAYMENT` ou `TEF_UNVERIFIED_UNMATCHED`. A lista\
+            \ pode crescer (`x-extensible-enum`): trate um valor desconhecido sem\
+            \ falhar."
+          x-extensible-enum:
+          - MATCHED
+          - AMOUNT_MISMATCH
+          - PAYMENT_WITHOUT_TRANSACTION
+          - TRANSACTION_WITHOUT_PAYMENT
+          - TEF_UNVERIFIED_UNMATCHED
+        runId:
+          type: string
+          format: uuid
+      required:
+      - executedAt
+      - itemId
+      - result
+      - runId
+    RecordedDiscrepancyResolutionResponse:
+      type: object
+      description: A resolução de uma divergência gravada.
+      nullable: true
+      properties:
+        id:
+          type: string
+          format: uuid
+        reason:
+          type: string
+        reconciliationItemId:
+          type: string
+          format: uuid
+          description: O item da conciliação que cobria a divergência quando ela foi
+            resolvida.
+        resolvedAt:
+          type: string
+          format: date-time
+        resolvedBy:
+          type: string
+          format: uuid
+      required:
+      - id
+      - reason
+      - reconciliationItemId
+      - resolvedAt
+      - resolvedBy
+    RecordedDiscrepancyResponse:
+      type: object
+      description: Uma divergência gravada; os ids que a fonte não tem vêm nulos.
+      properties:
+        amount:
+          type: string
+          format: decimal
+          description: Valor em reais (BRL) como decimal com até 2 casas.
+          example: "123.45"
+          pattern: "^-?\\d+(\\.\\d{1,2})?$"
+        cardAuthorizationId:
+          type: string
+          format: uuid
+          nullable: true
+        cardTransactionId:
+          type: string
+          format: uuid
+          nullable: true
+        id:
+          type: string
+          format: uuid
+        intentId:
+          type: string
+          format: uuid
+          nullable: true
+        kind:
+          type: string
+          description: "O tipo: em `CONFIRMATION`, o da divergência (`AMOUNT_MISMATCH`,\
+            \ `PAID_AFTER_EXPIRY`, `PAID_AFTER_FAILURE`, `DIFFERENT_END_TO_END_ID`,\
+            \ `DUPLICATE_END_TO_END_ID`, `REFUNDED_AFTER_FAILURE`, `NOT_DONE_AFTER_SUCCESS`,\
+            \ `CARD_APPROVED_AFTER_FINAL`); nos reportes, `PRE_AUTHORIZATION`, `RELEASE`\
+            \ ou `REFUND`. A lista pode crescer (`x-extensible-enum`): trate um valor\
+            \ desconhecido sem falhar."
+        observedAt:
+          type: string
+          format: date-time
+          description: Quando o servidor recebeu a observação.
+        reconciliation:
+          allOf:
+          - $ref: "#/components/schemas/RecordedDiscrepancyLinkResponse"
+          nullable: true
+        refundId:
+          type: string
+          format: uuid
+          nullable: true
+        resolution:
+          allOf:
+          - $ref: "#/components/schemas/RecordedDiscrepancyResolutionResponse"
+          nullable: true
+        source:
+          type: string
+          description: "De onde vem: `CONFIRMATION` (observação do provedor que nã\
+            o casou com a intenção), `CARD_AUTHORIZATION_REPORT` (reporte de pré-autorizaç\
+            ão ou liberação) ou `TEF_REFUND_REPORT` (reporte de estorno TEF). A lista\
+            \ pode crescer (`x-extensible-enum`): trate um valor desconhecido sem\
+            \ falhar."
+          x-extensible-enum:
+          - CONFIRMATION
+          - CARD_AUTHORIZATION_REPORT
+          - TEF_REFUND_REPORT
+      required:
+      - amount
+      - id
+      - kind
+      - observedAt
+      - source
     RefreshRequest:
       type: object
       properties:
@@ -33285,6 +33557,18 @@ components:
     ResolveReconciliationRequest:
       type: object
       description: O motivo da resolução de uma divergência.
+      properties:
+        reason:
+          type: string
+          description: "O motivo, de 3 a 500 caracteres; nunca um número de cartã\
+            o."
+          maxLength: 500
+          minLength: 3
+      required:
+      - reason
+    ResolveRecordedDiscrepancyRequest:
+      type: object
+      description: O motivo da resolução de uma divergência gravada.
       properties:
         reason:
           type: string
