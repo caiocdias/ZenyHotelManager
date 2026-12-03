@@ -12,12 +12,13 @@ import com.zeny.hotel.testsupport.IntegrationTest
 import com.zeny.hotel.testsupport.asUser
 import io.kotest.assertions.assertSoftly
 import io.kotest.assertions.withClue
-import io.kotest.matchers.collections.shouldBeIn
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotContain
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.context.annotation.Import
+import org.springframework.http.HttpMethod.GET
 import org.springframework.http.HttpMethod.POST
 import org.springframework.http.MediaType
 import org.springframework.jdbc.core.simple.JdbcClient
@@ -30,7 +31,8 @@ import java.util.UUID
 /**
  * Ataque do testador à E05 do M7: entradas que passam pela validação da API mas que o banco recusa pelos `CHECK`
  * da migração (referência de cartão com 13 dígitos ou mais, adquirente com cara de número de cartão, motivo com
- * espaços em volta) têm de virar `400` com código estável e nada gravado, nunca `500`, e nunca ecoar o número.
+ * espaços em volta) têm de virar `400` com código estável e nada gravado, nunca `500`, e nunca ecoar o número. Herda
+ * [FakePspIntegrationTest] para o `FAKE_PSP` ser um provedor registrado (o extrato exige provedor conhecido).
  */
 @IntegrationTest
 @Import(IamTestConfiguration::class)
@@ -42,30 +44,25 @@ class ReconciliationHardeningTest(
     @Autowired hotel: HotelApi,
     @Autowired service: ReconciliationService,
     @Autowired store: ReconciliationStore,
-) {
+) : FakePspIntegrationTest() {
     private val support = ReconciliationTestSupport(jdbc, hotel, service, store)
 
     @Test
-    fun `a statement card reference with 13 digits that is not a card number is 201 or 400, never 500`(): Unit =
+    fun `a statement card id of a provider with 13 digits that is not a card number is 201, never 500`(): Unit =
         with(iam) {
             val day = support.day(391)
             val manager = asUser(manager())
-            // 13 dígitos que não passam no Luhn: não é PAN para a guarda, mas o CHECK do item exige menos de 13.
+            // 13 dígitos que não passam no Luhn: não é PAN para a guarda. Ruling da revisão final: o id de cartão do
+            // provedor integrado (Smart POS) segue até 40 caracteres; só o NSU do TEF é limitado a 12 dígitos.
             val csv = "kind,reference,amount,occurredAt\nCARD,1234567890123,10.00,${support.at(day, 10, 0)}\n"
-            val before = runCount()
 
             val path = "$PATH/statements?format=default&provider=FAKE_PSP&from=$day&to=$day"
-            val response = statement(path, manager, csv)
+            val run = statement(path, manager, csv).expectStatus(CREATED).shouldNotBeNull()
 
-            // D1/D7 admitem o id do Smart POS até 40 caracteres (201, uma TRANSACTION_WITHOUT_PAYMENT); recusar o
-            // extrato (400 RECONCILIATION_STATEMENT_INVALID, nada gravado) também cumpre. 500 não.
-            withClue(response.getContentAsString(Charsets.UTF_8)) {
-                response.status shouldBeIn listOf(CREATED, BAD_REQUEST)
-            }
-            if (response.status == BAD_REQUEST) {
-                response.problem(BAD_REQUEST, "RECONCILIATION_STATEMENT_INVALID")
-                runCount() shouldBe before
-            }
+            val items = call(GET, "$PATH/${run["id"].asString()}/items", manager).ok()["items"]
+            items.size() shouldBe 1
+            items[0]["result"].asString() shouldBe "TRANSACTION_WITHOUT_PAYMENT"
+            items[0]["providerReference"].asString() shouldBe "1234567890123"
         }
 
     @Test
