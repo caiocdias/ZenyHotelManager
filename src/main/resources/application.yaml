@@ -428,6 +428,23 @@ zeny:
         interval: PT1M
         initial-delay: PT1M
         batch-size: 50
+    # Conciliação de pagamentos (M7 E05). statement-formats: os formatos de extrato CSV pelo nome (o default sempre
+    # existe): delimiter (, ou ;), colunas pelo nome no cabeçalho (kind ou fixed-kind; reference, amount, occurred-at e,
+    # opcionais, our-reference, terminal, authorization), decimal-separator (. ou ,), occurred-at-pattern (sem
+    # deslocamento, lido no fuso do hotel; sem ele, ISO-8601 com deslocamento) e o filtro de linhas (row-filter-column e
+    # row-filter-values). edge-tolerance (de PT0S a PT2H) estende a janela do período nos dois lados; read-deadline (de
+    # PT5S a PT5M) é o prazo total da leitura pela porta, somando as páginas.
+    reconciliation:
+      edge-tolerance: PT15M
+      read-deadline: PT60S
+      statement-formats:
+        default:
+          delimiter: ","
+          kind: kind
+          reference: reference
+          amount: amount
+          occurred-at: occurredAt
+          decimal-separator: "."
     # Token de cartão para garantia (M7 E20). retention é quanto o token ativo fica depois do fim da validade do cartão
     # (o fim do mês, no fuso do hotel): o teto da retenção (LGPD). retention-after-end é quanto ele fica depois do fim
     # do dono (a reserva cancelada, encerrada ou no-show; a janela da multa de no-show e do chargeback): o prazo pela

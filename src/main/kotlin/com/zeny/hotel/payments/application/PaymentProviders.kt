@@ -158,11 +158,21 @@ interface TerminalProvider : ProviderCapability {
     fun refundOperation(refund: NewTerminalRefund): TerminalRefund
 }
 
-/** As transações do provedor num período, para a conciliação (o provedor falso a implementa na E05). */
+/**
+ * As transações recebidas do provedor num período, para a conciliação (E05 do M7; o provedor falso a implementa).
+ *
+ * [transactions] devolve as transações do intervalo `[from, to)`: o Pix recebido e o cartão aprovado no período
+ * (inclusive o já estornado, com o valor original), só com valor positivo. É uma **leitura**: segue o contrato de
+ * leitura de [ProviderCapability] (falha fechada com [PaymentProviderException]) e a resposta incompleta, fora do
+ * formato ou com mais de 50 páginas falha **inteira**, sem resultado parcial. O prazo total da leitura, somando as
+ * páginas, é `zeny.payments.reconciliation.read-deadline`; estourado, falha. [correlationRef] é o id da execução, para
+ * o registro de integração. Roda fora de transação do banco.
+ */
 interface TransactionSource : ProviderCapability {
     fun transactions(
         from: Instant,
         to: Instant,
+        correlationRef: String,
     ): List<ProviderTransaction>
 }
 
@@ -556,12 +566,58 @@ data class TerminalPayment(
     }
 }
 
-/** Uma transação do provedor para a conciliação (E05): a referência dele, o valor e o instante. */
+/** O tipo de uma [ProviderTransaction]: o Pix recebido ou a transação de cartão. */
+enum class ProviderTransactionKind { PIX, CARD }
+
+/**
+ * Uma transação recebida do provedor (da porta [TransactionSource] ou do extrato CSV), normalizada para a conciliação
+ * (D1 da E05 do M7); só entram as de valor positivo. [reference]: no [ProviderTransactionKind.PIX], o `endToEndId`;
+ * no [ProviderTransactionKind.CARD], o id do pagamento no adquirente (Smart POS) ou o NSU (TEF), em maiúsculas, e nunca
+ * com cara de número de cartão. [ourReference]: no Pix, o `txid` (pode faltar: Pix direto na chave); no Smart POS, o
+ * `external_reference`. [terminal] e [authorization] vêm só do extrato, quando o formato os mapeia.
+ */
 data class ProviderTransaction(
+    val kind: ProviderTransactionKind,
     val reference: String,
     val amount: Money,
     val occurredAt: Instant,
-)
+    val ourReference: String? = null,
+    val terminal: String? = null,
+    val authorization: String? = null,
+) {
+    init {
+        require(isReference(kind, reference)) { "Referência da transação fora do padrão" }
+        require(amount.isPositive()) { "Valor da transação não positivo" }
+        require(ourReference == null || isOurReference(ourReference)) { "Referência nossa fora do padrão" }
+        require(terminal == null || isTerminal(terminal)) { "Terminal fora do padrão" }
+        require(authorization == null || isAuthorization(authorization)) { "Autorização fora do padrão" }
+    }
+
+    companion object {
+        private val CARD_REFERENCE = Regex("^[A-Z0-9]{1,40}$")
+        private val OUR_REFERENCE = Regex("^[A-Za-z0-9_-]{1,64}$")
+        private val TERMINAL = Regex("^[A-Za-z0-9_-]{1,64}$")
+        private val AUTHORIZATION = Regex("^[A-Z0-9]{1,20}$")
+
+        /** A referência no formato do [kind]: o `endToEndId` no Pix; o id ou NSU em maiúsculas no cartão. */
+        fun isReference(
+            kind: ProviderTransactionKind,
+            value: String,
+        ): Boolean =
+            when (kind) {
+                ProviderTransactionKind.PIX -> PaymentIdentifiers.isEndToEndId(value)
+                ProviderTransactionKind.CARD -> CARD_REFERENCE.matches(value) && !CardNumbers.looksLikeCardNumber(value)
+            }
+
+        fun isOurReference(value: String): Boolean =
+            OUR_REFERENCE.matches(value) && !CardNumbers.looksLikeCardNumber(value)
+
+        fun isTerminal(value: String): Boolean = TERMINAL.matches(value) && !CardNumbers.looksLikeCardNumber(value)
+
+        fun isAuthorization(value: String): Boolean =
+            AUTHORIZATION.matches(value) && !CardNumbers.looksLikeCardNumber(value)
+    }
+}
 
 // ---- os provedores registrados
 

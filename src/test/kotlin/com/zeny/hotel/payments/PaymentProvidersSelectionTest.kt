@@ -83,7 +83,7 @@ class PaymentProvidersSelectionTest {
             val providers = context.getBean(PaymentProviders::class.java)
             providers.pix().shouldBeNull()
             providers.refunds(fake).shouldNotBeNull().code shouldBe fake
-            providers.transactions(fake).shouldBeNull()
+            providers.transactions(fake).shouldNotBeNull().code shouldBe fake
             providers.refunds(PaymentProviderCode.MANUAL).shouldBeNull()
             context
                 .getBean(IntegratedPaymentProviders::class.java)

@@ -15,10 +15,14 @@ import com.zeny.hotel.payments.application.PixChargeState
 import com.zeny.hotel.payments.application.PixChargeStatus
 import com.zeny.hotel.payments.application.PixPayment
 import com.zeny.hotel.payments.application.ProviderFailure
+import com.zeny.hotel.payments.application.ProviderIds
 import com.zeny.hotel.payments.application.ProviderRefundState
 import com.zeny.hotel.payments.application.ProviderRefundStatus
+import com.zeny.hotel.payments.application.ProviderTransaction
+import com.zeny.hotel.payments.application.ProviderTransactionKind
 import com.zeny.hotel.payments.application.TerminalCaptureMode
 import com.zeny.hotel.payments.application.TerminalOperationCapture
+import com.zeny.hotel.payments.domain.PaymentIdentifiers
 import com.zeny.hotel.shared.Money
 import org.slf4j.Logger
 import org.springframework.http.HttpMethod
@@ -230,6 +234,50 @@ internal fun refundOf(
     }
 }
 
+// ---- as transações do período (E05): uma página por chamada; página fora do formato falha a leitura inteira
+
+/** Uma página de transações lidas e o total de páginas que o provedor diz ter. */
+internal class TransactionPage(
+    val items: List<ProviderTransaction>,
+    val pages: Int,
+)
+
+/** Um inteiro não negativo do JSON (`null` se ausente, não inteiro ou negativo). */
+internal fun JsonNode.count(field: String): Int? = get(field)?.takeIf { it.isInt }?.intValue()?.takeIf { it >= 0 }
+
+/**
+ * A página [expectedPage] (a partir de 0) da consulta de Pix recebidos (`GET /pix?inicio=&fim=`, paginada por
+ * `parametros.paginacao`): a página e o total de páginas, e cada item com `endToEndId` no padrão estrito, valor
+ * positivo e horário; o `txid` falta ou é o do padrão do BCB (Pix direto na chave não tem `txid`). Qualquer item fora
+ * disso derruba a página (`null`).
+ */
+@Suppress("ReturnCount", "ComplexCondition") // cada campo fora do formato derruba a página
+internal fun pixPageOf(
+    tree: JsonNode?,
+    expectedPage: Int,
+): TransactionPage? {
+    val paging = tree?.get("parametros")?.get("paginacao")
+    val pages = paging?.count("quantidadeDePaginas")
+    val items = tree?.get("pix")?.takeIf { it.isArray }
+    if (paging == null || items == null || pages == null || paging.count("paginaAtual") != expectedPage) return null
+    val transactions = items.values().map { pixTransactionOf(it) ?: return null }
+    return TransactionPage(transactions, pages)
+}
+
+private fun pixTransactionOf(item: JsonNode): ProviderTransaction? {
+    val endToEndId = item.text("endToEndId")?.takeIf(PaymentIdentifiers::isEndToEndId)
+    val amount = money(item.text("valor"))
+    val at = item.text("horario")?.let(Instant::parse)
+    if (endToEndId == null || amount == null || at == null) return null
+    return ProviderTransaction(
+        kind = ProviderTransactionKind.PIX,
+        reference = endToEndId,
+        amount = amount,
+        occurredAt = at,
+        ourReference = item.text("txid")?.takeIf(ProviderIds::isTxid),
+    )
+}
+
 // ---- a requisição e a classificação das falhas (D5)
 
 /** A URL: [base] mais os [segments] codificados; só `http` e `https`. Nunca vai a log. */
@@ -241,7 +289,7 @@ internal fun requestUri(
     URI
         .create(
             base.toString().trimEnd('/') + segments.joinToString("") { "/" + encodeSegment(it) } +
-                query.entries.joinToString("", prefix = if (query.isEmpty()) "" else "?") { (key, value) ->
+                query.entries.joinToString("&", prefix = if (query.isEmpty()) "" else "?") { (key, value) ->
                     UriUtils.encodeQueryParam(key, Charsets.UTF_8) + "=" +
                         UriUtils.encodeQueryParam(value, Charsets.UTF_8)
                 },

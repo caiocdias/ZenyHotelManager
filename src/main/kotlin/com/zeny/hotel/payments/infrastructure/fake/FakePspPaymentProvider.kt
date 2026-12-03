@@ -15,6 +15,7 @@ import com.zeny.hotel.payments.application.PixChargeStatus
 import com.zeny.hotel.payments.application.ProviderFailure
 import com.zeny.hotel.payments.application.ProviderRefundState
 import com.zeny.hotel.payments.application.ProviderRefundStatus
+import com.zeny.hotel.payments.application.ProviderTransaction
 import com.zeny.hotel.payments.application.RefundProvider
 import com.zeny.hotel.payments.application.TerminalCancelResult
 import com.zeny.hotel.payments.application.TerminalCancelResult.Accepted
@@ -28,6 +29,8 @@ import com.zeny.hotel.payments.application.TerminalOperationState
 import com.zeny.hotel.payments.application.TerminalOperationStatus
 import com.zeny.hotel.payments.application.TerminalProvider
 import com.zeny.hotel.payments.application.TerminalRefund
+import com.zeny.hotel.payments.application.TransactionSource
+import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
@@ -38,6 +41,7 @@ import org.springframework.web.client.RestClient
 import tools.jackson.databind.JsonNode
 import java.net.http.HttpClient
 import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -49,7 +53,9 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * **Trava:** o bean só existe com `zeny.payments.allow-fake-provider=true` (os perfis `local` e `prod` trazem `false`),
  * e ele recusa o ambiente de produção ([allowsProduction] falso). Implementa a cobrança Pix, a devolução e o terminal
- * (o protocolo de orders do [FakePspTerminalWire], E18); as transações entram na E05.
+ * (o protocolo de orders do [FakePspTerminalWire], E18) e as transações do período (E05): `GET /pix?inicio=&fim=` e
+ * `GET /v1/payments/search`, páginas de [PAGE_SIZE], no máximo [MAX_PAGES] por fonte e o prazo total
+ * `zeny.payments.reconciliation.read-deadline` somando as páginas.
  *
  * Cada chamada lê a conexão vigente ([PaymentProviderConnectionSource]; sem ela, `NOT_CONFIGURED`, e se a leitura
  * falha, `INTERNAL_ERROR`, sem chamar nada), roda fora de transação do banco, registra uma linha no
@@ -63,9 +69,11 @@ import java.util.concurrent.ConcurrentHashMap
 class FakePspPaymentProvider(
     private val connections: PaymentProviderConnectionSource,
     private val integrationLog: PaymentIntegrationLog,
+    private val properties: PaymentsProperties = PaymentsProperties(),
 ) : PixChargeProvider,
     RefundProvider,
     TerminalProvider,
+    TransactionSource,
     IntegratedPaymentProvider {
     override val code = CODE
 
@@ -238,6 +246,86 @@ class FakePspPaymentProvider(
         }
 
     /**
+     * Lê o Pix e o cartão recebidos em `[from, to)`, página a página (uma chamada registrada por página). Fora do
+     * formato, com mais de [MAX_PAGES] páginas ou depois do prazo total, a leitura inteira falha: nunca devolve
+     * resultado parcial.
+     */
+    override fun transactions(
+        from: Instant,
+        to: Instant,
+        correlationRef: String,
+    ): List<ProviderTransaction> {
+        val started = System.nanoTime()
+        val deadline = properties.reconciliation.readDeadline.toNanos()
+        val period = mapOf("inicio" to from.toString(), "fim" to to.toString())
+        val pix =
+            readPages(started, deadline) { index ->
+                call(
+                    operation = "transactions",
+                    correlationRef = correlationRef,
+                    method = HttpMethod.GET,
+                    segments = listOf("pix"),
+                    query =
+                        period +
+                            mapOf(
+                                "paginacao.paginaAtual" to index.toString(),
+                                "paginacao.itensPorPagina" to PAGE_SIZE.toString(),
+                            ),
+                    knownRemoteRef = correlationRef,
+                ) { _, tree -> pixPageOf(tree, index) }
+            }
+        val card =
+            readPages(started, deadline) { index ->
+                call(
+                    operation = "transactions",
+                    correlationRef = correlationRef,
+                    method = HttpMethod.GET,
+                    segments = listOf("v1", "payments", "search"),
+                    query =
+                        mapOf(
+                            "range" to "date_approved",
+                            "begin_date" to from.toString(),
+                            "end_date" to to.toString(),
+                            "offset" to (index * PAGE_SIZE).toString(),
+                            "limit" to PAGE_SIZE.toString(),
+                        ),
+                    knownRemoteRef = correlationRef,
+                ) { _, tree -> paymentsSearchPageOf(tree, index * PAGE_SIZE, PAGE_SIZE) }
+            }
+        return pix + card
+    }
+
+    /** Lê as páginas de uma fonte até a última dita pelo provedor; falha com mais de [MAX_PAGES] ou fora do prazo. */
+    private fun readPages(
+        started: Long,
+        deadline: Long,
+        read: (Int) -> TransactionPage,
+    ): List<ProviderTransaction> {
+        val result = mutableListOf<ProviderTransaction>()
+        var index = 0
+        var pages: Int
+        do {
+            val page = read(index)
+            pages = page.pages
+            if (pages > MAX_PAGES) throw readFailure(ProviderFailure.UNKNOWN_OUTCOME, "acima de $MAX_PAGES páginas")
+            if (System.nanoTime() - started > deadline) {
+                throw readFailure(ProviderFailure.UNAVAILABLE, "prazo total estourado")
+            }
+            result += page.items
+            index++
+        } while (index < pages)
+        return result
+    }
+
+    private fun readFailure(
+        failure: ProviderFailure,
+        reason: String,
+    ): PaymentProviderException {
+        log.warn("Pagamentos {} transactions: leitura abandonada ({})", code, reason)
+        return PaymentProviderException(failure, null, "transactions")
+    }
+
+    /**
      * Faz uma chamada: [parse] extrai o resultado do status e do JSON da resposta (`null`, ou uma exceção dos tipos da
      * porta, é resposta ambígua ou incompleta), e [remoteRefOf] ou [knownRemoteRef] dão a referência que vai ao
      * registro. Só os [acceptedStatuses] chegam ao [parse]; qualquer outro status é a falha dele.
@@ -333,5 +421,9 @@ class FakePspPaymentProvider(
         private const val HTTP_OK = 200
         private const val HTTP_ACCEPTED = 202
         private const val HTTP_CONFLICT = 409
+
+        /** As páginas das transações do período: o tamanho e o máximo por fonte (D2 da E05 do M7). */
+        const val PAGE_SIZE = 100
+        const val MAX_PAGES = 50
     }
 }
