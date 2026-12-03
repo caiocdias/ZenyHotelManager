@@ -214,7 +214,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E28 | Renovação da caução no fechamento do dia | #concluida | E04 | Etapa 600 do fechamento com as cauções perto do vencimento, idempotente, com alerta em falha (H21) |
 | E05 | Conciliação de pagamentos | #concluida | E02, E03, E18, E22 | Transações do provedor (porta ou extrato CSV) × pagamentos, com divergências destacadas, TEF conferido e resolução manual (H22) |
 | E29 | Resolução das intenções seguras de venda | #concluida | E05 | Intenção segura Pix ou Smart POS confirmada com a prova da conciliação ou encerrada, com aprovação, motivo e trilha, e liberada na conta (H22, H23) |
-| E30 | Pré-autorizações seguras | #em-andamento | E29 | Pré-autorização Smart POS segura (inclusive com captura ou liberação pendente) confirmada, capturada ou encerrada com a prova da conciliação e a consulta ao adquirente (H23, H24) |
+| E30 | Pré-autorizações seguras | #concluida | E29 | Pré-autorização Smart POS segura (inclusive com captura ou liberação pendente) confirmada, capturada ou encerrada com a prova da conciliação e a consulta ao adquirente (H23, H24) |
 | E31 | Divergências gravadas ligadas à conciliação | #pendente | E29 | Cada divergência gravada desde a E01 ligada ao item da conciliação, com resolução por motivo e trilha, sem alterar o registro original (H23) |
 | E32 | Pedidos parados e reembolso manual com prova da recusa | #pendente | E29 | Saída para `AWAITING_REFUND` e `AWAITING_PAYMENT` parados e reembolso manual com a prova da recusa do provedor (H23) |
 | E33 | Corridas, trava do `hold` e consultas por linha | #pendente | E29 | Par terminal+NSU único entre tabelas, `hold` condicionado, listas sem consulta por linha (H23) |
@@ -1909,7 +1909,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E30 — Pré-autorizações seguras — #em-andamento
+## E30 — Pré-autorizações seguras — #concluida
 
 **Objetivo:** resolver, a partir da conciliação, a pré-autorização que ficou segura, com motivo, trilha e sem alterar o registro original (RN-03). A intenção `SUCCEEDED` cujo pagamento não chegou à conta foi para a E34 (H24).
 
@@ -1960,11 +1960,13 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
   2. Confirmação (aprovada e captura): `HeldCardAuthorizationConfirmationTest`; efeito na conta: `HeldCardAuthorizationBillingTest` (encerramento da conta e acerto liberados; captura vira recebimento no turno da H4; a caução vencida liberada sai da etapa 600).
   3. Contrato (`updateOpenApi`), ARCHITECTURE §12.2 "Pré-autorização segura (M7 E30)", `docs/modules/payments.md`.
 - Riscos: autorização (sensível com aprovação), migração (aditiva, `REVOKE`), concorrência (travas na ordem do módulo), entrada externa (resposta do adquirente com cara de PAN = `422` sem eco).
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- Commits: `9e1a110` (plano, H24), `ad3b3e9` (encerramento), `bef3b06` (confirmação e efeito na conta), `ad07b6a` (contrato e docs), `751aea7` (correção da revisão).
+- Gate: `./gradlew build` passa dos 10 min da ferramenta, então rodou em partes no `ad07b6a`: `build -x test` verde (lint, detekt, `checkOpenApi`, `koverVerify` sem regra) e os testes em 6 lotes por pacote, 6531 testes, 0 falhas (6511 da E29 + 20 novos); `check-api-breaking.sh main` sem ERR; `checa_testes.py` limpo. Depois da correção (só teste e doc): `build -x test` e o lote `payments` verdes de novo.
+- Revisão final (`dev:revisor`): aprovado com notas, sem Crítico. Importante (riscos do plano sem teste) corrigido: 502 sem gravar, 422 sem eco do PAN, 403 antes da consulta e token preservado na recusa. O "token gasto se `requireOrApproval` vier antes do `shownBy`" não procede: o consumo desfaz com a transação (`Authorization.requireOrApproval`). Menores registrados como custos (e)–(g) da §12.2 e a linha do D1 corrigida.
+- Critérios verificados: (1) `HeldCardAuthorizationClosureTest` (três estados, sem prova, 404/422/400, aprovação), `HeldCardAuthorizationConfirmationTest` (aprovada, captura falha e nova aceita, captura provada uma vez, recusas, 502, PAN, token), `HeldCardAuthorizationMigrationTest`, `HeldCardAuthorizationFolioTest` (encerramento da conta e acerto liberados, recebimento no turno da H4, saída da etapa 600); (2) gate acima.
+- Dívida: pedido `CAPTURE_TERMINAL_AUTHORIZATION` marcado fica ambíguo depois da resolução até a dispensa (E32); corrida entre fases sem teste de concorrência próprio (E33).
+- Decisões para o usuário: H24 (E30 dividida, E34 nova); marca `held_reason` limpa pela resolução (não derivada); `ORDER_NOT_RECORDED` só se encerra; nenhuma permissão nova (as da E29).
+- Notas para a próxima etapa: E34 e E31 reaproveitam `HeldCardAuthorizationActions`/`ConsultedOrders`; a prova filtra só pela nossa referência (D3 da §12.2).
 
 ---
 
