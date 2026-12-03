@@ -223,7 +223,7 @@ class JdbcConfirmationDiscrepancyStore(
 /**
  * As tabelas *append-only* do módulo, que a partida confere ([AppendOnlyTables]): as divergências de confirmação, o
  * registro das chamadas aos provedores, o copia-e-cola das cobranças Pix, as transações de cartão, o prazo do estorno
- * TEF e os reportes dele.
+ * TEF e os reportes dele, e a conciliação (execução, itens e resoluções).
  */
 @Configuration(proxyBeanMethods = false)
 class PaymentsAppendOnlyTablesConfiguration {
@@ -238,6 +238,9 @@ class PaymentsAppendOnlyTablesConfiguration {
                 "payments.card_authorization_report",
                 "payments.tef_refund",
                 "payments.tef_refund_report",
+                "payments.reconciliation_run",
+                "payments.reconciliation_item",
+                "payments.reconciliation_resolution",
             )
         }
 }

@@ -8,6 +8,10 @@ import com.zeny.hotel.payments.domain.PaymentRefund
 
 /** Ações e entidades da trilha do `payments`. */
 object PaymentsAudit {
+    /** Uma execução da conciliação (E05 do M7; ator: quem a pediu ou o sistema): provedor, período e contagens. */
+    const val RECONCILIATION_RUN = "payments.reconciliation"
+    const val RUN_RECONCILIATION = "payments.reconciliation.run"
+
     const val PAYMENT_INTENT = "payments.payment-intent"
     const val START_INTENT = "payments.payment-intent.start"
 

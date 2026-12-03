@@ -20,7 +20,7 @@ import java.util.UUID
  * linha nova, RN-03): a do TEF, reportada pelo cliente ([of]), ou a do Smart POS, achada pela consulta ao provedor
  * ([ofProvider], D7 da E18 do M7), com o id do pagamento no adquirente ([providerPaymentId]) e sem NSU. Nunca o número
  * do cartão nem o CVV (RNF-10). O NSU, a autorização e o id do pagamento só ficam aqui; o `toString` e o retrato da
- * trilha não os mostram.
+ * trilha não os mostram. [reconciledAt] é a primeira execução da conciliação que casou a venda (E05 do M7).
  */
 @Suppress("LongParameterList") // as colunas da transação
 data class CardTransaction(
@@ -42,6 +42,7 @@ data class CardTransaction(
     val reportedBy: UserId?,
     val reportedAt: Instant,
     val providerPaymentId: String?,
+    val reconciledAt: Instant? = null,
 ) {
     /**
      * Se o [report] repete esta transação (o mesmo terminal e NSU já casaram): os mesmos dados, nenhum a mais nem a
@@ -77,6 +78,7 @@ data class CardTransaction(
             declineCode,
             reportedAt,
             providerPaymentId,
+            reconciledAt,
         )
 
     /**

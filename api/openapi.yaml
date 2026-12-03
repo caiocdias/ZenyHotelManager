@@ -20081,6 +20081,7 @@ components:
           x-extensible-enum:
           - UNVERIFIED
           - PROVIDER_CONFIRMED
+          - RECONCILED
       required:
       - chargeStatus
       - mode
