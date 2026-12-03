@@ -23,7 +23,7 @@ import java.util.UUID
 /**
  * A resolução das intenções seguras por SQL, na transação corrente (D2 da E29 do M7): `held_intent_resolution` só
  * recebe `INSERT` (*append-only*, RN-03). A lista e o motivo da segura leem as divergências de confirmação que
- * seguram a intenção pendente (Pix); o Smart POS entra com a Task 3 da E29.
+ * seguram a intenção pendente (Pix) e o motivo da operação de terminal (Smart POS).
  */
 @Component
 class JdbcHeldIntentResolutionStore(
@@ -82,18 +82,27 @@ class JdbcHeldIntentResolutionStore(
         after: UUID?,
         limit: Int,
     ): List<HeldIntentView> {
-        val cursor = if (after == null) "" else " AND i.id < :after"
+        val cursor = if (after == null) "" else " WHERE h.id < :after"
         var statement =
             jdbc.sql(
                 """
-                SELECT i.id, i.provider, i.amount, i.created_at, i.expires_at, d.kind
-                  FROM payments.payment_intent i
-                  JOIN LATERAL (SELECT h.kind FROM payments.confirmation_discrepancy h
-                                 WHERE h.intent_id = i.id AND h.kind IN (:kinds)
-                                 ORDER BY h.observed_at, h.id LIMIT 1) d ON true
-                 WHERE i.status = 'PENDING'
-                   AND NOT EXISTS (SELECT 1 FROM payments.held_intent_resolution r WHERE r.intent_id = i.id)$cursor
-                 ORDER BY i.id DESC LIMIT :limit
+                SELECT h.id, h.provider, h.amount, h.created_at, h.expires_at, h.method, h.reason
+                  FROM (
+                    SELECT i.id, i.provider, i.amount, i.created_at, i.expires_at, 'PIX' AS method, d.kind AS reason
+                      FROM payments.payment_intent i
+                      JOIN LATERAL (SELECT x.kind FROM payments.confirmation_discrepancy x
+                                     WHERE x.intent_id = i.id AND x.kind IN (:kinds)
+                                     ORDER BY x.observed_at, x.id LIMIT 1) d ON true
+                     WHERE i.status = 'PENDING'
+                       AND NOT EXISTS (SELECT 1 FROM payments.held_intent_resolution r WHERE r.intent_id = i.id)
+                    UNION ALL
+                    SELECT i.id, i.provider, i.amount, i.created_at, i.expires_at, 'SMART_POS', o.held_reason
+                      FROM payments.payment_intent i
+                      JOIN payments.terminal_operation o ON o.intent_id = i.id
+                     WHERE i.status = 'PENDING' AND o.held_reason IS NOT NULL AND i.card_authorization_id IS NULL
+                       AND NOT EXISTS (SELECT 1 FROM payments.held_intent_resolution r WHERE r.intent_id = i.id)
+                  ) h$cursor
+                 ORDER BY h.id DESC LIMIT :limit
                 """.trimIndent(),
             )
         if (after != null) statement = statement.param("after", after)
@@ -104,8 +113,8 @@ class JdbcHeldIntentResolutionStore(
                 HeldIntentView(
                     checkNotNull(rs.getObject("id", UUID::class.java)),
                     PaymentProviderCode(rs.getString("provider")),
-                    HeldIntentMethod.PIX,
-                    checkNotNull(HeldReason.of(ConfirmationDiscrepancyKind.valueOf(rs.getString("kind")))),
+                    HeldIntentMethod.valueOf(rs.getString("method")),
+                    heldReason(rs.getString("method"), rs.getString("reason")),
                     Money.of(rs.getBigDecimal("amount")),
                     checkNotNull(rs.getObject("created_at", OffsetDateTime::class.java)).toInstant(),
                     rs.getObject("expires_at", OffsetDateTime::class.java)?.toInstant(),
@@ -124,6 +133,30 @@ class JdbcHeldIntentResolutionStore(
             .optional()
             .map { HeldReason.of(ConfirmationDiscrepancyKind.valueOf(it)) }
             .orElse(null)
+
+    override fun smartPosHoldReason(intentId: UUID): HeldReason? =
+        jdbc
+            .sql(
+                "SELECT o.held_reason FROM payments.terminal_operation o " +
+                    "JOIN payments.payment_intent i ON i.id = o.intent_id " +
+                    "WHERE o.intent_id = :intent AND i.card_authorization_id IS NULL",
+            ).param("intent", intentId)
+            .query(String::class.java)
+            .optional()
+            .map { HeldReason.valueOf(it) }
+            .orElse(null)
+
+    private fun heldReason(
+        method: String,
+        reason: String,
+    ): HeldReason =
+        if (method ==
+            "PIX"
+        ) {
+            checkNotNull(HeldReason.of(ConfirmationDiscrepancyKind.valueOf(reason)))
+        } else {
+            HeldReason.valueOf(reason)
+        }
 
     private companion object {
         val PIX_HOLDING: Set<ConfirmationDiscrepancyKind> = ConfirmationDiscrepancyKind.HOLDING_PENDING

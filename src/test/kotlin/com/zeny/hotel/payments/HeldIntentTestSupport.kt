@@ -5,6 +5,7 @@ import com.zeny.hotel.iam.TestGrant
 import com.zeny.hotel.iam.TestUser
 import com.zeny.hotel.payments.application.ConfirmationDiscrepancyStore
 import com.zeny.hotel.payments.application.DivergenceKey
+import com.zeny.hotel.payments.application.HeldReason
 import com.zeny.hotel.payments.application.PaymentIntentStore
 import com.zeny.hotel.payments.application.ProviderTransaction
 import com.zeny.hotel.payments.application.ProviderTransactionKind
@@ -23,6 +24,7 @@ import com.zeny.hotel.shared.Money
 import com.zeny.hotel.shared.PermissionScope
 import com.zeny.hotel.shared.UuidV7
 import com.zeny.hotel.testsupport.asUser
+import io.kotest.matchers.shouldBe
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.http.HttpMethod
 import org.springframework.http.MediaType
@@ -141,6 +143,43 @@ class HeldIntentTestSupport(
                 ZoneOffset.UTC,
             )
         return ReconciliationItemDraft(UuidV7.generate(), result, key, ProviderTransactionKind.PIX, null, transaction)
+    }
+
+    /** Marca a operação de terminal da intenção [id] como segura pelo [reason] (o que a verificação grava). */
+    fun holdTerminal(
+        id: UUID,
+        reason: HeldReason,
+    ): Intent {
+        jdbc
+            .sql("UPDATE payments.terminal_operation SET held_reason = :reason WHERE intent_id = :id")
+            .param("reason", reason.name)
+            .param("id", id)
+            .update() shouldBe 1
+        return intentOf(id)
+    }
+
+    /** O item da transação de cartão [paymentId] do provedor, com a nossa referência da [intent] (Smart POS). */
+    fun cardItem(
+        intent: Intent,
+        paymentId: String,
+        amount: String = intent.amount,
+        ourReference: String? = intent.txid,
+        at: Instant = intent.createdAt.plusSeconds(1),
+    ): ReconciliationItemDraft {
+        val transaction =
+            ProviderTransaction(ProviderTransactionKind.CARD, paymentId, Money.of(amount), at, ourReference)
+        val result = ReconciliationResult.TRANSACTION_WITHOUT_PAYMENT
+        val key =
+            DivergenceKey.ofProvider(
+                result,
+                PaymentProviderCode(intent.provider),
+                null,
+                ProviderTransactionKind.CARD,
+                paymentId,
+                at,
+                ZoneOffset.UTC,
+            )
+        return ReconciliationItemDraft(UuidV7.generate(), result, key, ProviderTransactionKind.CARD, null, transaction)
     }
 
     /** O item `MATCHED` da intenção [paid], que pagou com o [endToEndId] a transação do nosso `txid` de [held]. */

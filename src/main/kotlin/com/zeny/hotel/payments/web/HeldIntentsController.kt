@@ -3,9 +3,9 @@ package com.zeny.hotel.payments.web
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.application.HeldIntentAction
+import com.zeny.hotel.payments.application.HeldIntentActions
 import com.zeny.hotel.payments.application.HeldIntentMethod
 import com.zeny.hotel.payments.application.HeldIntentResolutionView
-import com.zeny.hotel.payments.application.HeldIntentResolutions
 import com.zeny.hotel.payments.application.HeldIntentView
 import com.zeny.hotel.payments.application.HeldReason
 import com.zeny.hotel.shared.APPROVAL_TOKEN_HEADER
@@ -43,7 +43,7 @@ private const val PERMISSION = "Exige `payments.reconciliation.manage`."
 @RequestMapping("/payments/held-intents")
 @Tag(name = "payments", description = "Provedores de pagamento integrados.")
 class HeldIntentsController(
-    private val held: HeldIntentResolutions,
+    private val held: HeldIntentActions,
 ) {
     @GetMapping
     @Operation(
@@ -72,7 +72,11 @@ class HeldIntentsController(
                 "`HELD_INTENT_PROOF_MISMATCH`, sem consumir o token. Item inexistente: 400 " +
                 "`HELD_INTENT_UNKNOWN_RECONCILIATION_ITEM`; intenção inexistente: 404 " +
                 "`PAYMENT_INTENT_NOT_FOUND`; não segura ou já final: 422 `PAYMENT_INTENT_NOT_HELD`; já resolvida " +
-                "(inclusive a corrida): 409 `PAYMENT_INTENT_ALREADY_RESOLVED`.",
+                "(inclusive a corrida): 409 `PAYMENT_INTENT_ALREADY_RESOLVED`. No Smart POS, o servidor consulta " +
+                "antes o adquirente (a order gravada, ou a busca pela referência): a venda é gravada pelos dados " +
+                "da consulta, que tem de achar exatamente uma order aprovada que casa (senão 422 " +
+                "`HELD_INTENT_PROOF_MISMATCH`); a consulta que falha é 502 `HELD_INTENT_CONSULTATION_FAILED`, " +
+                "guardado 24 h pela `Idempotency-Key` (repetir exige chave nova).",
     )
     fun confirm(
         @PathVariable intentId: UUID,
@@ -97,7 +101,11 @@ class HeldIntentsController(
                 "`HELD_INTENT_PROOF_MISMATCH`, sem consumir o token. Execução inexistente: 400 " +
                 "`HELD_INTENT_UNKNOWN_RECONCILIATION_RUN`; intenção inexistente: 404 `PAYMENT_INTENT_NOT_FOUND`; não " +
                 "segura ou já final: 422 `PAYMENT_INTENT_NOT_HELD`; já resolvida (inclusive a corrida): 409 " +
-                "`PAYMENT_INTENT_ALREADY_RESOLVED`.",
+                "`PAYMENT_INTENT_ALREADY_RESOLVED`. No Smart POS, o servidor consulta antes o adquirente: toda order " +
+                "achada tem de estar cancelada, expirada ou recusada, sem pagamento (senão 422 " +
+                "`HELD_INTENT_ORDER_NOT_FINAL`; nenhum cancelamento é pedido: quem cancela é o operador, no " +
+                "terminal); a consulta que falha é 502 `HELD_INTENT_CONSULTATION_FAILED`, guardado 24 h pela " +
+                "`Idempotency-Key` (repetir exige chave nova).",
     )
     fun close(
         @PathVariable intentId: UUID,

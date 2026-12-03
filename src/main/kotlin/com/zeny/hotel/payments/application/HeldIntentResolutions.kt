@@ -1,5 +1,6 @@
 package com.zeny.hotel.payments.application
 
+import com.zeny.hotel.payments.CardTransactionKind
 import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentIntentStatus
 import com.zeny.hotel.payments.PaymentProviderCode
@@ -8,6 +9,7 @@ import com.zeny.hotel.payments.PaymentsPermissions
 import com.zeny.hotel.payments.domain.ConfirmationDiscrepancyKind
 import com.zeny.hotel.payments.domain.PaymentIdentifiers
 import com.zeny.hotel.payments.domain.PaymentIntent
+import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import com.zeny.hotel.shared.ApprovalRequiredException
 import com.zeny.hotel.shared.AuditContext
@@ -55,6 +57,9 @@ enum class HeldReason {
     UNKNOWN_STATE,
     ORDER_NOT_RECORDED,
     ;
+
+    /** Segura de uma venda Smart POS (a operação de terminal); as outras são do Pix. */
+    val smartPos: Boolean get() = this == MISMATCH || this == UNKNOWN_STATE || this == ORDER_NOT_RECORDED
 
     companion object {
         fun of(kind: ConfirmationDiscrepancyKind): HeldReason? = entries.firstOrNull { it.name == kind.name }
@@ -104,6 +109,40 @@ interface HeldIntentResolutionStore {
 
     /** O motivo pelo qual a intenção Pix está segura (a divergência mais antiga que segura), ou `null`. */
     fun pixHoldReason(intentId: UUID): HeldReason?
+
+    /** O motivo pelo qual a operação de terminal da intenção está segura (`held_reason`), ou `null`. */
+    fun smartPosHoldReason(intentId: UUID): HeldReason?
+}
+
+/**
+ * A operação Smart POS da intenção segura, o que a consulta ao adquirente precisa (D10 da E29 do M7): a nossa
+ * [reference] (a `external_reference` da order), o pedido ([requestId], a correlação), o terminal e o [orderId] gravado
+ * (`null` quando a order nunca foi gravada: `ORDER_NOT_RECORDED`, que se busca pela referência).
+ */
+data class SmartPosTarget(
+    val provider: PaymentProviderCode,
+    val reference: String,
+    val requestId: UUID,
+    val terminalRef: String,
+    val terminalAlias: String,
+    val orderId: String?,
+)
+
+/** As orders que a consulta ao adquirente devolveu (D10); a resposta que não se entende nem chega a existir. */
+data class ConsultedOrders(
+    val orders: List<TerminalOperationStatus>,
+)
+
+/** O que a prova da confirmação mostra: no Pix o `endToEndId`; no Smart POS o pagamento aprovado da consulta. */
+private sealed interface Proven {
+    data class Pix(
+        val endToEndId: String,
+    ) : Proven
+
+    data class Card(
+        val terminalAlias: String,
+        val payment: TerminalPayment,
+    ) : Proven
 }
 
 /**
@@ -122,8 +161,9 @@ internal fun paysIntent(
         item.providerReference?.let { !paidAnother(it) } == true
 
 /**
- * A resolução das intenções de venda seguras (E29 do M7): a lista, a confirmação e o encerramento (o Smart POS vem na
- * etapa seguinte da E29), tudo no `payments` (a §3.1 proíbe `payments → billing`); o `billing` reage ao
+ * A resolução das intenções de venda seguras (E29 do M7): a lista, a confirmação e o encerramento (o Smart POS com a
+ * consulta ao adquirente da D10, que o [HeldIntentActions] faz fora da transação), tudo no `payments` (a §3.1
+ * proíbe `payments → billing`); o `billing` reage ao
  * `PaymentFailed` e à leitura da situação da intenção. Exige `payments.reconciliation.manage` e, para resolver, a
  * permissão sensível `payments.heldIntents.resolve` ou a aprovação de um superior (D7).
  *
@@ -144,6 +184,10 @@ class HeldIntentResolutions(
     private val events: ApplicationEventPublisher,
     private val clock: Clock,
     private val properties: PaymentsProperties,
+    private val operations: TerminalOperationStore,
+    private val requests: PaymentProviderRequestStore,
+    private val cardTransactions: CardTransactionStore,
+    private val cards: CardPayments,
 ) {
     /** As intenções seguras de venda pendentes e sem resolução, da mais nova à mais antiga, por cursor. */
     fun list(page: PageParams): CursorPage<HeldIntentView> {
@@ -167,6 +211,7 @@ class HeldIntentResolutions(
         itemId: UUID,
         reason: String,
         approvalToken: String?,
+        consulted: ConsultedOrders? = null,
     ): HeldIntentResolutionView {
         authorization.require(PaymentsPermissions.RECONCILIATION_MANAGE)
         val action = sensitiveAction(PaymentsAudit.CONFIRM_HELD_INTENT, intentId)
@@ -175,23 +220,21 @@ class HeldIntentResolutions(
         val (intent, holdReason) = lockedHeld(intentId)
         val item = reconciliation.item(itemId) ?: throw unknownItem()
         val run = providerRunOfItem(itemId, intent)
-        val endToEndId = provenPayment(intent, item, holdReason)
+        val proven = provenPayment(intent, item, holdReason, consulted)
         val outcome = authorization.requireOrApproval(action, approvalToken)
         val now = clock.instant().truncatedTo(ChronoUnit.MICROS)
         audit.track(PaymentsAudit.PAYMENT_INTENT, intent.id.value) { intent.auditState() }
-        val occurredAt = (item.providerOccurredAt ?: now).truncatedTo(ChronoUnit.MICROS)
-        intent.markSucceeded(
-            intent.providerReference,
-            occurredAt.coerceIn(intent.createdAt, maxOf(intent.createdAt, now)),
-            endToEndId,
-        )
         try {
-            intents.flush()
+            when (proven) {
+                // A venda e a confirmação pelo mesmo caminho do aprovado da verificação (o evento sai dele).
+                is Proven.Card -> cards.recordHeldApproval(intent, proven.terminalAlias, proven.payment)
+
+                is Proven.Pix -> confirmPix(intent, item, proven.endToEndId, now)
+            }
         } catch (e: DataIntegrityViolationException) {
-            // A corrida no índice do `endToEndId` com outra intenção (D6): conflito, nunca 500.
+            // A corrida nos índices do `endToEndId` e de `card_transaction (provider_payment_id, kind)` (D6): conflito.
             throw alreadyResolved().also { it.addSuppressed(e) }
         }
-        events.publishEvent(intent.succeeded())
         return record(
             HeldIntentResolutionView(
                 UuidV7.generate(),
@@ -220,24 +263,15 @@ class HeldIntentResolutions(
         runId: UUID,
         reason: String,
         approvalToken: String?,
+        consulted: ConsultedOrders? = null,
     ): HeldIntentResolutionView {
         authorization.require(PaymentsPermissions.RECONCILIATION_MANAGE)
         val action = sensitiveAction(PaymentsAudit.CLOSE_HELD_INTENT, intentId)
         requireApprovalPath(action, approvalToken)
         val text = validReason(reason)
         val (intent, holdReason) = lockedHeld(intentId)
-        val reference = checkNotNull(intent.providerReference) { "Intenção segura sem referência do provedor" }
-        val run = reconciliation.run(runId) ?: throw unknownRun()
-        requireProofRun(run, intent, holdReason)
-        val items = reconciliation.itemsByOurReference(runId, reference)
-        val paidAnother = paidAnotherOf(intent)
-        if (items.any { paysIntent(it, intent, reference, paidAnother) }) throw proofMismatch()
-        // O dinheiro sem dono: a transação da nossa referência com outro valor, que não paga outra intenção (D5).
-        val money =
-            items.firstOrNull {
-                it.providerOurReference == reference &&
-                    it.providerReference?.let { providerReference -> !paidAnother(providerReference) } == true
-            }
+        val money = closureProof(intent, holdReason, runId)
+        if (holdReason.smartPos) requireOrdersFinal(smartPosTarget(intent), consulted)
         val outcome = authorization.requireOrApproval(action, approvalToken)
         val now = clock.instant().truncatedTo(ChronoUnit.MICROS)
         audit.track(PaymentsAudit.PAYMENT_INTENT, intent.id.value) { intent.auditState() }
@@ -251,7 +285,7 @@ class HeldIntentResolutions(
                 HeldIntentAction.CLOSED,
                 holdReason,
                 runId,
-                money?.id,
+                money,
                 text,
                 actor.current().userId.value,
                 (outcome as? SensitiveAuthorization.ByApproval)?.approverId?.value,
@@ -262,18 +296,166 @@ class HeldIntentResolutions(
     }
 
     /**
-     * O motivo pelo qual a intenção está segura, por modo: o Pix pela divergência de confirmação (D1). O ramo do Smart
-     * POS (`terminal_operation.held_reason`) entra com a consulta ao adquirente (Task 3 da E29).
+     * A primeira fase da confirmação Smart POS, antes da consulta ao adquirente (D10): as mesmas recusas de regra da
+     * escrita, sem trava e sem consumir o token, e a operação a consultar; `null` se a intenção não é Smart POS (o Pix
+     * não consulta nada). Fica fora da transação de escrita, que a consulta nunca segura.
      */
-    internal fun heldReasonOf(intentId: PaymentIntentId): HeldReason? = resolutions.pixHoldReason(intentId.value)
+    @Transactional(readOnly = true)
+    fun confirmationTarget(
+        intentId: PaymentIntentId,
+        itemId: UUID,
+        reason: String,
+        approvalToken: String?,
+    ): SmartPosTarget? {
+        authorization.require(PaymentsPermissions.RECONCILIATION_MANAGE)
+        requireApprovalPath(sensitiveAction(PaymentsAudit.CONFIRM_HELD_INTENT, intentId), approvalToken)
+        validReason(reason)
+        val (intent, holdReason) = lockedHeld(intentId, lock = false)
+        if (!holdReason.smartPos) return null
+        val item = reconciliation.item(itemId) ?: throw unknownItem()
+        providerRunOfItem(itemId, intent)
+        val reference = checkNotNull(intent.providerReference) { "Intenção segura sem referência do provedor" }
+        if (!paysIntent(item, intent, reference, paidAnotherOf(intent, holdReason))) throw proofMismatch()
+        return smartPosTarget(intent)
+    }
+
+    /** A primeira fase do encerramento Smart POS, como [confirmationTarget]: as recusas da D5 e a operação. */
+    @Transactional(readOnly = true)
+    fun closureTarget(
+        intentId: PaymentIntentId,
+        runId: UUID,
+        reason: String,
+        approvalToken: String?,
+    ): SmartPosTarget? {
+        authorization.require(PaymentsPermissions.RECONCILIATION_MANAGE)
+        requireApprovalPath(sensitiveAction(PaymentsAudit.CLOSE_HELD_INTENT, intentId), approvalToken)
+        validReason(reason)
+        val (intent, holdReason) = lockedHeld(intentId, lock = false)
+        if (!holdReason.smartPos) return null
+        closureProof(intent, holdReason, runId)
+        return smartPosTarget(intent)
+    }
+
+    /**
+     * A prova do encerramento (D5): a execução cobre a vida da intenção e nenhum item a paga. Devolve o item da
+     * transação que carrega dinheiro sem dono, se houver.
+     */
+    private fun closureProof(
+        intent: PaymentIntent,
+        holdReason: HeldReason,
+        runId: UUID,
+    ): UUID? {
+        val reference = checkNotNull(intent.providerReference) { "Intenção segura sem referência do provedor" }
+        val run = reconciliation.run(runId) ?: throw unknownRun()
+        requireProofRun(run, intent, holdReason)
+        val items = reconciliation.itemsByOurReference(runId, reference)
+        val paidAnother = paidAnotherOf(intent, holdReason)
+        if (items.any { paysIntent(it, intent, reference, paidAnother) }) throw proofMismatch()
+        // O dinheiro sem dono: a transação da nossa referência com outro valor, que não paga outra intenção (D5).
+        return items
+            .firstOrNull {
+                it.providerOurReference == reference &&
+                    it.providerReference?.let { providerReference -> !paidAnother(providerReference) } == true
+            }?.id
+    }
+
+    private fun confirmPix(
+        intent: PaymentIntent,
+        item: ReconciliationItemView,
+        endToEndId: String,
+        now: Instant,
+    ) {
+        val occurredAt = (item.providerOccurredAt ?: now).truncatedTo(ChronoUnit.MICROS)
+        intent.markSucceeded(
+            intent.providerReference,
+            occurredAt.coerceIn(intent.createdAt, maxOf(intent.createdAt, now)),
+            endToEndId,
+        )
+        intents.flush()
+        events.publishEvent(intent.succeeded())
+    }
+
+    /** A operação da intenção Smart POS: o terminal e a order gravada (o pedido `SENT` com a order). */
+    private fun smartPosTarget(intent: PaymentIntent): SmartPosTarget {
+        val operation =
+            checkNotNull(operations.find(intent.id)) { "Intenção segura Smart POS sem operação de terminal" }
+        val request = requests.find(operation.requestId)
+        val orderId = request?.takeIf { it.status == ProviderRequestStatus.SENT }?.remoteRef
+        return SmartPosTarget(
+            intent.provider,
+            checkNotNull(intent.providerReference) { "Intenção segura sem referência do provedor" },
+            operation.requestId,
+            operation.terminalRef,
+            operation.terminalAlias,
+            orderId,
+        )
+    }
+
+    /**
+     * O pagamento aprovado da consulta (D10): exatamente uma order (a gravada, ou a única achada pela referência) que
+     * casa (a nossa referência, o terminal, o valor da intenção e a venda automática) e aprovada com o pagamento cujo
+     * id é o do item da conciliação; senão `null`.
+     */
+    private fun approvedPaymentOf(
+        target: SmartPosTarget,
+        intent: PaymentIntent,
+        item: ReconciliationItemView,
+        consulted: ConsultedOrders?,
+    ): TerminalPayment? {
+        val order = consulted?.orders?.singleOrNull() ?: return null
+        val payment = order.payment
+        val matches =
+            order.state == TerminalOperationState.APPROVED &&
+                order.externalReference == target.reference &&
+                order.terminalRef == target.terminalRef &&
+                order.amount == intent.amount &&
+                order.capture == TerminalCaptureMode.AUTOMATIC &&
+                (target.orderId == null || order.orderId == target.orderId) &&
+                payment != null &&
+                payment.amount == intent.amount &&
+                payment.paymentId == item.providerReference
+        return if (matches) payment else null
+    }
+
+    /**
+     * Toda order achada é final e sem pagamento (cancelada, expirada ou recusada), da nossa referência e, se há a
+     * gravada, só ela (D10); a busca que não achou nenhuma também prova. Senão `422 HELD_INTENT_ORDER_NOT_FINAL`.
+     */
+    private fun requireOrdersFinal(
+        target: SmartPosTarget,
+        consulted: ConsultedOrders?,
+    ) {
+        val orders = consulted?.orders
+        val final =
+            orders != null &&
+                (target.orderId == null || orders.size == 1) &&
+                orders.all {
+                    it.externalReference == target.reference &&
+                        (target.orderId == null || it.orderId == target.orderId) &&
+                        it.state in FINAL_WITHOUT_PAYMENT
+                }
+        if (!final) {
+            throw BusinessRuleException(
+                PaymentsErrorCodes.HELD_INTENT_ORDER_NOT_FINAL,
+                "O adquirente não mostra toda order da intenção cancelada, expirada ou recusada; nada foi gravado.",
+            )
+        }
+    }
+
+    /** O motivo pelo qual a intenção está segura, por modo: a divergência do Pix ou o motivo da operação (D1). */
+    internal fun heldReasonOf(intentId: PaymentIntentId): HeldReason? =
+        resolutions.pixHoldReason(intentId.value) ?: resolutions.smartPosHoldReason(intentId.value)
 
     /**
      * A intenção travada (`FOR UPDATE`), segura e sem resolução: `404` se não existe, `409` se já resolvida (inclusive
      * pela corrida), `422` se não é uma venda segura pendente.
      */
     @Suppress("ThrowsCount") // cada recusa tem o seu código
-    private fun lockedHeld(intentId: PaymentIntentId): Pair<PaymentIntent, HeldReason> {
-        val intent = intents.intentForUpdate(intentId) ?: throw notFound()
+    private fun lockedHeld(
+        intentId: PaymentIntentId,
+        lock: Boolean = true,
+    ): Pair<PaymentIntent, HeldReason> {
+        val intent = (if (lock) intents.intentForUpdate(intentId) else intents.intent(intentId)) ?: throw notFound()
         if (resolutions.of(intentId.value) != null) throw alreadyResolved()
         val holdReason = heldReasonOf(intentId)
         if (intent.status != PaymentIntentStatus.PENDING || holdReason == null) {
@@ -296,30 +478,26 @@ class HeldIntentResolutions(
     }
 
     /**
-     * O item prova a intenção (D4)? Devolve o `endToEndId` a gravar (Pix). O ramo do Smart POS (a consulta ao
-     * adquirente da D10) entra na Task 3 da E29; até lá, recusa.
+     * O item prova a intenção (D4)? No Pix, o `endToEndId` a gravar; no Smart POS, o pagamento aprovado da consulta ao
+     * adquirente (D10), que dá os dados da venda; sem consulta que prove, `422`.
      */
+    @Suppress("ThrowsCount") // cada prova que falta é a mesma recusa, em passos diferentes
     private fun provenPayment(
         intent: PaymentIntent,
         item: ReconciliationItemView,
         holdReason: HeldReason,
-    ): String {
+        consulted: ConsultedOrders?,
+    ): Proven {
         val reference = checkNotNull(intent.providerReference) { "Intenção segura sem referência do provedor" }
+        if (!paysIntent(item, intent, reference, paidAnotherOf(intent, holdReason))) throw proofMismatch()
+        if (holdReason.smartPos) {
+            val target = smartPosTarget(intent)
+            val payment = approvedPaymentOf(target, intent, item, consulted) ?: throw proofMismatch()
+            return Proven.Card(target.terminalAlias, payment)
+        }
         val endToEndId = item.providerReference
-        val proven =
-            when (holdReason) {
-                HeldReason.AMOUNT_MISMATCH, HeldReason.DUPLICATE_END_TO_END_ID -> {
-                    endToEndId != null &&
-                        PaymentIdentifiers.isEndToEndId(endToEndId) &&
-                        paysIntent(item, intent, reference, paidAnotherOf(intent))
-                }
-
-                else -> {
-                    false
-                }
-            }
-        if (!proven) throw proofMismatch()
-        return checkNotNull(endToEndId)
+        if (endToEndId == null || !PaymentIdentifiers.isEndToEndId(endToEndId)) throw proofMismatch()
+        return Proven.Pix(endToEndId)
     }
 
     /** A execução tem de ser da porta do provedor da intenção e cobrir a vida dela (D5); senão `422`. */
@@ -348,10 +526,18 @@ class HeldIntentResolutions(
         return maxOf(properties.reconciliation.edgeTolerance, grace)
     }
 
-    /** Pix: o `endToEndId` já é o de outra intenção confirmada (D4); a regra do Smart POS entra com a Task 3. */
-    private fun paidAnotherOf(intent: PaymentIntent): (String) -> Boolean =
-        { reference ->
-            intents.endToEndIdUsedByAnother(reference, intent.id)
+    /**
+     * Pix: o `endToEndId` já é o de outra intenção confirmada; Smart POS: o id do pagamento já está numa venda de
+     * `card_transaction` (D4).
+     */
+    private fun paidAnotherOf(
+        intent: PaymentIntent,
+        holdReason: HeldReason,
+    ): (String) -> Boolean =
+        if (holdReason.smartPos) {
+            { paymentId -> cardTransactions.findByProviderPayment(paymentId, CardTransactionKind.SALE) != null }
+        } else {
+            { reference -> intents.endToEndIdUsedByAnother(reference, intent.id) }
         }
 
     private fun record(resolution: HeldIntentResolutionView): HeldIntentResolutionView {
@@ -437,6 +623,7 @@ class HeldIntentResolutions(
 
     private companion object {
         const val CLOSED_CODE = "HELD_INTENT_CLOSED"
+        val FINAL_WITHOUT_PAYMENT = setOf(TerminalOperationState.CANCELED, TerminalOperationState.DECLINED)
         const val MIN_REASON = 3
         const val MAX_REASON = 500
     }

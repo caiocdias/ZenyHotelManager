@@ -254,6 +254,24 @@ class CardPayments(
     }
 
     /**
+     * A venda aprovada que a consulta da resolução de uma intenção segura achou (E29 do M7, D10), na transação do
+     * chamador (a mesma trava da intenção [intent], já lida `FOR UPDATE`): o mesmo registro do aprovado da verificação
+     * ([recordProviderApproval]), com a bandeira, os 4 últimos e a autorização da consulta, nunca do item da
+     * conciliação.
+     * Grava a venda `RECORDED` e confirma a intenção pendente, com `PaymentSucceeded` no outbox. O pagamento já gravado
+     * (a corrida no índice `card_transaction (provider_payment_id, kind)`) lança `DuplicateKeyException`.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    fun recordHeldApproval(
+        intent: PaymentIntent,
+        terminalAlias: String,
+        payment: TerminalPayment,
+    ) {
+        require(intent.status == PaymentIntentStatus.PENDING) { "A intenção segura resolvida está pendente" }
+        newProviderSale(intent, terminalAlias, payment)
+    }
+
+    /**
      * Aplica a captura da pré-autorização Smart POS que a consulta à order achou (D5 da E26 do M7; ator: o sistema), em
      * transação própria, com a intenção de captura [intentId] travada e depois a pré-autorização dela (a ordem do
      * módulo). Idempotente pelo id do pagamento e o tipo `CAPTURE`, como [recordProviderApproval]. Com a intenção

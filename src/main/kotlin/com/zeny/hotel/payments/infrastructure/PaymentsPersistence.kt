@@ -113,7 +113,9 @@ class JpaPaymentIntentStore(
         jdbc
             .sql(
                 """
-                SELECT o.held_reason IS NOT NULL AS held,
+                SELECT o.held_reason IS NOT NULL AND NOT EXISTS (
+                           SELECT 1 FROM payments.held_intent_resolution h WHERE h.intent_id = o.intent_id
+                              AND (h.action = 'CONFIRMED' OR h.reconciliation_item_id IS NULL)) AS held,
                        CASE WHEN r.status = 'SENT' THEN r.remote_ref END AS order_id
                   FROM payments.terminal_operation o
                   LEFT JOIN payments.provider_request r

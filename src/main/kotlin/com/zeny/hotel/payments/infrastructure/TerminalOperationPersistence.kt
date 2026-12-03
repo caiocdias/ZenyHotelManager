@@ -50,7 +50,9 @@ class JdbcTerminalOperationStore(
             .sql(
                 """
                 SELECT t.terminal_alias, t.terminal_ref, r.id, r.status, t.requested_at, t.last_state, t.last_final,
-                       t.held_reason
+                       t.held_reason, t.held_reason IS NOT NULL AND NOT EXISTS (
+                           SELECT 1 FROM payments.held_intent_resolution h WHERE h.intent_id = t.intent_id
+                              AND (h.action = 'CONFIRMED' OR h.reconciliation_item_id IS NULL)) AS held
                   FROM payments.terminal_operation t
                   JOIN payments.provider_request r
                     ON r.payment_intent_id = t.intent_id AND r.operation = 'START_TERMINAL_OPERATION'
@@ -68,6 +70,7 @@ class JdbcTerminalOperationStore(
                     rs.getString("last_state")?.let(TerminalOperationState::valueOf),
                     rs.getObject("last_final") as Boolean?,
                     rs.getString("held_reason")?.let(TerminalHoldReason::valueOf),
+                    rs.getBoolean("held"),
                 )
             }.optional()
             .orElse(null)

@@ -10095,7 +10095,12 @@ paths:
         \ vida dela e não ter transação que a pague: senão 422 `HELD_INTENT_PROOF_MISMATCH`,\
         \ sem consumir o token. Execução inexistente: 400 `HELD_INTENT_UNKNOWN_RECONCILIATION_RUN`;\
         \ intenção inexistente: 404 `PAYMENT_INTENT_NOT_FOUND`; não segura ou já final:\
-        \ 422 `PAYMENT_INTENT_NOT_HELD`; já resolvida (inclusive a corrida): 409 `PAYMENT_INTENT_ALREADY_RESOLVED`."
+        \ 422 `PAYMENT_INTENT_NOT_HELD`; já resolvida (inclusive a corrida): 409 `PAYMENT_INTENT_ALREADY_RESOLVED`.\
+        \ No Smart POS, o servidor consulta antes o adquirente: toda order achada\
+        \ tem de estar cancelada, expirada ou recusada, sem pagamento (senão 422 `HELD_INTENT_ORDER_NOT_FINAL`;\
+        \ nenhum cancelamento é pedido: quem cancela é o operador, no terminal); a\
+        \ consulta que falha é 502 `HELD_INTENT_CONSULTATION_FAILED`, guardado 24\
+        \ h pela `Idempotency-Key` (repetir exige chave nova)."
       operationId: closePaymentHeldIntent
       parameters:
       - in: path
@@ -10169,7 +10174,12 @@ paths:
         \ 422 `HELD_INTENT_PROOF_MISMATCH`, sem consumir o token. Item inexistente:\
         \ 400 `HELD_INTENT_UNKNOWN_RECONCILIATION_ITEM`; intenção inexistente: 404\
         \ `PAYMENT_INTENT_NOT_FOUND`; não segura ou já final: 422 `PAYMENT_INTENT_NOT_HELD`;\
-        \ já resolvida (inclusive a corrida): 409 `PAYMENT_INTENT_ALREADY_RESOLVED`."
+        \ já resolvida (inclusive a corrida): 409 `PAYMENT_INTENT_ALREADY_RESOLVED`.\
+        \ No Smart POS, o servidor consulta antes o adquirente (a order gravada, ou\
+        \ a busca pela referência): a venda é gravada pelos dados da consulta, que\
+        \ tem de achar exatamente uma order aprovada que casa (senão 422 `HELD_INTENT_PROOF_MISMATCH`);\
+        \ a consulta que falha é 502 `HELD_INTENT_CONSULTATION_FAILED`, guardado 24\
+        \ h pela `Idempotency-Key` (repetir exige chave nova)."
       operationId: confirmPaymentHeldIntent
       parameters:
       - in: path

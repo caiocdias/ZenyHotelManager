@@ -57,7 +57,9 @@ enum class TerminalHoldReason {
  * A operação de terminal de uma intenção como está gravada, com o pedido da order (o `START_TERMINAL_OPERATION`): o
  * apelido, o id do terminal no adquirente gravado na criação (é ele que o envio manda e a verificação confere), o
  * pedido e a situação dele, o aviso pendente ([requestedAt]), a última situação vista da order ([lastState] e
- * [lastFinal], nulos enquanto nenhuma order que casa foi vista) e o motivo de estar segura ([heldReason]).
+ * [lastFinal], nulos enquanto nenhuma order que casa foi vista), o motivo de estar segura ([heldReason], o gravado)
+ * e se ela segura o acerto agora ([held], que a resolução da E29 confirmada ou encerrada sem dinheiro sem dono
+ * derruba, D3).
  */
 data class TerminalOperationRecord(
     val intentId: PaymentIntentId,
@@ -69,6 +71,7 @@ data class TerminalOperationRecord(
     val lastState: TerminalOperationState?,
     val lastFinal: Boolean?,
     val heldReason: TerminalHoldReason?,
+    val held: Boolean = heldReason != null,
 )
 
 /** As operações de terminal (`payments.terminal_operation`) e a cadência delas, na transação corrente. */
@@ -226,7 +229,7 @@ class TerminalOperations(
                 intentId = it.intentId,
                 terminal = it.terminalAlias,
                 requestStatus = TerminalOperationRequestStatus.valueOf(it.requestStatus.name),
-                held = it.heldReason != null,
+                held = it.held,
             )
         }
 
