@@ -5,6 +5,7 @@ import com.zeny.hotel.payments.PaymentProviderCode
 import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
+import com.zeny.hotel.shared.CardNumbers
 import com.zeny.hotel.shared.ErrorCodes
 import com.zeny.hotel.shared.FieldViolation
 import com.zeny.hotel.shared.InvalidInputException
@@ -111,10 +112,16 @@ class ReconciliationService(
         val tef = request.provider == PaymentProviderCode.TEF
         if (tef && request.acquirer == null) invalid("acquirer", "O adquirente é obrigatório na conciliação do TEF.")
         if (!tef && request.acquirer != null) invalid("acquirer", "O adquirente só se informa na conciliação do TEF.")
-        if (request.acquirer != null && !ACQUIRER.matches(request.acquirer)) {
+        if (request.acquirer != null && !acquirerAllowed(request.acquirer)) {
             invalid("acquirer", "Adquirente fora do formato.")
         }
     }
+
+    /** Formato do adquirente, com no máximo 12 dígitos e sem cara de número de cartão (RNF-10). */
+    private fun acquirerAllowed(acquirer: String): Boolean =
+        ACQUIRER.matches(acquirer) &&
+            acquirer.count { it.isDigit() } <= MAX_ACQUIRER_DIGITS &&
+            !CardNumbers.looksLikeCardNumber(acquirer)
 
     private fun invalid(
         field: String,
@@ -128,6 +135,7 @@ class ReconciliationService(
 
     private companion object {
         const val MAX_DAYS = 31L
+        const val MAX_ACQUIRER_DIGITS = 12
         val ACQUIRER = Regex("^[A-Z0-9_]{1,30}$")
     }
 }

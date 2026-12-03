@@ -677,6 +677,10 @@ class PaymentProviders(
     /** As transações do provedor de [code], escolhido ou não; `null` se ele não as dá. */
     fun transactions(code: PaymentProviderCode): TransactionSource? = transactionsByCode[code]
 
+    /** Os códigos registrados, por qualquer adaptador ou capacidade (para validar o provedor de um extrato). */
+    val knownCodes: Set<PaymentProviderCode>
+        get() = byCode.keys + pixByCode.keys + refundsByCode.keys + terminalsByCode.keys + transactionsByCode.keys
+
     /** Os códigos dos provedores que dão as transações de um período (a conciliação pela porta). */
     val transactionCodes: Set<PaymentProviderCode> get() = transactionsByCode.keys
 

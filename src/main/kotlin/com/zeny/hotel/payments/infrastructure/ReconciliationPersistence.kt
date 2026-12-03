@@ -54,11 +54,16 @@ class JdbcReconciliationStore(
         from: Instant,
         to: Instant,
     ): List<RecordedPayment> =
+        // A intenção `SUCCEEDED` sem endToEndId e sem venda de cartão (um Pix que o provedor confirmou sem ele) entra
+        // com uma chave que nunca casa: vira PAYMENT_WITHOUT_TRANSACTION, pelo id da intenção.
         jdbc
             .sql(
                 """
-                SELECT id, end_to_end_id, amount, succeeded_at FROM payments.payment_intent
-                WHERE provider = :provider AND status = 'SUCCEEDED' AND end_to_end_id IS NOT NULL
+                SELECT id, COALESCE(end_to_end_id, 'intent:' || id) AS pix_key, amount, succeeded_at
+                FROM payments.payment_intent
+                WHERE provider = :provider AND status = 'SUCCEEDED'
+                  AND (end_to_end_id IS NOT NULL
+                       OR NOT EXISTS (SELECT 1 FROM payments.card_transaction c WHERE c.intent_id = payment_intent.id))
                   AND succeeded_at >= :from AND succeeded_at < :to
                 ORDER BY succeeded_at, id
                 """.trimIndent(),
@@ -68,7 +73,7 @@ class JdbcReconciliationStore(
             .query { rs, _ ->
                 RecordedPayment(
                     ProviderTransactionKind.PIX,
-                    rs.getString("end_to_end_id"),
+                    rs.getString("pix_key"),
                     checkNotNull(rs.getObject("id", UUID::class.java)),
                     null,
                     Money.of(rs.getBigDecimal("amount")),

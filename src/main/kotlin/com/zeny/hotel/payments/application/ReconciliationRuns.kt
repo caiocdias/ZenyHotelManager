@@ -76,7 +76,13 @@ class ReconciliationRuns(
         return fromProvider(request, actor.current().userId)
     }
 
+    /** Exige a permissão da conciliação; o controller a chama antes de ler o corpo do extrato. */
+    fun requireManage() {
+        authorization.require(PaymentsPermissions.RECONCILIATION_MANAGE)
+    }
+
     /** Concilia o [request] (com o `statementFormat`) sobre o extrato CSV [content]. */
+    @Suppress("ThrowsCount") // cada recusa do extrato tem o seu motivo
     fun runFromStatement(
         request: ReconciliationRequest,
         content: ByteArray,
@@ -90,9 +96,16 @@ class ReconciliationRuns(
                     null,
                     listOf(FieldViolation("format", "UNKNOWN", "Formato de extrato desconhecido.")),
                 )
+        if (request.provider !in providers.knownCodes && request.provider != PaymentProviderCode.TEF) {
+            throw InvalidInputException(
+                ErrorCodes.VALIDATION_FAILED,
+                "Provedor desconhecido.",
+                listOf(FieldViolation("provider", "UNKNOWN", "Provedor desconhecido.")),
+            )
+        }
         val parsed =
             try {
-                parser.parse(format, content, window.zone)
+                parser.parse(format, content, window.zone, tef = request.provider == PaymentProviderCode.TEF)
             } catch (e: StatementInvalidException) {
                 throw statementInvalid(
                     e,
@@ -152,6 +165,14 @@ class ReconciliationRuns(
         reason: String,
     ): ReconciliationResolutionView {
         authorization.require(PaymentsPermissions.RECONCILIATION_MANAGE)
+        val text = reason.trim()
+        if (text.length !in MIN_REASON..MAX_REASON) {
+            throw InvalidInputException(
+                ErrorCodes.VALIDATION_FAILED,
+                "O motivo vai de $MIN_REASON a $MAX_REASON caracteres.",
+                listOf(FieldViolation("reason", "SIZE", "O motivo vai de $MIN_REASON a $MAX_REASON caracteres.")),
+            )
+        }
         val resolvedBy = actor.current().userId
         val item = store.item(itemId) ?: throw notFound()
         if (item.divergenceKey == null) {
@@ -166,7 +187,7 @@ class ReconciliationRuns(
                 store.addResolution(
                     UuidV7.generate(),
                     itemId,
-                    reason,
+                    text,
                     resolvedBy,
                     clock.instant().truncatedTo(ChronoUnit.MICROS),
                 )
@@ -175,7 +196,7 @@ class ReconciliationRuns(
             }
         // O motivo vai à trilha (sem número de cartão: o DTO o recusa); nenhuma referência da transação.
         audit.created(PaymentsAudit.RECONCILIATION_RESOLUTION, resolution.id) {
-            mapOf("itemId" to itemId.toString(), "result" to item.result.name, "reason" to reason)
+            mapOf("itemId" to itemId.toString(), "result" to item.result.name, "reason" to text)
         }
         return resolution
     }
@@ -229,6 +250,13 @@ class ReconciliationRuns(
         } catch (e: InvalidInputException) {
             // Janela ainda não fechada: volta na rodada seguinte.
             log.info("Conciliação diária de {} em {}: período não conciliável agora ({})", provider, date, e.code)
+            false
+        } catch (
+            @Suppress("TooGenericExceptionCaught") e: Exception,
+        ) {
+            // Qualquer outra falha da data conta como a falha dela: alerta uma vez e para o provedor na rodada.
+            if (alertedFailures.add(provider to date)) alerts.readFailed(provider, date)
+            log.warn("Pagamentos: conciliação diária de {} em {} falhou: {}", provider, date, e.javaClass.name)
             false
         }
 
@@ -304,6 +332,8 @@ class ReconciliationRuns(
     private companion object {
         const val MAX_DATES_PER_ROUND = 7
         const val PAGE = 200
+        const val MIN_REASON = 3
+        const val MAX_REASON = 500
         val log: Logger = LoggerFactory.getLogger(ReconciliationRuns::class.java)
     }
 }

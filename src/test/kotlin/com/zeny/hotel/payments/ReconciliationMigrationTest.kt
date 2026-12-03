@@ -108,8 +108,8 @@ class ReconciliationMigrationTest(
                 "Pix reference out of format" to { c: JdbcClient ->
                     insertItem(c, run, result = "MATCHED", key = null, reference = "E123")
                 },
-                "card reference with 13 digits" to { c: JdbcClient ->
-                    insertItem(c, run, result = "MATCHED", key = null, kind = "CARD", reference = "4111111111111")
+                "card reference in lower case" to { c: JdbcClient ->
+                    insertItem(c, run, result = "MATCHED", key = null, kind = "CARD", reference = "abc123")
                 },
                 "TEF item with no card transaction" to { c: JdbcClient ->
                     insertItem(

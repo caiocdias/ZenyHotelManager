@@ -58,6 +58,7 @@ class StatementCsvParser {
         format: StatementFormat,
         content: ByteArray,
         zone: ZoneId,
+        tef: Boolean = false,
     ): ParsedStatement {
         if (content.size > MAX_BYTES) throw tooLarge()
         val lines =
@@ -69,7 +70,7 @@ class StatementCsvParser {
         val header = lines.firstOrNull()?.let { cells(it.value, format.delimiter) }
         val columns = header?.let { columnsOf(format, it) } ?: throw invalid(StatementProblem(1, HEADER))
         if (lines.size - 1 > MAX_ROWS) throw tooLarge()
-        val reader = RowReader(format, columns, zone)
+        val reader = RowReader(format, columns, zone, tef)
         val problems = mutableListOf<StatementProblem>()
         val transactions = mutableListOf<ProviderTransaction>()
         var outOfScope = 0
@@ -182,6 +183,7 @@ class StatementCsvParser {
         private val format: StatementFormat,
         private val columns: Columns,
         private val zone: ZoneId,
+        private val tef: Boolean,
     ) {
         @Suppress("ReturnCount", "CyclomaticComplexMethod") // cada regra da linha é uma saída
         fun read(cells: List<String>?): Row {
@@ -193,6 +195,7 @@ class StatementCsvParser {
             val kind = kindOf(cells) ?: return Row.Invalid(KIND)
             val reference = cells[columns.reference].trim().let { if (kind == CARD) it.uppercase() else it }
             if (!ProviderTransaction.isReference(kind, reference)) return Row.Invalid(REFERENCE)
+            if (tef && kind == CARD && reference.count { it.isDigit() } > MAX_NSU_DIGITS) return Row.Invalid(REFERENCE)
             val amount = amountOf(cells[columns.amount]) ?: return Row.Invalid(AMOUNT)
             val occurredAt = instantOf(cells[columns.occurredAt]) ?: return Row.Invalid(OCCURRED_AT)
             if (!amount.isPositive()) return Row.OutOfScope
@@ -247,6 +250,9 @@ class StatementCsvParser {
     private companion object {
         const val MAX_BYTES = 1 shl 20
         const val MAX_ROWS = 5_000
+
+        /** O NSU do TEF tem no máximo 12 dígitos (D1): mais que isso é número de cartão ou lixo. */
+        const val MAX_NSU_DIGITS = 12
         const val MAX_PROBLEMS = 100
         val BOM = 0xFEFF.toChar().toString()
         val LINE_BREAK = Regex("\r\n|\n|\r")

@@ -262,6 +262,21 @@ class ReconciliationJobTest(
     }
 
     @Test
+    fun `an unexpected failure of a date alerts once and stops the provider for the round`() {
+        val manager = manager()
+        val s = Scenario(PaymentProviderCode("JOB_BOOM"), LocalDate.of(2032, 9, 20))
+        s.previousJobRun(LocalDate.of(2032, 9, 15))
+        s.source.result = { error("inesperado") }
+
+        s.runs.runDaily()
+        s.runs.runDaily()
+
+        s.source.reads.size shouldBe 2
+        lastJobDate(s.provider) shouldBe LocalDate.of(2032, 9, 15)
+        alertsOf(manager, "JOB_BOOM").size shouldBe 1
+    }
+
+    @Test
     fun `a provider without a connection is skipped without an alert`() {
         val manager = manager()
         val s = Scenario(PaymentProviderCode("JOB_DOWN"), LocalDate.of(2032, 7, 20), connected = false)

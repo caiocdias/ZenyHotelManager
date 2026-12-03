@@ -10199,6 +10199,13 @@ paths:
         schema:
           type: string
           format: date
+      requestBody:
+        content:
+          text/csv:
+            schema:
+              type: string
+        description: O extrato CSV (até 1 MB e 5 000 linhas).
+        required: true
       responses:
         "201":
           content:

@@ -17,6 +17,7 @@ import com.zeny.hotel.shared.NoCardNumber
 import com.zeny.hotel.shared.PageParams
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.servlet.http.HttpServletRequest
@@ -25,7 +26,6 @@ import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size
 import org.springframework.http.HttpStatus
-import org.springframework.validation.annotation.Validated
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
@@ -51,7 +51,6 @@ private const val PERMISSION = "Exige `payments.reconciliation.manage`."
  * interno (repetir cria outra execução, sem efeito financeiro nem externo).
  */
 @ApiV1Controller
-@Validated
 @RequestMapping("/payments/reconciliations")
 @Tag(name = "payments", description = "Provedores de pagamento integrados.")
 class ReconciliationController(
@@ -81,6 +80,12 @@ class ReconciliationController(
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(
         operationId = "runPaymentReconciliationFromStatement",
+        requestBody =
+            io.swagger.v3.oas.annotations.parameters.RequestBody(
+                required = true,
+                description = "O extrato CSV (até 1 MB e 5 000 linhas).",
+                content = [Content(mediaType = "text/csv", schema = Schema(type = "string"))],
+            ),
         summary = "Conciliar um período a partir de um extrato CSV",
         description =
             "$PERMISSION O corpo é o extrato `text/csv` (até 1 MB e 5 000 linhas), no formato nomeado em `format` " +
@@ -96,7 +101,8 @@ class ReconciliationController(
         @Pattern(regexp = FORMAT_PATTERN) format: String,
         @Parameter(description = "Código do provedor.")
         @RequestParam
-        @Pattern(regexp = CODE_PATTERN) provider: String,
+        @Pattern(regexp = CODE_PATTERN)
+        @NoCardNumber provider: String,
         @Parameter(description = "O adquirente do extrato (obrigatório no TEF).")
         @RequestParam(required = false)
         @Pattern(regexp = ACQUIRER_PATTERN) acquirer: String?,
@@ -106,6 +112,7 @@ class ReconciliationController(
         @RequestParam to: LocalDate,
         http: HttpServletRequest,
     ): ReconciliationRunResponse {
+        runs.requireManage()
         // Lê no máximo 1 MB + 1 byte: o excesso é recusado pelo analisador sem ler o resto.
         val content = http.inputStream.readNBytes(STATEMENT_LIMIT + 1)
         val request =

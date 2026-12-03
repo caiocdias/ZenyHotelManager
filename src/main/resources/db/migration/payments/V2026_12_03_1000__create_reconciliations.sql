@@ -70,11 +70,11 @@ CREATE TABLE payments.reconciliation_item
     CONSTRAINT reconciliation_item_result_ck CHECK (result IN ('MATCHED', 'AMOUNT_MISMATCH',
         'PAYMENT_WITHOUT_TRANSACTION', 'TRANSACTION_WITHOUT_PAYMENT', 'TEF_UNVERIFIED_UNMATCHED')),
     CONSTRAINT reconciliation_item_kind_ck CHECK (transaction_kind IN ('PIX', 'CARD')),
-    -- A referência do provedor segue o formato do tipo; no cartão nunca 13 dígitos ou mais (RNF-10).
+    -- A referência do provedor segue o formato do tipo (no cartão, o mesmo de card_transaction.provider_payment_id);
+    -- a guarda de número de cartão (RNF-10) é da aplicação, pelo Luhn.
     CONSTRAINT reconciliation_item_reference_ck CHECK (provider_reference IS NULL OR
         (transaction_kind = 'PIX' AND provider_reference ~ '^E[0-9]{8}[0-9]{12}[A-Za-z0-9]{11}$')
-        OR (transaction_kind = 'CARD' AND provider_reference ~ '^[A-Z0-9]{1,40}$'
-            AND length(regexp_replace(provider_reference, '[^0-9]', '', 'g')) < 13)),
+        OR (transaction_kind = 'CARD' AND provider_reference ~ '^[A-Z0-9]{1,40}$')),
     CONSTRAINT reconciliation_item_our_reference_ck CHECK (provider_our_reference IS NULL OR
         provider_our_reference ~ '^[A-Za-z0-9_-]{1,64}$'),
     CONSTRAINT reconciliation_item_amounts_ck CHECK ((provider_amount IS NULL OR provider_amount > 0)

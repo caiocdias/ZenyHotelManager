@@ -150,6 +150,9 @@ data class PaymentsProperties(
             require(decimalSeparator == "." || decimalSeparator == ",") {
                 "statement-formats: decimal-separator é . ou ,"
             }
+            require(!(delimiter == "," && decimalSeparator == ",")) {
+                "statement-formats: delimiter e decimal-separator não podem ser , ao mesmo tempo"
+            }
             require(kind == null || fixedKind == null) { "statement-formats: kind e fixed-kind são excludentes" }
             require(
                 listOfNotNull(kindColumn, reference, amount, occurredAt, ourReference, terminal, authorization)
