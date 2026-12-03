@@ -226,7 +226,7 @@ class RecordedDiscrepancyTest(
             }
         }
 
-    /** Uma intenção Pix `PENDING` (fora dos candidatos do nosso lado) com a nossa referência; devolve id e referência. */
+    /** Uma intenção Pix `PENDING` (fora dos candidatos do nosso lado) com a nossa referência; devolve id e ela. */
     private fun pendingPix(): Pair<UUID, String> {
         val id = UuidV7.generate()
         val reference = PaymentIdentifiers.newServerReference()
@@ -295,7 +295,8 @@ class RecordedDiscrepancyTest(
             jdbc
                 .sql(
                     "INSERT INTO payments.terminal_authorization (authorization_id, terminal_alias, terminal_ref, " +
-                        "next_check_at, checks, created_at) VALUES (:id, 'POS1', :ref, now() + interval '1 day', 0, now())",
+                        "next_check_at, checks, created_at) " +
+                        "VALUES (:id, 'POS1', :ref, now() + interval '1 day', 0, now())",
                 ).param("id", authorization)
                 .param("ref", terminalRef)
                 .update()
@@ -316,7 +317,7 @@ class RecordedDiscrepancyTest(
     }
 
     @Test
-    fun `each link key finds the item that carries the observation`(): Unit =
+    fun `pix discrepancies are linked by the observed end-to-end id and by our reference`(): Unit =
         with(iam) {
             val manager = asUser(manager())
             val pix = ReconciliationRequest(PaymentProviderCode("FAKE_PSP"), null, support.day(426), support.day(426))
@@ -350,7 +351,12 @@ class RecordedDiscrepancyTest(
                     .query(String::class.java)
                     .single()
             linkedItem(manager, "CONFIRMATION", preferred.id) shouldBe itemOf(preferredRun, observedB)
+        }
 
+    @Test
+    fun `refund and card discrepancies are linked by the paid intent and by the sale`(): Unit =
+        with(iam) {
+            val manager = asUser(manager())
             // Devolução (REFUNDED_AFTER_FAILURE): pela intenção paga, cujo item casou.
             val day = support.day(427)
             val paid = support.newEndToEndId()
@@ -389,7 +395,12 @@ class RecordedDiscrepancyTest(
                     listOf(support.cardTransaction(payment, "30.00", support.at(cardDay, 9, 0))),
                 )
             linkedItem(manager, "CONFIRMATION", byCard) shouldBe itemOf(cardRun, payment)
+        }
 
+    @Test
+    fun `smart pos pre-authorization reports are linked by the payment id and by the terminal reference`(): Unit =
+        with(iam) {
+            val manager = asUser(manager())
             // Pré-autorização Smart POS: pelo id do pagamento no adquirente e pelo terminal_ref.
             val posDay = support.day(429)
             val authorizedPayment = "PAY" + support.newNsu()
