@@ -70,7 +70,7 @@ class HeldIntentResolutionAuthorizationTest(
     fun `the user with the sensitive permission closes with no token and no approval`() {
         val held = support.heldPix()
 
-        val response = support.close(support.manager(), held.id, support.run(held))
+        val response = support.close(support.manager(), held.id, support.closureRun(held))
 
         withClue(response.getContentAsString(Charsets.UTF_8)) { response.status shouldBe OK }
         jsonMapper.readTree(response.getContentAsString(Charsets.UTF_8))["approvedBy"].isNull shouldBe true
@@ -80,7 +80,7 @@ class HeldIntentResolutionAuthorizationTest(
     @Test
     fun `finance with no token needs the approval and without the manage permission is denied`() {
         val held = support.heldPix()
-        val run = support.run(held)
+        val run = support.closureRun(held)
 
         val required = support.close(support.finance(), held.id, run).problem(FORBIDDEN, "APPROVAL_REQUIRED")
         support.close(support.resolverOnly(), held.id, run).problem(FORBIDDEN, "PERMISSION_DENIED")
@@ -97,7 +97,7 @@ class HeldIntentResolutionAuthorizationTest(
     @Test
     fun `finance with a manager token closes, and the approval is recorded and in the trail`() {
         val held = support.heldPix()
-        val run = support.run(held)
+        val run = support.closureRun(held)
         val finance = support.finance()
         val approver = support.approver()
         val required = support.close(finance, held.id, run).problem(FORBIDDEN, "APPROVAL_REQUIRED")
@@ -120,13 +120,13 @@ class HeldIntentResolutionAuthorizationTest(
         val held = support.heldPix()
         val finance = support.finance()
         val approver = support.approver()
-        val required = support.close(finance, held.id, support.run(held)).problem(FORBIDDEN, "APPROVAL_REQUIRED")
+        val required = support.close(finance, held.id, support.closureRun(held)).problem(FORBIDDEN, "APPROVAL_REQUIRED")
         val token = support.approval(finance, required, approver)
 
         support
             .close(finance, held.id, support.run(held, covering = false), token = token)
             .problem(UNPROCESSABLE, "HELD_INTENT_PROOF_MISMATCH")
-        val again = support.close(finance, held.id, support.run(held), token = token)
+        val again = support.close(finance, held.id, support.closureRun(held), token = token)
 
         withClue(again.getContentAsString(Charsets.UTF_8)) { again.status shouldBe OK }
         support.status(held.id) shouldBe "FAILED"

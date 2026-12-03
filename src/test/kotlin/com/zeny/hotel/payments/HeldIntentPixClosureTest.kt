@@ -13,6 +13,7 @@ import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldNotContain
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -77,7 +78,7 @@ class HeldIntentPixClosureTest(
                     .id.value,
             )
         val resolved = support.heldPix()
-        support.close(manager, resolved.id, support.run(resolved)).status shouldBe OK
+        support.close(manager, resolved.id, support.closureRun(resolved)).status shouldBe OK
 
         val response = support.get(manager, "${HeldIntentTestSupport.PATH}?limit=100")
 
@@ -105,7 +106,7 @@ class HeldIntentPixClosureTest(
     fun `closes an amount mismatch keeping the money item and the discrepancies`() {
         val manager = support.manager()
         val held = support.heldPix()
-        val money = support.item(held, amount = "90.00")
+        val money = support.item(held, amount = "90.00", endToEndId = support.observedEndToEnd(held.id))
         val run = support.run(held, listOf(money))
         val before = discrepancyRows(held.id)
 
@@ -139,6 +140,24 @@ class HeldIntentPixClosureTest(
             support.status(held.id) shouldBe "FAILED"
             resolutionItem(held.id) shouldBe null
         }
+    }
+
+    @Test
+    fun `refuses an amount mismatch closure when the run misses the transaction of the observed end to end id`() {
+        val manager = support.manager()
+        val held = support.heldPix()
+        val other = support.item(held, amount = "90.00")
+        val incomplete = support.run(held, listOf(other))
+
+        support.close(manager, held.id, support.run(held)).code(UNPROCESSABLE, "HELD_INTENT_PROOF_MISMATCH")
+        support.close(manager, held.id, incomplete).code(UNPROCESSABLE, "HELD_INTENT_PROOF_MISMATCH")
+        assertSoftly {
+            support.status(held.id) shouldBe "PENDING"
+            support.resolutions(held.id) shouldBe 0L
+        }
+
+        support.close(manager, held.id, support.closureRun(held)).status shouldBe OK
+        resolutionItem(held.id) shouldNotBe null
     }
 
     @Test
@@ -184,7 +203,7 @@ class HeldIntentPixClosureTest(
                     .id.value,
             )
         val held = support.heldPix()
-        val run = support.run(held)
+        val run = support.closureRun(held)
 
         support.close(manager, plain.id, support.run(plain)).code(UNPROCESSABLE, "PAYMENT_INTENT_NOT_HELD")
         support.close(manager, succeeded.id, support.run(succeeded)).code(UNPROCESSABLE, "PAYMENT_INTENT_NOT_HELD")
@@ -198,7 +217,7 @@ class HeldIntentPixClosureTest(
     fun `two simultaneous closures end with one winner and one event`() {
         val manager = support.manager()
         val held = support.heldPix()
-        val run = support.run(held)
+        val run = support.closureRun(held)
         val start = CountDownLatch(1)
         val pool = Executors.newFixedThreadPool(2)
         val statuses =
@@ -226,7 +245,7 @@ class HeldIntentPixClosureTest(
     fun `the reason and the idempotency key are enforced`() {
         val manager = support.manager()
         val held = support.heldPix()
-        val run = support.run(held)
+        val run = support.closureRun(held)
         val card = "4111111111111111"
 
         listOf("", "   ", "a".repeat(501), "Pago no cartao $card").forEach { reason ->

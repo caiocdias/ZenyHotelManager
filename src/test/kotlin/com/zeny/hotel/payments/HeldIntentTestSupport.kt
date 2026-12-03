@@ -182,6 +182,47 @@ class HeldIntentTestSupport(
         return ReconciliationItemDraft(UuidV7.generate(), result, key, ProviderTransactionKind.CARD, null, transaction)
     }
 
+    /** Uma execução da porta do provedor sem itens, com a janela exata `[start, end)`. */
+    fun runWindow(
+        intent: Intent,
+        start: Instant,
+        end: Instant,
+    ): UUID {
+        val day = LocalDate.ofInstant(start, ZoneOffset.UTC)
+        val id = UuidV7.generate()
+        store.add(
+            ReconciliationRunDraft(
+                id,
+                ReconciliationRequest(PaymentProviderCode(intent.provider), null, day, day, statementFormat = null),
+                ReconciliationSource.PROVIDER,
+                ReconciliationWindow(start, end, start, end, ZoneOffset.UTC),
+                0,
+                0,
+                0,
+                0,
+                Instant.now(),
+                null,
+            ),
+            emptyList(),
+        )
+        return id
+    }
+
+    /** O `endToEndId` que a divergência da intenção [id] observou (o dinheiro que chegou). */
+    fun observedEndToEnd(id: UUID): String =
+        jdbc
+            .sql("SELECT observed_end_to_end_id FROM payments.confirmation_discrepancy WHERE intent_id = :id LIMIT 1")
+            .param("id", id)
+            .query(String::class.java)
+            .single()
+
+    /**
+     * A execução que prova o encerramento da `AMOUNT_MISMATCH` (D5): traz a transação do `endToEndId` observado, com
+     * outro valor (o dinheiro sem dono), que não paga a intenção.
+     */
+    fun closureRun(intent: Intent): UUID =
+        run(intent, listOf(item(intent, amount = "90.00", endToEndId = observedEndToEnd(intent.id))))
+
     /** O item `MATCHED` da intenção [paid], que pagou com o [endToEndId] a transação do nosso `txid` de [held]. */
     fun matched(
         held: Intent,

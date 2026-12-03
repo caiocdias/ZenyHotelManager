@@ -10,6 +10,7 @@ import com.zeny.hotel.payments.HeldIntentEvents
 import com.zeny.hotel.payments.HeldIntentTestSupport
 import com.zeny.hotel.payments.IntegratedProvidersTestConfiguration
 import com.zeny.hotel.payments.PaymentIntentFixtures
+import com.zeny.hotel.payments.PaymentIntentId
 import com.zeny.hotel.payments.PaymentsApi
 import com.zeny.hotel.payments.application.ConfirmationDiscrepancyStore
 import com.zeny.hotel.payments.application.PaymentIntentStore
@@ -35,6 +36,7 @@ import org.springframework.test.context.TestPropertySource
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.json.JsonMapper
+import java.time.Instant
 import java.util.UUID
 
 /**
@@ -62,7 +64,7 @@ class HeldPixReceiptClosureTest(
     @Autowired private val billingApi: BillingApi,
     @Autowired private val transactions: TransactionTemplate,
     @Autowired store: ReconciliationStore,
-    @Autowired intents: PaymentIntentStore,
+    @Autowired private val intents: PaymentIntentStore,
     @Autowired discrepancies: ConfirmationDiscrepancyStore,
     @Autowired events: HeldIntentEvents,
 ) : FakePspIntegrationTest() {
@@ -99,7 +101,11 @@ class HeldPixReceiptClosureTest(
             }
             shouldThrow<DepositSettlementInProgressException> { settle(folio) }.receiptRequestIds.size shouldBe 1
 
-            val run = held.run(intent, listOf(held.item(intent, amount = "90.00")))
+            val run =
+                held.run(
+                    intent,
+                    listOf(held.item(intent, amount = "90.00", endToEndId = held.observedEndToEnd(intent.id))),
+                )
             val response = held.close(held.manager(), intent.id, run)
             withClue(response.getContentAsString(Charsets.UTF_8)) { response.status shouldBe OK }
 
@@ -128,6 +134,26 @@ class HeldPixReceiptClosureTest(
             pix(folio, request, cashier).let {
                 it["chargeStatus"].asString() shouldBe "FAILED"
                 it["held"].asBoolean() shouldBe false
+            }
+        }
+
+    @Test
+    fun `a failed intent with a holding divergence and no resolution stays held`(): Unit =
+        with(receipts) {
+            val folio = billing.openFolio()
+            val cashier = cashier()
+            billing.openShift(cashier.auth)
+            val request = request(folio, cashier)
+            val intent = held.hold(intentOf(request))
+            transactions.executeWithoutResult {
+                checkNotNull(
+                    intents.intentForUpdate(PaymentIntentId(intent.id)),
+                ).markFailed("PROVIDER_REJECTED", Instant.now())
+            }
+
+            pix(folio, request, cashier).let {
+                it["chargeStatus"].asString() shouldBe "FAILED"
+                it["held"].asBoolean() shouldBe true
             }
         }
 

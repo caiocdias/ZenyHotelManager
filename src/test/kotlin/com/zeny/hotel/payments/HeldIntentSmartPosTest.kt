@@ -14,6 +14,7 @@ import com.zeny.hotel.payments.application.ConfirmationDiscrepancyStore
 import com.zeny.hotel.payments.application.HeldReason
 import com.zeny.hotel.payments.application.PaymentIntentStore
 import com.zeny.hotel.payments.application.ReconciliationStore
+import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import com.zeny.hotel.testsupport.IntegrationTest
 import com.zeny.hotel.testsupport.MutableClock
 import com.zeny.hotel.testsupport.MutableClockConfiguration
@@ -39,6 +40,7 @@ import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 /**
@@ -65,6 +67,7 @@ class HeldIntentSmartPosTest(
     @Autowired transactions: TransactionTemplate,
     @Autowired discrepancies: ConfirmationDiscrepancyStore,
     @Autowired events: HeldIntentEvents,
+    @Autowired private val properties: PaymentsProperties,
 ) : FakePspIntegrationTest() {
     private val terminal = TerminalCheckTestSupport(payments, jdbc, clock)
     private val support =
@@ -351,6 +354,54 @@ class HeldIntentSmartPosTest(
 
                 resolved(intent.id)
                 cancellations(intent.id) shouldBe 0
+            }
+        }
+    }
+
+    @Test
+    fun `an empty search proves the closure of the unrecorded intent`() {
+        val (reference, intent) = heldUnrecorded()
+        TerminalOperationTestSupport.stubSearch(reference)
+
+        val response = support.close(support.manager(), intent.id, support.run(intent))
+
+        withClue(response.getContentAsString(Charsets.UTF_8)) { response.status shouldBe OK }
+        support.status(intent.id) shouldBe "FAILED"
+        cancellations(intent.id) shouldBe 0
+    }
+
+    @Test
+    fun `a card item that pays the intent refuses the closure even with a canceled order`() {
+        val (sent, intent) = heldSent()
+        terminal.stubOrder(sent.orderId, order(sent.orderId, sent.reference, "canceled"))
+        val run = support.run(intent, listOf(support.cardItem(intent, newPaymentId())))
+
+        support.close(support.manager(), intent.id, run).code(UNPROCESSABLE, "HELD_INTENT_PROOF_MISMATCH")
+
+        resolved(intent.id)
+    }
+
+    @Test
+    fun `the closure window ends strictly after the expiry plus the smart pos margin`() {
+        val manager = support.manager()
+        val margin = maxOf(properties.reconciliation.edgeTolerance, properties.smartPos.expiryGrace)
+        val micro = Duration.of(1, ChronoUnit.MICROS)
+        val ends =
+            mapOf(
+                "before" to (micro.negated() to UNPROCESSABLE),
+                "exactly at" to (Duration.ZERO to UNPROCESSABLE),
+                "after" to (micro to OK),
+            )
+        ends.forEach { (name, case) ->
+            withClue(name) {
+                val (sent, intent) = heldSent()
+                terminal.stubOrder(sent.orderId, order(sent.orderId, sent.reference, "canceled"))
+                val run = support.runWindow(intent, intent.createdAt, intent.expiresAt + margin + case.first)
+
+                val response = support.close(manager, intent.id, run)
+
+                response.status shouldBe case.second
+                if (case.second == OK) support.status(intent.id) shouldBe "FAILED" else resolved(intent.id)
             }
         }
     }

@@ -147,7 +147,7 @@ class HeldIntentPixConfirmationTest(
         val held = support.heldPix()
         val item = support.item(held)
         support.run(held, listOf(item))
-        val closeRun = support.run(held)
+        val closeRun = support.closureRun(held)
         val start = CountDownLatch(1)
         val pool = Executors.newFixedThreadPool(2)
         val statuses =

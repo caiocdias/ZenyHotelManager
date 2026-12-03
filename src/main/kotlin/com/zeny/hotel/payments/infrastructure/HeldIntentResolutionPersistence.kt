@@ -146,6 +146,20 @@ class JdbcHeldIntentResolutionStore(
             .map { HeldReason.valueOf(it) }
             .orElse(null)
 
+    override fun observedEndToEndIds(
+        intentId: UUID,
+        kind: ConfirmationDiscrepancyKind,
+    ): List<String> =
+        jdbc
+            .sql(
+                "SELECT DISTINCT observed_end_to_end_id FROM payments.confirmation_discrepancy " +
+                    "WHERE intent_id = :intent AND kind = :kind",
+            ).param("intent", intentId)
+            .param("kind", kind.name)
+            .query(String::class.java)
+            .list()
+            .filterNotNull()
+
     private fun heldReason(
         method: String,
         reason: String,

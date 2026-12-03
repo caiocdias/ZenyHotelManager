@@ -30,6 +30,7 @@ import org.springframework.dao.DuplicateKeyException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -266,6 +267,9 @@ class CardPayments(
         terminalAlias: String,
         payment: TerminalPayment,
     ) {
+        check(TransactionSynchronizationManager.isActualTransactionActive()) {
+            "A venda da intenção segura se grava na transação da resolução."
+        }
         require(intent.status == PaymentIntentStatus.PENDING) { "A intenção segura resolvida está pendente" }
         newProviderSale(intent, terminalAlias, payment)
     }

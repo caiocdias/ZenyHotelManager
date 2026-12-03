@@ -307,9 +307,10 @@ data class ReceiptRequestPixResponse(
     @field:Schema(
         description =
             "A cobrança pendente está segurada por uma divergência de confirmação (o dinheiro já chegou, à espera da " +
-                "conciliação): não mostre o QR. Com a cobrança `FAILED`, `held` verdadeiro diz que a intenção segura " +
-                "foi encerrada pela resolução e uma transação do provedor com o nosso `txid` e outro valor segue na " +
-                "conciliação: o dinheiro pode ter saído, um novo pedido só depois de conferir.",
+                "conciliação): não mostre o QR. Com a cobrança `FAILED`, `held` verdadeiro diz que ela teve uma " +
+                "divergência que segura (o dinheiro pode ter chegado) e não foi resolvida, ou que foi encerrada pela " +
+                "resolução com uma transação do provedor de outro valor ainda na conciliação: o dinheiro pode ter " +
+                "saído, um novo pedido só depois de conferir.",
     )
     val held: Boolean,
 ) {

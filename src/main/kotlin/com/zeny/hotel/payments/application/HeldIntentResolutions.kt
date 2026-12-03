@@ -112,6 +112,12 @@ interface HeldIntentResolutionStore {
 
     /** O motivo pelo qual a operação de terminal da intenção está segura (`held_reason`), ou `null`. */
     fun smartPosHoldReason(intentId: UUID): HeldReason?
+
+    /** Os `endToEndId` que as divergências do [kind] da intenção observaram (o dinheiro que chegou, D5). */
+    fun observedEndToEndIds(
+        intentId: UUID,
+        kind: ConfirmationDiscrepancyKind,
+    ): List<String>
 }
 
 /**
@@ -148,15 +154,18 @@ private sealed interface Proven {
 /**
  * O predicado único da prova (D4 da E29 do M7), usado pela confirmação (o item prova a intenção) e pelo encerramento
  * (nenhum item a prova): o item traz a nossa [reference] da intenção (no Pix, o `txid`; no Smart POS, a
- * `external_reference`), o valor da intenção e uma `providerReference` que [paidAnother] diz não pagar outra intenção.
+ * `external_reference`), o valor da intenção e uma `providerReference` que [paidAnother] diz não pagar outra
+ * intenção, de transação do tipo [kind] (`PIX` no Pix, `CARD` no Smart POS).
  */
 internal fun paysIntent(
     item: ReconciliationItemView,
     intent: PaymentIntent,
     reference: String,
+    kind: ProviderTransactionKind,
     paidAnother: (providerReference: String) -> Boolean,
 ): Boolean =
-    item.providerOurReference == reference &&
+    item.transactionKind == kind &&
+        item.providerOurReference == reference &&
         item.providerAmount == intent.amount &&
         item.providerReference?.let { !paidAnother(it) } == true
 
@@ -206,6 +215,7 @@ class HeldIntentResolutions(
      */
     @Audited(PaymentsAudit.CONFIRM_HELD_INTENT)
     @Transactional
+    @Suppress("ThrowsCount") // cada recusa tem o seu código
     fun confirm(
         intentId: PaymentIntentId,
         itemId: UUID,
@@ -231,8 +241,12 @@ class HeldIntentResolutions(
 
                 is Proven.Pix -> confirmPix(intent, item, proven.endToEndId, now)
             }
+        } catch (e: DuplicateKeyException) {
+            // A corrida no índice de `card_transaction (provider_payment_id, kind)` (D6): conflito.
+            throw alreadyResolved().also { it.addSuppressed(e) }
         } catch (e: DataIntegrityViolationException) {
-            // A corrida nos índices do `endToEndId` e de `card_transaction (provider_payment_id, kind)` (D6): conflito.
+            // A corrida no índice do `endToEndId` com outra intenção (D6): conflito; qualquer outra violação é erro.
+            if (e.mostSpecificCause.message?.contains(END_TO_END_INDEX) != true) throw e
             throw alreadyResolved().also { it.addSuppressed(e) }
         }
         return record(
@@ -315,7 +329,16 @@ class HeldIntentResolutions(
         val item = reconciliation.item(itemId) ?: throw unknownItem()
         providerRunOfItem(itemId, intent)
         val reference = checkNotNull(intent.providerReference) { "Intenção segura sem referência do provedor" }
-        if (!paysIntent(item, intent, reference, paidAnotherOf(intent, holdReason))) throw proofMismatch()
+        if (!paysIntent(
+                item,
+                intent,
+                reference,
+                kindOf(holdReason),
+                paidAnotherOf(intent, holdReason),
+            )
+        ) {
+            throw proofMismatch()
+        }
         return smartPosTarget(intent)
     }
 
@@ -340,6 +363,7 @@ class HeldIntentResolutions(
      * A prova do encerramento (D5): a execução cobre a vida da intenção e nenhum item a paga. Devolve o item da
      * transação que carrega dinheiro sem dono, se houver.
      */
+    @Suppress("ThrowsCount") // cada recusa da prova tem o seu código
     private fun closureProof(
         intent: PaymentIntent,
         holdReason: HeldReason,
@@ -350,14 +374,25 @@ class HeldIntentResolutions(
         requireProofRun(run, intent, holdReason)
         val items = reconciliation.itemsByOurReference(runId, reference)
         val paidAnother = paidAnotherOf(intent, holdReason)
-        if (items.any { paysIntent(it, intent, reference, paidAnother) }) throw proofMismatch()
+        val kind = kindOf(holdReason)
+        if (items.any { paysIntent(it, intent, reference, kind, paidAnother) }) throw proofMismatch()
         // O dinheiro sem dono: a transação da nossa referência com outro valor, que não paga outra intenção (D5).
-        return items
-            .firstOrNull {
-                it.providerOurReference == reference &&
+        val money =
+            items.filter {
+                it.transactionKind == kind &&
+                    it.providerOurReference == reference &&
                     it.providerReference?.let { providerReference -> !paidAnother(providerReference) } == true
-            }?.id
+            }
+        if (holdReason != HeldReason.AMOUNT_MISMATCH) return money.firstOrNull()?.id
+        // A listagem do provedor tem de trazer a transação de cada `endToEndId` que a divergência observou (I1): sem
+        // ela, a lista está incompleta e o dinheiro sem dono não seria visto.
+        val observed = resolutions.observedEndToEndIds(intent.id.value, ConfirmationDiscrepancyKind.AMOUNT_MISMATCH)
+        val proofs = observed.map { e2e -> money.firstOrNull { it.providerReference == e2e } ?: throw proofMismatch() }
+        return proofs.firstOrNull()?.id ?: money.firstOrNull()?.id
     }
+
+    private fun kindOf(holdReason: HeldReason) =
+        if (holdReason.smartPos) ProviderTransactionKind.CARD else ProviderTransactionKind.PIX
 
     private fun confirmPix(
         intent: PaymentIntent,
@@ -489,7 +524,16 @@ class HeldIntentResolutions(
         consulted: ConsultedOrders?,
     ): Proven {
         val reference = checkNotNull(intent.providerReference) { "Intenção segura sem referência do provedor" }
-        if (!paysIntent(item, intent, reference, paidAnotherOf(intent, holdReason))) throw proofMismatch()
+        if (!paysIntent(
+                item,
+                intent,
+                reference,
+                kindOf(holdReason),
+                paidAnotherOf(intent, holdReason),
+            )
+        ) {
+            throw proofMismatch()
+        }
         if (holdReason.smartPos) {
             val target = smartPosTarget(intent)
             val payment = approvedPaymentOf(target, intent, item, consulted) ?: throw proofMismatch()
@@ -623,6 +667,7 @@ class HeldIntentResolutions(
 
     private companion object {
         const val CLOSED_CODE = "HELD_INTENT_CLOSED"
+        const val END_TO_END_INDEX = "payment_intent_end_to_end_id_uk"
         val FINAL_WITHOUT_PAYMENT = setOf(TerminalOperationState.CANCELED, TerminalOperationState.DECLINED)
         const val MIN_REASON = 3
         const val MAX_REASON = 500
