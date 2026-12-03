@@ -40,7 +40,8 @@ class ReconciliationMigrationTest(
             val before = snapshot(database)
             val columnsBefore = columns(database)
 
-            migrateTo(MigrationVersion.LATEST)
+            // Só até a migração da E05: as posteriores (como a da E29) têm as suas tabelas e testes.
+            migrateTo(MigrationVersion.fromVersion(RECONCILIATION_VERSION))
 
             snapshot(database) shouldBe before
             columns(database) shouldBe columnsBefore
@@ -301,6 +302,7 @@ class ReconciliationMigrationTest(
 
     private companion object {
         const val PREVIOUS_VERSION = "2026.12.01.1500"
+        const val RECONCILIATION_VERSION = "2026.12.03.1000"
         const val POSTGRES_PORT = 5432
         const val SUFFIX = 12
         const val E2E = "E12345678202612011005abcdefghijk"

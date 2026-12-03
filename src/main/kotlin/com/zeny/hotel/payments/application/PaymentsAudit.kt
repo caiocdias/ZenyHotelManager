@@ -16,6 +16,14 @@ object PaymentsAudit {
     const val RECONCILIATION_RESOLUTION = "payments.reconciliation-resolution"
     const val RESOLVE_RECONCILIATION = "payments.reconciliation.resolve"
 
+    /**
+     * A resolução (confirmação ou encerramento) de uma intenção de venda segura (E29 do M7; ator: quem a resolveu, com
+     * a aprovação se foi por token). As ações são as da aprovação de superior.
+     */
+    const val HELD_INTENT_RESOLUTION = "payments.held-intent-resolution"
+    const val CONFIRM_HELD_INTENT = "payments.held-intent.confirm"
+    const val CLOSE_HELD_INTENT = "payments.held-intent.close"
+
     const val PAYMENT_INTENT = "payments.payment-intent"
     const val START_INTENT = "payments.payment-intent.start"
 

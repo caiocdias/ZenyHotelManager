@@ -9,7 +9,7 @@ import com.zeny.hotel.shared.TemplateGrant
 
 /**
  * Permissões do módulo `payments` (RF-ACS-02, D7 da E01 do M7). A integração com os provedores não tem dono, então só
- * aceita o escopo `ALL`. Nenhuma é sensível.
+ * aceita o escopo `ALL`. Só [HELD_INTENTS_RESOLVE] é sensível (aprovação de superior, E29 do M7).
  *
  * [SETTINGS_MANAGE] cuida da configuração e da credencial de cada provedor integrado; como a `fnrh.settings.manage`,
  * não tem modelo de role (só o Administrador, que recebe todas). [INTEGRATION_MANAGE] mostra o status da integração,
@@ -29,6 +29,12 @@ object PaymentsPermissions : ModulePermissions {
     /** Executar a conciliação de pagamentos, consultar as divergências e resolvê-las com motivo (E05 do M7). */
     val RECONCILIATION_MANAGE = PermissionCode("payments.reconciliation.manage")
 
+    /**
+     * Confirmar ou encerrar uma intenção de venda segura (E29 do M7). Sensível: quem só concilia pede a aprovação de um
+     * superior (modelo Gerente).
+     */
+    val HELD_INTENTS_RESOLVE = PermissionCode("payments.heldIntents.resolve")
+
     override val permissions =
         listOf(
             PermissionDefinition(
@@ -47,6 +53,13 @@ object PaymentsPermissions : ModulePermissions {
                 "Conciliar os pagamentos com o provedor e resolver as divergências",
                 setOf(ALL),
                 templates = listOf(RoleTemplate.MANAGER, RoleTemplate.FINANCE).associateWith { TemplateGrant(ALL) },
+            ),
+            PermissionDefinition(
+                HELD_INTENTS_RESOLVE,
+                "Confirmar ou encerrar uma intenção de venda segura pela conciliação (ação sensível)",
+                setOf(ALL),
+                sensitive = true,
+                templates = mapOf(RoleTemplate.MANAGER to TemplateGrant(ALL)),
             ),
         )
 }

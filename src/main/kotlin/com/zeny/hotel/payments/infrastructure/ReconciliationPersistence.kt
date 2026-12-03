@@ -243,6 +243,25 @@ class JdbcReconciliationStore(
             .optional()
             .orElse(null)
 
+    override fun runOfItem(itemId: UUID): ReconciliationRunView? =
+        jdbc
+            .sql("$RUN_SELECT WHERE id = (SELECT run_id FROM payments.reconciliation_item WHERE id = :id)")
+            .param("id", itemId)
+            .query { rs, _ -> rs.run() }
+            .optional()
+            .orElse(null)
+
+    override fun itemsByOurReference(
+        runId: UUID,
+        ourReference: String,
+    ): List<ReconciliationItemView> =
+        jdbc
+            .sql("$ITEM_SELECT WHERE i.run_id = :run AND i.provider_our_reference = :reference ORDER BY i.id")
+            .param("run", runId)
+            .param("reference", ourReference)
+            .query { rs, _ -> rs.item() }
+            .list()
+
     override fun lastJobDate(provider: PaymentProviderCode): LocalDate? =
         jdbc
             .sql(

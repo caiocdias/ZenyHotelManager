@@ -222,6 +222,18 @@ interface ReconciliationStore {
 
     fun item(itemId: UUID): ReconciliationItemView?
 
+    /** A execução a que o item [itemId] pertence (a prova da E29 confere a porta); `null` se o item não existe. */
+    fun runOfItem(itemId: UUID): ReconciliationRunView?
+
+    /**
+     * Todos os itens da execução [runId] cuja nossa referência do provedor (o `txid`, a `external_reference`) é
+     * [ourReference], de qualquer resultado e sem paginação: a referência é única por intenção (E29 do M7).
+     */
+    fun itemsByOurReference(
+        runId: UUID,
+        ourReference: String,
+    ): List<ReconciliationItemView>
+
     /** A última data conciliada pelo job (execução pela porta de um dia, sem usuário) do provedor. */
     fun lastJobDate(provider: PaymentProviderCode): LocalDate?
 

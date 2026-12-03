@@ -30,6 +30,7 @@ import org.springframework.dao.DuplicateKeyException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -251,6 +252,26 @@ class CardPayments(
         } else {
             newProviderSale(intent, terminalAlias, payment)
         }
+    }
+
+    /**
+     * A venda aprovada que a consulta da resolução de uma intenção segura achou (E29 do M7, D10). Não abre transação
+     * nem é escrita autônoma: roda na transação do caso de uso `@Audited` da resolução, com a intenção [intent] já
+     * lida `FOR UPDATE`, e faz o mesmo registro do aprovado da verificação ([recordProviderApproval]), com a
+     * bandeira, os 4 últimos e a autorização da consulta, nunca do item da conciliação. Grava a venda `RECORDED` e
+     * confirma a intenção pendente, com `PaymentSucceeded` no outbox. O pagamento já gravado (a corrida no índice
+     * `card_transaction (provider_payment_id, kind)`) lança `DuplicateKeyException`.
+     */
+    fun recordHeldApproval(
+        intent: PaymentIntent,
+        terminalAlias: String,
+        payment: TerminalPayment,
+    ) {
+        check(TransactionSynchronizationManager.isActualTransactionActive()) {
+            "A venda da intenção segura se grava na transação da resolução."
+        }
+        require(intent.status == PaymentIntentStatus.PENDING) { "A intenção segura resolvida está pendente" }
+        newProviderSale(intent, terminalAlias, payment)
     }
 
     /**

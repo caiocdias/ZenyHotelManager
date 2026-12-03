@@ -158,4 +158,34 @@ object PaymentsErrorCodes {
 
     /** 404: a execução ou o item da conciliação não existe. */
     val RECONCILIATION_NOT_FOUND = ErrorCode("RECONCILIATION_NOT_FOUND")
+
+    /** 404: a intenção do caminho da resolução de uma intenção segura (E29 do M7) não existe. */
+    val PAYMENT_INTENT_NOT_FOUND = ErrorCode("PAYMENT_INTENT_NOT_FOUND")
+
+    /** 400: o item da conciliação do corpo da confirmação não existe (erro no campo `reconciliationItemId`). */
+    val HELD_INTENT_UNKNOWN_RECONCILIATION_ITEM = ErrorCode("HELD_INTENT_UNKNOWN_RECONCILIATION_ITEM")
+
+    /** 400: a execução da conciliação do corpo do encerramento não existe (erro no campo `reconciliationRunId`). */
+    val HELD_INTENT_UNKNOWN_RECONCILIATION_RUN = ErrorCode("HELD_INTENT_UNKNOWN_RECONCILIATION_RUN")
+
+    /**
+     * 422: a intenção não é uma venda segura pendente e sem resolução (não segura, já final): nem confirmar nem
+     * encerrar.
+     */
+    val PAYMENT_INTENT_NOT_HELD = ErrorCode("PAYMENT_INTENT_NOT_HELD")
+
+    /**
+     * 422: a prova da conciliação não serve: execução que não cobre a validade, de outro provedor ou do extrato, item
+     * que não casa a intenção, ou, no encerramento, transação que a paga. Nada é gravado nem o token é consumido.
+     */
+    val HELD_INTENT_PROOF_MISMATCH = ErrorCode("HELD_INTENT_PROOF_MISMATCH")
+
+    /** 422: no Smart POS, a consulta ao adquirente achou uma order ainda não final: não se encerra. */
+    val HELD_INTENT_ORDER_NOT_FINAL = ErrorCode("HELD_INTENT_ORDER_NOT_FINAL")
+
+    /** 409: a intenção segura já foi confirmada ou encerrada (inclusive pela corrida de duas resoluções). */
+    val PAYMENT_INTENT_ALREADY_RESOLVED = ErrorCode("PAYMENT_INTENT_ALREADY_RESOLVED")
+
+    /** 502: a consulta ao adquirente para a resolução da intenção segura falhou; nada foi gravado. */
+    val HELD_INTENT_CONSULTATION_FAILED = ErrorCode("HELD_INTENT_CONSULTATION_FAILED")
 }

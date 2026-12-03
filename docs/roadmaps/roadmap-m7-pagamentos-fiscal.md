@@ -1,6 +1,6 @@
 # Roadmap — M7 Pagamentos integrados e fiscal
 
-> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-03 (H22: E05 dividida, E29 nova)
+> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-03 (H23: E29 dividida, E30 a E33 novas; E29 concluída)
 >
 > Marco 7 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · anterior: [M6 — Operação diária e fechamento](roadmap-m6-operacao-fechamento.md) · próximo: [M8 — Restaurante, distribuição e inauguração](roadmap-m8-restaurante-distribuicao.md)
 >
@@ -94,6 +94,7 @@ Integrar os meios de pagamento e a emissão fiscal ao servidor: cobrança Pix co
 | H20 | **Decidida pelo orquestrador em 2026-12-01, por delegação do usuário** (décimo primeiro lote, cadeia automática; intervenção humana só para arquitetura), opção recomendada: a E23 foi **dividida**. A E23 fica com a pré-autorização no **Smart POS** (a operação de pré-autorizar na porta do terminal e no `FAKE_PSP`, a pré-autorização da E19 no modo `SMART_POS` enviada pelos pedidos da E14, a verificação pela consulta com polling e webhook, o vencimento da pendente com a order cancelada no terminal pela operação da E24 e o resultado incerto de cada uma conciliado pela consulta); a etapa nova **E26** fica com o fim da pré-autorização no Smart POS: a captura total ou parcial (a operação de capturar na porta e no `FAKE_PSP`, a intenção de captura ligada à pré-autorização como na E19, o `PaymentSucceeded` do capturado, a sobra liberada, a captura acima do autorizado com o mesmo erro da E19) e a liberação sem captura pela operação de cancelar a order. A E04 e a E10 passam a depender também da E26. Motivo: a conferência no código mostrou cerca de cinco fatias (porta e `FAKE_PSP` da pré-autorização; dono do pedido e envio; verificação, webhook e vencimento; porta e `FAKE_PSP` da captura; captura no `payments`; liberação), recontadas por arquivo no planejamento da E23, acima do teto de 3 (mesma razão da H9 à H19). A API Orders do adquirente de referência (Mercado Pago Point) não documenta pré-autorização nem captura manual para `type: point` (conferido em 2026-12-01): a porta fica neutra, o `FAKE_PSP` segue o padrão de captura manual das Orders online e a E10 confere. Alternativa descartada: dividir por camada de porta × `payments`, que deixaria a primeira etapa sem caminho ponta a ponta. | Só muda a organização; revisável pelo usuário. | E23, E26, E04, E10 |
 | H21 | **Decidida pelo orquestrador em 2026-12-01, por delegação do usuário** (décimo segundo lote, cadeia automática; intervenção humana só para arquitetura), opção recomendada: a E04 foi **dividida em três**. A E04 fica com a **caução por cartão integrada na conta** (`billing`): a pré-autorização TEF ou Smart POS do `payments` pedida na conta e vinculada a ela, o reporte TEF pela conta, a captura total ou parcial registrada como recebimento no turno da H4 (ou "a alocar") e a liberação sem captura, e o critério do reembolso com aprovação; a etapa nova **E27** fica com o `frontdesk` (check-in que oferece a caução integrada, check-out que captura só o saldo devido e libera a sobra) e com a caução Pix (cobrança seguida da devolução do excedente); a etapa nova **E28** fica com a renovação na etapa 600 do fechamento, com alerta em falha. O gate E12 passa a depender também da E27 e da E28. Motivo: a conferência no código mostrou cerca de seis fatias (o vínculo da pré-autorização na conta com o reporte TEF; a captura pela conta com o recebimento da H4; a liberação nos dois modos; o check-in e o check-out no `frontdesk`; a caução Pix; a renovação no fechamento com o alerta), acima do teto de 3 (mesma razão da H9 à H20). Alternativa descartada: dividir em duas (`billing` × `frontdesk` com a renovação), que deixaria a segunda com quatro fatias. | Só muda a organização; revisável pelo usuário. | E04, E27, E28, E12 |
 | H22 | **Decidida pelo orquestrador em 2026-12-03, por delegação do usuário** (cadeia automática de lotes; intervenção humana só para arquitetura), opção recomendada: a E05 foi **dividida**. A E05 fica com o **núcleo da conciliação**, como a seção dela o descreve: as transações do período pela porta (`TransactionSource` no `FAKE_PSP`) ou por extrato CSV com mapeamento configurável, a execução por período e provedor no fuso do hotel com o resultado gravado, os quatro tipos de divergência, a venda TEF casada marcada como conferida, a consulta e a resolução manual com motivo e trilha, e o job diário opcional com alerta. A etapa nova **E29** fica com as notas "E05" que os handoffs da E01 à E28 acumularam e que mudam estado de intenção, pré-autorização ou pedido: as intenções seguras (Pix `AMOUNT_MISMATCH`/`DUPLICATE_END_TO_END_ID`, Smart POS `MISMATCH`/`UNKNOWN_STATE`/`ORDER_NOT_RECORDED`) e as pré-autorizações seguras, o `PAID_AFTER_EXPIRY`, as divergências gravadas (`ConfirmationDiscrepancy`, `CARD_APPROVED_AFTER_FINAL`, `card_authorization_report` e `tef_refund_report` com `DISCREPANCY`, a M-3 da E24), os pedidos `AWAITING_REFUND` parados, o estorno recusado sem caminho manual, a corrida do par terminal+NSU entre tabelas, a condição do `hold` e os N+1 das listas. O gate E12 passa a depender também da E29. Motivo: a E05 original somava as quatro fatias do núcleo mais cerca de quatro de resolução (contadas pelas notas "E05" de 13 handoffs), acima do teto de 3 (mesma razão da H9 à H21). Na E05, essas situações já aparecem como divergência da execução (transação sem pagamento ou pagamento sem transação); o que muda o estado delas fica com a E29, que reconta e divide de novo se precisar. Alternativa descartada: E05 inteira, com cerca de oito fatias. | Só muda a organização; revisável pelo usuário. | E05, E29, E12 |
+| H23 | **Decidida pelo orquestrador em 2026-12-03, por delegação do usuário** (décimo sétimo lote, cadeia automática; intervenção humana só para arquitetura), opção recomendada: a E29 foi **dividida em cinco**, como a nota dela previa. A E29 fica com as **intenções seguras de venda** que estão `PENDING` (Pix `AMOUNT_MISMATCH`/`DUPLICATE_END_TO_END_ID`; Smart POS `MISMATCH`/`UNKNOWN_STATE`/`ORDER_NOT_RECORDED`): confirmar com a prova da conciliação ou encerrar com a prova de que a transação do provedor não paga a intenção, com aprovação de superior, motivo e trilha, e o efeito na conta (pedido de recebimento, acerto e encerramento). As etapas novas: **E30** (pré-autorizações seguras, inclusive com captura ou liberação pendente e a Smart POS vencida que segura valor, e a intenção `SUCCEEDED` sem pagamento no `billing`, D11 da E05); **E31** (divergências gravadas desde a E01 ligadas ao item da conciliação, com resolução, e as intenções seguras depois de finais); **E32** (pedidos parados: `AWAITING_REFUND` com o pedido `FAILED`/`DISMISSED`, `AWAITING_PAYMENT` de cartão com a intenção vencida e o estorno recusado sem caminho manual); **E33** (corrida do par terminal+NSU entre tabelas, `UPDATE` do `hold` condicionado, N+1 das listas e `PixChargeView.held` sem valor padrão). O gate E12 passa a depender também da E30 à E33. Motivo: recontada pelo código, a E29 somava cerca de onze fatias (núcleo e encerramento Pix; confirmação Pix; Smart POS; duas de pré-autorização; a intenção sem pagamento no `billing`; duas de divergências gravadas; duas de pedidos parados; uma técnica), acima do teto de 3 (mesma razão da H9 à H22). Alternativa descartada: dividir por camada (`payments` × `billing`), que deixaria a primeira etapa sem caminho ponta a ponta. | Só muda a organização; revisável pelo usuário. | E29, E30, E31, E32, E33, E12 |
 | D1 | Q-05: qual PSP Pix. | Sem o fornecedor não há credenciais nem documentação para o adaptador real. | E09 (bloqueada) |
 | D2 | Q-05 e Q-13: adquirente e modo de cartão (TEF com biblioteca no cliente ou Smart POS com API em nuvem). | Define qual fluxo de cartão vai para produção e o adaptador real. | E10 (bloqueada) |
 | D3 | Q-05, Q-02 e Q-03: middleware fiscal, regime tributário, município (emissor nacional ou próprio, ISS, taxa de turismo). | Sem eles não há homologação de NFS-e/NFC-e nem validação do arredondamento (RN-02). | E11 (bloqueada) |
@@ -211,7 +212,11 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E27 | Caução no check-in e no check-out, e caução Pix | #concluida | E04 | Check-in com caução integrada, check-out que captura o saldo devido e libera a sobra, caução Pix com devolução do excedente (H21) |
 | E28 | Renovação da caução no fechamento do dia | #concluida | E04 | Etapa 600 do fechamento com as cauções perto do vencimento, idempotente, com alerta em falha (H21) |
 | E05 | Conciliação de pagamentos | #concluida | E02, E03, E18, E22 | Transações do provedor (porta ou extrato CSV) × pagamentos, com divergências destacadas, TEF conferido e resolução manual (H22) |
-| E29 | Resolução das intenções seguras e das divergências herdadas | #pendente | E05 | Intenções e pré-autorizações seguras, divergências gravadas desde a E02 e pedidos parados resolvidos a partir da conciliação (H22) |
+| E29 | Resolução das intenções seguras de venda | #concluida | E05 | Intenção segura Pix ou Smart POS confirmada com a prova da conciliação ou encerrada, com aprovação, motivo e trilha, e liberada na conta (H22, H23) |
+| E30 | Pré-autorizações seguras e intenção confirmada sem pagamento na conta | #pendente | E29 | Pré-autorização segura (inclusive a vencida que segura valor) resolvida com prova, e a intenção `SUCCEEDED` sem pagamento no `billing` levada à conta (H23) |
+| E31 | Divergências gravadas ligadas à conciliação | #pendente | E29 | Cada divergência gravada desde a E01 ligada ao item da conciliação, com resolução por motivo e trilha, sem alterar o registro original (H23) |
+| E32 | Pedidos parados e reembolso manual com prova da recusa | #pendente | E29 | Saída para `AWAITING_REFUND` e `AWAITING_PAYMENT` parados e reembolso manual com a prova da recusa do provedor (H23) |
+| E33 | Corridas, trava do `hold` e consultas por linha | #pendente | E29 | Par terminal+NSU único entre tabelas, `hold` condicionado, listas sem consulta por linha (H23) |
 
 **Fiscal**
 
@@ -233,7 +238,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
-| E12 | Gate do marco M7 | #pendente | E04, E05, E09, E10, E11, E13, E20, E27, E28, E29 | Definição global de pronto verificada ponta a ponta em homologação |
+| E12 | Gate do marco M7 | #pendente | E04, E05, E09, E10, E11, E13, E20, E27, E28, E29, E30, E31, E32, E33 | Definição global de pronto verificada ponta a ponta em homologação |
 
 ---
 
@@ -1827,28 +1832,250 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E29 — Resolução das intenções seguras e das divergências herdadas — #pendente
+## E29 — Resolução das intenções seguras de venda — #concluida
 
-**Objetivo:** dar caminho, a partir da conciliação da E05, a tudo o que os handoffs da E01 à E28 deixaram "para a E05" e que muda o estado de uma intenção, de uma pré-autorização ou de um pedido: resolver as intenções e pré-autorizações seguras, as divergências gravadas e os pedidos parados, com motivo, trilha e sem alterar o registro original (RN-03).
+**Objetivo:** dar caminho, a partir da conciliação da E05, à intenção de venda que ficou **segura** (`PENDING`, fora da verificação automática e sem vencer): confirmá-la com a prova da conciliação ou encerrá-la com a prova de que a transação do provedor não a paga, com aprovação de superior, motivo e trilha, sem alterar o registro original (RN-03), e liberar o que ela segura na conta.
 
-**Por que agora:** nasceu da divisão da E05 (H22). Sem ela, uma intenção segura fica `PENDING` para sempre, segura o acerto e o encerramento da conta (R9 da E04, E27) e aparece todo dia no fechamento (E28).
+**Por que agora:** nasceu da divisão da E05 (H22) e da E29 (H23). Sem ela, uma intenção segura fica `PENDING` para sempre, segura o pedido de recebimento, o acerto e o encerramento da conta (R9 da E04, E27) e, no Pix, prende o dinheiro que entrou sem registro.
 
 **Dependências:** E05.
 
 **Escopo:**
 
-- Intenções seguras: Pix com `AMOUNT_MISMATCH` ou `DUPLICATE_END_TO_END_ID` (E02) e Smart POS com `MISMATCH`, `UNKNOWN_STATE` ou `ORDER_NOT_RECORDED` (E18, E22, E24); pré-autorizações seguras (E23, E26), inclusive com captura ou liberação pendente e a Smart POS vencida que segura valor (`CARD_AUTHORIZATION_EXPIRED_HOLDING`, E28).
-- Divergências gravadas: `ConfirmationDiscrepancy` (deduplicação, `Failed` sobre `SUCCEEDED`, E01), `PAID_AFTER_EXPIRY` (E02, E15), `CARD_APPROVED_AFTER_FINAL` (E03, E19, E26), o aprovado contraditório a uma recusa (E03), `card_authorization_report` e `tef_refund_report` com `DISCREPANCY` (E19, E23, E25), a M-3 da E24; ligadas ao item da conciliação da E05 que as achou.
-- Pedidos parados: `AWAITING_REFUND` com o pedido ao provedor `FAILED`/`DISMISSED` (E17), `AWAITING_PAYMENT` de cartão com a intenção vencida (E03), e o estorno recusado pelo provedor sem caminho manual (E24, E25).
-- Corrida do par terminal+NSU entre `card_transaction`, `card_authorization_report` e `tef_refund_report` (E19, E25); `UPDATE` do `hold` condicionado ao pedido esgotado (E22); N+1 das listas de pagamentos e de pedidos (E03, E15, E17, E22); `PixChargeView.held` sem valor padrão (E15).
+- Intenções seguras de venda `PENDING`: Pix com `AMOUNT_MISMATCH` ou `DUPLICATE_END_TO_END_ID` (E02) e Smart POS com `MISMATCH`, `UNKNOWN_STATE` ou `ORDER_NOT_RECORDED` (E18, E22, E24).
+- Listagem das intenções seguras com o motivo; confirmação pela prova da conciliação (o item da execução que mostra a transação do provedor com a nossa referência e o valor da intenção); encerramento pela prova de que a execução, cobrindo a validade da intenção, não traz transação que a pague; no Smart POS, a order pendente cancelada no terminal pela operação da E24.
+- Efeito na conta: a confirmação registra o recebimento pelo `PaymentSucceeded` (turno da H4 ou "a alocar"); o encerramento tira a intenção do estado que segura o pedido de recebimento, o acerto e o encerramento.
 
-**Fora de escopo:** o núcleo da conciliação (E05); adaptadores reais (E09, E10).
+**Fora de escopo:** pré-autorizações seguras e a intenção `SUCCEEDED` sem pagamento no `billing` (E30); intenções seguras depois de finais (`SUCCEEDED`, `EXPIRED` ou `FAILED` com `held`) e as divergências gravadas (E31); pedidos parados (E32); corridas, `hold` condicionado e N+1 (E33); o núcleo da conciliação (E05); adaptadores reais (E09, E10).
 
 **Critérios de aceite:**
 
-- [ ] Cada intenção e pré-autorização segura tem um caminho de resolução (confirmar com a prova da conciliação ou encerrar), com aprovação de superior quando mexe em dinheiro, motivo e trilha, e deixa de segurar o acerto, o encerramento e o fechamento (testes).
+- [x] Cada intenção segura de venda (os dois motivos do Pix e os três do Smart POS) tem um caminho de resolução (confirmar com a prova da conciliação ou encerrar), com aprovação de superior, motivo e trilha, sem alterar a intenção além da transição de estado nem os registros de divergência (testes).
+- [x] A confirmação sem prova que case pela referência e pelo valor, ou com a transação que já paga outra intenção, é recusada sem gravar nada; o encerramento com uma transação que pagaria a intenção é recusado (testes).
+- [x] Resolvida, a intenção deixa de segurar o pedido de recebimento, o acerto e o encerramento da conta; confirmada, o recebimento entra na conta pelo `PaymentSucceeded` (testes).
+- [x] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- Leia as notas "E05" dos handoffs da E02, E15, E18, E22 e E24 e o handoff da E05 (D5, D6, D9 e D11 em ARCHITECTURE §12.2 "Conciliação (M7 E05)").
+- Da E05 (M4 da revisão final): a resolução da E05 é só ciência e não encerra intenção segura.
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Confirmar uma intenção segura às cegas registra dinheiro que não entrou: a resolução só confirma com a prova da conciliação (transação do provedor casada pela referência e pelo valor) e encerra só com a prova de que nenhuma transação a paga, como a §12.
+
+**Evidências e handoff:**
+
+- **Ajuste na conferência (H23):** a E29 foi dividida; ficaram aqui as intenções seguras de venda `PENDING`, e o resto do escopo original foi para as etapas novas E30 a E33.
+- **Estado em 2026-12-03:** `#concluida` no décimo sétimo lote do M7 (cadeia automática, sessão não interativa, uma etapa), com dívida (abaixo).
+- Plano: `docs/superpowers/plans/2026-12-03-m7-pagamentos-fiscal-e29.md`, 3 fatias, nenhuma crítica; `Riscos:` autorização, migração, concorrência e entrada externa. Revisão de arquitetura (`revisor-arquitetura`, opus, rodada 0): **bloqueado** por 2 Críticos (C1: o encerramento Smart POS sem consulta nova não provava que o cliente não pagou; C2: a prova aceitava execução de extrato CSV enviado pelo operador) e 5 Importantes, todos aplicados no plano sem re-revisão (**corrigido sem re-revisão**): consulta nova ao adquirente no encerramento Smart POS (toda order final sem pagamento aprovado), só execução `PROVIDER` como prova, predicado único `paysIntent` (encerramento = complemento exato da confirmação), `held` mantido no encerramento com dinheiro sem dono, `400 …_UNKNOWN_…` para referência inexistente no corpo, `operationsByReference` no `ORDER_NOT_RECORDED`, ARCHITECTURE na Task 2.
+- Commits (`473daee..9603b1e` e o commit de fechamento):
+  - roadmap e plano: `c414927` (H23), `5e69f57`, `253c78a`;
+  - Task 1 (migração `payments/V2026_12_03_1200__create_held_intent_resolutions.sql`, *append-only*; permissão sensível `payments.heldIntents.resolve`; `GET /api/v1/payments/held-intents`; `POST …/{intentId}/closure`; encerramento Pix; `held` derivado da resolução): `0547f75`;
+  - Task 2 (`POST …/{intentId}/confirmation` do Pix pela prova da conciliação, `PaymentSucceeded`, ARCHITECTURE §12.2 "Intenção segura de venda (M7 E29)"): `a341b68`;
+  - Task 3 (Smart POS: confirmação e encerramento com a consulta nova ao adquirente, `HeldIntentActions` fora de transação, venda gravada pelos dados da consulta): `91aa791`;
+  - fim da etapa: `467531d` (correção do gate: `@Audited`, expectativa do modelo Gerente, migração da E05 conferida até a própria versão), `5d6c64e` (testador), `26bd1b1` (correção da revisão final), `9603b1e` (testador, montagem da prova com o e2e observado).
+- Revisão final (`473daee..467531d`, `revisor-seguranca`, opus): **aprovado com ressalvas**, 0 Crítico, 2 Importantes, 8 Menores. I1 (o encerramento Pix `AMOUNT_MISMATCH` aceitava uma listagem do PSP sem a transação que a divergência registrou) e I2 (o fim da janela da prova sem teste) corrigidos em `26bd1b1`, conferidos pelo orquestrador no diff (sem Crítico, sem re-revisão); M1 (só `DuplicateKeyException` e o índice do e2e viram `409`), M2 (`held` em todo `FAILED` com divergência, contrato e D3), M3 (instante Smart POS = `approvedAt`), M5 (testes), M6 (`transactionKind`), M7 (guarda de transação em `recordHeldApproval`) corrigidos; M4 como custo aceito; M8 neste handoff.
+- Testador de etapa (opus, effort high): 15 testes novos (`HeldIntentAttackTest`, `HeldIntentSmartPosAttackTest`), nenhum defeito de produção; três testes dele ajustados à prova do I1 em `9603b1e`, sem mudar asserções. Não atacou: webhook Pix real durante a resolução, corrida no índice de `card_transaction`, a mesma `Idempotency-Key` com corpo diferente, a `api` anterior subindo com a migração.
+- Verificação mecânica (`check_test_integrity.py`): `--base 473daee` até `9603b1e`: exit 0, "nenhum apontamento"; por fatia, na correção do gate e na rodada de correção: exit 0. O commit da Task 2 foi refeito por `--amend` só para o trailer `Soul:` (árvore idêntica).
+- Scanner: `osv-scanner scan source -L gradle.lockfile -L buildscript-gradle.lockfile` → 430 + 74 pacotes, "No issues found"; a etapa não muda dependências.
+- Gate: construção em `91aa791` vermelho (6491 testes, 3 falhas: `LayerArchitectureTest`, `AuthorizationTest`, `ReconciliationMigrationTest`), corrigido; `467531d` verde (6491, 0 falhas); **pós-correção em `9603b1e`: `./gradlew build` BUILD SUCCESSFUL in 29m 38s, 6511 testes, 0 falhas; `check-api-breaking.sh main`: "Nenhuma mudança incompatível (nível ERR) em /api/v1"**. Migração acima da maior da `main` (`payments/V2026_12_03_1000`); a `main` não andou desde `473daee`; o commit de fechamento só acrescenta docs.
+- Critérios verificados: (1) `HeldIntentPixClosureTest`, `HeldIntentPixConfirmationTest`, `HeldIntentSmartPosTest` (os cinco motivos), `HeldIntentResolutionAuthorizationTest` (aprovação de Gerente, `403 APPROVAL_REQUIRED`, token não consumido na recusa), `HeldIntentResolutionMigrationTest` (*append-only*), divergências intactas antes e depois; (2) `refusesConfirmationWithoutProof`, `refusesClosureWithoutProof`, `HeldIntentAttackTest` e `HeldIntentSmartPosAttackTest` (outra intenção, outro provedor, extrato, R$ 0,01, e2e de outra intenção, order que não casa, PAN na resposta, janela nas duas pontas); (3) `HeldPixReceiptClosureTest`, `HeldPixReceiptConfirmationTest`, `HeldSmartPosReceiptTest` (acerto liberado, recebimento no turno da H4 ou "a alocar"); (4) gate pós-correção e breaking check.
+- **Dívida** (abertos):
+  - Custo aceito (M4): quem só tem `payments.reconciliation.manage` e manda um `X-Approval-Token` inválido dispara uma consulta ao adquirente antes do `403` (o `shared` não valida token sem consumi-lo).
+  - A intenção `ORDER_NOT_RECORDED` confirmada fica sem `orderId` e sem estorno integrado (`PaymentRefundOrders.kt:255`); sobra o reembolso manual.
+  - A `MISMATCH` Smart POS com pagamento aprovado de outro valor não se resolve aqui (o encerramento exige toda order final sem pagamento aprovado): fica para a E31.
+- Decisões para o usuário (tomadas pela opção recomendada e revisáveis):
+  - **H23 (divisão):** E29 com as intenções seguras de venda `PENDING`; E30 a E33 com o resto.
+  - **Pix `AMOUNT_MISMATCH` encerrado:** a intenção vira `FAILED` (`HELD_INTENT_CLOSED`) e o dinheiro que chegou com outro valor fica como item da conciliação (ligado em `reconciliation_item_id`, `held = true` como aviso), até a devolução por fora e a ciência da E05; não há devolução integrada sem a intenção `SUCCEEDED`. Alternativa: devolução integrada pelo e2e (escopo novo, E31).
+  - **Prova só pela porta:** o extrato CSV não prova dinheiro na E29; um provedor sem `TransactionSource` não resolve intenção segura até a E09/E10.
+  - **Encerramento Pix exige a transação do e2e observado (I1):** uma execução do PSP que não lista essa transação não encerra.
+  - **Permissão nova em produção:** `payments.heldIntents.resolve` (sensível) é sugerida ao modelo Gerente; se o administrador já editou o modelo, precisa concedê-la à mão (§8.2).
+- Notas para a próxima etapa:
+  - **E30:** reusar o mecanismo (`HeldIntentResolutions`, `held_intent_resolution`, `paysIntent`, `HeldIntentActions` para a consulta fora de transação) nas pré-autorizações seguras.
+  - **E31:** a lista "`FAILED` com `held`" deve excluir as intenções com resolução (o `FAILED` encerrado com dinheiro sem dono continua `held = true` de propósito); a `MISMATCH` Smart POS com pagamento aprovado de outro valor.
+  - Maior migração da branch: `payments/V2026_12_03_1200__create_held_intent_resolutions.sql`.
+
+---
+
+## E30 — Pré-autorizações seguras e intenção confirmada sem pagamento na conta — #pendente
+
+**Objetivo:** resolver, a partir da conciliação, a pré-autorização que ficou segura e a intenção `SUCCEEDED` cujo pagamento não chegou à conta, com motivo, trilha e sem alterar o registro original (RN-03).
+
+**Por que agora:** nasceu da divisão da E29 (H23). A pré-autorização Smart POS segura bloqueia o encerramento da conta (R9 da E04) e o acerto (E27), e a vencida que segura valor aparece todo dia no fechamento (`CARD_AUTHORIZATION_EXPIRED_HOLDING`, E28).
+
+**Dependências:** E29.
+
+**Escopo:**
+
+- Pré-autorizações seguras (`MISMATCH`, `UNKNOWN_STATE`, E23 e E26), inclusive com captura ou liberação pendente, e a Smart POS vencida que segura valor (E28): confirmar, capturar ou liberar com a prova da conciliação, ou encerrar com a prova de que nada ficou retido.
+- Intenção `SUCCEEDED` sem pagamento no `billing` (evento abandonado no outbox ou recusado pelo `billing`, D11 da E05): achada e levada à conta, sem lançar duas vezes.
+
+**Fora de escopo:** as intenções seguras de venda (E29); divergências gravadas (E31); pedidos parados (E32).
+
+**Critérios de aceite:**
+
+- [ ] Cada pré-autorização segura tem caminho de resolução com a prova da conciliação, com aprovação de superior, motivo e trilha, e deixa de segurar o acerto, o encerramento e o fechamento (testes).
+- [ ] A intenção `SUCCEEDED` sem pagamento na conta é apontada e registrada uma única vez, com trilha (testes).
+- [ ] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- Leia as notas "E05" dos handoffs da E19, E23, E26, E04, E27 e E28, o handoff da E05 (D11) e o da E29 (o mecanismo de resolução que ela criou).
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Liberar às cegas uma pré-autorização que o provedor capturou perde a cobrança; capturar às cegas cobra o hóspede: só com a prova da conciliação ou da consulta, como a §12.
+
+**Evidências e handoff:**
+
+- Plano: —
+- Commits: —
+- Revisão final: —
+- Critérios verificados: —
+- Decisões para o usuário: —
+- Notas para a próxima etapa: —
+
+---
+
+## E31 — Divergências gravadas ligadas à conciliação — #pendente
+
+**Objetivo:** ligar cada divergência gravada desde a E01 ao item da conciliação da E05 que a achou e dar a ela uma resolução com motivo e trilha, sem alterar o registro original (RN-03).
+
+**Por que agora:** nasceu da divisão da E29 (H23). Hoje essas divergências ficam em tabelas próprias, sem tela e sem resolução.
+
+**Dependências:** E29.
+
+**Escopo:**
+
+- `ConfirmationDiscrepancy` (deduplicação, `Failed` sobre `SUCCEEDED`, E01), `PAID_AFTER_EXPIRY` (E02, E15), `CARD_APPROVED_AFTER_FINAL` (E03, E19, E26), o aprovado contraditório a uma recusa (E03), `card_authorization_report` e `tef_refund_report` com `DISCREPANCY` (E19, E23, E25), a M-3 da E24; ligadas ao item da conciliação pelo `provider_our_reference` (txid ou `external_reference`).
+- Intenções seguras depois de finais (`SUCCEEDED`, `EXPIRED` ou `FAILED` com `held`: segundo pagamento na order, order `refunded` sem devolução nossa, E18 e E24).
+
+**Fora de escopo:** intenções seguras `PENDING` (E29); pré-autorizações seguras (E30); pedidos parados (E32).
+
+**Critérios de aceite:**
+
 - [ ] Cada divergência gravada listada no escopo aparece ligada à conciliação e tem resolução com motivo e trilha, sem alterar o registro original (testes).
-- [ ] Os pedidos parados listados no escopo têm caminho de saída, inclusive o reembolso manual com a prova da recusa do provedor (testes).
+- [ ] A intenção segura depois de final tem resolução com motivo e trilha, e o dinheiro que ela aponta tem caminho (devolução ou registro) com aprovação (testes).
+- [ ] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- Leia as notas "E05" dos handoffs da E01, E02, E15, E03, E19, E24, E25, E23 e E26, o handoff da E05 e o da E29.
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Uma resolução que apague ou edite a divergência perde a prova: resolução só como linha nova (*append-only*).
+
+**Evidências e handoff:**
+
+- Plano: —
+- Commits: —
+- Revisão final: —
+- Critérios verificados: —
+- Decisões para o usuário: —
+- Notas para a próxima etapa: —
+
+---
+
+## E32 — Pedidos parados e reembolso manual com prova da recusa — #pendente
+
+**Objetivo:** dar saída aos pedidos do `billing` que ficam parados porque o pedido ao provedor falhou ou a intenção venceu, e abrir o reembolso manual quando o provedor recusa a devolução.
+
+**Por que agora:** nasceu da divisão da E29 (H23). Hoje o reembolso parado segura o valor (custo (a) da E17), e a devolução feita por outro meio depois da recusa do provedor não se registra na conta (E24, E25).
+
+**Dependências:** E29.
+
+**Escopo:**
+
+- `AWAITING_REFUND` com o pedido ao provedor `FAILED`/`DISMISSED` (E17).
+- `AWAITING_PAYMENT` de cartão com a intenção vencida (E03).
+- O estorno recusado pelo provedor sem caminho manual (E24, E25): reembolso manual com a prova da recusa.
+
+**Fora de escopo:** intenções e pré-autorizações seguras (E29, E30); divergências gravadas (E31).
+
+**Critérios de aceite:**
+
+- [ ] Os pedidos parados listados no escopo têm caminho de saída, com motivo e trilha (testes).
+- [ ] O reembolso manual com a prova da recusa do provedor é aceito com aprovação e recusado sem ela (testes).
+- [ ] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- Leia as notas "E05" dos handoffs da E03, E17, E24 e E25 e a regra da H14 c.
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Reembolso manual com devolução ainda possível pelo provedor devolve duas vezes: só com a prova da recusa definitiva e sem pedido integrado em andamento (H14 c).
+
+**Evidências e handoff:**
+
+- Plano: —
+- Commits: —
+- Revisão final: —
+- Critérios verificados: —
+- Decisões para o usuário: —
+- Notas para a próxima etapa: —
+
+---
+
+## E33 — Corridas, trava do `hold` e consultas por linha — #pendente
+
+**Objetivo:** fechar as corridas e os custos de desempenho que os handoffs da E03 à E25 deixaram para a conciliação.
+
+**Por que agora:** nasceu da divisão da E29 (H23). São custos aceitos registrados na ARCHITECTURE §12.2, sem dono depois da E05.
+
+**Dependências:** E29.
+
+**Escopo:**
+
+- Corrida do par terminal+NSU entre `card_transaction`, `card_authorization_report` e `tef_refund_report` (E19, E25).
+- `UPDATE` do `hold` condicionado ao pedido esgotado (`TerminalOperationPersistence.hold`, E22).
+- N+1 das listas de pagamentos e de pedidos (E03, E15, E17, E22).
+- `PixChargeView.held` sem valor padrão (E15).
+
+**Fora de escopo:** as resoluções (E29 a E32).
+
+**Critérios de aceite:**
+
+- [ ] O mesmo par terminal+NSU não é gravado em duas tabelas por pedidos concorrentes (teste de concorrência).
+- [ ] O `hold` só segura a intenção cujo pedido está esgotado no momento da escrita (teste).
 - [ ] As listas citadas no escopo não fazem uma consulta por linha (teste com contagem de consultas).
 - [ ] Build, testes e verificação do contrato oficiais passam.
 
@@ -1861,14 +2088,13 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Notas para o plano:**
 
-- Leia as notas "E05" dos handoffs da E01, E02, E15, E17, E03, E18, E22, E19, E24, E25, E23, E26, E04, E27 e E28 e o handoff da E05.
-- Da E05 (M4 da revisão final): a resolução da E05 é só ciência e não encerra intenção segura; tratar também a intenção `SUCCEEDED` sem pagamento no `billing` (evento abandonado no outbox ou recusado, D11 da E05). A etapa provavelmente passa de 3 fatias: o planejador reconta pelo código e divide de novo se precisar (como na H9 à H22).
+- Leia as notas "E05" dos handoffs da E03, E15, E17, E19, E22 e E25.
 
 **Bloqueios:** Nenhum bloqueio conhecido.
 
 **Riscos e mitigação:**
 
-- Confirmar uma intenção segura às cegas registra dinheiro que não entrou: a resolução só confirma com a prova da conciliação (transação do provedor casada pela referência e pelo valor) e encerra só com a prova de que nada saiu, como a §12.
+- Uma trava nova entre três tabelas pode causar *deadlock*: ordem de trava única, e `40P01` vira `409 CONCURRENT_UPDATE` (M6 E21).
 
 **Evidências e handoff:**
 
@@ -2235,7 +2461,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** é o critério de conclusão do marco; o gate final de M8 (inauguração) exige este gate concluído.
 
-**Dependências:** E04, E05, E09, E10, E11, E13, E20 (H14 d), E29 (H22; as demais cobrem transitivamente o resto).
+**Dependências:** E04, E05, E09, E10, E11, E13, E20 (H14 d), E29 (H22), E30, E31, E32 e E33 (H23; as demais cobrem transitivamente o resto).
 
 **Escopo:**
 
@@ -2321,3 +2547,5 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - 2026-12-03 (orquestrador, décimo quinto lote, cadeia automática): E28 `#concluida` com dívida (etapa 600 do fechamento aponta e avisa as cauções a vencer, sem renovar; critérios 1 e 2 ajustados). Nenhuma tag de etapa não executada mudou.
 - 2026-12-03 (orquestrador, décimo sexto lote, cadeia automática): H22 decidida por delegação do usuário: a E05 foi dividida (fica com o núcleo da conciliação) e a etapa nova E29 (resolução das intenções seguras e das divergências herdadas) criada `#pendente`; o gate E12 passa a depender dela. O M7 passa a ter 29 etapas. E05 `#em-andamento`. Nenhuma tag de etapa não executada mudou.
 - 2026-12-03 (orquestrador, décimo sexto lote, cadeia automática): E05 `#concluida` com dívida (núcleo da conciliação de pagamentos). Nenhuma tag de etapa não executada mudou.
+- 2026-12-03 (orquestrador, décimo sétimo lote, cadeia automática): H23 decidida por delegação do usuário: a E29 foi dividida (fica com as intenções seguras de venda `PENDING`) e as etapas novas E30 (pré-autorizações seguras e intenção confirmada sem pagamento na conta), E31 (divergências gravadas), E32 (pedidos parados) e E33 (corridas, `hold` e N+1) criadas `#pendente`; o gate E12 passa a depender delas. O M7 passa a ter 33 etapas. E29 `#em-andamento`. Nenhuma tag de etapa não executada mudou.
+- 2026-12-03 (orquestrador, décimo sétimo lote, cadeia automática): E29 `#concluida` com dívida (intenções seguras de venda Pix e Smart POS confirmadas com a prova da conciliação ou encerradas, com aprovação de superior). Nenhuma tag de etapa não executada mudou.
