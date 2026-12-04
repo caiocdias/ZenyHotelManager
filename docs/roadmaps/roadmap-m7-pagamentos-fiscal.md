@@ -221,7 +221,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E31 | Divergências gravadas ligadas à conciliação | #concluida | E29 | As divergências já gravadas (`confirmation_discrepancy`, `card_authorization_report` e `tef_refund_report` com `DISCREPANCY`) ligadas ao item da conciliação, com resolução por motivo e trilha, sem alterar o registro original (H23, H27) |
 | E32 | Pedidos parados e reembolso manual com prova da recusa | #concluida | E29 | Saída para `AWAITING_REFUND` e `AWAITING_PAYMENT` parados e reembolso manual com a prova da recusa do provedor (H23) |
 | E33 | Corridas, trava do `hold` e consultas por linha | #concluida | E29 | Par terminal+NSU único entre tabelas, `hold` condicionado, listas sem consulta por linha (H23) |
-| E34 | Intenção confirmada sem pagamento na conta | #pendente | E29 | Intenção `SUCCEEDED` sem pagamento no `billing` achada e registrada uma única vez na conta, com trilha (H24) |
+| E34 | Intenção confirmada sem pagamento na conta | #em-andamento | E29 | Intenção `SUCCEEDED` sem pagamento no `billing` achada e registrada uma única vez na conta, com trilha (H24) |
 | E39 | Divergências ainda sem registro | #pendente | E31 | `Failed` sobre `SUCCEEDED`, o aprovado TEF contraditório a uma recusa e a M-3 da E24 gravados como divergência, com a resolução da E31 (H27) |
 | E40 | Intenções seguras depois de finais | #pendente | E31 | Intenção `SUCCEEDED`, `EXPIRED` ou `FAILED` com `held` resolvida com motivo e trilha, e o dinheiro que ela aponta com caminho (devolução ou registro) com aprovação (H27) |
 
@@ -2144,7 +2144,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E34 — Intenção confirmada sem pagamento na conta — #pendente
+## E34 — Intenção confirmada sem pagamento na conta — #em-andamento
 
 **Objetivo:** achar a intenção `SUCCEEDED` cujo pagamento não chegou à conta e levá-la à conta uma única vez, com trilha.
 
@@ -2183,7 +2183,12 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
+- Plano (sessão `/dev:etapa`, 2026-12-04; conferido no código):
+  - **Achado:** o `PaymentSucceededListener` falha de propósito no valor diferente e no pagamento já existente, e o outbox reenvia até abandonar em 24 h (ADR 0008); a intenção abandonada fica `SUCCEEDED` com o pedido `AWAITING_PAYMENT` para sempre. Nenhuma migração: a busca lê `billing.receipt_request` por `status` (tabela pequena) e a intenção pela `PaymentsApi.intents` em lote.
+  - **Fatia 1 (`ReceiptRequestService`):** o miolo do `confirm` vira `settle(receipt, amount, succeededAt)` com resultado (`RECORDED`, `UNALLOCATED`, `UNCHANGED`, `AMOUNT_MISMATCH`, `PAYMENT_EXISTS`, `SALE_MISSING`), com as recusas conferidas antes de qualquer escrita; o `confirm` do evento continua falhando nas recusas. Novo `recover(intent)` (`@Audited("billing.receipt-request.recover")`, transação própria): trava o pedido pela intenção, registra pelo mesmo caminho (turno da H4 ou "a alocar") e devolve a recusa sem lançar. Testes: `ReceiptRequestRecoveryTest` (intenção paga sem evento entregue → um `Payment` no turno guardado, trilha `recover`; sem turno → `UNALLOCATED`; o evento atrasado depois não duplica; a busca depois do evento não muda nada; valor diferente e pagamento já existente → recusa, nada lançado).
+  - **Fatia 2 (busca e job):** `ReceiptRequestStore.awaitingPayment(afterId, limit)`; `ReceiptRecoveries.run()` pagina os `AWAITING_PAYMENT`, lê as intenções em lote, recupera as `SUCCEEDED` há mais de `min-age` (padrão 10 min, para não correr com o evento), cada uma na sua transação, uma falha não para as outras; recusa nova (na memória do processo) vai ao log `WARN` com ids e código e a um alerta `notifications.integration-failure` para `billing.shifts.review`, só com contagem por código. `ReceiptRecoveryJob` (`billing-receipt-recovery`, `zeny.billing.receipt-recovery.interval` PT15M, adiado nos testes). Testes: o job pela `ReceiptRecoveries` (recupera, ignora as recentes e as `PENDING`, recusa alertada uma vez só).
+  - **Fatia 3 (docs):** `docs/modules/billing.md`, ARCHITECTURE §12.2 (D11) e §13 (tabela de jobs); sem mudança de contrato.
+  - **Riscos:** corrida evento × busca (o pedido travado decide, `UNCHANGED` para o segundo); deadlock (mesma ordem de travas do `confirm`); alerta repetido (memória do processo; reinício alerta de novo, custo aceito).
 - Commits: —
 - Revisão final: —
 - Critérios verificados: —
