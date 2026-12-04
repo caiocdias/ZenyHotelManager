@@ -17,6 +17,13 @@ object PaymentsAudit {
     const val RESOLVE_RECONCILIATION = "payments.reconciliation.resolve"
 
     /**
+     * A resolução (ciência com motivo) de uma divergência gravada (`confirmation_discrepancy` ou reporte com
+     * `DISCREPANCY`), ligada ao item da conciliação (E31 do M7; ator: quem a resolveu).
+     */
+    const val RECORDED_DISCREPANCY_RESOLUTION = "payments.recorded-discrepancy-resolution"
+    const val RESOLVE_RECORDED_DISCREPANCY = "payments.recorded-discrepancy.resolve"
+
+    /**
      * A resolução (confirmação ou encerramento) de uma intenção de venda segura (E29 do M7; ator: quem a resolveu, com
      * a aprovação se foi por token). As ações são as da aprovação de superior.
      */

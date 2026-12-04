@@ -245,6 +245,7 @@ class PaymentsAppendOnlyTablesConfiguration {
                 "payments.reconciliation_resolution",
                 "payments.held_intent_resolution",
                 "payments.held_card_authorization_resolution",
+                "payments.recorded_discrepancy_resolution",
             )
         }
 }

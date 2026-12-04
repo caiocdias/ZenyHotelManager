@@ -1,6 +1,6 @@
 # Roadmap — M7 Pagamentos integrados e fiscal
 
-> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-03 (H23: E29 dividida, E30 a E33 novas; E29 concluída; H24: E30 dividida, E34 nova; entrevista de decisões: D1 a D3, H25 e H26, E35 a E38 novas)
+> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-03 (H23: E29 dividida, E30 a E33 novas; E29 concluída; H24: E30 dividida, E34 nova; entrevista de decisões: D1 a D3, H25 e H26, E35 a E38 novas; H27: E31 dividida, E39 e E40 novas)
 >
 > Marco 7 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · anterior: [M6 — Operação diária e fechamento](roadmap-m6-operacao-fechamento.md) · próximo: [M8 — Restaurante, distribuição e inauguração](roadmap-m8-restaurante-distribuicao.md)
 >
@@ -98,6 +98,7 @@ Integrar os meios de pagamento e a emissão fiscal ao servidor: cobrança Pix co
 | H24 | **Decidida na execução da E30 em 2026-12-03 (sessão `/dev:etapa`), opção recomendada:** a E30 foi **dividida**. A E30 fica com as **pré-autorizações Smart POS seguras** (`terminal_authorization.held_reason`, inclusive com captura ou liberação pendente e a vencida cuja liberação travou), resolvidas no `payments` com a prova da conciliação e uma consulta nova ao adquirente, como a E29; a etapa nova **E34** fica com a **intenção `SUCCEEDED` sem pagamento na conta** (D11 da E05: evento abandonado no outbox ou recusado pelo `billing`), que é do `billing` e não compartilha mecanismo com a primeira. O gate E12 passa a depender também da E34. Motivo: a conferência no código mostrou cerca de três fatias só nas pré-autorizações (recusas e encerramento; confirmação e captura; contrato e docs) e mais uma ou duas no `billing` (busca dos pedidos de recebimento parados com a intenção paga, registro único, trilha e job), acima do que cabe numa sessão com uma revisão final. Alternativa descartada: E30 inteira, com um diff que cruza `payments` e `billing` sem relação entre as partes. | Só muda a organização; revisável pelo usuário. | E30, E34, E12 |
 | H25 | **Decidida pelo usuário em 2026-12-03** (entrevista de decisões, opção recomendada): cada adaptador real foi **dividido** entre o código e a homologação. E09 (Itaú), E10 (Mercado Pago Point) e E11 (NFS-e Nacional) passam a `#pendente`, com os testes de contrato a partir da documentação oficial; a etapa nova **E35** fica com a NFC-e na SEFAZ-MG (a emissão direta da ADR 0027 tem dois destinos); as etapas novas **E36**, **E37** e **E38** ficam com as homologações, `#bloqueada` até as credenciais. O gate E12 passa a depender das três homologações. Alternativas descartadas: etapas inteiras já `#pendente` (fechariam bloqueadas no critério de homologação); manter tudo bloqueado até as credenciais. | Só muda a organização. | E09, E10, E11, E35, E36, E37, E38, E12 |
 | H26 | **Ratificadas pelo usuário em 2026-12-03, em bloco** (entrevista de decisões, opção recomendada): as decisões tomadas pelo orquestrador por delegação (H10 a H13, H15, H17 a H24) e as "Decisões para o usuário" dos handoffs da E01 à E30 ficam aceitas pelo usuário. Qualquer uma pode ser reaberta por um ADR novo. Na mesma entrevista, a **H11 b** foi confirmada: sem `cobv` na v1. | Nenhum. | — |
+| H27 | **Decidida na execução da E31 em 2026-12-03 (sessão `/dev:etapa` não interativa), opção recomendada:** a E31 foi **dividida em três**. A E31 fica com as **divergências já gravadas** (`confirmation_discrepancy` de todos os tipos, `card_authorization_report` e `tef_refund_report` com `outcome = DISCREPANCY`): listadas com o item da conciliação que as cobre (pela intenção, pela venda, pelo `endToEndId`, pela nossa referência ou pelo NSU) e resolvidas por ciência com motivo e trilha numa tabela *append-only* nova, sem tocar o registro original. As etapas novas: **E39** (as situações que hoje **não gravam** divergência: `Failed` sobre `SUCCEEDED` dá `Unchanged`, o aprovado TEF contraditório a uma recusa do mesmo NSU dá `409` sem rastro, a M-3 da E24 vira `UNKNOWN_OUTCOME`), que exige valor novo de enum no banco; **E40** (intenções seguras depois de finais, com o caminho do dinheiro por devolução ou registro com aprovação). O gate E12 passa a depender também da E39 e da E40. Motivo: recontada pelo código, a E31 somava cerca de seis fatias (listagem e ligação; resolução e contrato; três lacunas de gravação; intenção final segura com devolução ou registro e aprovação), acima do que cabe numa sessão com uma revisão final (mesma razão da H9 à H24). Alternativa descartada: E31 inteira, com um diff que mistura ciência, gravação nova e movimento de dinheiro. | Só muda a organização; revisável pelo usuário. | E31, E39, E40, E12 |
 | D1 | Q-05: qual PSP Pix. **Decidida pelo usuário em 2026-12-03: Itaú** (banco atual do hotel, API Pix padrão BCB). Descartadas: Efí Bank (recomendada pela sandbox, mas exigiria conta nova) e Mercado Pago (Pix fora do padrão BCB). | Credenciais de sandbox pendentes (E36). | E09, E36 |
 | D2 | Q-05 e Q-13: adquirente e modo de cartão. **Decidida pelo usuário em 2026-12-03 (opção recomendada): Smart POS Mercado Pago Point**; nenhum cliente integra biblioteca TEF (o reporte TEF do servidor continua disponível). Descartadas: TEF com PinPad (biblioteca nativa no desktop Compose e homologação da automação), outro Smart POS (conferência da API do zero) e os dois modos (homologação dobrada). | Captura manual depende de ativação comercial (E10, E37). | E10, E37 |
 | D3 | Q-05, Q-02 e Q-03: middleware fiscal, regime tributário, município (emissor nacional ou próprio, ISS, taxa de turismo). **Decidida pelo usuário em 2026-12-03 em parte:** emissão **direta, sem middleware** (pedido de opção gratuita; ADR 0027): NFS-e pelo Emissor Nacional e NFC-e na SEFAZ-MG; município Governador Valadares/MG; regime e ISS **a confirmar com o contador**; Q-04 no padrão (NFC-e agrupada no check-out, café na NFS-e), a validar com o contador na E38. Descartados: Focus NFe, PlugNotas, NFE.io (mensalidade) e só a NFS-e direta. | Sem regime, certificado e credenciamento não há homologação nem validação do arredondamento (RN-02). | E11, E35, E38 |
@@ -217,10 +218,12 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E05 | Conciliação de pagamentos | #concluida | E02, E03, E18, E22 | Transações do provedor (porta ou extrato CSV) × pagamentos, com divergências destacadas, TEF conferido e resolução manual (H22) |
 | E29 | Resolução das intenções seguras de venda | #concluida | E05 | Intenção segura Pix ou Smart POS confirmada com a prova da conciliação ou encerrada, com aprovação, motivo e trilha, e liberada na conta (H22, H23) |
 | E30 | Pré-autorizações seguras | #concluida | E29 | Pré-autorização Smart POS segura (inclusive com captura ou liberação pendente) confirmada, capturada ou encerrada com a prova da conciliação e a consulta ao adquirente (H23, H24) |
-| E31 | Divergências gravadas ligadas à conciliação | #pendente | E29 | Cada divergência gravada desde a E01 ligada ao item da conciliação, com resolução por motivo e trilha, sem alterar o registro original (H23) |
+| E31 | Divergências gravadas ligadas à conciliação | #concluida | E29 | As divergências já gravadas (`confirmation_discrepancy`, `card_authorization_report` e `tef_refund_report` com `DISCREPANCY`) ligadas ao item da conciliação, com resolução por motivo e trilha, sem alterar o registro original (H23, H27) |
 | E32 | Pedidos parados e reembolso manual com prova da recusa | #pendente | E29 | Saída para `AWAITING_REFUND` e `AWAITING_PAYMENT` parados e reembolso manual com a prova da recusa do provedor (H23) |
 | E33 | Corridas, trava do `hold` e consultas por linha | #pendente | E29 | Par terminal+NSU único entre tabelas, `hold` condicionado, listas sem consulta por linha (H23) |
 | E34 | Intenção confirmada sem pagamento na conta | #pendente | E29 | Intenção `SUCCEEDED` sem pagamento no `billing` achada e registrada uma única vez na conta, com trilha (H24) |
+| E39 | Divergências ainda sem registro | #pendente | E31 | `Failed` sobre `SUCCEEDED`, o aprovado TEF contraditório a uma recusa e a M-3 da E24 gravados como divergência, com a resolução da E31 (H27) |
+| E40 | Intenções seguras depois de finais | #pendente | E31 | Intenção `SUCCEEDED`, `EXPIRED` ou `FAILED` com `held` resolvida com motivo e trilha, e o dinheiro que ela aponta com caminho (devolução ou registro) com aprovação (H27) |
 
 **Fiscal**
 
@@ -246,7 +249,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
-| E12 | Gate do marco M7 | #pendente | E04, E05, E13, E20, E27, E28, E29, E30, E31, E32, E33, E34, E36, E37, E38 | Definição global de pronto verificada ponta a ponta em homologação |
+| E12 | Gate do marco M7 | #pendente | E04, E05, E13, E20, E27, E28, E29, E30, E31, E32, E33, E34, E36, E37, E38, E39, E40 | Definição global de pronto verificada ponta a ponta em homologação |
 
 ---
 
@@ -1976,26 +1979,25 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E31 — Divergências gravadas ligadas à conciliação — #pendente
+## E31 — Divergências gravadas ligadas à conciliação — #concluida
 
-**Objetivo:** ligar cada divergência gravada desde a E01 ao item da conciliação da E05 que a achou e dar a ela uma resolução com motivo e trilha, sem alterar o registro original (RN-03).
+**Objetivo:** ligar cada divergência já gravada desde a E01 ao item da conciliação da E05 que a cobre e dar a ela uma resolução com motivo e trilha, sem alterar o registro original (RN-03).
 
-**Por que agora:** nasceu da divisão da E29 (H23). Hoje essas divergências ficam em tabelas próprias, sem tela e sem resolução.
+**Por que agora:** nasceu da divisão da E29 (H23) e da E31 (H27). Hoje essas divergências ficam em tabelas próprias, sem tela e sem resolução.
 
 **Dependências:** E29.
 
 **Escopo:**
 
-- `ConfirmationDiscrepancy` (deduplicação, `Failed` sobre `SUCCEEDED`, E01), `PAID_AFTER_EXPIRY` (E02, E15), `CARD_APPROVED_AFTER_FINAL` (E03, E19, E26), o aprovado contraditório a uma recusa (E03), `card_authorization_report` e `tef_refund_report` com `DISCREPANCY` (E19, E23, E25), a M-3 da E24; ligadas ao item da conciliação pelo `provider_our_reference` (txid ou `external_reference`).
-- Intenções seguras depois de finais (`SUCCEEDED`, `EXPIRED` ou `FAILED` com `held`: segundo pagamento na order, order `refunded` sem devolução nossa, E18 e E24).
+- `payments.confirmation_discrepancy` (todos os tipos: `AMOUNT_MISMATCH`, `PAID_AFTER_EXPIRY`, `PAID_AFTER_FAILURE`, `DIFFERENT_END_TO_END_ID`, `DUPLICATE_END_TO_END_ID`, `REFUNDED_AFTER_FAILURE`, `NOT_DONE_AFTER_SUCCESS`, `CARD_APPROVED_AFTER_FINAL`), `payments.card_authorization_report` e `payments.tef_refund_report` com `outcome = DISCREPANCY`.
+- Ligação ao item da conciliação pela intenção, pela venda de cartão, pelo `endToEndId` observado, pela nossa referência (`provider_our_reference`: txid, `external_reference` ou `terminal_ref`) ou pelo NSU; listagem com a ligação e a resolução; resolução como ciência com motivo, só com a ligação, numa tabela *append-only* nova.
 
-**Fora de escopo:** intenções seguras `PENDING` (E29); pré-autorizações seguras (E30); pedidos parados (E32).
+**Fora de escopo:** intenções seguras `PENDING` (E29); pré-autorizações seguras (E30); pedidos parados (E32); as situações que ainda não gravam divergência (E39); intenções seguras depois de finais e o caminho do dinheiro delas (E40).
 
 **Critérios de aceite:**
 
-- [ ] Cada divergência gravada listada no escopo aparece ligada à conciliação e tem resolução com motivo e trilha, sem alterar o registro original (testes).
-- [ ] A intenção segura depois de final tem resolução com motivo e trilha, e o dinheiro que ela aponta tem caminho (devolução ou registro) com aprovação (testes).
-- [ ] Build, testes e verificação do contrato oficiais passam.
+- [x] Cada divergência gravada listada no escopo aparece ligada à conciliação e tem resolução com motivo e trilha, sem alterar o registro original (testes).
+- [x] Build, testes e verificação do contrato oficiais passam.
 
 **Validação obrigatória:**
 
@@ -2016,14 +2018,18 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
-
----
+- Plano (sessão `/dev:etapa`, 2026-12-03):
+  - **Fatia 1 — leitura e ligação (`payments`):** `application/RecordedDiscrepancies.kt` (fonte `CONFIRMATION`/`CARD_AUTHORIZATION_REPORT`/`TEF_REFUND_REPORT`, visão, porta `RecordedDiscrepancyStore`, serviço com `payments.reconciliation.manage`), `infrastructure/RecordedDiscrepancyPersistence.kt` (união das três tabelas por SQL, cursor pelo id UUIDv7, filtro `resolved`, item ligado mais recente por `LATERAL`: intenção, venda de cartão, `endToEndId` observado, nossa referência da intenção ou do terminal, NSU ou id do pagamento do cartão), migração `payments/V2026_12_03_1400__create_recorded_discrepancy_resolutions.sql` (tabela *append-only* `recorded_discrepancy_resolution`, uma por fonte + id, `REVOKE`, índices de ligação no `reconciliation_item`), `PaymentsPersistence` (lista *append-only*).
+  - **Fatia 2 — resolução e contrato:** `POST /api/v1/payments/recorded-discrepancies/{source}/{id}/resolution` (ciência com motivo 3..500 sem PAN, item ligado gravado pelo servidor; sem ligação: `422 RECORDED_DISCREPANCY_NOT_RECONCILED`; inexistente: `404 RECORDED_DISCREPANCY_NOT_FOUND`; já resolvida ou corrida: `409 RECORDED_DISCREPANCY_ALREADY_RESOLVED`), trilha `payments.recorded-discrepancy.resolve` com o motivo, `GET /api/v1/payments/recorded-discrepancies`, `api/openapi.yaml`, `docs/modules/payments.md` e ARCHITECTURE §12.2.
+  - **Testes:** `RecordedDiscrepancyTest` (cada fonte listada com o item ligado e resolvida; registro original igual antes e depois; trilha; `422`/`404`/`409`/`400`; corrida), `RecordedDiscrepancyMigrationTest` (*append-only*, `REVOKE`).
+  - **Riscos:** migração (só aditiva, acima da maior da `main`), concorrência (índice único), PAN no motivo, consulta por linha (a ligação sai na mesma consulta).
+- **Estado em 2026-12-03:** `#concluida` (sessão `/dev:etapa` não interativa, uma etapa); a E31 original foi dividida (H27: E39 e E40 novas).
+- Commits: `08369e8` (plano e H27), `db3ce56` (migração `payments/V2026_12_03_1400`, `RecordedDiscrepancies`, persistência, controller, contrato, docs), `06074b4` (campo `cardAuthorizationId` na lista do teste de PAN), `17cb588` e `903925a` (correções da revisão).
+- Revisão final (`dev:revisor`): aprovado com notas, 0 Crítico, 1 Importante (testes não isolavam os ramos da ligação nem cobriam cartão, devolução e Smart POS) e 1 Menor (preferir a chave da observação à intenção), ambos corrigidos com teste e mutação conferida; sem re-revisão (sem Crítico).
+- Critérios verificados: (1) `RecordedDiscrepancyTest` (7 testes: as três fontes listadas, ligadas e resolvidas com o registro original igual e a trilha `payments.recorded-discrepancy.resolve`; um ramo da ligação por teste: `endToEndId`, nossa referência, intenção da devolução, venda de cartão, id do pagamento e `terminal_ref`, e a preferência pela chave da observação; `422`/`404`/`409`/`400`/`403`, corrida e *append-only*); (2) gate `./gradlew build` no `903925a`: BUILD SUCCESSFUL in 41m 43s, 6541 testes, 0 falhas; `check-api-breaking.sh main` sem `ERR`; `checa_testes.py`: limpo. O primeiro gate (`06074b4` antes da correção) achou só o `PaymentsApiTest` (campo `card*` novo).
+- Dívida: nenhuma aberta da revisão. Custos aceitos em ARCHITECTURE §12.2 "Divergências gravadas (M7 E31)": ligação por NSU sem adquirente, lista calcula a ligação antes de paginar, ligação pela intenção é ciência e não prova.
+- Decisões para o usuário (tomadas pela opção recomendada, revisáveis): **H27** (divisão em E31, E39 e E40); **resolução só com item ligado** (`422 RECORDED_DISCREPANCY_NOT_RECONCILED`; alternativa: resolver sem conciliação); **item de qualquer execução, também extrato** (é ciência; a prova de dinheiro segue só `PROVIDER`); **permissão `payments.reconciliation.manage`, sem aprovação nem `Idempotency-Key`** (como a E05, porque não move estado nem dinheiro).
+- Notas para a próxima etapa: **E39** grava as divergências que faltam e elas já aparecem na lista da E31 se usarem `confirmation_discrepancy` (tipo novo: lista do `@Schema` de `kind` e `CHECK`); **E40** move dinheiro: prova `PROVIDER` e aprovação, como a E29. Maior migração da branch: `payments/V2026_12_03_1400__create_recorded_discrepancy_resolutions.sql`. Fluxo da sessão: a worktree da branch estava com o índice da E29 (sem trabalho próprio) e foi sincronizada com `reset --hard` antes de começar.
 
 ## E32 — Pedidos parados e reembolso manual com prova da recusa — #pendente
 
@@ -2163,6 +2169,105 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 **Riscos e mitigação:**
 
 - O evento que chega atrasado e o registro pela busca no mesmo pedido: o pedido travado e `RECORDED` uma vez só, como o ouvinte já faz.
+
+**Evidências e handoff:**
+
+- Plano: —
+- Commits: —
+- Revisão final: —
+- Critérios verificados: —
+- Decisões para o usuário: —
+- Notas para a próxima etapa: —
+
+---
+
+## E39 — Divergências ainda sem registro — #pendente
+
+**Objetivo:** gravar como divergência as situações que hoje passam sem rastro além do log ou de uma recusa, para a conciliação e a resolução da E31 as verem.
+
+**Por que agora:** nasceu da divisão da E31 (H27).
+
+**Dependências:** E31.
+
+**Escopo:**
+
+- `Failed` do provedor sobre intenção `SUCCEEDED` (hoje `Unchanged`, nota "E05" da E01).
+- O aprovado TEF contraditório a uma recusa do mesmo NSU (hoje `409` sem rastro além da linha `DECLINED`, c2 da E03).
+- A M-3 da E24: a intenção `EXPIRED` aprovada tarde e reembolsada no terminal antes de a verificação ver a aprovação (hoje `UNKNOWN_OUTCOME`, sem `CARD_APPROVED_AFTER_FINAL`).
+- Conferir a deduplicação das divergências repetidas (nota "E05" da E01).
+
+**Fora de escopo:** a resolução (E31); intenções seguras depois de finais (E40).
+
+**Critérios de aceite:**
+
+- [ ] Cada situação do escopo grava uma divergência uma única vez, listada e resolvível pela E31 (testes).
+- [ ] Valor novo de enum no banco com o custo de rollback registrado (a `api` anterior não o lê) ou evitado.
+- [ ] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- Leia o handoff da E31 e as notas "E05" dos handoffs da E01, E03 e E24.
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Valor novo de enum gravado quebra o rollback da `api` (`valueOf`): migração aditiva e custo registrado, como nas etapas anteriores.
+
+**Evidências e handoff:**
+
+- Plano: —
+- Commits: —
+- Revisão final: —
+- Critérios verificados: —
+- Decisões para o usuário: —
+- Notas para a próxima etapa: —
+
+---
+
+## E40 — Intenções seguras depois de finais — #pendente
+
+**Objetivo:** dar resolução com motivo e trilha à intenção que segue segura depois de final e dar caminho, com aprovação, ao dinheiro que ela aponta.
+
+**Por que agora:** nasceu da divisão da E31 (H27).
+
+**Dependências:** E31.
+
+**Escopo:**
+
+- Intenções `SUCCEEDED`, `EXPIRED` ou `FAILED` com `held` (segundo pagamento na order, order `refunded` sem devolução nossa, E18 e E24; a `FAILED` encerrada pela E29 com dinheiro sem dono e a `MISMATCH` Smart POS com pagamento aprovado de outro valor, dívida da E29).
+- A lista "`FAILED` com `held`" exclui as intenções com resolução da E29 que já foram tratadas.
+
+**Fora de escopo:** intenções seguras `PENDING` (E29); divergências gravadas (E31, E39).
+
+**Critérios de aceite:**
+
+- [ ] A intenção segura depois de final tem resolução com motivo e trilha, e o dinheiro que ela aponta tem caminho (devolução ou registro) com aprovação (testes).
+- [ ] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- Leia os handoffs da E29 (notas para a E31) e da E31, e as notas "E05" dos handoffs da E18 e da E24.
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Devolver ou registrar dinheiro sem prova: só com a prova da conciliação e aprovação de superior, como a E29.
 
 **Evidências e handoff:**
 
