@@ -172,6 +172,15 @@ interface ReceiptRequestStore {
         limit: Int,
     ): List<ReceiptRequest>
 
+    /**
+     * Os pedidos de qualquer conta que ainda aguardam o pagamento (`AWAITING_PAYMENT`), em ordem de registro (id
+     * UUIDv7), depois de [afterId], sem trava: a busca das intenções pagas sem pagamento na conta (M7 E34).
+     */
+    fun awaitingPayment(
+        afterId: UUID?,
+        limit: Int,
+    ): List<ReceiptRequest>
+
     /** Grava a situação, a confirmação e o pagamento do pedido lido com [forUpdate] e avança a versão. */
     fun save(request: ReceiptRequest)
 }

@@ -371,11 +371,8 @@ class ReceiptRequestService(
      * Registra o pagamento confirmado pelo [event] (D4, H4; chamado pelo [PaymentSucceededListener], na transação dele,
      * como o sistema). Sem pedido da intenção: o recebimento manual, já registrado na transação que o confirmou, é
      * ignorado; sem pagamento, é anomalia e falha (a publicação fica `FAILED`, visível no outbox). Com pedido, travado
-     * antes de tudo: se já não aguarda o pagamento (reentrega, ou já alocado), nada muda; o valor do evento precisa
-     * ser o do pedido (diferente, falha sem registrar). O turno é o guardado no pedido, se ainda aberto, senão o turno
-     * aberto de quem pediu, ambos travados; depois a conta. Com turno e conta aberta, o `Payment` nasce em nome de
-     * quem pediu, com a data operacional travada, e o pedido fica `RECORDED`; sem turno, ou com a conta encerrada, o
-     * pedido fica `UNALLOCATED` ("a alocar") com o instante da confirmação, e nenhum turno fechado muda.
+     * antes de tudo, vai ao [settle]; as recusas dele (valor diferente do pedido, pagamento da intenção já existente,
+     * cartão sem venda gravada) falham sem registrar nada, para a publicação ficar `FAILED`.
      */
     @Audited(BillingAudit.CONFIRM_RECEIPT)
     @Transactional
@@ -389,29 +386,79 @@ class ReceiptRequestService(
             audit.noChanges()
             return
         }
-        if (!receipt.awaitingPayment) {
-            audit.noChanges()
-            return
+        val outcome = settle(receipt, event.amount, event.succeededAt)
+        check(!outcome.refused) {
+            "Intenção de pagamento ${event.intentId} do pedido ${receipt.id} não registrada: ${outcome.name}"
         }
-        check(event.amount == receipt.amount) {
-            "Intenção de pagamento ${event.intentId} confirmada com valor diferente do pedido ${receipt.id}"
+    }
+
+    /**
+     * Registra na conta a intenção [intent], já `SUCCEEDED` no `payments`, cujo pedido ainda aguarda o pagamento (M7
+     * E34, D11 da E05: o `PaymentSucceeded` abandonado no outbox ou recusado pelo `billing`). Chamado pela
+     * [ReceiptRecoveries], como o sistema, numa transação por intenção. Trava o pedido da intenção e segue o mesmo
+     * [settle] do evento (turno da H4 ou "a alocar"), com a trilha `billing.receipt-request.recover`; o pedido que
+     * já não aguarda (o evento chegou antes) não muda. As recusas não lançam nem falham: voltam a quem chamou, que as
+     * aponta.
+     */
+    @Audited(BillingAudit.RECOVER_RECEIPT)
+    @Transactional
+    fun recover(intent: PaymentIntentSummary): ReceiptRecovery {
+        check(intent.status == PaymentIntentStatus.SUCCEEDED) { "Intenção ${intent.id} ainda não confirmada" }
+        val succeededAt = checkNotNull(intent.succeededAt) { "Intenção ${intent.id} confirmada sem instante" }
+        val receipt = receipts.forUpdateByIntent(intent.id.value)
+        if (receipt == null) {
+            audit.noChanges()
+            return ReceiptRecovery.UNCHANGED
+        }
+        return settle(receipt, intent.amount, succeededAt)
+    }
+
+    /**
+     * O registro do pagamento confirmado da intenção do [receipt] travado, de [amount], em [succeededAt]: se o pedido
+     * já não aguarda o pagamento (reentrega, já alocado ou já registrado pela busca), nada muda. As recusas são
+     * conferidas antes de qualquer escrita: o valor precisa ser o do pedido, a intenção não pode ter pagamento sem o
+     * pedido registrado e o cartão precisa da venda aprovada gravada. O turno é o guardado no pedido, se ainda aberto,
+     * senão o turno aberto de quem pediu, ambos travados; depois a conta. Com turno e conta aberta, o `Payment` nasce
+     * em nome de quem pediu, com a data operacional travada, e o pedido fica `RECORDED`; sem turno, ou com a conta
+     * encerrada, o pedido fica `UNALLOCATED` ("a alocar") com o instante da confirmação, e nenhum turno fechado muda.
+     */
+    private fun settle(
+        receipt: ReceiptRequest,
+        amount: Money,
+        succeededAt: Instant,
+    ): ReceiptRecovery {
+        val refusal =
+            when {
+                !receipt.awaitingPayment -> ReceiptRecovery.UNCHANGED
+                amount != receipt.amount -> ReceiptRecovery.AMOUNT_MISMATCH
+                ledger.existsForIntent(receipt.paymentIntentId) -> ReceiptRecovery.PAYMENT_EXISTS
+                receipt.isCard && recordedSale(receipt.paymentIntentId) == null -> ReceiptRecovery.SALE_MISSING
+                else -> null
+            }
+        if (refusal != null) {
+            audit.noChanges()
+            return refusal
         }
         audit.track(BillingAudit.RECEIPT_REQUEST, receipt.id.value) { receipt.auditState() }
-        val confirmedAt = event.succeededAt.truncatedTo(ChronoUnit.MICROS)
+        val confirmedAt = succeededAt.truncatedTo(ChronoUnit.MICROS)
         // A ordem das travas: pedido, turno, conta e data operacional (no carimbo).
         val shift =
             cashier.shiftForUpdate(receipt.requestedShiftId)?.takeIf { it.status == CashierShiftStatus.OPEN }
                 ?: cashier.openShiftOfForUpdate(receipt.requestedBy)
         val folio = checkNotNull(store.folioForUpdate(receipt.folioId)) { "Conta ${receipt.folioId} ausente" }
-        if (shift == null || folio.status != FolioStatus.OPEN) {
-            receipt.markUnallocated(confirmedAt)
-        } else {
-            val stamp = operations.stamp().copy(postedBy = receipt.requestedBy)
-            val payment = record(Payment.receive(folio, draftOf(receipt), shift, receipt.paymentIntentId, stamp))
-            receipt.markRecorded(payment.id, confirmedAt)
-            store.markChanged(folio)
-        }
+        val outcome =
+            if (shift == null || folio.status != FolioStatus.OPEN) {
+                receipt.markUnallocated(confirmedAt)
+                ReceiptRecovery.UNALLOCATED
+            } else {
+                val stamp = operations.stamp().copy(postedBy = receipt.requestedBy)
+                val payment = record(Payment.receive(folio, draftOf(receipt), shift, receipt.paymentIntentId, stamp))
+                receipt.markRecorded(payment.id, confirmedAt)
+                store.markChanged(folio)
+                ReceiptRecovery.RECORDED
+            }
         receipts.save(receipt)
+        return outcome
     }
 
     /**

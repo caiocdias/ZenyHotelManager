@@ -82,6 +82,24 @@ class JdbcReceiptRequests(
             .query { rs, _ -> rs.request() }
             .list()
 
+    override fun awaitingPayment(
+        afterId: UUID?,
+        limit: Int,
+    ): List<ReceiptRequest> =
+        jdbc
+            .sql(
+                """
+                SELECT * FROM billing.receipt_request
+                WHERE status = 'AWAITING_PAYMENT'
+                  AND (CAST(:afterId AS uuid) IS NULL OR id > CAST(:afterId AS uuid))
+                ORDER BY id
+                LIMIT :limit
+                """.trimIndent(),
+            ).param("afterId", afterId)
+            .param("limit", limit)
+            .query { rs, _ -> rs.request() }
+            .list()
+
     override fun save(request: ReceiptRequest) {
         val updated =
             jdbc

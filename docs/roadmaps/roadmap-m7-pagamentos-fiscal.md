@@ -1,6 +1,6 @@
 # Roadmap — M7 Pagamentos integrados e fiscal
 
-> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-03 (H23: E29 dividida, E30 a E33 novas; E29 concluída; H24: E30 dividida, E34 nova; entrevista de decisões: D1 a D3, H25 e H26, E35 a E38 novas; H27: E31 dividida, E39 e E40 novas)
+> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-04 (E34 concluída; H23: E29 dividida, E30 a E33 novas; E29 concluída; H24: E30 dividida, E34 nova; entrevista de decisões: D1 a D3, H25 e H26, E35 a E38 novas; H27: E31 dividida, E39 e E40 novas)
 >
 > Marco 7 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · anterior: [M6 — Operação diária e fechamento](roadmap-m6-operacao-fechamento.md) · próximo: [M8 — Restaurante, distribuição e inauguração](roadmap-m8-restaurante-distribuicao.md)
 >
@@ -221,7 +221,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E31 | Divergências gravadas ligadas à conciliação | #concluida | E29 | As divergências já gravadas (`confirmation_discrepancy`, `card_authorization_report` e `tef_refund_report` com `DISCREPANCY`) ligadas ao item da conciliação, com resolução por motivo e trilha, sem alterar o registro original (H23, H27) |
 | E32 | Pedidos parados e reembolso manual com prova da recusa | #concluida | E29 | Saída para `AWAITING_REFUND` e `AWAITING_PAYMENT` parados e reembolso manual com a prova da recusa do provedor (H23) |
 | E33 | Corridas, trava do `hold` e consultas por linha | #concluida | E29 | Par terminal+NSU único entre tabelas, `hold` condicionado, listas sem consulta por linha (H23) |
-| E34 | Intenção confirmada sem pagamento na conta | #pendente | E29 | Intenção `SUCCEEDED` sem pagamento no `billing` achada e registrada uma única vez na conta, com trilha (H24) |
+| E34 | Intenção confirmada sem pagamento na conta | #concluida | E29 | Intenção `SUCCEEDED` sem pagamento no `billing` achada e registrada uma única vez na conta, com trilha (H24) |
 | E39 | Divergências ainda sem registro | #pendente | E31 | `Failed` sobre `SUCCEEDED`, o aprovado TEF contraditório a uma recusa e a M-3 da E24 gravados como divergência, com a resolução da E31 (H27) |
 | E40 | Intenções seguras depois de finais | #pendente | E31 | Intenção `SUCCEEDED`, `EXPIRED` ou `FAILED` com `held` resolvida com motivo e trilha, e o dinheiro que ela aponta com caminho (devolução ou registro) com aprovação (H27) |
 
@@ -2144,7 +2144,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E34 — Intenção confirmada sem pagamento na conta — #pendente
+## E34 — Intenção confirmada sem pagamento na conta — #concluida
 
 **Objetivo:** achar a intenção `SUCCEEDED` cujo pagamento não chegou à conta e levá-la à conta uma única vez, com trilha.
 
@@ -2161,8 +2161,8 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Critérios de aceite:**
 
-- [ ] A intenção `SUCCEEDED` sem pagamento na conta é apontada e registrada uma única vez, com trilha (testes).
-- [ ] Build, testes e verificação do contrato oficiais passam.
+- [x] A intenção `SUCCEEDED` sem pagamento na conta é apontada e registrada uma única vez, com trilha (testes).
+- [x] Build, testes e verificação do contrato oficiais passam.
 
 **Validação obrigatória:**
 
@@ -2183,12 +2183,18 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- Plano (sessão `/dev:etapa`, 2026-12-04; conferido no código):
+  - **Achado:** o `PaymentSucceededListener` falha de propósito no valor diferente e no pagamento já existente, e o outbox reenvia até abandonar em 24 h (ADR 0008); a intenção abandonada fica `SUCCEEDED` com o pedido `AWAITING_PAYMENT` para sempre. Nenhuma migração: a busca lê `billing.receipt_request` por `status` (tabela pequena) e a intenção pela `PaymentsApi.intents` em lote.
+  - **Fatia 1 (`ReceiptRequestService`):** o miolo do `confirm` vira `settle(receipt, amount, succeededAt)` com resultado (`RECORDED`, `UNALLOCATED`, `UNCHANGED`, `AMOUNT_MISMATCH`, `PAYMENT_EXISTS`, `SALE_MISSING`), com as recusas conferidas antes de qualquer escrita; o `confirm` do evento continua falhando nas recusas. Novo `recover(intent)` (`@Audited("billing.receipt-request.recover")`, transação própria): trava o pedido pela intenção, registra pelo mesmo caminho (turno da H4 ou "a alocar") e devolve a recusa sem lançar. Testes: `ReceiptRequestRecoveryTest` (intenção paga sem evento entregue → um `Payment` no turno guardado, trilha `recover`; sem turno → `UNALLOCATED`; o evento atrasado depois não duplica; a busca depois do evento não muda nada; valor diferente e pagamento já existente → recusa, nada lançado).
+  - **Fatia 2 (busca e job):** `ReceiptRequestStore.awaitingPayment(afterId, limit)`; `ReceiptRecoveries.run()` pagina os `AWAITING_PAYMENT`, lê as intenções em lote, recupera as `SUCCEEDED` há mais de `min-age` (padrão 10 min, para não correr com o evento), cada uma na sua transação, uma falha não para as outras; recusa nova (na memória do processo) vai ao log `WARN` com ids e código e a um alerta `notifications.integration-failure` para `billing.shifts.review`, só com contagem por código. `ReceiptRecoveryJob` (`billing-receipt-recovery`, `zeny.billing.receipt-recovery.interval` PT15M, adiado nos testes). Testes: o job pela `ReceiptRecoveries` (recupera, ignora as recentes e as `PENDING`, recusa alertada uma vez só).
+  - **Fatia 3 (docs):** `docs/modules/billing.md`, ARCHITECTURE §12.2 (D11) e §13 (tabela de jobs); sem mudança de contrato.
+  - **Riscos:** corrida evento × busca (o pedido travado decide, `UNCHANGED` para o segundo); deadlock (mesma ordem de travas do `confirm`); alerta repetido (memória do processo; reinício alerta de novo, custo aceito).
+- Commits: `49556345` (plano), `6ca9ecf4` (`ReceiptRequestService.settle`/`recover`, `ReceiptRecoveries`, `ReceiptRecoveryJob`, `ReceiptRequestStore.awaitingPayment`, docs), `b8a94bba` (correções da revisão).
+- Revisão final (`dev:revisor`, uma rodada): **aprovado com notas**, 0 Crítico, 1 Importante (o teste gravava `succeeded_at` pelo `now()` do banco e o corte usa o `MutableClock` parado do contexto: instável conforme a idade do contexto) corrigido em `b8a94bba`; Menor 1 (a recusa alertada era esquecida quando o `recover` dela falhava numa rodada e alertava de novo) corrigido; Menor 2 virou dívida.
+- Critérios verificados: (1) `ReceiptRequestRecoveryTest`: intenção paga sem evento registrada uma vez no turno guardado, com a trilha `billing.receipt-request.recover` e sem `confirm`; o evento atrasado e uma nova busca não duplicam; sem turno → `UNALLOCATED`; `PENDING`, paga há 1 min e já registrada pelo evento intocadas; valor diferente → `AMOUNT_MISMATCH` sem lançar; pagamento já existente → recusa sem lançar, alertada a `billing.shifts.review` uma vez só; `ReceiptRequestConfirmationTest` e os 111 testes `*Receipt*`/`*Capture*`/`*Deposit*` do `billing` sem edição. (2) Gate em `6ca9ecf4`: `./gradlew build` BUILD SUCCESSFUL in 29m 10s, 6566 testes, 0 falhas; `check-api-breaking.sh main`: sem `ERR`; `checa_testes.py --base 47ef9102`: limpo. Gate pós-correção em `b8a94bba`: BUILD SUCCESSFUL in 28m 10s, 6566 testes, 0 falhas; `check-api-breaking.sh main`: sem `ERR`; `checa_testes.py`: limpo.
+- Dívida: (Menor 2 da revisão) a busca relê a cada 15 min todo `AWAITING_PAYMENT`, inclusive os mortos (intenção vencida ou recusada, que o E32 deixou sem mudar de situação) e consulta as intenções deles; sem erro funcional, custo que cresce com os anos. Saída futura: índice parcial ou corte por idade (migração aditiva). O alerta repete a cada reinício do processo (memória, sem tabela).
+- Decisões para o usuário (opção recomendada, revisáveis): **busca por job no `billing`** (`billing-receipt-recovery`, 15 min, `min-age` 10 min), não no fechamento do dia nem por endpoint; **alerta a `billing.shifts.review`** (quem confere o turno), `notifications.integration-failure`, só com a contagem por código; **sem migração** (lembrança do alerta em memória); **recusas conferidas antes de escrever também no `confirm`**: o pagamento já existente e o cartão sem venda, que antes passavam no caminho "a alocar", agora falham também ali (mais estrito, documentado em `docs/modules/billing.md`); a recusa não tem saída automática (devolução pelo provedor ou acerto manual).
+- Notas para a próxima etapa: sem migração nova; a maior da branch segue `payments/V2026_12_03_1400`. O gate de 25 a 55 min passa do teto de 10 min por chamada; rodou em segundo plano, com espera pela notificação de término (sem laço). E39 e E40 seguem `#pendente`.
 
 ---
 

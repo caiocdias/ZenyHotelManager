@@ -7,6 +7,11 @@ zeny:
       # operacional do banco do contexto (o compartilhado dos @IntegrationTest, inclusive), e um contexto com o relógio
       # adiantado (MutableClock) a fecharia fora de hora.
       initial-delay: PT24H
+  billing:
+    receipt-recovery:
+      # A busca das intenções pagas sem pagamento na conta (M7 E34) só roda quando o teste a chama: solta, ela
+      # registraria, no banco compartilhado, os pedidos de outros testes.
+      initial-delay: PT24H
   payments:
     tef:
       # O cartão TEF fica ligado em todos os testes (M7 E03); o desligado é testado com a propriedade trocada.
