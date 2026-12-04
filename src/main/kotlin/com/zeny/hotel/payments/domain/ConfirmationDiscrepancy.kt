@@ -37,6 +37,18 @@ enum class ConfirmationDiscrepancyKind {
      * transação de cartão fica gravada, sem segundo pagamento, para a conciliação (D3 da E03 do M7). Sem `endToEndId`.
      */
     CARD_APPROVED_AFTER_FINAL,
+
+    /**
+     * O provedor diz recusada ou removida uma intenção já confirmada (E39 do M7): a intenção não muda. Leva o valor e o
+     * `endToEndId` da intenção (nulo no cartão); uma por intenção.
+     */
+    FAILED_AFTER_SUCCESS,
+
+    /**
+     * O terminal TEF reportou aprovado o mesmo terminal e NSU já gravados como recusa nesta intenção (E39 do M7, o c2
+     * da E03): leva a transação recusada e o valor reportado, sem `endToEndId`; uma por transação.
+     */
+    CARD_APPROVED_AFTER_DECLINE,
     ;
 
     companion object {
@@ -50,7 +62,7 @@ enum class ConfirmationDiscrepancyKind {
          * Os tipos de uma transação de cartão: a divergência leva a transação (`card_transaction_id`, obrigatório nele
          * e nulo nos outros; o banco repete a regra num `CHECK`) e não tem `endToEndId`. Não seguram a intenção.
          */
-        val OF_CARD: Set<ConfirmationDiscrepancyKind> = setOf(CARD_APPROVED_AFTER_FINAL)
+        val OF_CARD: Set<ConfirmationDiscrepancyKind> = setOf(CARD_APPROVED_AFTER_FINAL, CARD_APPROVED_AFTER_DECLINE)
 
         /**
          * Os tipos que seguram uma intenção ainda pendente (o dinheiro chegou, mas não a confirma): ela sai da
@@ -87,8 +99,8 @@ data class ConfirmationDiscrepancy(
                     observedEndToEndId == null
                 }
 
-                // A devolução da venda Smart POS (E24 do M7) não tem `endToEndId`; a do Pix tem.
-                in ConfirmationDiscrepancyKind.OF_REFUND -> {
+                // A devolução da venda Smart POS (E24 do M7) e a recusa de um cartão confirmado não têm `endToEndId`.
+                in ConfirmationDiscrepancyKind.OF_REFUND, ConfirmationDiscrepancyKind.FAILED_AFTER_SUCCESS -> {
                     observedEndToEndId?.let(PaymentIdentifiers::isEndToEndId)
                         ?: true
                 }
@@ -147,20 +159,39 @@ data class ConfirmationDiscrepancy(
             refundId,
         )
 
-        /** A divergência do aprovado tardio da transação [cardTransactionId] (D3 da E03 do M7). */
+        /**
+         * A divergência de cartão da transação [cardTransactionId]: o aprovado tardio (D3 da E03 do M7) ou, com [kind]
+         * `CARD_APPROVED_AFTER_DECLINE`, o aprovado sobre a recusa gravada (E39 do M7).
+         */
         fun ofCard(
             intentId: PaymentIntentId,
             cardTransactionId: UUID,
             observedAmount: Money,
             observedAt: Instant,
+            kind: ConfirmationDiscrepancyKind = ConfirmationDiscrepancyKind.CARD_APPROVED_AFTER_FINAL,
         ) = ConfirmationDiscrepancy(
             UuidV7.generate(),
             intentId,
-            ConfirmationDiscrepancyKind.CARD_APPROVED_AFTER_FINAL,
+            kind,
             observedAmount,
             null,
             observedAt,
             cardTransactionId = cardTransactionId,
+        )
+
+        /** A recusa do provedor sobre a intenção confirmada [intentId] (E39 do M7), com o valor e a prova dela. */
+        fun failedAfterSuccess(
+            intentId: PaymentIntentId,
+            amount: Money,
+            endToEndId: String?,
+            observedAt: Instant,
+        ) = ConfirmationDiscrepancy(
+            UuidV7.generate(),
+            intentId,
+            ConfirmationDiscrepancyKind.FAILED_AFTER_SUCCESS,
+            amount,
+            endToEndId,
+            observedAt,
         )
     }
 }

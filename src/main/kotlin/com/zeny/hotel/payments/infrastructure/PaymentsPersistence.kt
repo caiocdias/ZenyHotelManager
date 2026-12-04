@@ -201,6 +201,19 @@ class JdbcConfirmationDiscrepancyStore(
             .update()
     }
 
+    override fun recordedForIntent(
+        intentId: PaymentIntentId,
+        kind: ConfirmationDiscrepancyKind,
+    ): Boolean =
+        jdbc
+            .sql(
+                "SELECT EXISTS (SELECT 1 FROM payments.confirmation_discrepancy " +
+                    "WHERE intent_id = :intent AND kind = :kind)",
+            ).param("intent", intentId.value)
+            .param("kind", kind.name)
+            .query(Boolean::class.java)
+            .single()
+
     override fun recordedForRefund(
         refundId: UUID,
         kind: ConfirmationDiscrepancyKind,

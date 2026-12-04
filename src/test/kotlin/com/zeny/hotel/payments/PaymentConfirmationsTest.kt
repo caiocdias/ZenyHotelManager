@@ -251,6 +251,29 @@ class PaymentConfirmationsTest(
     }
 
     @Test
+    fun `a refusal of a confirmed intent is recorded once as a discrepancy and the intent stays confirmed`() {
+        val proof = endToEnd()
+        val intent = fixtures.succeeded("35.00", proof)
+        val before = checkNotNull(payments.intent(intent.id))
+        val refusal = ProviderObservation.Failed("CHARGE_REMOVED_BY_PROVIDER")
+
+        confirm(intent, refusal) shouldBe
+            ConfirmationOutcome.Discrepancy(ConfirmationDiscrepancyKind.FAILED_AFTER_SUCCESS)
+        confirm(intent, ProviderObservation.Failed("OTHER_CODE")) shouldBe
+            ConfirmationOutcome.Discrepancy(ConfirmationDiscrepancyKind.FAILED_AFTER_SUCCESS)
+
+        checkNotNull(payments.intent(intent.id)) shouldBe before
+        discrepancies(intent) shouldBe listOf(Triple("FAILED_AFTER_SUCCESS", BigDecimal("35.00"), proof))
+        discrepancyTrail(intent) shouldHaveSize 1
+        events.stream(PaymentFailed::class.java).count() shouldBe 0
+        // A recusa de uma intenção vencida ou recusada segue sem rastro: ela também não foi paga.
+        listOf(fixtures.expired("35.00"), fixtures.failed("35.00")).forEach {
+            confirm(it, refusal) shouldBe ConfirmationOutcome.Unchanged(checkNotNull(payments.intent(it.id)).status)
+            discrepancies(it) shouldBe emptyList()
+        }
+    }
+
+    @Test
     fun `a still pending observation changes nothing and an unknown reference records nothing`() {
         val intent = fixtures.pending("20.00")
         val discrepanciesBefore = allDiscrepancies()

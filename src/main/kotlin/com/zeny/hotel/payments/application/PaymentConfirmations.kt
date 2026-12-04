@@ -85,6 +85,12 @@ interface ConfirmationDiscrepancyStore {
         kind: ConfirmationDiscrepancyKind,
     ): List<String>
 
+    /** Se alguma divergência do [kind] da intenção [intentId] já está gravada (E39 do M7). */
+    fun recordedForIntent(
+        intentId: PaymentIntentId,
+        kind: ConfirmationDiscrepancyKind,
+    ): Boolean
+
     /** Se a divergência do [kind] da devolução [refundId] já está gravada (D3 da E16 do M7). */
     fun recordedForRefund(
         refundId: UUID,
@@ -99,7 +105,9 @@ interface ConfirmationDiscrepancyStore {
  * confirmações simultâneas (a segunda espera a trava e encontra a intenção confirmada). A observação que não casa vira
  * uma divergência gravada, nunca uma exceção ao chamador: inclusive o `endToEndId` que já confirmou outra intenção
  * (`DUPLICATE_END_TO_END_ID`, D8 da E02 do M7; o índice único parcial do banco cobre a corrida entre duas intenções).
- * A mesma observação vista de novo não grava outra divergência (uma por intenção, tipo e `endToEndId`).
+ * A mesma observação vista de novo não grava outra divergência (uma por intenção, tipo e `endToEndId`). A recusa
+ * sobre a intenção já confirmada é a divergência `FAILED_AFTER_SUCCESS` (E39 do M7), uma por intenção; sobre a vencida
+ * ou a recusada, nada muda.
  * O instante da confirmação é o do pagamento, limitado a `[criação da intenção, agora]`.
  */
 @Service
@@ -224,11 +232,42 @@ class PaymentConfirmations(
     private fun failed(
         intent: PaymentIntent,
         failed: ProviderObservation.Failed,
-    ): ConfirmationOutcome {
-        if (intent.status != PaymentIntentStatus.PENDING) return ConfirmationOutcome.Unchanged(intent.status)
-        intent.markFailed(failed.code, now())
-        events.publishEvent(intent.failed())
-        return ConfirmationOutcome.Failed
+    ): ConfirmationOutcome =
+        when (intent.status) {
+            PaymentIntentStatus.SUCCEEDED -> {
+                failedAfterSuccess(intent)
+            }
+
+            PaymentIntentStatus.PENDING -> {
+                intent.markFailed(failed.code, now())
+                events.publishEvent(intent.failed())
+                ConfirmationOutcome.Failed
+            }
+
+            else -> {
+                ConfirmationOutcome.Unchanged(intent.status)
+            }
+        }
+
+    /**
+     * A recusa sobre a intenção já confirmada (E39 do M7): a intenção não muda; a divergência `FAILED_AFTER_SUCCESS`,
+     * com o valor e a prova da intenção, é gravada uma vez (lida sob a trava da intenção; o índice único parcial cobre
+     * o resto). O código do provedor não vai à divergência: ela não tem onde guardá-lo e ele não decide nada.
+     */
+    private fun failedAfterSuccess(intent: PaymentIntent): ConfirmationOutcome {
+        val kind = ConfirmationDiscrepancyKind.FAILED_AFTER_SUCCESS
+        if (!discrepancies.recordedForIntent(intent.id, kind)) {
+            val discrepancy =
+                ConfirmationDiscrepancy.failedAfterSuccess(
+                    intent.id,
+                    intent.amount,
+                    intent.endToEndId,
+                    now(),
+                )
+            audit.created(PaymentsAudit.CONFIRMATION_DISCREPANCY, discrepancy.id) { discrepancy.auditState() }
+            discrepancies.add(discrepancy)
+        }
+        return ConfirmationOutcome.Discrepancy(kind)
     }
 
     private fun now(): Instant = micros(clock.instant())
