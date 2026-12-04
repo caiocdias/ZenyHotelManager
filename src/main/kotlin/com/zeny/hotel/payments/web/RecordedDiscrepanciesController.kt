@@ -154,7 +154,8 @@ data class RecordedDiscrepancyResponse(
         description =
             "O tipo: em `CONFIRMATION`, o da divergência (`AMOUNT_MISMATCH`, `PAID_AFTER_EXPIRY`, " +
                 "`PAID_AFTER_FAILURE`, `DIFFERENT_END_TO_END_ID`, `DUPLICATE_END_TO_END_ID`, " +
-                "`REFUNDED_AFTER_FAILURE`, `NOT_DONE_AFTER_SUCCESS`, `CARD_APPROVED_AFTER_FINAL`); nos reportes, " +
+                "`REFUNDED_AFTER_FAILURE`, `NOT_DONE_AFTER_SUCCESS`, `CARD_APPROVED_AFTER_FINAL`, " +
+                "`FAILED_AFTER_SUCCESS`, `CARD_APPROVED_AFTER_DECLINE`); nos reportes, " +
                 "`PRE_AUTHORIZATION`, `RELEASE` ou `REFUND`. $UNKNOWN_VALUE",
     )
     val kind: String,

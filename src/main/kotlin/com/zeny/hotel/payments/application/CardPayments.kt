@@ -203,9 +203,10 @@ class CardPayments(
     /**
      * Aplica o [report] do terminal à intenção [intentId] (ver [com.zeny.hotel.payments.PaymentsApi.reportCardResult]).
      * Trava a intenção; confere o valor; com o terminal e o NSU já gravados no tipo da intenção (a venda, ou a captura
-     * na intenção ligada a uma pré-autorização, E19 do M7), repete o resultado (mesma intenção, mesmos dados) ou recusa
-     * com `409 CARD_REPORT_CONFLICT`; o par já gravado em outro tipo (a outra transação de cartão, ou um reporte de
-     * pré-autorização, de liberação ou de estorno TEF) também é o `409`, sem gravar nada; senão aplica pela situação
+     * na intenção ligada a uma pré-autorização, E19 do M7), repete o resultado (mesma intenção, mesmos dados),
+     * grava o aprovado sobre a recusa como divergência (E39 do M7) ou recusa com `409 CARD_REPORT_CONFLICT`; o par
+     * já gravado em outro tipo (a outra transação de cartão, ou um reporte de pré-autorização, de liberação ou de
+     * estorno TEF) também é o `409`, sem gravar nada; senão aplica pela situação
      * da intenção. O `23505` da corrida entre dois reportes do mesmo par (duas intenções) também é o `409
      * CARD_REPORT_CONFLICT`, nunca um `500`.
      */
