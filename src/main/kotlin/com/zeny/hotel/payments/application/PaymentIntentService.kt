@@ -169,6 +169,7 @@ class PaymentIntentService(
     private val providerRequests: PaymentRequests,
     private val tefRefunds: TefRefunds,
     private val tefRefundReports: TefRefundReports,
+    private val paymentRefunds: PaymentRefunds,
 ) : PaymentsApi {
     @Audited(PaymentsAudit.START_INTENT)
     @Transactional
@@ -314,6 +315,8 @@ class PaymentIntentService(
     ): CardReportOutcome = tefRefundReports.report(refundId, report)
 
     override fun refundSupport(intentId: PaymentIntentId): RefundSupport = refundOrders.support(intentId)
+
+    override fun refundRefusalProven(refundId: UUID): Boolean = paymentRefunds.refusalProven(refundId)
 
     override fun startCardIntent(request: CardIntentRequest): CardIntentView = cardPayments.start(request)
 

@@ -291,6 +291,20 @@ class PaymentRefunds(
             }
     }
 
+    /**
+     * Se a recusa da devolução [refundId] está provada (E32 do M7), para o reembolso manual do `billing`: a devolução
+     * `FAILED` com um dos [DEFINITIVE_REFUSALS] e sem a divergência `REFUNDED_AFTER_FAILURE` (o provedor ou o terminal
+     * devolveram depois da recusa). Devolução inexistente: `false`. Leitura sem trava e sem trilha: a devolução
+     * `FAILED` nunca volta a ser pedida, e a divergência só se acrescenta.
+     */
+    @Transactional(readOnly = true)
+    fun refusalProven(refundId: UUID): Boolean {
+        val refund = refunds.refund(refundId) ?: return false
+        return refund.status == PaymentRefundStatus.FAILED &&
+            refund.failureCode in DEFINITIVE_REFUSALS &&
+            !discrepancies.recordedForRefund(refund.id, ConfirmationDiscrepancyKind.REFUNDED_AFTER_FAILURE)
+    }
+
     /** A devolução acabou de passar a `SUCCEEDED`: grava e publica [PaymentRefunded]. */
     private fun refunded(
         intent: PaymentIntent,
@@ -366,4 +380,16 @@ class PaymentRefunds(
     private fun now(): Instant = micros(clock.instant())
 
     private fun micros(instant: Instant): Instant = instant.truncatedTo(ChronoUnit.MICROS)
+
+    private companion object {
+        /**
+         * As recusas que provam que a devolução não sai mais (E32 do M7): o provedor disse que não fez
+         * (`PROVIDER_NOT_DONE`), o terminal reportou a recusa do estorno TEF (`TEF_REFUND_DECLINED`) e
+         * o pedido dispensado com a prova de que não saiu ou de que o recurso não existe (`REQUEST_DISMISSED`). Fora:
+         * `TEF_REFUND_EXPIRED` (o terminal pode ter estornado sem o reporte) e `REQUEST_NOT_SENT` (sem conexão; a
+         * devolução integrada volta a valer com ela).
+         */
+        val DEFINITIVE_REFUSALS =
+            setOf(RefundChecks.NOT_DONE, TefRefundReports.DECLINED_CODE, RefundChecks.REQUEST_DISMISSED)
+    }
 }
