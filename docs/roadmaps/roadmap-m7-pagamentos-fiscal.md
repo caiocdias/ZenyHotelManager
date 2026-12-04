@@ -1,6 +1,6 @@
 # Roadmap — M7 Pagamentos integrados e fiscal
 
-> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-04 (E40 concluída; H28: E40 dividida, E41 nova; E39 concluída; E34 concluída; H23: E29 dividida, E30 a E33 novas; E29 concluída; H24: E30 dividida, E34 nova; entrevista de decisões: D1 a D3, H25 e H26, E35 a E38 novas; H27: E31 dividida, E39 e E40 novas)
+> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-04 (E41 concluída; E40 concluída; H28: E40 dividida, E41 nova; E39 concluída; E34 concluída; H23: E29 dividida, E30 a E33 novas; E29 concluída; H24: E30 dividida, E34 nova; entrevista de decisões: D1 a D3, H25 e H26, E35 a E38 novas; H27: E31 dividida, E39 e E40 novas)
 >
 > Marco 7 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · anterior: [M6 — Operação diária e fechamento](roadmap-m6-operacao-fechamento.md) · próximo: [M8 — Restaurante, distribuição e inauguração](roadmap-m8-restaurante-distribuicao.md)
 >
@@ -225,7 +225,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E34 | Intenção confirmada sem pagamento na conta | #concluida | E29 | Intenção `SUCCEEDED` sem pagamento no `billing` achada e registrada uma única vez na conta, com trilha (H24) |
 | E39 | Divergências ainda sem registro | #concluida | E31 | `Failed` sobre `SUCCEEDED`, o aprovado TEF contraditório a uma recusa e a M-3 da E24 gravados como divergência, com a resolução da E31 (H27) |
 | E40 | Intenções seguras depois de finais | #concluida | E31 | Intenção `SUCCEEDED`, `EXPIRED` ou `FAILED` com `held` resolvida com motivo e trilha, e o dinheiro que ela aponta com caminho (devolução ou registro) com aprovação (H27) |
-| E41 | Intenção Smart POS pendente com pagamento de outro valor | #em-andamento | E29, E40 | A `MISMATCH` Smart POS `PENDING` com pagamento aprovado de outro valor encerrada ou adotada, com o dinheiro devolvido ou registrado, com aprovação (H28) |
+| E41 | Intenção Smart POS pendente com pagamento de outro valor | #concluida | E29, E40 | A `MISMATCH` Smart POS `PENDING` com pagamento aprovado de outro valor encerrada ou adotada, com o dinheiro devolvido ou registrado, com aprovação (H28) |
 
 **Fiscal**
 
@@ -2317,7 +2317,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E41 — Intenção Smart POS pendente com pagamento de outro valor — #em-andamento
+## E41 — Intenção Smart POS pendente com pagamento de outro valor — #concluida
 
 **Objetivo:** dar caminho à intenção Smart POS `PENDING` segura por `MISMATCH` cuja order tem pagamento aprovado de outro valor (dívida da E29), com o dinheiro devolvido ou registrado, com aprovação.
 
@@ -2362,11 +2362,13 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
   - **Testes** (`HeldIntentMismatchRefundedTest`): encerra com o reembolso total (estado, evento, resolução, settlement `RETURNED_OUTSIDE`, `held` falso, fora das duas listas, trilha); recusas sem gravar: aprovada de outro valor (`ORDER_NOT_FINAL`), reembolso parcial, em processamento, pagamento já de outra venda, outro terminal, `UNKNOWN_STATE` com a mesma order (só `MISMATCH`), sem execução que cubra; aprovação por token grava `approved_by` nas duas linhas.
   - **Docs:** ARCHITECTURE §12.2 (E29/E40) e `docs/modules/payments.md`.
   - **Riscos:** reembolso que não cobre o pagamento todo (exigir igualdade e `REFUNDED`); consulta fora de transação (o caminho de `HeldIntentActions` já existe); duas linhas numa transação (a corrida perde no índice único de cada uma → `409`).
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- **Estado em 2026-12-04:** `#concluida` (sessão `/dev:etapa` não interativa, uma etapa).
+- Commits: `edb6d56` (plano), `9913026` (`HeldIntentResolutions.refundedOtherValue` e `recordReturnedOutside`, `HeldIntentMismatchRefundedTest`, ARCHITECTURE §12.2 "Intenção Smart POS pendente com pagamento de outro valor (M7 E41)", `docs/modules/payments.md`).
+- Revisão final (`dev:revisor`): aprovado com notas, 0 Crítico, 0 Importante, 2 Menores registrados sem correção: (M1) as guardas `refund.amount == payment.amount` e `refund.state == REFUNDED` não são alcançáveis pelo `FAKE_PSP` (o `FakePspTerminalWire` já recusa `refunded` com reembolso parcial) e ficam sem teste próprio; o adaptador real (E10) deve repetir a recusa ou ganhar o teste; (M2) a guarda `capture == AUTOMATIC` sem caso na tabela de recusas.
+- Critérios verificados: (1) `HeldIntentMismatchRefundedTest` (6): encerra com o reembolso total (`FAILED`, `PaymentFailed`, `CLOSED`, settlement `RETURNED_OUTSIDE` com o item, `held` falso, fora das duas listas, trilha com o motivo e sem o id do pagamento, `409` na repetição e na E40); sem o item na execução também registra; `approved_by` do token nas duas linhas; recusas sem gravar (aprovada de outro valor, reembolso parcial, em processamento, outro terminal, `UNKNOWN_STATE`, pagamento de outra venda, execução que não cobre); os testes `HeldIntent*` da E29/E40 seguem verdes (68). (2) Gate: 1ª execução sem falha de teste (o `test` do hook apagou o `in-progress-results-generic.bin` no mesmo `build/`, como na E39/E40); 2ª numa cópia limpa do `9913026`: 6591 testes, **1 falha**, a instável conhecida `FnrhIntegrationLogAttackTest` ("each outcome leaves exactly one table row…", `docs/platform/testes.md:105`, fora do diff), que passou isolada (8/8) na mesma cópia; `check-api-breaking.sh main`: sem `ERR` (sem mudança no contrato); `checa_testes.py`: limpo.
+- Dívida: M1 e M2 da revisão; a instabilidade do `FnrhIntegrationLogAttackTest` (M8) seguiu aparecendo.
+- Decisões para o usuário (tomadas pela opção recomendada, revisáveis): **encerrar depois do estorno, sem adotar o outro valor** (adotar mudaria o valor da intenção e do recebimento, RN-03; alternativa: confirmar pelo valor pago, escopo novo com evento de outro valor); **o encerramento grava junto a resolução da E40** (`RETURNED_OUTSIDE`, mesma aprovação), em vez de deixar a intenção para um segundo passo na lista da E40; **gate fechado com a falha instável conhecida** (a 2ª e última execução permitida), em vez de deixar a etapa parada.
+- Notas para a próxima etapa: sem migração nova (maior da branch segue `payments/V2026_12_04_1100`); rode o gate numa cópia limpa (`git worktree add --detach /tmp/<nome> HEAD`) e evite Write/Edit durante ele, que disparam o `test` do hook no mesmo `build/`.
 
 ---
 
