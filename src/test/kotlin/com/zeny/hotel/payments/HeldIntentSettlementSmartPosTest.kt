@@ -14,11 +14,13 @@ import com.zeny.hotel.payments.application.PaymentIntentStore
 import com.zeny.hotel.payments.application.ReconciliationStore
 import com.zeny.hotel.payments.application.TerminalCheckOutcome
 import com.zeny.hotel.payments.application.TerminalOperationChecks
+import com.zeny.hotel.shared.DomainException
 import com.zeny.hotel.shared.Money
 import com.zeny.hotel.testsupport.IntegrationTest
 import com.zeny.hotel.testsupport.MutableClock
 import com.zeny.hotel.testsupport.MutableClockConfiguration
 import io.kotest.assertions.assertSoftly
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldNotContain
@@ -158,8 +160,11 @@ class HeldIntentSettlementSmartPosTest(
                 it.after?.contains(sale.intentId.value.toString()) == true
             } shouldBe true
         }
-        runCatching { payments.requestRefund(sale.intentId, Money.of(TerminalOperationTestSupport.AMOUNT)) }
-            .isFailure shouldBe true
+        val refused =
+            shouldThrow<DomainException> {
+                payments.requestRefund(sale.intentId, Money.of(TerminalOperationTestSupport.AMOUNT))
+            }
+        refused.code.value shouldBe "PAYMENT_REFUND_NOT_SUPPORTED"
     }
 
     @Test
@@ -229,6 +234,60 @@ class HeldIntentSettlementSmartPosTest(
             held(approved.intentId) shouldBe true
             support.settlements(approved.intentId.value) shouldBe 0L
         }
+    }
+
+    @Test
+    fun `a sale closed by E29 with unowned money is returned outside without consulting the order`() {
+        val manager = support.manager()
+        val sent = terminals.sent()
+        val intent = support.holdTerminal(sent.intentId.value, HeldReason.MISMATCH)
+        terminals.stubOrder(sent.orderId, order(sent.orderId, sent.reference, "canceled"))
+        val money = support.cardItem(intent, TerminalCheckTestSupport.newPaymentId(), amount = "51.00")
+        support.close(manager, intent.id, support.run(intent, listOf(money))).status shouldBe OK
+        val before = terminals.queries(sent.orderId)
+
+        support.settle(manager, intent.id).outcome() shouldBe "RETURNED_OUTSIDE"
+
+        assertSoftly {
+            terminals.queries(sent.orderId) shouldBe before
+            support.status(intent.id) shouldBe "FAILED"
+            held(sent.intentId) shouldBe false
+            jdbc
+                .sql("SELECT reconciliation_item_id FROM payments.held_intent_settlement WHERE intent_id = :id")
+                .param("id", intent.id)
+                .query(java.util.UUID::class.java)
+                .single() shouldBe money.id
+        }
+    }
+
+    @Test
+    fun `a refund still processing at the acquirer asks to wait`() {
+        val sale = heldSale()
+        refunds.stubOrder(sale, refunds.order(sale, "processed", refund(status = "in_process")))
+
+        support.settle(support.manager(), sale.intentId.value).code(UNPROCESSABLE, "HELD_INTENT_ORDER_NOT_FINAL")
+
+        support.settlements(sale.intentId.value) shouldBe 0L
+    }
+
+    @Test
+    fun `an expired intent never recorded is cleared when every order found is final without payment`() {
+        val started = terminals.started(expiresIn = Duration.ofMinutes(1))
+        terminals.parkOthers(started.intentId)
+        clock.ahead(Duration.ofMinutes(EXPIRY_MINUTES)) {
+            checks.check(started.intentId) shouldBe TerminalCheckOutcome.Expired
+        }
+        support.holdTerminal(started.intentId.value, HeldReason.ORDER_NOT_RECORDED)
+        val reference = terminals.reference(started.intentId)
+        TerminalOperationTestSupport.stubSearch(
+            reference,
+            order(TerminalCheckTestSupport.newOrderId(), reference, "canceled"),
+            order(TerminalCheckTestSupport.newOrderId(), reference, "failed"),
+        )
+
+        support.settle(support.manager(), started.intentId.value).outcome() shouldBe "CLEARED"
+
+        held(started.intentId) shouldBe false
     }
 
     @Test

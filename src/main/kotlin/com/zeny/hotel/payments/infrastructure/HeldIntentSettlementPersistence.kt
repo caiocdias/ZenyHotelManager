@@ -21,9 +21,8 @@ import java.util.UUID
 
 /**
  * A resolução das intenções seguras já finais por SQL, na transação corrente (E40 do M7): `held_intent_settlement` só
- * recebe `INSERT` (*append-only*, RN-03). A lista repete a regra do `held` derivado: o Pix com a divergência que segura
- * e sem resolução limpa da E29 (a confirmada ou a encerrada sem item de dinheiro sem dono), e a venda Smart POS com a
- * operação segura; as duas não `PENDING` e sem resolução da E40.
+ * recebe `INSERT` (*append-only*, RN-03). A lista traz o Pix encerrado pela E29 com o item do dinheiro sem dono (a
+ * prova da conciliação) e a venda Smart POS com a operação segura; os dois não `PENDING` e sem resolução da E40.
  */
 @Component
 class JdbcHeldIntentSettlementStore(
@@ -73,8 +72,8 @@ class JdbcHeldIntentSettlementStore(
                                      WHERE x.intent_id = i.id AND x.kind IN (:kinds)
                                      ORDER BY x.observed_at, x.id LIMIT 1) d ON true
                      WHERE i.status <> 'PENDING'
-                       AND NOT EXISTS (SELECT 1 FROM payments.held_intent_resolution r WHERE r.intent_id = i.id
-                                          AND (r.action = 'CONFIRMED' OR r.reconciliation_item_id IS NULL))
+                       AND EXISTS (SELECT 1 FROM payments.held_intent_resolution r WHERE r.intent_id = i.id
+                                      AND r.action = 'CLOSED' AND r.reconciliation_item_id IS NOT NULL)
                        AND NOT EXISTS (SELECT 1 FROM payments.held_intent_settlement s WHERE s.intent_id = i.id)
                     UNION ALL
                     SELECT i.id, i.provider, i.amount, i.created_at, i.status, 'SMART_POS', o.held_reason

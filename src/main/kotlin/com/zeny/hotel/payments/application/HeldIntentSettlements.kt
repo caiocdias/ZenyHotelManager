@@ -74,8 +74,8 @@ interface HeldIntentSettlementStore {
     fun exists(intentId: UUID): Boolean
 
     /**
-     * As intenções seguras já finais e sem resolução da E40, da mais nova à mais antiga, por cursor: o Pix com a
-     * divergência que segura e sem resolução limpa da E29, e a venda Smart POS com a operação segura.
+     * As intenções seguras já finais e sem resolução da E40, da mais nova à mais antiga, por cursor: o Pix encerrado
+     * pela E29 com o item do dinheiro sem dono e a venda Smart POS com a operação segura.
      */
     fun finalHeld(
         after: UUID?,
@@ -89,11 +89,12 @@ interface HeldIntentSettlementStore {
  * como a order reembolsada fora do servidor) ganha uma resolução com motivo, trilha e aprovação, que registra o
  * caminho do dinheiro e tira o `held`. A intenção não muda (é final, RN-03) nem as marcas de "segura".
  *
- * - **Pix:** só [HeldIntentSettlementOutcome.RETURNED_OUTSIDE]. O dinheiro sem dono já foi provado pela execução da
- *   porta na E29 (o item fica na resolução dela e é copiado aqui); a devolução sai pelo banco, fora do servidor, e a
- *   aprovação de superior é o controle. Não há devolução integrada: a do `payments` exige a intenção confirmada.
- * - **Smart POS:** o desfecho vem da consulta nova ao adquirente ([outcomeOf]), feita fora de transação pelo
- *   [HeldIntentSettlementActions]; o operador não o escolhe.
+ * - **Com o dinheiro sem dono da E29** (o Pix, que só entra assim, e a Smart POS encerrada com o item): só
+ *   [HeldIntentSettlementOutcome.RETURNED_OUTSIDE], sem consulta. O dinheiro já foi provado pela execução da porta na
+ *   E29 (o item fica na resolução dela e é copiado aqui); a devolução sai fora do servidor, e a aprovação de superior é
+ *   o controle. Não há devolução integrada: a do `payments` exige a intenção confirmada.
+ * - **Smart POS sem esse item:** o desfecho vem da consulta nova ao adquirente ([outcomeOf]), feita fora de transação
+ *   pelo [HeldIntentSettlementActions]; o operador não o escolhe.
  *
  * Exige `payments.reconciliation.manage` e a permissão sensível `payments.heldIntents.resolve` ou a aprovação de um
  * superior (ação `payments.held-intent.settle`), como a E29. A intenção é lida `FOR UPDATE` e só a primeira resolução
@@ -138,7 +139,8 @@ class HeldIntentSettlements(
         requireApprovalPath(sensitiveAction(intentId), approvalToken)
         validReason(reason)
         val (intent, holdReason) = lockedFinalHeld(intentId, lock = false)
-        return if (holdReason.smartPos) smartPosTarget(intent) else null
+        // Com o dinheiro sem dono provado pela E29, o desfecho não depende da order: nada a consultar.
+        return if (holdReason.smartPos && moneyItemOf(intentId) == null) smartPosTarget(intent) else null
     }
 
     /**
@@ -158,11 +160,14 @@ class HeldIntentSettlements(
         requireApprovalPath(action, approvalToken)
         val text = validReason(reason)
         val (intent, holdReason) = lockedFinalHeld(intentId)
-        val (outcome, item) =
-            if (holdReason.smartPos) {
-                outcomeOf(intent, smartPosTarget(intent), consulted) to null
+        // O dinheiro sem dono que a E29 provou (o item da resolução `CLOSED`) só sai devolvido fora do servidor: a
+        // consulta à order não o desfaz (a order cancelada não mostra a transação de outro valor).
+        val item = moneyItemOf(intentId)
+        val outcome =
+            if (item != null) {
+                HeldIntentSettlementOutcome.RETURNED_OUTSIDE
             } else {
-                HeldIntentSettlementOutcome.RETURNED_OUTSIDE to resolutions.of(intentId.value)?.reconciliationItemId
+                outcomeOf(intent, smartPosTarget(intent), consulted)
             }
         val approval = authorization.requireOrApproval(action, approvalToken)
         val settlement =
@@ -220,10 +225,14 @@ class HeldIntentSettlements(
     ): HeldIntentSettlementOutcome {
         val orders = consulted?.orders ?: throw proofMismatch()
         val confirmed = intent.status == PaymentIntentStatus.SUCCEEDED
-        if (orders.isEmpty()) {
-            if (confirmed || target.orderId != null) throw proofMismatch()
-            return HeldIntentSettlementOutcome.CLEARED
-        }
+        // Sem a order gravada, a busca pela referência que só acha orders finais sem pagamento (ou nenhuma) prova que
+        // nada foi cobrado, como o encerramento da E29.
+        val allFinalWithoutPayment =
+            orders.all {
+                it.externalReference == target.reference && it.state in FINAL_WITHOUT_PAYMENT && it.payment == null
+            }
+        if (!confirmed && target.orderId == null && allFinalWithoutPayment) return HeldIntentSettlementOutcome.CLEARED
+        if (orders.isEmpty()) throw proofMismatch()
         val order = orders.singleOrNull() ?: throw proofMismatch()
         val matches =
             order.externalReference == target.reference &&
@@ -236,7 +245,8 @@ class HeldIntentSettlements(
         val payment = order.payment
         val refund = order.refund
         return when {
-            !order.final -> {
+            // O estorno em processamento: esperar e repetir.
+            !order.final || refund?.state == ProviderRefundState.PROCESSING -> {
                 throw orderNotFinal()
             }
 
@@ -312,10 +322,20 @@ class HeldIntentSettlements(
         return intent to (holdReason ?: throw notHeld())
     }
 
-    /** O motivo pelo qual a intenção final segue segura: a divergência do Pix ou a operação Smart POS de venda. */
+    /** O item do dinheiro sem dono que a resolução `CLOSED` da E29 guardou, se houver. */
+    private fun moneyItemOf(intentId: PaymentIntentId): UUID? =
+        resolutions.of(intentId.value)?.takeIf { it.action == HeldIntentAction.CLOSED }?.reconciliationItemId
+
+    /**
+     * O motivo pelo qual a intenção final segue segura: no Pix, só a encerrada pela E29 com o item do dinheiro sem dono
+     * (a prova da conciliação; a segura por outro caminho fica de fora); no Smart POS, a operação de venda segura.
+     */
     private fun finalHoldReason(intent: PaymentIntent): HeldReason? {
         val id = intent.id
-        val pix = resolutions.pixHoldReason(id.value)?.takeIf { id in pixCharges.heldOf(listOf(id)) }
+        val pix =
+            resolutions
+                .pixHoldReason(id.value)
+                ?.takeIf { id in pixCharges.heldOf(listOf(id)) && moneyItemOf(id) != null }
         return pix ?: resolutions.smartPosHoldReason(id.value)?.takeIf { operations.find(id)?.held == true }
     }
 

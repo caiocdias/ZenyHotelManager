@@ -146,12 +146,23 @@ class HeldIntentSettlementTest(
         val plain = support.fixtures.failed("10.00")
         val settled = closedWithMoney()
         support.settle(manager, settled.id).status shouldBe OK
+        // Confirmada depois pelo valor certo: a divergência segue, mas sem a resolução da E29 não há prova de dinheiro.
+        val confirmedLater =
+            support.hold(
+                support.fixtures
+                    .succeeded("30.00")
+                    .id.value,
+            )
+        charges.held(PaymentIntentId(confirmedLater.id)) shouldBe true
 
         assertSoftly {
             support.settle(manager, pending.id).code(UNPROCESSABLE, "PAYMENT_INTENT_NOT_HELD")
             support.settle(manager, plain.id.value).code(UNPROCESSABLE, "PAYMENT_INTENT_NOT_HELD")
             support.settle(manager, UUID.randomUUID()).code(NOT_FOUND, "PAYMENT_INTENT_NOT_FOUND")
             support.settle(manager, settled.id).code(CONFLICT, "PAYMENT_INTENT_ALREADY_RESOLVED")
+            support.settle(manager, confirmedLater.id).code(UNPROCESSABLE, "PAYMENT_INTENT_NOT_HELD")
+            listed(manager).keys shouldNotContain confirmedLater.id.toString()
+            support.settlements(confirmedLater.id) shouldBe 0L
             support.settlements(pending.id) shouldBe 0L
             support.settlements(plain.id.value) shouldBe 0L
         }
