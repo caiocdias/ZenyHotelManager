@@ -225,7 +225,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E34 | Intenção confirmada sem pagamento na conta | #concluida | E29 | Intenção `SUCCEEDED` sem pagamento no `billing` achada e registrada uma única vez na conta, com trilha (H24) |
 | E39 | Divergências ainda sem registro | #concluida | E31 | `Failed` sobre `SUCCEEDED`, o aprovado TEF contraditório a uma recusa e a M-3 da E24 gravados como divergência, com a resolução da E31 (H27) |
 | E40 | Intenções seguras depois de finais | #concluida | E31 | Intenção `SUCCEEDED`, `EXPIRED` ou `FAILED` com `held` resolvida com motivo e trilha, e o dinheiro que ela aponta com caminho (devolução ou registro) com aprovação (H27) |
-| E41 | Intenção Smart POS pendente com pagamento de outro valor | #pendente | E29, E40 | A `MISMATCH` Smart POS `PENDING` com pagamento aprovado de outro valor encerrada ou adotada, com o dinheiro devolvido ou registrado, com aprovação (H28) |
+| E41 | Intenção Smart POS pendente com pagamento de outro valor | #em-andamento | E29, E40 | A `MISMATCH` Smart POS `PENDING` com pagamento aprovado de outro valor encerrada ou adotada, com o dinheiro devolvido ou registrado, com aprovação (H28) |
 
 **Fiscal**
 
@@ -2317,7 +2317,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E41 — Intenção Smart POS pendente com pagamento de outro valor — #pendente
+## E41 — Intenção Smart POS pendente com pagamento de outro valor — #em-andamento
 
 **Objetivo:** dar caminho à intenção Smart POS `PENDING` segura por `MISMATCH` cuja order tem pagamento aprovado de outro valor (dívida da E29), com o dinheiro devolvido ou registrado, com aprovação.
 
@@ -2355,7 +2355,13 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
+- Plano (sessão `/dev:etapa`, 2026-12-04):
+  - **Caminho escolhido: encerrar depois do estorno no terminal** (sem adotar o outro valor; ver decisões). Sem migração: `held_intent_resolution` (E29) e `held_intent_settlement` (E40) já aceitam `MISMATCH`, `CLOSED` e `RETURNED_OUTSIDE`; sem mudança de contrato.
+  - **`HeldIntentResolutions.close` (E29), só `MISMATCH` Smart POS:** além de "toda order final sem pagamento" (D10), aceita como prova a consulta nova com exatamente uma order (a gravada, ou a única pela referência) da nossa referência, do nosso terminal, de venda automática, `REFUNDED`, com pagamento de **outro valor** que não está noutra venda (`card_transaction`) e o reembolso `REFUNDED` do valor **inteiro** do pagamento. Aprovada de outro valor e não devolvida segue `422 HELD_INTENT_ORDER_NOT_FINAL` (estorne no terminal e repita); reembolso parcial ou em processamento, também. A prova da execução da porta (D5) continua exigida.
+  - **Efeito:** intenção `FAILED` (`HELD_INTENT_CLOSED`, `PaymentFailed`), resolução `CLOSED` (com o item do dinheiro de outro valor, se a execução o lista) e, na mesma transação, a linha `held_intent_settlement` `RETURNED_OUTSIDE` (`intent_status` `FAILED`, o mesmo item, motivo, `resolved_by`/`approved_by` da aprovação), com trilha `payments.held-intent-settlement`; o `held` cai e a intenção não aparece na lista da E40.
+  - **Testes** (`HeldIntentMismatchRefundedTest`): encerra com o reembolso total (estado, evento, resolução, settlement `RETURNED_OUTSIDE`, `held` falso, fora das duas listas, trilha); recusas sem gravar: aprovada de outro valor (`ORDER_NOT_FINAL`), reembolso parcial, em processamento, pagamento já de outra venda, outro terminal, `UNKNOWN_STATE` com a mesma order (só `MISMATCH`), sem execução que cubra; aprovação por token grava `approved_by` nas duas linhas.
+  - **Docs:** ARCHITECTURE §12.2 (E29/E40) e `docs/modules/payments.md`.
+  - **Riscos:** reembolso que não cobre o pagamento todo (exigir igualdade e `REFUNDED`); consulta fora de transação (o caminho de `HeldIntentActions` já existe); duas linhas numa transação (a corrida perde no índice único de cada uma → `409`).
 - Commits: —
 - Revisão final: —
 - Critérios verificados: —
