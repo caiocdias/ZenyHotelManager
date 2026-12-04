@@ -1,6 +1,6 @@
 # Roadmap — M7 Pagamentos integrados e fiscal
 
-> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-04 (E41 concluída; E40 concluída; H28: E40 dividida, E41 nova; E39 concluída; E34 concluída; H23: E29 dividida, E30 a E33 novas; E29 concluída; H24: E30 dividida, E34 nova; entrevista de decisões: D1 a D3, H25 e H26, E35 a E38 novas; H27: E31 dividida, E39 e E40 novas)
+> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-04 (E06 bloqueada pela extração da ADR 0004; E41 concluída; E40 concluída; H28: E40 dividida, E41 nova; E39 concluída; E34 concluída; H23: E29 dividida, E30 a E33 novas; E29 concluída; H24: E30 dividida, E34 nova; entrevista de decisões: D1 a D3, H25 e H26, E35 a E38 novas; H27: E31 dividida, E39 e E40 novas)
 >
 > Marco 7 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · anterior: [M6 — Operação diária e fechamento](roadmap-m6-operacao-fechamento.md) · próximo: [M8 — Restaurante, distribuição e inauguração](roadmap-m8-restaurante-distribuicao.md)
 >
@@ -231,7 +231,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
-| E06 | Núcleo fiscal: perfis, documento e fila de emissão | #pendente | E02 | `FiscalProfile`, `FiscalDocument` com máquina de estados, `FiscalProvider` falso, fila com reprocessamento |
+| E06 | Núcleo fiscal: perfis, documento e fila de emissão | #bloqueada | E02 | `FiscalProfile`, `FiscalDocument` com máquina de estados, `FiscalProvider` falso, fila com reprocessamento |
 | E07 | NFS-e da hospedagem no check-out | #pendente | E06 | Emissão por conta ou seleção de lançamentos, IBS/CBS, XML e PDF guardados, vínculo na conta |
 | E08 | NFC-e de A&B, relatórios e exportação de XMLs | #pendente | E07 | Serviço de NFC-e para o PDV, NFC-e agrupada no check-out, relatórios e exportação |
 
@@ -2372,7 +2372,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E06 — Núcleo fiscal: perfis, documento e fila de emissão — #pendente
+## E06 — Núcleo fiscal: perfis, documento e fila de emissão — #bloqueada
 
 **Objetivo:** criar o módulo `fiscal` com perfis fiscais (RF-FIS-03), o agregado `FiscalDocument` com a máquina de estados da SPEC §8.4, a porta neutra `FiscalProvider` com adaptador falso testado por WireMock, a fila de emissão com reprocessamento (RF-FIS-08) e status por webhook ou polling.
 
@@ -2420,7 +2420,22 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - O `billing` já guarda em `TransactionCode` uma classificação fiscal em texto livre (`fiscal_classification`, H2 do M3), à espera do vínculo com `FiscalProfile` sem migração destrutiva.
 - Migrações na pasta `fiscal` (a criar), com versão posterior à última da `main` (hoje `V2026_11_20_1002`). As métricas da fila fiscal seguem o padrão registrado pela E13.
 
-**Bloqueios:** Nenhum bloqueio conhecido.
+**Bloqueios:**
+
+- **Causa (2026-12-04, sessão `/dev:etapa` não interativa):** decisão de arquitetura pendente do usuário. A ADR 0004 e a H2 marcam a E06 como o ponto em que se decide extrair (ou não) para o `shared` a infraestrutura de integração (porta, registro *append-only* de chamadas, classificação de falhas com resultado incerto, saneador, retry com backoff, status e métricas), com três usos reais (`fnrh`, `payments`, `fiscal`). A ADR 0004 diz que "a etapa do `fiscal` revisita esta decisão"; sem usuário, a sessão não decide arquitetura (ADR 0002, regra 10 da skill).
+- **Evidência:** as peças hoje são pequenas e presas ao módulo: `fnrh` (`FnrhIntegrationLog` 22 linhas, `JdbcFnrhIntegrationLog` 132, `FnrhMessageSanitizer` 91, `FnrhRetryPolicy` 25, `FnrhMetrics` 103) e `payments` (`PaymentIntegrationLog` 47, `JdbcPaymentIntegrationLog` 155, `ProviderFailures` 49, `PaymentProviderConnectionSource` 129, `PaymentRequestSender` 456); cada registro vive no schema do módulo (§11), tipado pelos enums de provedor e ambiente do próprio módulo, e as duas versões divergem (o `fnrh` ecoa a mensagem saneada; o `payments` não guarda texto do provedor). O `fnrh` está homologado e o `payments` em produção desde 2026-12-03.
+- **Impacto:** a E06 (e, por dependência, E07, E08, E11, E35, E38 e o gate E12) não começa. Os adaptadores de pagamento E09 e E10 não dependem dela e seguem.
+- **Ação de desbloqueio:** o usuário responde a entrevista abaixo; a decisão vira ADR novo (`Substitui: 0004`) na primeira sessão da E06, que então tira o `#bloqueada`.
+
+  **Pergunta 1 — Extração da infraestrutura de integração para o `shared` (ADR 0004, H2)?**
+  1. **(Recomendado) Não extrair; o padrão vira convenção documentada.** O `fiscal` replica o padrão do `payments` (o mais novo, sem texto do provedor no registro), com tabelas no próprio schema; ADR novo substitui a 0004 e fixa o padrão na ARCHITECTURE §12 como regra por módulo, com o `payments` como referência. Prós: não mexe no `fnrh` homologado nem no `payments` em produção; nenhum tipo do `shared` amarrado a enums de módulo; o que é comum soma poucas centenas de linhas. Contras: terceira cópia, correção de um defeito comum feita em três lugares.
+  2. Extrair só as peças puras (classificação de falha, política de backoff, saneador) para `shared/integration`, usadas pelo `fiscal` desde o nascimento; `fnrh` e `payments` migram depois, em etapa própria. Prós: começa a convergir sem tocar produção. Contras: abstração com um usuário até a migração; quatro variantes no meio do caminho.
+  3. Extrair tudo agora (peças puras, registro e métricas genéricos) e migrar `fnrh` e `payments` na E06. Prós: uma só implementação. Contras: etapa bem maior, mexe em módulo homologado e em código de pagamento em produção, e o registro genérico conflita com o schema por módulo (§11).
+
+  **Pergunta 2 — Divisão da E06 (organização; a sessão que retomar decide sozinha se o usuário não responder):** recontada pelo escopo, a E06 soma cerca de cinco fatias (módulo, perfis fiscais com CRUD e permissão; agregado `FiscalDocument` com a máquina da SPEC §8.4; porta `FiscalProvider`, falso com WireMock e matriz da ADR 0027; fila com retry, polling, eventos e alerta; cancelamento com aprovação e prazo), acima do teto de 3.
+  1. **(Recomendado)** E06 fica com o módulo, os perfis fiscais e o agregado com a máquina de estados (sem integração); etapa nova com a porta, o falso, a matriz, a fila, o polling, os eventos e o alerta; o cancelamento com aprovação entra na segunda ou numa terceira, conforme a recontagem. A revisão humana fica na primeira (contrato fiscal) e na da porta.
+  2. E06 inteira numa sessão, com exceção ao teto.
+
 
 **Riscos e mitigação:**
 
@@ -2429,12 +2444,12 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
+- Plano: — (não iniciado; a etapa ficou `#bloqueada` antes do plano).
+- Commits: só o deste bloqueio, no roadmap; nenhum código.
 - Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- Critérios verificados: nenhum.
+- Decisões para o usuário: as perguntas 1 (arquitetura, bloqueante) e 2 (divisão) em "Bloqueios".
+- Notas para a próxima etapa: a próxima sessão do lote pega a E09 (Itaú), que não depende da E06. Ao retomar a E06, registrar a resposta num ADR que substitui a 0004 e conferir as notas do handoff da E02 sobre o webhook (o Emissor Nacional e a SEFAZ-MG não têm webhook; só polling, ADR 0027).
 
 ---
 
