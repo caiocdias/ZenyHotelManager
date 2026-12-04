@@ -1,6 +1,6 @@
 # Roadmap — M7 Pagamentos integrados e fiscal
 
-> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-04 (E39 concluída; E34 concluída; H23: E29 dividida, E30 a E33 novas; E29 concluída; H24: E30 dividida, E34 nova; entrevista de decisões: D1 a D3, H25 e H26, E35 a E38 novas; H27: E31 dividida, E39 e E40 novas)
+> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-04 (E40 em andamento; H28: E40 dividida, E41 nova; E39 concluída; E34 concluída; H23: E29 dividida, E30 a E33 novas; E29 concluída; H24: E30 dividida, E34 nova; entrevista de decisões: D1 a D3, H25 e H26, E35 a E38 novas; H27: E31 dividida, E39 e E40 novas)
 >
 > Marco 7 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · anterior: [M6 — Operação diária e fechamento](roadmap-m6-operacao-fechamento.md) · próximo: [M8 — Restaurante, distribuição e inauguração](roadmap-m8-restaurante-distribuicao.md)
 >
@@ -99,6 +99,7 @@ Integrar os meios de pagamento e a emissão fiscal ao servidor: cobrança Pix co
 | H25 | **Decidida pelo usuário em 2026-12-03** (entrevista de decisões, opção recomendada): cada adaptador real foi **dividido** entre o código e a homologação. E09 (Itaú), E10 (Mercado Pago Point) e E11 (NFS-e Nacional) passam a `#pendente`, com os testes de contrato a partir da documentação oficial; a etapa nova **E35** fica com a NFC-e na SEFAZ-MG (a emissão direta da ADR 0027 tem dois destinos); as etapas novas **E36**, **E37** e **E38** ficam com as homologações, `#bloqueada` até as credenciais. O gate E12 passa a depender das três homologações. Alternativas descartadas: etapas inteiras já `#pendente` (fechariam bloqueadas no critério de homologação); manter tudo bloqueado até as credenciais. | Só muda a organização. | E09, E10, E11, E35, E36, E37, E38, E12 |
 | H26 | **Ratificadas pelo usuário em 2026-12-03, em bloco** (entrevista de decisões, opção recomendada): as decisões tomadas pelo orquestrador por delegação (H10 a H13, H15, H17 a H24) e as "Decisões para o usuário" dos handoffs da E01 à E30 ficam aceitas pelo usuário. Qualquer uma pode ser reaberta por um ADR novo. Na mesma entrevista, a **H11 b** foi confirmada: sem `cobv` na v1. | Nenhum. | — |
 | H27 | **Decidida na execução da E31 em 2026-12-03 (sessão `/dev:etapa` não interativa), opção recomendada:** a E31 foi **dividida em três**. A E31 fica com as **divergências já gravadas** (`confirmation_discrepancy` de todos os tipos, `card_authorization_report` e `tef_refund_report` com `outcome = DISCREPANCY`): listadas com o item da conciliação que as cobre (pela intenção, pela venda, pelo `endToEndId`, pela nossa referência ou pelo NSU) e resolvidas por ciência com motivo e trilha numa tabela *append-only* nova, sem tocar o registro original. As etapas novas: **E39** (as situações que hoje **não gravam** divergência: `Failed` sobre `SUCCEEDED` dá `Unchanged`, o aprovado TEF contraditório a uma recusa do mesmo NSU dá `409` sem rastro, a M-3 da E24 vira `UNKNOWN_OUTCOME`), que exige valor novo de enum no banco; **E40** (intenções seguras depois de finais, com o caminho do dinheiro por devolução ou registro com aprovação). O gate E12 passa a depender também da E39 e da E40. Motivo: recontada pelo código, a E31 somava cerca de seis fatias (listagem e ligação; resolução e contrato; três lacunas de gravação; intenção final segura com devolução ou registro e aprovação), acima do que cabe numa sessão com uma revisão final (mesma razão da H9 à H24). Alternativa descartada: E31 inteira, com um diff que mistura ciência, gravação nova e movimento de dinheiro. | Só muda a organização; revisável pelo usuário. | E31, E39, E40, E12 |
+| H28 | **Decidida na execução da E40 em 2026-12-04 (sessão `/dev:etapa` não interativa), opção recomendada:** a E40 foi **dividida**. A E40 fica com as **intenções seguras já finais** (`SUCCEEDED`, `EXPIRED` ou `FAILED` com `held`: o Pix encerrado pela E29 com dinheiro sem dono e o Smart POS segurado depois de final, como a order reembolsada fora do servidor): uma resolução por intenção, com motivo, trilha e aprovação, que tira o `held` e registra o caminho do dinheiro (`CLEARED`, nada a devolver; `RETURNED_OUTSIDE`, devolvido fora do servidor, que no Smart POS confirmado deixa o reembolso manual da conta registrá-lo). A etapa nova **E41** fica com a intenção Smart POS **`PENDING`** `MISMATCH` com pagamento aprovado de outro valor (dívida da E29), que exige mudar o encerramento da E29 (order reembolsada como prova) ou adotar o pagamento de outro valor. O gate E12 passa a depender também da E41. Motivo: a `PENDING` não é "depois de final" e mexe numa regra da E29 (D10), sem mecanismo comum com as finais; juntas passariam de três fatias. Alternativa descartada: E40 inteira. | Só muda a organização; revisável pelo usuário. | E40, E41, E12 |
 | D1 | Q-05: qual PSP Pix. **Decidida pelo usuário em 2026-12-03: Itaú** (banco atual do hotel, API Pix padrão BCB). Descartadas: Efí Bank (recomendada pela sandbox, mas exigiria conta nova) e Mercado Pago (Pix fora do padrão BCB). | Credenciais de sandbox pendentes (E36). | E09, E36 |
 | D2 | Q-05 e Q-13: adquirente e modo de cartão. **Decidida pelo usuário em 2026-12-03 (opção recomendada): Smart POS Mercado Pago Point**; nenhum cliente integra biblioteca TEF (o reporte TEF do servidor continua disponível). Descartadas: TEF com PinPad (biblioteca nativa no desktop Compose e homologação da automação), outro Smart POS (conferência da API do zero) e os dois modos (homologação dobrada). | Captura manual depende de ativação comercial (E10, E37). | E10, E37 |
 | D3 | Q-05, Q-02 e Q-03: middleware fiscal, regime tributário, município (emissor nacional ou próprio, ISS, taxa de turismo). **Decidida pelo usuário em 2026-12-03 em parte:** emissão **direta, sem middleware** (pedido de opção gratuita; ADR 0027): NFS-e pelo Emissor Nacional e NFC-e na SEFAZ-MG; município Governador Valadares/MG; regime e ISS **a confirmar com o contador**; Q-04 no padrão (NFC-e agrupada no check-out, café na NFS-e), a validar com o contador na E38. Descartados: Focus NFe, PlugNotas, NFE.io (mensalidade) e só a NFS-e direta. | Sem regime, certificado e credenciamento não há homologação nem validação do arredondamento (RN-02). | E11, E35, E38 |
@@ -223,7 +224,8 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E33 | Corridas, trava do `hold` e consultas por linha | #concluida | E29 | Par terminal+NSU único entre tabelas, `hold` condicionado, listas sem consulta por linha (H23) |
 | E34 | Intenção confirmada sem pagamento na conta | #concluida | E29 | Intenção `SUCCEEDED` sem pagamento no `billing` achada e registrada uma única vez na conta, com trilha (H24) |
 | E39 | Divergências ainda sem registro | #concluida | E31 | `Failed` sobre `SUCCEEDED`, o aprovado TEF contraditório a uma recusa e a M-3 da E24 gravados como divergência, com a resolução da E31 (H27) |
-| E40 | Intenções seguras depois de finais | #pendente | E31 | Intenção `SUCCEEDED`, `EXPIRED` ou `FAILED` com `held` resolvida com motivo e trilha, e o dinheiro que ela aponta com caminho (devolução ou registro) com aprovação (H27) |
+| E40 | Intenções seguras depois de finais | #em-andamento | E31 | Intenção `SUCCEEDED`, `EXPIRED` ou `FAILED` com `held` resolvida com motivo e trilha, e o dinheiro que ela aponta com caminho (devolução ou registro) com aprovação (H27) |
+| E41 | Intenção Smart POS pendente com pagamento de outro valor | #pendente | E29, E40 | A `MISMATCH` Smart POS `PENDING` com pagamento aprovado de outro valor encerrada ou adotada, com o dinheiro devolvido ou registrado, com aprovação (H28) |
 
 **Fiscal**
 
@@ -249,7 +251,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
-| E12 | Gate do marco M7 | #pendente | E04, E05, E13, E20, E27, E28, E29, E30, E31, E32, E33, E34, E36, E37, E38, E39, E40 | Definição global de pronto verificada ponta a ponta em homologação |
+| E12 | Gate do marco M7 | #pendente | E04, E05, E13, E20, E27, E28, E29, E30, E31, E32, E33, E34, E36, E37, E38, E39, E40, E41 | Definição global de pronto verificada ponta a ponta em homologação |
 
 ---
 
@@ -2258,7 +2260,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E40 — Intenções seguras depois de finais — #pendente
+## E40 — Intenções seguras depois de finais — #em-andamento
 
 **Objetivo:** dar resolução com motivo e trilha à intenção que segue segura depois de final e dar caminho, com aprovação, ao dinheiro que ela aponta.
 
@@ -2268,7 +2270,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Escopo:**
 
-- Intenções `SUCCEEDED`, `EXPIRED` ou `FAILED` com `held` (segundo pagamento na order, order `refunded` sem devolução nossa, E18 e E24; a `FAILED` encerrada pela E29 com dinheiro sem dono e a `MISMATCH` Smart POS com pagamento aprovado de outro valor, dívida da E29).
+- Intenções `SUCCEEDED`, `EXPIRED` ou `FAILED` com `held` (segundo pagamento na order, order `refunded` sem devolução nossa, E18 e E24; a `FAILED` encerrada pela E29 com dinheiro sem dono). A `MISMATCH` Smart POS `PENDING` com pagamento aprovado de outro valor (dívida da E29) foi para a E41 (H28).
 - A lista "`FAILED` com `held`" exclui as intenções com resolução da E29 que já foram tratadas.
 
 **Fora de escopo:** intenções seguras `PENDING` (E29); divergências gravadas (E31, E39).
@@ -2294,6 +2296,60 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 **Riscos e mitigação:**
 
 - Devolver ou registrar dinheiro sem prova: só com a prova da conciliação e aprovação de superior, como a E29.
+
+**Evidências e handoff:**
+
+- Plano (sessão `/dev:etapa`, 2026-12-04; H28: a `MISMATCH` Smart POS `PENDING` foi para a E41):
+  - **O que é "segura depois de final":** Pix `FAILED`/`EXPIRED`/`SUCCEEDED` com divergência que segura e sem resolução limpa da E29 (na prática, a `CLOSED` com o item do dinheiro sem dono); Smart POS de venda com `terminal_operation.held_reason` e a intenção não `PENDING`. Ambas sem *settlement*.
+  - **Migração** `payments/V2026_12_04_1100__create_held_intent_settlements.sql`: `payments.held_intent_settlement` (*append-only*, `intent_id` único, `outcome` `CLEARED`/`RETURNED_OUTSIDE`, `hold_reason`, `intent_status`, `reconciliation_item_id` (o item do dinheiro sem dono do Pix), `reason`, `resolved_by`, `approved_by`, `resolved_at`; gatilho `refuse_change`, `REVOKE`); entra em `PaymentsAppendOnlyTablesConfiguration`.
+  - **Fatia 1 — núcleo e Pix** (`application/HeldIntentSettlements.kt`, `infrastructure/HeldIntentSettlementPersistence.kt`, `web/FinalHeldIntentsController.kt`): `GET /api/v1/payments/final-held-intents` (cursor) e `POST …/{intentId}/settlement` (`{reason}`, `Idempotency-Key`, `X-Approval-Token`), permissões e aprovação da E29 (`payments.reconciliation.manage` + `payments.heldIntents.resolve` sensível, ação `payments.held-intent.settle`), trilha `payments.held-intent-settlement`. Pix: só `RETURNED_OUTSIDE` (devolvido por fora; o item da E29 vai à linha). O `held` derivado cai com a linha nas três SQL (`PixChargePersistence.heldOf`, `TerminalOperationPersistence.findAll`, `PaymentsPersistence.terminalOrder`).
+  - **Fatia 2 — Smart POS** (consulta nova fora de transação, como a D10 da E29): `SUCCEEDED` com a order aprovada pelo nosso pagamento, ou reembolsada só pela nossa devolução → `CLEARED`; reembolsada fora → `RETURNED_OUTSIDE`, e o `refundSupport` segue `NOT_SUPPORTED` (o reembolso manual da conta registra a devolução, H14 c); `EXPIRED`/`FAILED` com toda order cancelada/recusada (ou nenhuma) → `CLEARED`; aprovada tardia reembolsada → `RETURNED_OUTSIDE`; aprovada e não devolvida → `422 HELD_INTENT_ORDER_NOT_FINAL` (o operador estorna no terminal e repete). Falha de transporte `502`.
+  - **Testes:** `HeldIntentSettlementTest` (Pix: lista, `RETURNED_OUTSIDE` com aprovação, `held` cai, trilha, `403 APPROVAL_REQUIRED`, `409`, `422` na não segura/pendente, *append-only*); `HeldIntentSettlementSmartPosTest` (cada caso acima, `refundSupport`, `502`, nada gravado nas recusas).
+  - **Docs:** ARCHITECTURE §12.2 "Intenção segura depois de final (M7 E40)", `docs/modules/payments.md`, `api/openapi.yaml`.
+  - **Riscos:** migração (aditiva, acima da maior da `main`, `V2026_12_04_1000`; a `api` anterior ignora a tabela e volta a mostrar `held`); dinheiro sem prova (Pix: a prova da E29 mais a aprovação; Smart POS: a consulta ao adquirente); consulta fora de transação; corrida (índice único → `409`).
+- Commits: —
+- Revisão final: —
+- Critérios verificados: —
+- Decisões para o usuário: —
+- Notas para a próxima etapa: —
+
+---
+
+## E41 — Intenção Smart POS pendente com pagamento de outro valor — #pendente
+
+**Objetivo:** dar caminho à intenção Smart POS `PENDING` segura por `MISMATCH` cuja order tem pagamento aprovado de outro valor (dívida da E29), com o dinheiro devolvido ou registrado, com aprovação.
+
+**Por que agora:** nasceu da divisão da E40 (H28).
+
+**Dependências:** E29, E40.
+
+**Escopo:**
+
+- A `MISMATCH` Smart POS `PENDING` com pagamento aprovado de outro valor: encerrar depois do estorno no terminal (a order reembolsada como prova, hoje recusada pela D10 da E29) ou adotar o pagamento de outro valor.
+
+**Fora de escopo:** intenções seguras já finais (E40).
+
+**Critérios de aceite:**
+
+- [ ] A intenção tem resolução com motivo, trilha e aprovação, e o dinheiro que ela aponta tem caminho (testes).
+- [ ] Build, testes e verificação do contrato oficiais passam.
+
+**Validação obrigatória:**
+
+- Comandos oficiais de build e teste → sucesso.
+- Verificação do contrato → sem diff pendente e sem *breaking change*.
+
+**Revisão humana:** não
+
+**Notas para o plano:**
+
+- Leia o handoff da E29 (dívida da `MISMATCH`) e o da E40 (`held_intent_settlement`).
+
+**Bloqueios:** Nenhum bloqueio conhecido.
+
+**Riscos e mitigação:**
+
+- Encerrar com a order reembolsada sem prova de que o reembolso é do pagamento todo: só com a consulta ao adquirente e aprovação.
 
 **Evidências e handoff:**
 
@@ -2839,7 +2895,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Por que agora:** é o critério de conclusão do marco; o gate final de M8 (inauguração) exige este gate concluído.
 
-**Dependências:** E04, E05, E13, E20 (H14 d), E29 (H22), E30, E31, E32 e E33 (H23), E34 (H24), E36, E37 e E38 (H25; cobrem E09, E10, E11 e E35; as demais cobrem transitivamente o resto).
+**Dependências:** E04, E05, E13, E20 (H14 d), E29 (H22), E30, E31, E32 e E33 (H23), E34 (H24), E39 e E40 (H27), E41 (H28), E36, E37 e E38 (H25; cobrem E09, E10, E11 e E35; as demais cobrem transitivamente o resto).
 
 **Escopo:**
 
