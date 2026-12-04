@@ -40,6 +40,8 @@ import org.springframework.test.context.TestPropertySource
 import org.springframework.test.context.bean.override.convention.TestBean
 import org.springframework.test.web.servlet.MockMvc
 import tools.jackson.databind.json.JsonMapper
+import java.time.Duration
+import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.Executor
 
@@ -63,7 +65,7 @@ class ReceiptRequestRecoveryTest(
     @Autowired private val payments: PaymentsApi,
     @Autowired mockMvc: MockMvc,
     @Autowired jsonMapper: JsonMapper,
-    @Autowired clock: MutableClock,
+    @Autowired private val clock: MutableClock,
     @Autowired listener: PaymentSucceededListener,
 ) : FakePspIntegrationTest() {
     @Suppress("VarCouldBeVal", "UnusedPrivateProperty") // o Spring troca o bean; o campo só declara a troca
@@ -223,7 +225,8 @@ class ReceiptRequestRecoveryTest(
         }
 
     /**
-     * A intenção do pedido [request] paga há [minutesAgo] minutos sem o `PaymentSucceeded` publicado (o evento
+     * A intenção do pedido [request] paga há [minutesAgo] minutos, pelo relógio da aplicação (o mesmo do corte da
+     * busca; o `MutableClock` do contexto não anda sozinho), sem o `PaymentSucceeded` publicado (o evento
      * abandonado).
      */
     private fun paidWithoutEvent(
@@ -235,10 +238,10 @@ class ReceiptRequestRecoveryTest(
                 """
                 UPDATE payments.payment_intent
                 SET status = 'SUCCEEDED',
-                    succeeded_at = now() - make_interval(mins => :minutes), end_to_end_id = :e2e
+                    succeeded_at = :succeededAt, end_to_end_id = :e2e
                 WHERE id = :id AND status = 'PENDING'
                 """.trimIndent(),
-            ).param("minutes", minutesAgo.toInt())
+            ).param("succeededAt", (clock.instant() - Duration.ofMinutes(minutesAgo)).atOffset(ZoneOffset.UTC))
             .param(
                 "e2e",
                 E2E_PREFIX +

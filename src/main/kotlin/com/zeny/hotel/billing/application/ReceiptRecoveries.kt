@@ -84,6 +84,7 @@ class ReceiptRecoveries(
     fun run(): Int {
         val cutoff = clock.instant() - minAge
         val refusals = mutableMapOf<ReceiptRequestId, ReceiptRecovery>()
+        val failed = mutableSetOf<ReceiptRequestId>()
         var settled = 0
         var after: ReceiptRequestId? = null
         do {
@@ -105,6 +106,7 @@ class ReceiptRecoveries(
                         outcome != ReceiptRecovery.UNCHANGED -> settled++
                     }
                 } catch (e: Exception) {
+                    failed += receipt.id
                     log.warn(
                         "Contas: registro da intenção paga {} do pedido {} falhou: {}",
                         intent.id.value,
@@ -115,7 +117,7 @@ class ReceiptRecoveries(
             }
         } while (page.size == PAGE_SIZE)
         if (settled > 0) log.info("Contas: {} intenção(ões) paga(s) sem pagamento registrada(s) na conta", settled)
-        alert(refusals)
+        alert(refusals, failed)
         return settled
     }
 
@@ -124,10 +126,16 @@ class ReceiptRecoveries(
         cutoff: Instant,
     ) = succeededAt != null && succeededAt <= cutoff
 
-    /** Aponta as recusas ainda não alertadas neste processo; esquece as que deixaram de ser recusa. */
+    /**
+     * Aponta as recusas ainda não alertadas neste processo; esquece as que deixaram de ser recusa, mas não as que só
+     * falharam nesta rodada ([failed]: corrida, deadlock), para não alertar de novo a mesma recusa.
+     */
     @Suppress("TooGenericExceptionCaught") // o alerta nunca pode derrubar a busca
-    private fun alert(refusals: Map<ReceiptRequestId, ReceiptRecovery>) {
-        alerted.retainAll(refusals.keys)
+    private fun alert(
+        refusals: Map<ReceiptRequestId, ReceiptRecovery>,
+        failed: Set<ReceiptRequestId>,
+    ) {
+        alerted.retainAll(refusals.keys + failed)
         val fresh = refusals.filterKeys { it !in alerted }
         if (fresh.isEmpty()) return
         fresh.forEach { (id, outcome) ->
