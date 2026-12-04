@@ -175,7 +175,8 @@ class PaymentPixCharges(
         intents.flush()
         charges.saveCheck(PixChargeCheck(intent.id, now + FIRST_CHECK_DELAY, 0, null))
         val enqueued = requests.enqueueCharge(intent.id)
-        return intent.view(checkNotNull(intent.providerReference), null, enqueued.status)
+        // A cobrança acabou de nascer: nenhuma divergência a segura ainda.
+        return intent.view(checkNotNull(intent.providerReference), null, enqueued.status, held = false)
     }
 
     /** Envia o pedido da cobrança da intenção [intentId], fora de transação, e devolve a cobrança relida. */
@@ -227,7 +228,7 @@ class PaymentPixCharges(
         txid: String,
         copyAndPaste: String?,
         requestStatus: ProviderRequestStatus,
-        held: Boolean = false,
+        held: Boolean,
     ) = PixChargeView(
         intentId = id,
         txid = txid,

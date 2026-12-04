@@ -635,7 +635,7 @@ class TerminalAuthorizationChecks(
         log.warn("Pagamentos: busca da order da pré-autorização {} sem resultado que casa", state.id)
         val current = reads.execute { stateOf(state.id) } ?: return TerminalCheckOutcome.StillPending
         val exhausted = current.request.inFlight && current.request.status in EXHAUSTED
-        return held(state, if (exhausted) TerminalHoldReason.ORDER_NOT_RECORDED else TerminalHoldReason.MISMATCH)
+        return if (exhausted) heldWhileExhausted(state) else held(state, TerminalHoldReason.MISMATCH)
     }
 
     /**
@@ -658,7 +658,7 @@ class TerminalAuthorizationChecks(
 
             recorded != null && recorded.request.inFlight && recorded.request.status in EXHAUSTED -> {
                 log.warn("Pagamentos: order da pré-autorização {} achada pela busca e não gravada no pedido", state.id)
-                held(state, TerminalHoldReason.ORDER_NOT_RECORDED)
+                heldWhileExhausted(state)
             }
 
             else -> {
@@ -790,6 +790,18 @@ class TerminalAuthorizationChecks(
         reason: TerminalHoldReason,
     ): TerminalCheckOutcome {
         writes.executeWithoutResult { terminals.hold(state.id, reason) }
+        log.warn("Pagamentos: pré-autorização {} segura pela verificação da order: {}", state.id, reason)
+        return TerminalCheckOutcome.Held(reason)
+    }
+
+    /**
+     * Segura como [TerminalHoldReason.ORDER_NOT_RECORDED] só se o pedido de início segue esgotado no momento da escrita
+     * (E33 do M7); senão, a verificação seguinte repete a busca.
+     */
+    private fun heldWhileExhausted(state: AuthorizationState): TerminalCheckOutcome {
+        val reason = TerminalHoldReason.ORDER_NOT_RECORDED
+        val wrote = writes.execute { terminals.hold(state.id, reason, exhaustedRequest = state.request.id) } == true
+        if (!wrote) return TerminalCheckOutcome.StillPending
         log.warn("Pagamentos: pré-autorização {} segura pela verificação da order: {}", state.id, reason)
         return TerminalCheckOutcome.Held(reason)
     }

@@ -89,10 +89,15 @@ interface TerminalAuthorizationStore {
         at: Instant,
     )
 
-    /** Segura a pré-autorização pelo [reason]; `false` se ela já estava segura (o primeiro motivo fica). */
+    /**
+     * Segura a pré-autorização pelo [reason]; `false` se ela já estava segura (o primeiro motivo fica) ou, com
+     * [exhaustedRequest], se esse pedido já não está esgotado (`FAILED`/`DISMISSED` com a marca) no momento da
+     * escrita (E33 do M7).
+     */
     fun hold(
         authorizationId: CardAuthorizationId,
         reason: TerminalHoldReason,
+        exhaustedRequest: UUID? = null,
     ): Boolean
 
     /**

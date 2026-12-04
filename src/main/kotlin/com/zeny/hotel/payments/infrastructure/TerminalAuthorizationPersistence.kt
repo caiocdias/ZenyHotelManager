@@ -14,6 +14,7 @@ import com.zeny.hotel.payments.application.TerminalOperationState
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Component
+import java.sql.Types
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -138,13 +139,16 @@ class JdbcTerminalAuthorizationStore(
     override fun hold(
         authorizationId: CardAuthorizationId,
         reason: TerminalHoldReason,
+        exhaustedRequest: UUID?,
     ): Boolean =
         jdbc
             .sql(
                 "UPDATE payments.terminal_authorization SET held_reason = :reason " +
-                    "WHERE authorization_id = :authorization AND held_reason IS NULL",
+                    "WHERE authorization_id = :authorization AND held_reason IS NULL" +
+                    (if (exhaustedRequest != null) EXHAUSTED_REQUEST_CONDITION else ""),
             ).param("reason", reason.name)
             .param("authorization", authorizationId.value)
+            .param("request", exhaustedRequest, Types.OTHER)
             .update() == 1
 
     override fun dueChecks(

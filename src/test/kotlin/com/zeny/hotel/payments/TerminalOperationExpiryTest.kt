@@ -42,6 +42,7 @@ import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.context.TestPropertySource
 import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import java.sql.Timestamp
 import java.time.Clock
 import java.time.Duration
@@ -653,6 +654,25 @@ class TerminalOperationExpiryTest(
     }
 
     /** Enviada, consultada ainda pendente e vencida além da margem: a order ficou gravada, não final. */
+    @Test
+    fun `the hold for an order not recorded only writes while the request is exhausted at the time of the write`() {
+        val marked = markedWithoutSent()
+        val requestId = support.requestId(marked.intentId)
+        val writes = TransactionTemplate(transactionManager)
+        // O pedido marcado ainda pendente: um `retry` do operador entre a releitura e a escrita o deixa assim.
+        writes.execute {
+            operations.hold(marked.intentId, TerminalHoldReason.ORDER_NOT_RECORDED, exhaustedRequest = requestId)
+        } shouldBe false
+        support.row(marked.intentId).heldReason shouldBe null
+
+        exhaustRequest(marked)
+
+        writes.execute {
+            operations.hold(marked.intentId, TerminalHoldReason.ORDER_NOT_RECORDED, exhaustedRequest = requestId)
+        } shouldBe true
+        support.row(marked.intentId).heldReason shouldBe "ORDER_NOT_RECORDED"
+    }
+
     private fun expiredWithOrder(): TerminalCheckTestSupport.Sent {
         val sent = support.sent(expiresIn = Duration.ofMinutes(1))
         support.stubOrder(sent.orderId, order(sent.orderId, sent.reference, "at_terminal"))

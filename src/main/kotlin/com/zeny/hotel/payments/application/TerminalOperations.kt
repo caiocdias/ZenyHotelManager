@@ -114,10 +114,15 @@ interface TerminalOperationStore {
         final: Boolean,
     )
 
-    /** Segura a intenção pelo [reason]; `false` se ela já estava segura (o primeiro motivo fica). */
+    /**
+     * Segura a intenção pelo [reason]; `false` se ela já estava segura (o primeiro motivo fica) ou, com
+     * [exhaustedRequest], se esse pedido já não está esgotado (`FAILED`/`DISMISSED` com a marca) no momento da
+     * escrita (E33 do M7).
+     */
     fun hold(
         intentId: PaymentIntentId,
         reason: TerminalHoldReason,
+        exhaustedRequest: UUID? = null,
     ): Boolean
 
     /** Limpa o aviso pendente de até [before] (a verificação que não consulta nada não deixa o aviso para sempre). */

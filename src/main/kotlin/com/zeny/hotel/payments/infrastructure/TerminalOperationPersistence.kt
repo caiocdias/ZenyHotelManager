@@ -13,6 +13,7 @@ import com.zeny.hotel.payments.application.TerminalOperationStore
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Component
+import java.sql.Types
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -147,13 +148,16 @@ class JdbcTerminalOperationStore(
     override fun hold(
         intentId: PaymentIntentId,
         reason: TerminalHoldReason,
+        exhaustedRequest: UUID?,
     ): Boolean =
         jdbc
             .sql(
                 "UPDATE payments.terminal_operation SET held_reason = :reason " +
-                    "WHERE intent_id = :intent AND held_reason IS NULL",
+                    "WHERE intent_id = :intent AND held_reason IS NULL" +
+                    (if (exhaustedRequest != null) EXHAUSTED_REQUEST_CONDITION else ""),
             ).param("reason", reason.name)
             .param("intent", intentId.value)
+            .param("request", exhaustedRequest, Types.OTHER)
             .update() == 1
 
     override fun clearRequested(
@@ -198,3 +202,12 @@ class JdbcTerminalOperationStore(
             .list()
             .map { PaymentIntentId(checkNotNull(it)) }
 }
+
+/**
+ * A condição do `hold` com o pedido esgotado (E33 do M7): o pedido `:request` segue `FAILED` ou `DISMISSED` com a
+ * marca de escrita em curso no momento da escrita, e não só na releitura de antes (um `retry` no meio o deixa
+ * pendente, e a conciliação volta a tomá-lo).
+ */
+internal const val EXHAUSTED_REQUEST_CONDITION =
+    " AND EXISTS (SELECT 1 FROM payments.provider_request r WHERE r.id = :request AND r.in_flight " +
+        "AND r.status IN ('FAILED', 'DISMISSED'))"

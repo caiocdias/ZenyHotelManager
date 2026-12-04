@@ -41,6 +41,7 @@ class PixSensitiveToStringTest {
                         COPY,
                         PaymentIntentStatus.PENDING,
                         PixChargeRequestStatus.SENT,
+                        held = false,
                     ).toString(),
                 "ProviderWriteResult" to ProviderWriteResult(txid, COPY).toString(),
                 "PixChargeStatus" to

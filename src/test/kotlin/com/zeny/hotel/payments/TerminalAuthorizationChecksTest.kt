@@ -15,6 +15,7 @@ import com.zeny.hotel.payments.application.PaymentRequestSender
 import com.zeny.hotel.payments.application.ProviderFailure
 import com.zeny.hotel.payments.application.RequestSendOutcome
 import com.zeny.hotel.payments.application.TerminalAuthorizationChecks
+import com.zeny.hotel.payments.application.TerminalAuthorizationStore
 import com.zeny.hotel.payments.application.TerminalCheckOutcome
 import com.zeny.hotel.payments.application.TerminalHoldReason
 import com.zeny.hotel.testsupport.IntegrationTest
@@ -34,6 +35,8 @@ import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.context.TestPropertySource
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -65,6 +68,8 @@ class TerminalAuthorizationChecksTest(
     @Autowired private val clock: MutableClock,
     @Autowired private val sender: PaymentRequestSender,
     @Autowired private val requestStore: PaymentProviderRequestStore,
+    @Autowired private val terminals: TerminalAuthorizationStore,
+    @Autowired private val transactionManager: PlatformTransactionManager,
 ) : FakePspIntegrationTest() {
     private val support = TerminalAuthorizationTestSupport(payments, jdbc)
 
@@ -373,6 +378,31 @@ class TerminalAuthorizationChecksTest(
         row.checks shouldBe 1
         row.lastState shouldBe null
         row.nextCheckAt shouldBe now() + Duration.ofSeconds(30)
+    }
+
+    @Test
+    fun `the hold for an order not recorded only writes while the start request is exhausted when written`() {
+        val id = support.start(expiresIn = Duration.ofMinutes(1))
+        uncertainSend(id, support.reference(id))
+        val requestId = support.requestId(id)
+        val writes = TransactionTemplate(transactionManager)
+        // O pedido marcado ainda pendente: um `retry` do operador entre a releitura e a escrita o deixa assim.
+        writes.execute {
+            terminals.hold(id, TerminalHoldReason.ORDER_NOT_RECORDED, exhaustedRequest = requestId)
+        } shouldBe false
+        support.row(id).heldReason shouldBe null
+
+        jdbc
+            .sql(
+                "UPDATE payments.provider_request SET status = 'FAILED', last_failure = 'UNKNOWN_OUTCOME' " +
+                    "WHERE id = :id",
+            ).param("id", requestId)
+            .update() shouldBe 1
+
+        writes.execute {
+            terminals.hold(id, TerminalHoldReason.ORDER_NOT_RECORDED, exhaustedRequest = requestId)
+        } shouldBe true
+        support.row(id).heldReason shouldBe "ORDER_NOT_RECORDED"
     }
 
     /** A criação que passa do prazo de leitura: resultado incerto, a marca fica e a tentativa conta. */
