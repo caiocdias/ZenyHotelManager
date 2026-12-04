@@ -163,7 +163,8 @@ class ReceiptRequestsController(
                 "foi gravada. Decida pelo `outcome` e pelo `code`, nunca só pelo status HTTP. `200 RECORDED`: a " +
                 "venda " +
                 "foi gravada e o pagamento será registrado na conta pela regra do turno: confirme no terminal. " +
-                "`200 DISCREPANCY`: aprovada depois de a cobrança já estar vencida ou final, gravada para a " +
+                "`200 DISCREPANCY`: aprovada depois de a cobrança já estar vencida ou final (também o aprovado " +
+                "do mesmo terminal e NSU já reportados como recusa neste pedido), gravada para a " +
                 "conciliação, sem pagamento: desfaça a venda no terminal se ainda puder. `200 DECLINED`: recusa, " +
                 "nada " +
                 "a confirmar. `422 CARD_AMOUNT_MISMATCH`, `400 VALIDATION_FAILED`, `400 PAYMENT_INTENT_INVALID` e " +

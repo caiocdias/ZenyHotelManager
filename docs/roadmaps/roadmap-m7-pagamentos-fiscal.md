@@ -1,6 +1,6 @@
 # Roadmap — M7 Pagamentos integrados e fiscal
 
-> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-04 (E34 concluída; H23: E29 dividida, E30 a E33 novas; E29 concluída; H24: E30 dividida, E34 nova; entrevista de decisões: D1 a D3, H25 e H26, E35 a E38 novas; H27: E31 dividida, E39 e E40 novas)
+> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-04 (E39 concluída; E34 concluída; H23: E29 dividida, E30 a E33 novas; E29 concluída; H24: E30 dividida, E34 nova; entrevista de decisões: D1 a D3, H25 e H26, E35 a E38 novas; H27: E31 dividida, E39 e E40 novas)
 >
 > Marco 7 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · anterior: [M6 — Operação diária e fechamento](roadmap-m6-operacao-fechamento.md) · próximo: [M8 — Restaurante, distribuição e inauguração](roadmap-m8-restaurante-distribuicao.md)
 >
@@ -222,7 +222,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E32 | Pedidos parados e reembolso manual com prova da recusa | #concluida | E29 | Saída para `AWAITING_REFUND` e `AWAITING_PAYMENT` parados e reembolso manual com a prova da recusa do provedor (H23) |
 | E33 | Corridas, trava do `hold` e consultas por linha | #concluida | E29 | Par terminal+NSU único entre tabelas, `hold` condicionado, listas sem consulta por linha (H23) |
 | E34 | Intenção confirmada sem pagamento na conta | #concluida | E29 | Intenção `SUCCEEDED` sem pagamento no `billing` achada e registrada uma única vez na conta, com trilha (H24) |
-| E39 | Divergências ainda sem registro | #pendente | E31 | `Failed` sobre `SUCCEEDED`, o aprovado TEF contraditório a uma recusa e a M-3 da E24 gravados como divergência, com a resolução da E31 (H27) |
+| E39 | Divergências ainda sem registro | #concluida | E31 | `Failed` sobre `SUCCEEDED`, o aprovado TEF contraditório a uma recusa e a M-3 da E24 gravados como divergência, com a resolução da E31 (H27) |
 | E40 | Intenções seguras depois de finais | #pendente | E31 | Intenção `SUCCEEDED`, `EXPIRED` ou `FAILED` com `held` resolvida com motivo e trilha, e o dinheiro que ela aponta com caminho (devolução ou registro) com aprovação (H27) |
 
 **Fiscal**
@@ -2198,7 +2198,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E39 — Divergências ainda sem registro — #pendente
+## E39 — Divergências ainda sem registro — #concluida
 
 **Objetivo:** gravar como divergência as situações que hoje passam sem rastro além do log ou de uma recusa, para a conciliação e a resolução da E31 as verem.
 
@@ -2240,12 +2240,21 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- Plano (sessão `/dev:etapa`, 2026-12-04):
+  - **Migração** `payments/V2026_12_04_1000__record_unrecorded_discrepancies.sql` (só `CHECK` e índice; sem coluna): tipos novos `FAILED_AFTER_SUCCESS` e `CARD_APPROVED_AFTER_DECLINE` no `kind_ck`; `card_ck` com os dois tipos de cartão; `end_to_end_required_ck` sem exigir `endToEndId` nos dois novos; índice único parcial `(intent_id) WHERE kind = 'FAILED_AFTER_SUCCESS'` (uma por intenção, também sem `endToEndId`).
+  - **Fatia 1 — `Failed` sobre `SUCCEEDED`** (`domain/ConfirmationDiscrepancy.kt`, `application/PaymentConfirmations.kt`, `PaymentsPersistence`): a recusa do provedor numa intenção confirmada grava `FAILED_AFTER_SUCCESS` com o valor e o `endToEndId` da intenção (nulo no cartão), devolve `Discrepancy`, a intenção não muda; a segunda vez não grava. `EXPIRED`/`FAILED` seguem `Unchanged`. Teste em `PaymentConfirmationsTest`.
+  - **Fatia 2 — aprovado TEF contraditório a uma recusa** (`application/CardPayments.kt`): o par já gravado `DECLINED` na mesma intenção, reportado aprovado, grava `CARD_APPROVED_AFTER_DECLINE` ligada à transação recusada (valor do reporte) e devolve `200 DISCREPANCY` (desfazer se puder), não mais `409`; repetido, o mesmo `DISCREPANCY` sem outra linha. Aplica a H14 a (aprovado com a intenção já final vira divergência) ao custo c2. Testes em `CardDiscrepancyTest` e `CardReceiptRequestTest` (o `409` do caso c2 passa a `200 DISCREPANCY`).
+  - **Fatia 3 — M-3 da E24** (`application/TerminalOperationChecks.kt`): na intenção `EXPIRED` ou `FAILED`, a order reembolsada com o pagamento aprovado que casa grava a venda `DISCREPANCY` e `CARD_APPROVED_AFTER_FINAL` pelo `recordProviderApproval` (uma vez, pelo id do pagamento), em vez de `UNKNOWN_OUTCOME`; a pendente segue sem confirmar. Teste em `TerminalOperationExpiryTest`/`TerminalRefundStateTest`.
+  - **Lista e resolução da E31**: um teste em `RecordedDiscrepancyTest` lista e resolve os dois tipos novos; `@Schema` de `kind`, `api/openapi.yaml`, `docs/modules/payments.md`, ARCHITECTURE §12.2 (custo c2 e M-3).
+  - **Deduplicação conferida**: cada situação vista duas vezes grava uma linha (testes acima).
+  - **Riscos:** rollback (a `api` anterior lê `kind` como texto na lista da E31 e só faz `valueOf` nos tipos `HOLDING_PENDING`: conferir e registrar); mudança de `409` para `200 DISCREPANCY` num caso do contrato TEF (nenhum cliente integra TEF, D2); o `Failed` de uma captura Smart POS já confirmada (`captureCanceled`) também vira divergência.
+- **Estado em 2026-12-04:** `#concluida` (sessão `/dev:etapa` não interativa, uma etapa).
+- Commits: `de82369` (plano), `f944800` (`FAILED_AFTER_SUCCESS` e migração `payments/V2026_12_04_1000`), `1e3ddda` (`CARD_APPROVED_AFTER_DECLINE`, `200 DISCREPANCY` no lugar do `409` do c2), `f9e71a8` (M-3: `CARD_APPROVED_AFTER_FINAL` na order reembolsada da intenção vencida ou recusada), `7292259` (lista e resolução da E31, contrato, docs), `30e7cf2` (alcance na §12.2, da revisão).
+- Revisão final (`dev:revisor`): aprovado com notas, 0 Crítico, 0 Importante, 3 Menores; o Menor de doc (a §12.2 prometia `FAILED_AFTER_SUCCESS` por caminhos que não chegam a `confirm`) foi corrigido; os outros dois ficam na Dívida (corrigi-los exigiria um terceiro gate).
+- Critérios verificados: (1) uma divergência por situação, listada e resolvida pela E31: `PaymentConfirmationsTest` (`FAILED_AFTER_SUCCESS` uma vez; `EXPIRED`/`FAILED` seguem `Unchanged`), `CardDiscrepancyTest` e `CardReceiptRequestTest` (aprovado sobre a recusa, `DISCREPANCY` repetido sem outra linha; par de outra intenção segue `409`), `TerminalRefundStateTest` (M-3, uma vez, consultas encerradas), `RecordedDiscrepancyTest` (os dois tipos novos listados, ligados, resolvidos; `CHECK` e índice único); (2) rollback evitado: a `api` anterior lê `kind` como texto e só faz `valueOf` nos tipos `HOLDING_PENDING` (§12.2 "Divergências ainda sem registro (M7 E39)"); (3) gate `./gradlew build` no `7292259`: BUILD SUCCESSFUL in 28m 31s, 6571 testes, 0 falhas (o primeiro gate caiu sem falha de teste: o hook da verificação rápida rodou o `test` no mesmo `build/` em paralelo); `check-api-breaking.sh main` sem `ERR`; `checa_testes.py`: limpo. Asserção mudada de propósito: o `409` do c2 em `CardReceiptRequestTest` virou `200 DISCREPANCY`.
+- Dívida: (M1) `TerminalOperationChecks.observed`: na intenção `EXPIRED`/`FAILED`, a order `canceled`/`declined` com reembolso e pagamento passa a encerrar as consultas sem divergência (antes, `UNKNOWN_OUTCOME` e `UNKNOWN_STATE`); restringir o `lateRefund` a `REFUNDED`/`APPROVED`. (M2) A consulta pós-confirmação do Smart POS que lê a order `canceled`/`declined` não chama `confirm`, então não grava `FAILED_AFTER_SUCCESS` (hoje só a corrida do `captureCanceled` chega lá). (M3) O teste da `CARD_APPROVED_AFTER_DECLINE` na lista da E31 insere a linha por SQL e liga pelo id do pagamento, não pelo NSU da recusa TEF. Boas candidatas para a E40 ou o gate E12.
+- Decisões para o usuário (tomadas pela opção recomendada, revisáveis): **o aprovado TEF sobre a recusa do mesmo NSU responde `200 DISCREPANCY` (desfazer se puder), não mais `409 CARD_REPORT_CONFLICT` (não desfazer)**, porque a intenção já é final e a H14 a manda gravar a divergência; nenhum cliente integra TEF (D2). Alternativa: manter o `409` e gravar a divergência mesmo assim, o que exige escrita fora da transação que a exceção desfaz. **`FAILED_AFTER_SUCCESS` sem o código do provedor** (a tabela não tem coluna; nova coluna seria migração em tabela *append-only* sem uso). **M-3 também na intenção `FAILED`**, além da `EXPIRED`.
+- Notas para a próxima etapa: **E40** move dinheiro com prova `PROVIDER` e aprovação, como a E29; as divergências novas aparecem na lista da E31 com `kind` `FAILED_AFTER_SUCCESS` e `CARD_APPROVED_AFTER_DECLINE`. Maior migração da branch: `payments/V2026_12_04_1000__record_unrecorded_discrepancies.sql`. Não edite arquivos (Edit/Write) enquanto o gate roda em segundo plano: o hook Stop roda `test` no mesmo `build/` e derruba o gate.
 
 ---
 

@@ -433,6 +433,53 @@ class RecordedDiscrepancyTest(
                 .asString() shouldBe itemOf(posRun, other).toString()
         }
 
+    @Test
+    fun `the kinds of the E39 are listed, linked and resolved, one per intent or per transaction`(): Unit =
+        with(iam) {
+            val manager = asUser(manager())
+            // FAILED_AFTER_SUCCESS: a recusa sobre a intenção Pix confirmada, ligada pelo endToEndId dela.
+            val day = support.day(430)
+            val paid = support.newEndToEndId()
+            val paidIntent = support.pix(paid, "30.00", support.at(day, 9, 0))
+            val failed = discrepancy(paidIntent, "FAILED_AFTER_SUCCESS", paid)
+            sqlStateOf { discrepancy(paidIntent, "FAILED_AFTER_SUCCESS", null) } shouldBe UNIQUE_VIOLATION
+            val pixRun =
+                support.reconcile(
+                    ReconciliationRequest(PaymentProviderCode("FAKE_PSP"), null, day, day),
+                    listOf(support.pixTransaction(paid, "30.00", support.at(day, 9, 0))),
+                )
+            linkedItem(manager, "CONFIRMATION", failed) shouldBe itemOf(pixRun, paid)
+
+            // CARD_APPROVED_AFTER_DECLINE: o aprovado sobre a transação recusada, ligado pela transação.
+            val cardDay = support.day(431)
+            val payment = "PAY" + support.newNsu()
+            val sale = support.smartPosSale(payment, "30.00", support.at(cardDay, 9, 0))
+            val saleIntent =
+                jdbc
+                    .sql("SELECT intent_id FROM payments.card_transaction WHERE id = :id")
+                    .param("id", sale)
+                    .query(UUID::class.java)
+                    .single()
+            val approved = discrepancy(saleIntent, "CARD_APPROVED_AFTER_DECLINE", null, cardTransaction = sale)
+            sqlStateOf { discrepancy(saleIntent, "CARD_APPROVED_AFTER_DECLINE", null) } shouldBe CHECK_VIOLATION
+            sqlStateOf { discrepancy(saleIntent, "FAILED_AFTER_SUCCESS", null, cardTransaction = sale) } shouldBe
+                CHECK_VIOLATION
+            val cardRun =
+                support.reconcile(
+                    ReconciliationRequest(PaymentProviderCode("FAKE_PSP"), null, cardDay, cardDay),
+                    listOf(support.cardTransaction(payment, "30.00", support.at(cardDay, 9, 0))),
+                )
+            linkedItem(manager, "CONFIRMATION", approved) shouldBe itemOf(cardRun, payment)
+
+            listOf(failed to "FAILED_AFTER_SUCCESS", approved to "CARD_APPROVED_AFTER_DECLINE").forEach { (id, kind) ->
+                withClue(kind) {
+                    call(GET, "$BASE/CONFIRMATION/$id", manager).ok()["kind"].asString() shouldBe kind
+                    call(POST, "$BASE/CONFIRMATION/$id/resolution", manager, mapOf("reason" to "Conferido"))
+                        .expectStatus(CREATED)
+                }
+            }
+        }
+
     private fun IamTestSupport.linkedItem(
         auth: RequestPostProcessor,
         source: String,
@@ -597,5 +644,7 @@ class RecordedDiscrepancyTest(
         const val UNPROCESSABLE = 422
         const val INSUFFICIENT_PRIVILEGE = "42501"
         const val RESTRICT_VIOLATION = "23001"
+        const val UNIQUE_VIOLATION = "23505"
+        const val CHECK_VIOLATION = "23514"
     }
 }

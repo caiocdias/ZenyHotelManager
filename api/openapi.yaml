@@ -5914,8 +5914,9 @@ paths:
         \ pelo `code`, nunca só pelo status HTTP. `200 RECORDED`: a venda foi gravada\
         \ e o pagamento será registrado na conta pela regra do turno: confirme no\
         \ terminal. `200 DISCREPANCY`: aprovada depois de a cobrança já estar vencida\
-        \ ou final, gravada para a conciliação, sem pagamento: desfaça a venda no\
-        \ terminal se ainda puder. `200 DECLINED`: recusa, nada a confirmar. `422\
+        \ ou final (também o aprovado do mesmo terminal e NSU já reportados como recusa\
+        \ neste pedido), gravada para a conciliação, sem pagamento: desfaça a venda\
+        \ no terminal se ainda puder. `200 DECLINED`: recusa, nada a confirmar. `422\
         \ CARD_AMOUNT_MISMATCH`, `400 VALIDATION_FAILED`, `400 PAYMENT_INTENT_INVALID`\
         \ e `400 CARD_NUMBER_NOT_ACCEPTED`: nada foi gravado, desfaça a venda. `409\
         \ CARD_REPORT_CONFLICT`: o terminal e o NSU já estão gravados com outros dados\
@@ -32294,9 +32295,9 @@ components:
           description: "O tipo: em `CONFIRMATION`, o da divergência (`AMOUNT_MISMATCH`,\
             \ `PAID_AFTER_EXPIRY`, `PAID_AFTER_FAILURE`, `DIFFERENT_END_TO_END_ID`,\
             \ `DUPLICATE_END_TO_END_ID`, `REFUNDED_AFTER_FAILURE`, `NOT_DONE_AFTER_SUCCESS`,\
-            \ `CARD_APPROVED_AFTER_FINAL`); nos reportes, `PRE_AUTHORIZATION`, `RELEASE`\
-            \ ou `REFUND`. A lista pode crescer (`x-extensible-enum`): trate um valor\
-            \ desconhecido sem falhar."
+            \ `CARD_APPROVED_AFTER_FINAL`, `FAILED_AFTER_SUCCESS`, `CARD_APPROVED_AFTER_DECLINE`);\
+            \ nos reportes, `PRE_AUTHORIZATION`, `RELEASE` ou `REFUND`. A lista pode\
+            \ crescer (`x-extensible-enum`): trate um valor desconhecido sem falhar."
         observedAt:
           type: string
           format: date-time

@@ -216,8 +216,10 @@ interface PaymentsApi {
      * `SUCCEEDED` (sem `providerReference`: o NSU fica só na transação) e [PaymentSucceeded] vai para o outbox
      * ([CardReportOutcome.RECORDED]). Recusado numa intenção `PENDING`: grava a recusa e a intenção passa a `FAILED`
      * com `TEF_DECLINED` ([CardReportOutcome.DECLINED]); recusado de novo, ou com a intenção já final, não grava nada.
-     * Recusas, sem gravar nada: valor diferente do da intenção, `422 CARD_AMOUNT_MISMATCH`; o terminal e o NSU já
-     * gravados com outros dados ou para outra intenção (inclusive a corrida entre dois reportes), `409
+     * Aprovado com o terminal e o NSU já gravados como recusa nesta intenção: a divergência
+     * `CARD_APPROVED_AFTER_DECLINE` gravada uma vez, ligada à transação recusada ([CardReportOutcome.DISCREPANCY], E39
+     * do M7). Recusas, sem gravar nada: valor diferente do da intenção, `422 CARD_AMOUNT_MISMATCH`; o terminal e o NSU
+     * já gravados com outros dados ou para outra intenção (inclusive a corrida entre dois reportes), `409
      * CARD_REPORT_CONFLICT`. Intenção inexistente ou que não é do `TEF`: `IllegalArgumentException` (erro de
      * programação). Na intenção de captura de [startCardCapture] (E19 do M7), a transação é a `CAPTURE` e o aprovado
      * numa intenção `PENDING` também deixa a pré-autorização `CAPTURED`, com a sobra liberada. Um terminal e um NSU são
