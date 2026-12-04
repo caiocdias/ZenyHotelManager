@@ -510,6 +510,15 @@ zeny:
       refresh-interval: PT30S
   # Governança (M6 E02): na virada da data operacional, a UH vaga, limpa e com chegada alocada recebe a pré-chegada se a
   # última tarefa dela (fora as canceladas) tem pre-arrival-after-days dias ou mais (de 1 a 30; fora disso o boot recusa).
+  billing:
+    # A busca das intenções pagas sem pagamento na conta (M7 E34, ReceiptRecoveryJob): o pedido de recebimento que
+    # aguarda o pagamento com a intenção SUCCEEDED há mais de min-age (o PaymentSucceeded abandonado no outbox ou
+    # recusado pelo billing) é registrado pelo mesmo caminho do evento; as recusas vão a quem tem billing.shifts.review.
+    # O gatilho roda a cada interval, sob trava do ShedLock.
+    receipt-recovery:
+      interval: PT15M
+      initial-delay: PT5M
+      min-age: PT10M
   housekeeping:
     pre-arrival-after-days: 3
     # Prazo de guarda dos achados (M6 E06, D3): o LostAndFoundExpiryJob, sob trava do ShedLock, avisa uma vez cada item
