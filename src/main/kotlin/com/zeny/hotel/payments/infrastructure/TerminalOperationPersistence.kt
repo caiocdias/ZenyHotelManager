@@ -55,7 +55,9 @@ class JdbcTerminalOperationStore(
                        t.last_final,
                        t.held_reason, t.held_reason IS NOT NULL AND NOT EXISTS (
                            SELECT 1 FROM payments.held_intent_resolution h WHERE h.intent_id = t.intent_id
-                              AND (h.action = 'CONFIRMED' OR h.reconciliation_item_id IS NULL)) AS held
+                              AND (h.action = 'CONFIRMED' OR h.reconciliation_item_id IS NULL))
+                       AND NOT EXISTS (
+                           SELECT 1 FROM payments.held_intent_settlement s WHERE s.intent_id = t.intent_id) AS held
                   FROM payments.terminal_operation t
                   JOIN payments.provider_request r
                     ON r.payment_intent_id = t.intent_id AND r.operation = 'START_TERMINAL_OPERATION'

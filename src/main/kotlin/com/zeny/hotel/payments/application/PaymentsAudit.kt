@@ -32,6 +32,13 @@ object PaymentsAudit {
     const val CLOSE_HELD_INTENT = "payments.held-intent.close"
 
     /**
+     * A resolução de uma intenção segura já final, com o caminho do dinheiro (E40 do M7; ator: quem a resolveu, com a
+     * aprovação se foi por token). A ação é a da aprovação de superior.
+     */
+    const val HELD_INTENT_SETTLEMENT = "payments.held-intent-settlement"
+    const val SETTLE_HELD_INTENT = "payments.held-intent.settle"
+
+    /**
      * A resolução (confirmação ou encerramento) de uma pré-autorização Smart POS segura (E30 do M7; ator: quem a
      * resolveu, com a aprovação se foi por token). As ações são as da aprovação de superior.
      */

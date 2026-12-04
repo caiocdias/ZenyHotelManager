@@ -373,6 +373,23 @@ class HeldIntentTestSupport(
             token,
         )
 
+    /** A resolução da intenção segura já final (E40 do M7): `POST …/final-held-intents/{id}/settlement`. */
+    fun settle(
+        caller: Caller,
+        intent: UUID,
+        reason: String = REASON,
+        key: String? = UuidV7.generate().toString(),
+        token: String? = null,
+    ): MockHttpServletResponse = post(caller, "$FINAL_PATH/$intent/settlement", mapOf("reason" to reason), key, token)
+
+    /** Quantas resoluções da E40 a intenção [id] tem. */
+    fun settlements(id: UUID): Long =
+        jdbc
+            .sql("SELECT count(*) FROM payments.held_intent_settlement WHERE intent_id = :id")
+            .param("id", id)
+            .query(Long::class.java)
+            .single()
+
     fun post(
         caller: Caller,
         path: String,
@@ -443,6 +460,7 @@ class HeldIntentTestSupport(
 
     companion object {
         const val PATH = "/api/v1/payments/held-intents"
+        const val FINAL_PATH = "/api/v1/payments/final-held-intents"
         const val REASON = "Conferido no extrato do provedor"
         private const val CREATED = 201
         private const val PIN_MIN = 1000

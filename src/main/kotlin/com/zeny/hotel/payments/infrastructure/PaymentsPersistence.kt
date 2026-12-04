@@ -120,7 +120,9 @@ class JpaPaymentIntentStore(
                 """
                 SELECT o.held_reason IS NOT NULL AND NOT EXISTS (
                            SELECT 1 FROM payments.held_intent_resolution h WHERE h.intent_id = o.intent_id
-                              AND (h.action = 'CONFIRMED' OR h.reconciliation_item_id IS NULL)) AS held,
+                              AND (h.action = 'CONFIRMED' OR h.reconciliation_item_id IS NULL))
+                       AND NOT EXISTS (
+                           SELECT 1 FROM payments.held_intent_settlement s WHERE s.intent_id = o.intent_id) AS held,
                        CASE WHEN r.status = 'SENT' THEN r.remote_ref END AS order_id
                   FROM payments.terminal_operation o
                   LEFT JOIN payments.provider_request r
@@ -275,6 +277,7 @@ class PaymentsAppendOnlyTablesConfiguration {
                 "payments.reconciliation_resolution",
                 "payments.held_intent_resolution",
                 "payments.held_card_authorization_resolution",
+                "payments.held_intent_settlement",
                 "payments.recorded_discrepancy_resolution",
             )
         }

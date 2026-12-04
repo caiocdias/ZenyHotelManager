@@ -58,8 +58,11 @@ class HeldIntentActions(
             "A consulta ao adquirente não pode rodar dentro de uma transação."
         }
 
-    /** Com a order gravada, a consulta dela; sem ela, a busca pela nossa referência. `null`: não se entende. */
-    private fun consult(target: SmartPosTarget): ConsultedOrders? {
+    /**
+     * Com a order gravada, a consulta dela; sem ela, a busca pela nossa referência. `null`: não se entende. Também a
+     * consulta da resolução da intenção segura já final (E40 do M7). Fora de transação.
+     */
+    fun consult(target: SmartPosTarget): ConsultedOrders? {
         val terminal = providers.terminals(target.provider) ?: throw consultationFailed()
         val correlation = target.requestId.toString()
         return try {
