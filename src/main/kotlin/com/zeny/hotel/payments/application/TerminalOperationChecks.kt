@@ -121,8 +121,10 @@ data class TerminalCheckRun(
  * - Order com reembolso (E24 do M7): na intenção confirmada, a order `REFUNDED` com uma devolução nossa (pedida ou
  *   confirmada) do mesmo valor do reembolso segue como a aprovada (o mesmo pagamento é
  *   [TerminalCheckOutcome.AlreadyConfirmed]); sem ela (reembolso feito fora do servidor), a intenção fica segura
- *   ([TerminalHoldReason.UNKNOWN_STATE]), para a conciliação. Na intenção não confirmada, qualquer order com reembolso
- *   é a resposta que não se entende: nunca confirma, e nada é gravado.
+ *   ([TerminalHoldReason.UNKNOWN_STATE]), para a conciliação. Na intenção vencida ou recusada, a order com reembolso e
+ *   o pagamento que casa é o aprovado tardio já devolvido no terminal (E39 do M7): a venda `DISCREPANCY` e a
+ *   divergência `CARD_APPROVED_AFTER_FINAL`, uma vez. Na pendente, qualquer order com reembolso é a resposta que não
+ *   se entende: nunca confirma, e nada é gravado.
  *
  * Depois de cada passo a cadência anda: `checks + 1`, a próxima em `max(30 s, min(idade / 10, 30 min))` (30 min depois
  * de uma resposta que não se entende e na intenção já confirmada), e o aviso pendente limpo se a consulta respondeu.
@@ -525,8 +527,11 @@ class TerminalOperationChecks(
         if (order.orderId != state.remoteRef || !matchesIntent(state, order)) {
             return held(state, TerminalHoldReason.MISMATCH)
         }
-        // Um reembolso só se entende numa venda já confirmada: na pendente, vencida ou recusada, nunca a confirma.
-        if (order.refund != null && state.status != PaymentIntentStatus.SUCCEEDED) {
+        // Um reembolso nunca confirma a pendente. Na vencida ou recusada, a order reembolsada com o pagamento que casa
+        // prova o aprovado tardio, já devolvido no terminal (E39 do M7, a M-3 da E24): segue para a venda
+        // `DISCREPANCY` e a divergência `CARD_APPROVED_AFTER_FINAL`, como a aprovada.
+        val lateRefund = order.refund != null && order.payment != null && state.status in FINAL_WITHOUT_SALE
+        if (order.refund != null && state.status != PaymentIntentStatus.SUCCEEDED && !lateRefund) {
             return queryFailed(state, ProviderFailure.UNKNOWN_OUTCOME, now())
         }
         writes.executeWithoutResult { operations.recordState(state.intentId, order.state, order.final) }
@@ -555,6 +560,7 @@ class TerminalOperationChecks(
         state: OperationState,
         order: TerminalOperationStatus,
     ): TerminalCheckOutcome {
+        if (state.status in FINAL_WITHOUT_SALE) return approved(state, checkNotNull(order.payment))
         val refund = checkNotNull(order.refund)
         val ours = reads.execute { refunds.committedAmount(state.intentId) } == refund.amount
         return if (ours) approved(state, checkNotNull(order.payment)) else held(state, TerminalHoldReason.UNKNOWN_STATE)
@@ -726,6 +732,9 @@ class TerminalOperationChecks(
 
         /** A zona final da janela em que a resposta desconhecida segura a intenção: duas cadências máximas. */
         val HOLD_ZONE: Duration = MAX_CHECK_DELAY.multipliedBy(2)
+
+        /** A intenção já final sem a venda: o aprovado da order nela é a divergência (D3 da E03 do M7). */
+        val FINAL_WITHOUT_SALE = setOf(PaymentIntentStatus.EXPIRED, PaymentIntentStatus.FAILED)
 
         /** O pedido que nenhuma conciliação toma mais (ela só toma o pendente). */
         val EXHAUSTED = setOf(ProviderRequestStatus.FAILED, ProviderRequestStatus.DISMISSED)
