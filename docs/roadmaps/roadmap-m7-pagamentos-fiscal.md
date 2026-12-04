@@ -239,7 +239,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 | ID | Etapa | Estado | Dependências | Entrega principal |
 |---|---|---|---|---|
-| E09 | Adaptador do PSP Pix Itaú | #pendente | E02 | Adaptador do Itaú (API Pix padrão BCB, OAuth2 e mTLS) com testes de contrato a partir da documentação (D1, H25) |
+| E09 | Adaptador do PSP Pix Itaú | #em-andamento | E02 | Adaptador do Itaú (API Pix padrão BCB, OAuth2 e mTLS) com testes de contrato a partir da documentação (D1, H25) |
 | E10 | Adaptador do Smart POS Mercado Pago Point | #pendente | E03, E18, E19, E22, E23, E24, E25, E26 | Adaptador da API Orders do Point (venda, pré-autorização, captura, cancelamento, estorno) com testes de contrato (D2, H25) |
 | E11 | Adaptador da NFS-e no Emissor Nacional | #pendente | E08 | DPS assinada com o A1, envio, consulta e cancelamento direto no Emissor Nacional, sem middleware (D3, ADR 0027, H25) |
 | E35 | Adaptador da NFC-e na SEFAZ-MG | #pendente | E08 | NFC-e 4.00 direto na SEFAZ-MG, QR Code com CSC e contingência offline, sem middleware (D3, ADR 0027, H25) |
@@ -2572,7 +2572,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E09 — Adaptador do PSP Pix Itaú — #pendente
+## E09 — Adaptador do PSP Pix Itaú — #em-andamento
 
 **Objetivo:** implementar o adaptador do PSP Pix escolhido (D1: **Itaú**, API Pix padrão BCB) atrás da porta `PaymentProvider`, com cobrança, consulta, webhook, devolução e a fonte de transações da conciliação, coberto por testes de contrato com WireMock gravados a partir da documentação oficial. A homologação com credenciais reais é a E36 (H25).
 
@@ -2612,7 +2612,14 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
+- Plano (2026-12-04, sessão `/dev:etapa`; decisões do usuário na abertura: **webhook do Itaú desligado, confirmação só por polling**, e **contrato pelo padrão do BCB** porque o portal do Itaú não abriu daqui, com os pontos a conferir anotados para a E36):
+  - Fonte: `bacen/pix-api` `openapi.yaml` 2.11.0-rc1 (o callback `{webhookUrl}/pix` é "protegido por uma camada de autenticação mTLS"; erros RFC 7807 com `type` `…/error/CobNaoEncontrado`, `PixDevolucaoNaoEncontrada`), e o que é público do Itaú: token `https://sts.itau.com.br/api/oauth/token` por `client_credentials` com mTLS, API em `…/pix_recebimentos/v2`.
+  - **Fatia 1 — Itaú só por polling** (`payments`): `IntegratedPaymentProvider.acceptsWebhook` (padrão `true`); `POST …/settings/webhook-secret` de provedor sem webhook = `422 PAYMENT_PROVIDER_WEBHOOK_NOT_SUPPORTED`; o boot recusa `pix-provider` sem webhook com `zeny.payments.pix.polling-enabled=false`; o piso da cadência Pix (hoje 30 s fixos em `PixChargeChecks` e `PaymentPixCharges`) vira `zeny.payments.pix.checks.min-delay` (5 s a 5 min, padrão 30 s). Testes: settings API (422), boot (`PaymentProviders`), cadência com o piso configurado.
+  - **Fatia 2 — fio BCB comum**: mover de `fake/FakePspWire.kt` para `infrastructure/wire/` o que é da API Pix do BCB e do registro (corpos, `chargeOf`, `refundOf`, `pixPageOf`, `requestUri`, `failureOf`, `CallRecorder`), sem mudar comportamento; os testes do `FAKE_PSP` seguem verdes.
+  - **Fatia 3 — adaptador `ITAU`** (`infrastructure/itau/`): `ItauPixProvider` (`PixChargeProvider`, `RefundProvider`, `TransactionSource`, `allowsProduction`, `acceptsWebhook = false`); `ItauTokens` (OAuth2 `client_credentials` por formulário, cache até `expires_in` menos margem, descartado no `401`); mTLS pelo SSL bundle do Spring (`zeny.payments.itau.ssl-bundle`, PEM ou PKCS12 de Docker secret; sem o bundle, `NOT_CONFIGURED` sem chamar nada); `java.net.http` com prazo por chamada, para token + chamada caberem em `connect-timeout + read-timeout` (§12.2); `NOT_FOUND` só com o `type` do BCB (`404` sem ele = `SERVER_ERROR`); URLs de token por ambiente e `https` exigido em `PRODUCTION` no boot; uma linha do registro por chamada, inclusive `token`.
+  - Testes de contrato `ItauPix*WireTest` com WireMock em HTTPS exigindo certificado de cliente (keystores gerados no teste pelo `keytool` do JDK): token e cache, `PUT`/`GET /cob`, `PUT`/`GET /pix/{e2eid}/devolucao/{id}`, `GET /pix` paginado, os erros (`400`, `401` com descarte do token, `403`, `404` com e sem prova, `429`, `5xx`, timeout de escrita = `UNKNOWN_OUTCOME`, resposta que não casa ou acima de 1 MiB), sem certificado = `UNAVAILABLE` e sem bundle = `NOT_CONFIGURED`. Webhook: `ITAU` sem segredo = `401`, e o `422` da fatia 1.
+  - Docs: coluna do Itaú na matriz, `payments.md` (como acrescentar provedor, mTLS), ARCHITECTURE §12, `ambiente-e-build.md`, `implantacao.md` (secret do certificado), `application.yaml`; ADR 0028 (certificado de cliente por SSL bundle; webhook com mTLS fica fora até a E36 mostrar que o polling não basta).
+  - Riscos: o Itaú divergir do BCB (escopos, `x-itau-apikey`, URL da sandbox, formato dos erros, expurgo de cobrança): ficam anotados no adaptador e na matriz para a E36. Extrato CSV do Itaú: não entra, a porta `GET /pix` basta.
 - Commits: —
 - Revisão final: —
 - Critérios verificados: —
