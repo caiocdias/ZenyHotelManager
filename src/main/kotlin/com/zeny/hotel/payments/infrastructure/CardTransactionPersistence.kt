@@ -60,6 +60,17 @@ class JdbcCardTransactionStore(
             .update()
     }
 
+    override fun lockPair(
+        terminalId: String,
+        nsu: String,
+    ) {
+        jdbc
+            .sql("SELECT pg_advisory_xact_lock(hashtext('$PAIR_LOCK'), hashtext(:pair))")
+            .param("pair", "$terminalId:$nsu")
+            .query()
+            .singleRow()
+    }
+
     override fun find(
         terminalId: String,
         nsu: String,
@@ -86,12 +97,15 @@ class JdbcCardTransactionStore(
             .optional()
             .orElse(null)
 
-    override fun ofIntent(intentId: PaymentIntentId): List<CardTransaction> =
-        jdbc
-            .sql("$SELECT WHERE intent_id = :intent ORDER BY reported_at, id")
-            .param("intent", intentId.value)
+    override fun ofIntents(intentIds: Collection<PaymentIntentId>): Map<PaymentIntentId, List<CardTransaction>> {
+        if (intentIds.isEmpty()) return emptyMap()
+        return jdbc
+            .sql("$SELECT WHERE intent_id IN (:intents) ORDER BY reported_at, id")
+            .param("intents", intentIds.map { it.value })
             .query { rs, _ -> rs.transaction() }
             .list()
+            .groupBy { it.intentId }
+    }
 
     private fun ResultSet.transaction() =
         CardTransaction(
@@ -127,3 +141,6 @@ class JdbcCardTransactionStore(
                 "FROM payments.card_transaction"
     }
 }
+
+/** O espaço da trava consultiva do par terminal + NSU (E33 do M7). */
+private const val PAIR_LOCK = "payments.card-pair"

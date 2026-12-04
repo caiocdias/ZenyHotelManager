@@ -45,6 +45,7 @@ import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 /** As intenções de pagamento na transação corrente. */
+@Suppress("TooManyFunctions") // a porta inteira da intenção: leituras (uma e em lote), travas e buscas por referência
 interface PaymentIntentStore {
     fun intent(id: PaymentIntentId): PaymentIntent?
 
@@ -86,7 +87,13 @@ interface PaymentIntentStore {
     fun latestCaptureOf(authorizationId: CardAuthorizationId): PaymentIntent?
 
     /** A soma das devoluções confirmadas da intenção (zero se nenhuma). */
-    fun refundedAmount(id: PaymentIntentId): Money
+    fun refundedAmount(id: PaymentIntentId): Money = refundedAmounts(listOf(id))[id] ?: Money.ZERO
+
+    /** As somas das devoluções confirmadas das intenções de [ids] que têm alguma, numa consulta só (E33 do M7). */
+    fun refundedAmounts(ids: Collection<PaymentIntentId>): Map<PaymentIntentId, Money>
+
+    /** As intenções de [ids] sem trava, numa consulta só (E33 do M7); as inexistentes ficam de fora. */
+    fun intents(ids: Collection<PaymentIntentId>): List<PaymentIntent>
 
     /**
      * A order Smart POS da intenção [id] (E24 do M7), sem trava; `null` se a intenção não é Smart POS (não tem operação
@@ -211,6 +218,13 @@ class PaymentIntentService(
     override fun intent(id: PaymentIntentId): PaymentIntentSummary? =
         store.intent(id)?.let { it.summary(store.refundedAmount(it.id)) }
 
+    @Transactional(readOnly = true)
+    override fun intents(ids: Collection<PaymentIntentId>): Map<PaymentIntentId, PaymentIntentSummary> {
+        val found = store.intents(ids)
+        val refunded = store.refundedAmounts(found.map { it.id })
+        return found.associate { it.id to it.summary(refunded[it.id] ?: Money.ZERO) }
+    }
+
     /**
      * Vence a intenção [intentId] sem pagamento, com a [proof] (D4 da E02 do M7; ator: o sistema). Só a pendente com a
      * validade já passada vence; senão (inclusive confirmada ou vencida por outra verificação no meio), nada muda e a
@@ -288,6 +302,9 @@ class PaymentIntentService(
 
     override fun pixCharge(intentId: PaymentIntentId): PixChargeView? = pixCharges.pixCharge(intentId)
 
+    override fun pixCharges(intentIds: Collection<PaymentIntentId>): Map<PaymentIntentId, PixChargeView> =
+        pixCharges.pixCharges(intentIds)
+
     override fun requestRefund(
         intentId: PaymentIntentId,
         amount: Money,
@@ -309,6 +326,12 @@ class PaymentIntentService(
 
     override fun refund(refundId: UUID): RefundView? = tefRefunds.find(refundId) ?: refundOrders.refund(refundId)
 
+    @Transactional(readOnly = true)
+    override fun refunds(refundIds: Collection<UUID>): Map<UUID, RefundView> {
+        val tef = tefRefunds.findAll(refundIds)
+        return tef + refundOrders.refunds(refundIds - tef.keys)
+    }
+
     override fun reportCardRefundResult(
         refundId: UUID,
         report: CardReport,
@@ -326,6 +349,10 @@ class PaymentIntentService(
     override fun terminalOperation(intentId: PaymentIntentId): TerminalOperationView? =
         terminalOperations.terminalOperation(intentId)
 
+    override fun terminalOperations(
+        intentIds: Collection<PaymentIntentId>,
+    ): Map<PaymentIntentId, TerminalOperationView> = terminalOperations.operationsOf(intentIds)
+
     override fun cardTerminals(): List<CardTerminalView> = terminalOperations.cardTerminals()
 
     override fun reportCardResult(
@@ -335,6 +362,10 @@ class PaymentIntentService(
 
     override fun cardTransactions(intentId: PaymentIntentId): List<CardTransactionView> =
         cardPayments.transactions(intentId)
+
+    override fun cardTransactions(
+        intentIds: Collection<PaymentIntentId>,
+    ): Map<PaymentIntentId, List<CardTransactionView>> = cardPayments.transactions(intentIds)
 
     override fun startCardAuthorization(request: CardAuthorizationRequest): CardAuthorizationView =
         cardAuthorizations.start(request)

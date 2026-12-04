@@ -37,6 +37,12 @@ interface PaymentsApi {
     fun intent(id: PaymentIntentId): PaymentIntentSummary?
 
     /**
+     * As intenções de [ids] como em [intent], numa leitura de tamanho fixo (E33 do M7: as listas não consultam por
+     * linha); as inexistentes ficam de fora.
+     */
+    fun intents(ids: Collection<PaymentIntentId>): Map<PaymentIntentId, PaymentIntentSummary>
+
+    /**
      * Inicia uma cobrança Pix (D1 da E02 do M7): cria a intenção pendente no provedor Pix escolhido
      * (`zeny.payments.pix-provider`), com o `txid` gerado pelo servidor e a validade de agora mais
      * [PixChargeRequest.expiresIn], e enfileira a criação da cobrança no provedor. Nada sai para o provedor aqui: chame
@@ -57,6 +63,9 @@ interface PaymentsApi {
 
     /** A cobrança Pix da intenção [intentId]; `null` se ela não existe ou não é uma cobrança Pix. */
     fun pixCharge(intentId: PaymentIntentId): PixChargeView?
+
+    /** As cobranças Pix de [intentIds] como em [pixCharge], numa leitura de tamanho fixo (E33 do M7). */
+    fun pixCharges(intentIds: Collection<PaymentIntentId>): Map<PaymentIntentId, PixChargeView>
 
     /**
      * Pede a devolução de [amount] (positivo) de um Pix recebido, ou o estorno de uma venda Smart POS, a intenção
@@ -104,6 +113,9 @@ interface PaymentsApi {
 
     /** A devolução [refundId] pedida por [requestRefund]; `null` se ela não existe ou não foi pedida por aqui. */
     fun refund(refundId: UUID): RefundView?
+
+    /** As devoluções de [refundIds] como em [refund], numa leitura de tamanho fixo (E33 do M7). */
+    fun refunds(refundIds: Collection<UUID>): Map<UUID, RefundView>
 
     /**
      * Aplica o [report] do terminal ao estorno TEF [refundId] pedido por [requestRefund] (E25 do M7), no contrato de
@@ -185,6 +197,9 @@ interface PaymentsApi {
     /** A operação de terminal da intenção [intentId]; `null` se ela não existe ou não é uma operação de terminal. */
     fun terminalOperation(intentId: PaymentIntentId): TerminalOperationView?
 
+    /** As operações de terminal de [intentIds] como em [terminalOperation], numa leitura fixa (E33 do M7). */
+    fun terminalOperations(intentIds: Collection<PaymentIntentId>): Map<PaymentIntentId, TerminalOperationView>
+
     /**
      * Os terminais Smart POS que o cliente pode escolher em [startCardIntent] (D5 da E22 do M7): os apelidos de
      * `zeny.payments.smart-pos.terminals`, em ordem, nunca o id do terminal no adquirente. Vazia sem provedor de cartão
@@ -217,6 +232,12 @@ interface PaymentsApi {
 
     /** As transações de cartão da intenção [intentId], da mais antiga à mais nova (uma intenção pode ter várias). */
     fun cardTransactions(intentId: PaymentIntentId): List<CardTransactionView>
+
+    /**
+     * As transações de cartão de [intentIds] como em [cardTransactions], numa leitura de tamanho fixo (E33 do M7); a
+     * intenção sem transação fica de fora.
+     */
+    fun cardTransactions(intentIds: Collection<PaymentIntentId>): Map<PaymentIntentId, List<CardTransactionView>>
 
     /**
      * Inicia a pré-autorização de cartão no terminal TEF [request] (E19 do M7): um agregado próprio, que não é intenção
@@ -1000,7 +1021,8 @@ enum class PixChargeRequestStatus {
  * provedor criou a cobrança), a situação da intenção ([status]) e a do envio ao provedor ([requestStatus]). [held]: a
  * intenção ainda `PENDING` está segurada por uma divergência de confirmação (o dinheiro chegou, mas não a confirma, à
  * espera da conciliação): mostrar o QR de novo convidaria a um segundo pagamento. Só mostre o QR com a intenção ainda
- * `PENDING` e não [held]. O `toString` não mostra o copia-e-cola.
+ * `PENDING` e não [held]. [held] não tem valor padrão (E33 do M7): toda leitura o calcula, para nenhuma cobrança
+ * segurada sair com o QR por esquecimento. O `toString` não mostra o copia-e-cola.
  */
 data class PixChargeView(
     val intentId: PaymentIntentId,
@@ -1010,7 +1032,7 @@ data class PixChargeView(
     val copyAndPaste: String?,
     val status: PaymentIntentStatus,
     val requestStatus: PixChargeRequestStatus,
-    val held: Boolean = false,
+    val held: Boolean,
 ) {
     override fun toString(): String =
         "PixChargeView(intentId=$intentId, status=$status, requestStatus=$requestStatus, held=$held, " +

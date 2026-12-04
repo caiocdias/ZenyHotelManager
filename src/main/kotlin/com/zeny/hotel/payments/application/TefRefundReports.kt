@@ -150,6 +150,7 @@ class TefRefundReports(
         refundId: UUID,
         report: CardReport,
     ): CardReportOutcome {
+        report.nsu?.let { transactions.lockPair(report.terminalId, it) }
         val refund = locked(refundId)
         // O par já gravado vem antes do valor: o replay de um estorno gravado nunca manda desfazê-lo.
         val known = report.nsu?.let { reports.find(report.terminalId, it) }

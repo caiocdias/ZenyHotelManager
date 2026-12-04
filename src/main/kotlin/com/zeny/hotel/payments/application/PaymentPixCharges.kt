@@ -68,7 +68,10 @@ data class PixChargeCheck(
 /** As cobranças Pix (`payments.pix_charge`, *append-only*) e a cadência delas, na transação corrente. */
 interface PixChargeStore {
     /** A cobrança Pix da intenção: o pedido da criação e o copia-e-cola; `null` se a intenção não tem o pedido. */
-    fun find(intentId: PaymentIntentId): PixChargeRecord?
+    fun find(intentId: PaymentIntentId): PixChargeRecord? = findAll(listOf(intentId))[intentId]
+
+    /** As cobranças das intenções [intentIds] numa consulta só (E33 do M7); as sem o pedido ficam de fora. */
+    fun findAll(intentIds: Collection<PaymentIntentId>): Map<PaymentIntentId, PixChargeRecord>
 
     /** Grava o copia-e-cola da cobrança; um por intenção (o segundo lança). */
     fun add(charge: PixCharge)
@@ -78,7 +81,10 @@ interface PixChargeStore {
      * dinheiro chegou, mas não a confirma, à espera da conciliação) e a resolução da E29 não a liberou: a
      * confirmada e a encerrada sem transação de dinheiro sem dono (D3).
      */
-    fun held(intentId: PaymentIntentId): Boolean
+    fun held(intentId: PaymentIntentId): Boolean = intentId in heldOf(listOf(intentId))
+
+    /** As intenções de [intentIds] seguras como em [held], numa consulta só (E33 do M7). */
+    fun heldOf(intentIds: Collection<PaymentIntentId>): Set<PaymentIntentId>
 
     /** A cadência da intenção; `null` se não há. */
     fun checkOf(intentId: PaymentIntentId): PixChargeCheck?
@@ -175,7 +181,8 @@ class PaymentPixCharges(
         intents.flush()
         charges.saveCheck(PixChargeCheck(intent.id, now + FIRST_CHECK_DELAY, 0, null))
         val enqueued = requests.enqueueCharge(intent.id)
-        return intent.view(checkNotNull(intent.providerReference), null, enqueued.status)
+        // A cobrança acabou de nascer: nenhuma divergência a segura ainda.
+        return intent.view(checkNotNull(intent.providerReference), null, enqueued.status, held = false)
     }
 
     /** Envia o pedido da cobrança da intenção [intentId], fora de transação, e devolve a cobrança relida. */
@@ -192,6 +199,18 @@ class PaymentPixCharges(
     /** A cobrança Pix da intenção [intentId]; `null` se ela não existe ou não é uma cobrança Pix. */
     @Transactional(readOnly = true)
     fun pixCharge(intentId: PaymentIntentId): PixChargeView? = view(intentId)
+
+    /** As cobranças de [intentIds] como em [pixCharge]: três consultas, qualquer que seja o número (E33 do M7). */
+    @Transactional(readOnly = true)
+    fun pixCharges(intentIds: Collection<PaymentIntentId>): Map<PaymentIntentId, PixChargeView> {
+        val found = charges.findAll(intentIds)
+        if (found.isEmpty()) return emptyMap()
+        val held = charges.heldOf(found.keys)
+        return intents.intents(found.keys).associate { intent ->
+            val charge = found.getValue(intent.id)
+            intent.id to intent.view(charge.txid, charge.copyAndPaste, charge.requestStatus, intent.id in held)
+        }
+    }
 
     private fun view(intentId: PaymentIntentId): PixChargeView? {
         val intent = intents.intent(intentId)
@@ -227,7 +246,7 @@ class PaymentPixCharges(
         txid: String,
         copyAndPaste: String?,
         requestStatus: ProviderRequestStatus,
-        held: Boolean = false,
+        held: Boolean,
     ) = PixChargeView(
         intentId = id,
         txid = txid,

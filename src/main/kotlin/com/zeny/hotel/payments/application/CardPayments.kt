@@ -44,6 +44,18 @@ interface CardTransactionStore {
      */
     fun add(transaction: CardTransaction)
 
+    /**
+     * Trava consultiva da transação sobre o par [terminalId] + [nsu] (normalizados), tomada antes de qualquer outra
+     * trava por todo reporte TEF com NSU (venda, captura, pré-autorização, liberação e estorno, E33 do M7): o par
+     * vive em três tabelas sem índice comum, e só a trava serializa a conferência "o par já está gravado em outro
+     * tipo" com a gravação. É a primeira trava do `payments` no reporte (par → intenção → pré-autorização ou
+     * devolução); só os reportes a tomam, então ela não entra em ciclo com quem trava a intenção sem reportar.
+     */
+    fun lockPair(
+        terminalId: String,
+        nsu: String,
+    )
+
     /** A transação do terminal e do NSU (normalizados) no [kind]; `null` se não há. */
     fun find(
         terminalId: String,
@@ -58,7 +70,10 @@ interface CardTransactionStore {
     ): CardTransaction?
 
     /** As transações da intenção, da mais antiga à mais nova. */
-    fun ofIntent(intentId: PaymentIntentId): List<CardTransaction>
+    fun ofIntent(intentId: PaymentIntentId): List<CardTransaction> = ofIntents(listOf(intentId))[intentId].orEmpty()
+
+    /** As transações das intenções [intentIds] numa consulta só (E33 do M7), cada lista da mais antiga à mais nova. */
+    fun ofIntents(intentIds: Collection<PaymentIntentId>): Map<PaymentIntentId, List<CardTransaction>>
 }
 
 /** O que a venda aprovada do Smart POS, achada pela consulta, fez com a intenção (D5 da E18 do M7). */
@@ -199,6 +214,7 @@ class CardPayments(
         intentId: PaymentIntentId,
         report: CardReport,
     ): CardReportOutcome {
+        report.nsu?.let { transactions.lockPair(report.terminalId, it) }
         val intent = requireNotNull(intents.intentForUpdate(intentId)) { "Intenção $intentId inexistente" }
         require(intent.provider == PaymentProviderCode.TEF) { "A intenção $intentId não é de cartão TEF" }
         // O par já gravado vem antes do valor: o replay de uma venda registrada nunca manda desfazê-la.
@@ -379,6 +395,11 @@ class CardPayments(
     @Transactional(readOnly = true)
     fun transactions(intentId: PaymentIntentId): List<CardTransactionView> =
         transactions.ofIntent(intentId).map(CardTransaction::view)
+
+    /** As transações de [intentIds] como em [transactions], numa consulta (E33 do M7). */
+    @Transactional(readOnly = true)
+    fun transactions(intentIds: Collection<PaymentIntentId>): Map<PaymentIntentId, List<CardTransactionView>> =
+        transactions.ofIntents(intentIds).mapValues { (_, list) -> list.map(CardTransaction::view) }
 
     /** O mesmo reporte de novo devolve o mesmo resultado, sem trilha nem evento; qualquer outro, conflito. */
     private fun repeated(

@@ -31,7 +31,10 @@ interface TefRefundStore {
     )
 
     /** O prazo do reporte da devolução [refundId]; `null` se ela não é um estorno TEF. */
-    fun expiresAt(refundId: UUID): Instant?
+    fun expiresAt(refundId: UUID): Instant? = expiresAtAll(listOf(refundId))[refundId]
+
+    /** Os prazos das devoluções de [refundIds] que são estorno TEF, numa consulta só (E33 do M7). */
+    fun expiresAtAll(refundIds: Collection<UUID>): Map<UUID, Instant>
 
     /**
      * Até [limit] devoluções `REQUESTED` de estorno TEF com o prazo vencido em [now], as mais vencidas primeiro (a
@@ -117,6 +120,14 @@ class TefRefunds(
     fun find(refundId: UUID): RefundView? {
         val expiresAt = store.expiresAt(refundId) ?: return null
         return refunds.refund(refundId)?.let { view(it, expiresAt) }
+    }
+
+    /** Os estornos TEF de [refundIds] como em [find], em duas consultas (E33 do M7); os que não são, de fora. */
+    @Transactional(readOnly = true)
+    fun findAll(refundIds: Collection<UUID>): Map<UUID, RefundView> {
+        val expiresAt = store.expiresAtAll(refundIds)
+        if (expiresAt.isEmpty()) return emptyMap()
+        return refunds.refunds(expiresAt.keys).associate { it.id to view(it, expiresAt.getValue(it.id)) }
     }
 
     private fun refuse(

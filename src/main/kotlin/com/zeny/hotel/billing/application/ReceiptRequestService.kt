@@ -34,6 +34,7 @@ import com.zeny.hotel.payments.PaymentsApi
 import com.zeny.hotel.payments.PaymentsErrorCodes
 import com.zeny.hotel.payments.PixChargeRequest
 import com.zeny.hotel.payments.PixChargeView
+import com.zeny.hotel.payments.TerminalOperationView
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
 import com.zeny.hotel.shared.Authorization
@@ -239,7 +240,8 @@ class ReceiptRequestService(
             )
         audit.created(BillingAudit.RECEIPT_REQUEST, receipt.id.value) { receipt.auditState() }
         receipts.add(receipt)
-        return receipt.view(charge)
+        // O Pix já tem a cobrança recém-pedida; o cartão lê a intenção e a operação de terminal dele.
+        return receipt.view(charge, if (receipt.isCard) chargeReadsOf(listOf(receipt)) else ChargeReads(emptyMap()))
     }
 
     /**
@@ -471,7 +473,11 @@ class ReceiptRequestService(
         val rows = receipts.page(folioId, status, page.decodedCursor()?.uuid(0), page.limit + 1)
         return CursorPage
             .fromRows(rows, page.limit) { PageCursor.of(it.id.toString()) }
-            .map { it.view() }
+            .let { rows ->
+                // Uma chamada ao `payments` por tipo de leitura pela página inteira, nunca por linha (E33 do M7).
+                val reads = chargeReadsOf(rows.items)
+                rows.map { it.view(reads) }
+            }
     }
 
     /**
@@ -481,10 +487,41 @@ class ReceiptRequestService(
     @Transactional(readOnly = true)
     fun reread(id: ReceiptRequestId): ReceiptRequestView = (receipts.find(id) ?: throw receiptRequestNotFound()).view()
 
-    private fun ReceiptRequest.view(): ReceiptRequestView =
-        view(if (isCard) null else payments.pixCharge(PaymentIntentId(paymentIntentId)))
+    private fun ReceiptRequest.view(): ReceiptRequestView = view(chargeReadsOf(listOf(this)))
 
-    private fun ReceiptRequest.view(charge: PixChargeView?): ReceiptRequestView =
+    private fun ReceiptRequest.view(reads: ChargeReads): ReceiptRequestView =
+        view(if (isCard) null else reads.pix[PaymentIntentId(paymentIntentId)], reads)
+
+    /**
+     * O que o `payments` diz das cobranças de [requests]: a cobrança Pix dos pedidos Pix; a intenção, a operação de
+     * terminal e as transações de cartão dos pedidos de cartão, cada uma numa chamada (E33 do M7).
+     */
+    private fun chargeReadsOf(requests: List<ReceiptRequest>): ChargeReads {
+        val (card, pix) = requests.partition { it.isCard }
+        val pixIds = pix.map { PaymentIntentId(it.paymentIntentId) }
+        val cardIds = card.map { PaymentIntentId(it.paymentIntentId) }
+        val pixCharges = if (pixIds.isEmpty()) emptyMap() else payments.pixCharges(pixIds)
+        if (cardIds.isEmpty()) return ChargeReads(pixCharges)
+        return ChargeReads(
+            pixCharges,
+            payments.intents(cardIds),
+            payments.terminalOperations(cardIds),
+            payments.cardTransactions(cardIds),
+        )
+    }
+
+    /** As leituras do `payments` de uma página de pedidos, por intenção. */
+    private class ChargeReads(
+        val pix: Map<PaymentIntentId, PixChargeView>,
+        val intents: Map<PaymentIntentId, PaymentIntentSummary> = emptyMap(),
+        val operations: Map<PaymentIntentId, TerminalOperationView> = emptyMap(),
+        val transactions: Map<PaymentIntentId, List<CardTransactionView>> = emptyMap(),
+    )
+
+    private fun ReceiptRequest.view(
+        charge: PixChargeView?,
+        reads: ChargeReads,
+    ): ReceiptRequestView =
         ReceiptRequestView(
             id,
             folioId,
@@ -498,7 +535,7 @@ class ReceiptRequestService(
             paymentId,
             paymentIntentId,
             charge?.let(::pixOf),
-            if (isCard) cardOf(paymentIntentId) else null,
+            if (isCard) cardOf(PaymentIntentId(paymentIntentId), reads) else null,
         )
 
     private fun intentOf(intentId: UUID) =
@@ -513,12 +550,16 @@ class ReceiptRequestService(
      * com a venda gravada; no Smart POS com operação de terminal (não a captura), o apelido do terminal, o envio da
      * order e `held` já antes da venda.
      */
-    private fun cardOf(intentId: UUID): CardInfo {
-        val intent = intentOf(intentId)
+    private fun cardOf(
+        intentId: PaymentIntentId,
+        reads: ChargeReads,
+    ): CardInfo {
+        val intent = checkNotNull(reads.intents[intentId]) { "Intenção $intentId ausente" }
         val chargeStatus = ReceiptChargeStatus.valueOf(intent.status.name)
-        val operation = payments.terminalOperation(PaymentIntentId(intentId))
+        val operation = reads.operations[intentId]
         val mode = cardModeOf(intent)
-        val card = recordedSale(intentId)?.cardInfo(chargeStatus) ?: CardInfo(mode, null, null, null, chargeStatus)
+        val sale = reads.transactions[intentId]?.firstOrNull { it.outcome == PaymentsCardReportOutcome.RECORDED }
+        val card = sale?.cardInfo(chargeStatus) ?: CardInfo(mode, null, null, null, chargeStatus)
         return operation?.let {
             card.copy(
                 terminalId = card.terminalId ?: it.terminal,

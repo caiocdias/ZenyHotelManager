@@ -183,6 +183,7 @@ class CardAuthorizations(
         authorizationId: CardAuthorizationId,
         report: CardReport,
     ): CardReportOutcome {
+        report.nsu?.let { transactions.lockPair(report.terminalId, it) }
         val authorization = locked(authorizationId).also(::requireTef)
         // O par já gravado vem antes do valor: o replay de um reporte gravado nunca manda desfazê-lo.
         val known =
@@ -376,6 +377,7 @@ class CardAuthorizations(
         authorizationId: CardAuthorizationId,
         report: CardReport,
     ): CardReportOutcome {
+        report.nsu?.let { transactions.lockPair(report.terminalId, it) }
         val authorization = locked(authorizationId).also(::requireTef)
         // O par já gravado vem antes do valor: o replay de uma liberação gravada nunca manda desfazê-la.
         val known = report.nsu?.let { reports.find(report.terminalId, it, CardAuthorizationReportKind.RELEASE) }

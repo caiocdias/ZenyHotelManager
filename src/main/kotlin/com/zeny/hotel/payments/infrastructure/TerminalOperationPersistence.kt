@@ -13,6 +13,7 @@ import com.zeny.hotel.payments.application.TerminalOperationStore
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Component
+import java.sql.Types
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -45,23 +46,25 @@ class JdbcTerminalOperationStore(
             .update()
     }
 
-    override fun find(intentId: PaymentIntentId): TerminalOperationRecord? =
-        jdbc
+    override fun findAll(intentIds: Collection<PaymentIntentId>): Map<PaymentIntentId, TerminalOperationRecord> {
+        if (intentIds.isEmpty()) return emptyMap()
+        return jdbc
             .sql(
                 """
-                SELECT t.terminal_alias, t.terminal_ref, r.id, r.status, t.requested_at, t.last_state, t.last_final,
+                SELECT t.intent_id, t.terminal_alias, t.terminal_ref, r.id, r.status, t.requested_at, t.last_state,
+                       t.last_final,
                        t.held_reason, t.held_reason IS NOT NULL AND NOT EXISTS (
                            SELECT 1 FROM payments.held_intent_resolution h WHERE h.intent_id = t.intent_id
                               AND (h.action = 'CONFIRMED' OR h.reconciliation_item_id IS NULL)) AS held
                   FROM payments.terminal_operation t
                   JOIN payments.provider_request r
                     ON r.payment_intent_id = t.intent_id AND r.operation = 'START_TERMINAL_OPERATION'
-                 WHERE t.intent_id = :intent
+                 WHERE t.intent_id IN (:intents)
                 """.trimIndent(),
-            ).param("intent", intentId.value)
+            ).param("intents", intentIds.map { it.value })
             .query { rs, _ ->
                 TerminalOperationRecord(
-                    intentId,
+                    PaymentIntentId(checkNotNull(rs.getObject("intent_id", UUID::class.java))),
                     rs.getString("terminal_alias"),
                     rs.getString("terminal_ref"),
                     checkNotNull(rs.getObject("id", UUID::class.java)),
@@ -72,8 +75,9 @@ class JdbcTerminalOperationStore(
                     rs.getString("held_reason")?.let(TerminalHoldReason::valueOf),
                     rs.getBoolean("held"),
                 )
-            }.optional()
-            .orElse(null)
+            }.list()
+            .associateBy { it.intentId }
+    }
 
     override fun dueChecks(
         now: Instant,
@@ -147,13 +151,16 @@ class JdbcTerminalOperationStore(
     override fun hold(
         intentId: PaymentIntentId,
         reason: TerminalHoldReason,
+        exhaustedRequest: UUID?,
     ): Boolean =
         jdbc
             .sql(
                 "UPDATE payments.terminal_operation SET held_reason = :reason " +
-                    "WHERE intent_id = :intent AND held_reason IS NULL",
+                    "WHERE intent_id = :intent AND held_reason IS NULL" +
+                    (if (exhaustedRequest != null) EXHAUSTED_REQUEST_CONDITION else ""),
             ).param("reason", reason.name)
             .param("intent", intentId.value)
+            .param("request", exhaustedRequest, Types.OTHER)
             .update() == 1
 
     override fun clearRequested(
@@ -198,3 +205,12 @@ class JdbcTerminalOperationStore(
             .list()
             .map { PaymentIntentId(checkNotNull(it)) }
 }
+
+/**
+ * A condição do `hold` com o pedido esgotado (E33 do M7): o pedido `:request` segue `FAILED` ou `DISMISSED` com a
+ * marca de escrita em curso no momento da escrita, e não só na releitura de antes (um `retry` no meio o deixa
+ * pendente, e a conciliação volta a tomá-lo).
+ */
+internal const val EXHAUSTED_REQUEST_CONDITION =
+    " AND EXISTS (SELECT 1 FROM payments.provider_request r WHERE r.id = :request AND r.in_flight " +
+        "AND r.status IN ('FAILED', 'DISMISSED'))"

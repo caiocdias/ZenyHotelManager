@@ -464,7 +464,7 @@ class TerminalOperationChecks(
     private fun unmatchedSearch(state: OperationState): TerminalCheckOutcome {
         val current = reads.execute { stateOf(state.intentId) } ?: return TerminalCheckOutcome.StillPending
         return if (current.inFlight && current.requestStatus in EXHAUSTED) {
-            held(current, TerminalHoldReason.ORDER_NOT_RECORDED)
+            heldWhileExhausted(current)
         } else {
             TerminalCheckOutcome.StillPending
         }
@@ -504,7 +504,7 @@ class TerminalOperationChecks(
                 // situação dela; sem segurar, a verificação ficaria a buscá-la para sempre.
                 val exhausted = recorded != null && recorded.inFlight && recorded.requestStatus in EXHAUSTED
                 if (exhausted) {
-                    held(state, TerminalHoldReason.ORDER_NOT_RECORDED)
+                    heldWhileExhausted(state)
                 } else {
                     TerminalCheckOutcome.StillPending
                 }
@@ -645,6 +645,25 @@ class TerminalOperationChecks(
         writes.executeWithoutResult { operations.hold(state.intentId, reason) }
         log.warn("Pagamentos: intenção {} segura pela verificação da order: {}", state.intentId, reason)
         return TerminalCheckOutcome.Held(reason)
+    }
+
+    /**
+     * Segura como [TerminalHoldReason.ORDER_NOT_RECORDED] só se o pedido segue esgotado no momento da escrita (E33 do
+     * M7): um `retry` do operador entre a releitura e a escrita o devolve à conciliação, e a intenção espera a
+     * verificação seguinte.
+     */
+    private fun heldWhileExhausted(state: OperationState): TerminalCheckOutcome {
+        val wrote =
+            writes.execute {
+                operations.hold(
+                    state.intentId,
+                    TerminalHoldReason.ORDER_NOT_RECORDED,
+                    exhaustedRequest = state.requestId,
+                )
+            } == true
+        if (!wrote) return TerminalCheckOutcome.StillPending
+        log.warn("Pagamentos: intenção {} segura pela verificação da order: ORDER_NOT_RECORDED", state.intentId)
+        return TerminalCheckOutcome.Held(TerminalHoldReason.ORDER_NOT_RECORDED)
     }
 
     /** Vence com a [proof]; se outra verificação mudou a intenção no meio, nada muda. */

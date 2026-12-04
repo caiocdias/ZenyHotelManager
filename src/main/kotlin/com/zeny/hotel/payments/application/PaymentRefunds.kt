@@ -87,6 +87,9 @@ interface PaymentRefundStore {
     /** A devolução sem trava; `null` se não existe. */
     fun refund(id: UUID): PaymentRefund?
 
+    /** As devoluções de [ids] sem trava, numa consulta só (E33 do M7); as inexistentes ficam de fora. */
+    fun refunds(ids: Collection<UUID>): List<PaymentRefund>
+
     /** A devolução com a linha travada (`SELECT … FOR UPDATE`), relida do banco; `null` se não existe. */
     fun refundForUpdate(id: UUID): PaymentRefund?
 

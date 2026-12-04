@@ -98,16 +98,21 @@ class JpaPaymentIntentStore(
             .map { intents.findById(it).orElse(null) }
             .orElse(null)
 
-    override fun refundedAmount(id: PaymentIntentId): Money =
-        Money.of(
-            jdbc
-                .sql(
-                    "SELECT COALESCE(sum(amount), 0) FROM payments.refund " +
-                        "WHERE intent_id = :intent AND status = 'SUCCEEDED'",
-                ).param("intent", id.value)
-                .query(BigDecimal::class.java)
-                .single(),
-        )
+    override fun refundedAmounts(ids: Collection<PaymentIntentId>): Map<PaymentIntentId, Money> {
+        if (ids.isEmpty()) return emptyMap()
+        return jdbc
+            .sql(
+                "SELECT intent_id, sum(amount) FROM payments.refund " +
+                    "WHERE intent_id IN (:intents) AND status = 'SUCCEEDED' GROUP BY intent_id",
+            ).param("intents", ids.map { it.value })
+            .query { rs, _ ->
+                PaymentIntentId(checkNotNull(rs.getObject(1, UUID::class.java))) to Money.of(rs.getBigDecimal(2))
+            }.list()
+            .toMap()
+    }
+
+    override fun intents(ids: Collection<PaymentIntentId>): List<PaymentIntent> =
+        if (ids.isEmpty()) emptyList() else intents.findAllById(ids.map { it.value })
 
     override fun terminalOrder(id: PaymentIntentId): IntentTerminalOrder? =
         jdbc
@@ -148,6 +153,9 @@ class JpaPaymentRefundStore(
     }
 
     override fun refund(id: UUID): PaymentRefund? = refunds.findById(id).orElse(null)
+
+    override fun refunds(ids: Collection<UUID>): List<PaymentRefund> =
+        if (ids.isEmpty()) emptyList() else refunds.findAllById(ids)
 
     override fun refundForUpdate(id: UUID): PaymentRefund? =
         entityManager.find(PaymentRefund::class.java, id)?.also {
