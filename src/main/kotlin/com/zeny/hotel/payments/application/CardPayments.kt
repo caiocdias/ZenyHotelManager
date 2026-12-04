@@ -70,7 +70,10 @@ interface CardTransactionStore {
     ): CardTransaction?
 
     /** As transações da intenção, da mais antiga à mais nova. */
-    fun ofIntent(intentId: PaymentIntentId): List<CardTransaction>
+    fun ofIntent(intentId: PaymentIntentId): List<CardTransaction> = ofIntents(listOf(intentId))[intentId].orEmpty()
+
+    /** As transações das intenções [intentIds] numa consulta só (E33 do M7), cada lista da mais antiga à mais nova. */
+    fun ofIntents(intentIds: Collection<PaymentIntentId>): Map<PaymentIntentId, List<CardTransaction>>
 }
 
 /** O que a venda aprovada do Smart POS, achada pela consulta, fez com a intenção (D5 da E18 do M7). */
@@ -392,6 +395,11 @@ class CardPayments(
     @Transactional(readOnly = true)
     fun transactions(intentId: PaymentIntentId): List<CardTransactionView> =
         transactions.ofIntent(intentId).map(CardTransaction::view)
+
+    /** As transações de [intentIds] como em [transactions], numa consulta (E33 do M7). */
+    @Transactional(readOnly = true)
+    fun transactions(intentIds: Collection<PaymentIntentId>): Map<PaymentIntentId, List<CardTransactionView>> =
+        transactions.ofIntents(intentIds).mapValues { (_, list) -> list.map(CardTransaction::view) }
 
     /** O mesmo reporte de novo devolve o mesmo resultado, sem trilha nem evento; qualquer outro, conflito. */
     private fun repeated(

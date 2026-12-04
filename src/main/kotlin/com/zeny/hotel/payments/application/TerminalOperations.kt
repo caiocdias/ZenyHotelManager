@@ -80,7 +80,10 @@ interface TerminalOperationStore {
     fun add(row: NewTerminalOperationRow)
 
     /** A operação da intenção com o pedido dela; `null` se a intenção não tem operação de terminal ou pedido. */
-    fun find(intentId: PaymentIntentId): TerminalOperationRecord?
+    fun find(intentId: PaymentIntentId): TerminalOperationRecord? = findAll(listOf(intentId))[intentId]
+
+    /** As operações das intenções [intentIds] numa consulta só (E33 do M7); as sem operação ficam de fora. */
+    fun findAll(intentIds: Collection<PaymentIntentId>): Map<PaymentIntentId, TerminalOperationRecord>
 
     /**
      * As verificações devidas em [now], até [limit], as mais atrasadas primeiro (D8 da E18 do M7), nunca as seguras:
@@ -228,15 +231,20 @@ class TerminalOperations(
     @Transactional(readOnly = true)
     fun terminalOperation(intentId: PaymentIntentId): TerminalOperationView? = view(intentId)
 
-    private fun view(intentId: PaymentIntentId): TerminalOperationView? =
-        operations.find(intentId)?.let {
-            TerminalOperationView(
-                intentId = it.intentId,
-                terminal = it.terminalAlias,
-                requestStatus = TerminalOperationRequestStatus.valueOf(it.requestStatus.name),
-                held = it.held,
-            )
-        }
+    /** As operações de [intentIds] como em [terminalOperation], numa consulta (E33 do M7). */
+    @Transactional(readOnly = true)
+    fun operationsOf(intentIds: Collection<PaymentIntentId>): Map<PaymentIntentId, TerminalOperationView> =
+        operations.findAll(intentIds).mapValues { it.value.view() }
+
+    private fun view(intentId: PaymentIntentId): TerminalOperationView? = operations.find(intentId)?.view()
+
+    private fun TerminalOperationRecord.view() =
+        TerminalOperationView(
+            intentId = intentId,
+            terminal = terminalAlias,
+            requestStatus = TerminalOperationRequestStatus.valueOf(requestStatus.name),
+            held = held,
+        )
 
     /** Os apelidos dos terminais Smart POS configurados, em ordem; vazia sem provedor de cartão com conexão. */
     fun cardTerminals(): List<CardTerminalView> {

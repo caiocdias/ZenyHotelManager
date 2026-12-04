@@ -27,30 +27,33 @@ import java.util.UUID
 class JdbcPixChargeStore(
     private val jdbc: JdbcClient,
 ) : PixChargeStore {
-    override fun find(intentId: PaymentIntentId): PixChargeRecord? =
-        jdbc
+    override fun findAll(intentIds: Collection<PaymentIntentId>): Map<PaymentIntentId, PixChargeRecord> {
+        if (intentIds.isEmpty()) return emptyMap()
+        return jdbc
             .sql(
                 """
-                SELECT r.id, r.idempotency_reference, r.status, r.in_flight, r.claimed_environment, c.copy_and_paste,
+                SELECT r.payment_intent_id, r.id, r.idempotency_reference, r.status, r.in_flight, r.claimed_environment, c.copy_and_paste,
                        s.environment AS provider_environment
                   FROM payments.provider_request r
                   LEFT JOIN payments.pix_charge c ON c.intent_id = r.payment_intent_id
                   LEFT JOIN payments.provider_settings s ON s.code = r.provider
-                 WHERE r.payment_intent_id = :intent AND r.operation = 'CREATE_PIX_CHARGE'
+                 WHERE r.payment_intent_id IN (:intents) AND r.operation = 'CREATE_PIX_CHARGE'
                 """.trimIndent(),
-            ).param("intent", intentId.value)
+            ).param("intents", intentIds.map { it.value })
             .query { rs, _ ->
-                PixChargeRecord(
-                    checkNotNull(rs.getObject("id", UUID::class.java)),
-                    rs.getString("idempotency_reference"),
-                    ProviderRequestStatus.valueOf(rs.getString("status")),
-                    rs.getString("copy_and_paste"),
-                    rs.getBoolean("in_flight"),
-                    rs.getString("claimed_environment")?.let(PaymentProviderEnvironment::valueOf),
-                    rs.getString("provider_environment")?.let(PaymentProviderEnvironment::valueOf),
-                )
-            }.optional()
-            .orElse(null)
+                PaymentIntentId(checkNotNull(rs.getObject("payment_intent_id", UUID::class.java))) to
+                    PixChargeRecord(
+                        checkNotNull(rs.getObject("id", UUID::class.java)),
+                        rs.getString("idempotency_reference"),
+                        ProviderRequestStatus.valueOf(rs.getString("status")),
+                        rs.getString("copy_and_paste"),
+                        rs.getBoolean("in_flight"),
+                        rs.getString("claimed_environment")?.let(PaymentProviderEnvironment::valueOf),
+                        rs.getString("provider_environment")?.let(PaymentProviderEnvironment::valueOf),
+                    )
+            }.list()
+            .toMap()
+    }
 
     override fun add(charge: PixCharge) {
         jdbc
@@ -63,19 +66,22 @@ class JdbcPixChargeStore(
             .update()
     }
 
-    override fun held(intentId: PaymentIntentId): Boolean =
-        jdbc
+    override fun heldOf(intentIds: Collection<PaymentIntentId>): Set<PaymentIntentId> {
+        if (intentIds.isEmpty()) return emptySet()
+        return jdbc
             .sql(
-                "SELECT EXISTS (SELECT 1 FROM payments.confirmation_discrepancy " +
-                    "WHERE intent_id = :intent AND kind IN (:kinds)) " +
+                "SELECT DISTINCT d.intent_id FROM payments.confirmation_discrepancy d " +
+                    "WHERE d.intent_id IN (:intents) AND d.kind IN (:kinds) " +
                     // A resolução da E29 (D3): a confirmada e a encerrada sem dinheiro sem dono não seguram mais; a
                     // encerrada com a transação de valor diferente segue `held` (o dinheiro pode ter saído).
-                    "AND NOT EXISTS (SELECT 1 FROM payments.held_intent_resolution r WHERE r.intent_id = :intent " +
+                    "AND NOT EXISTS (SELECT 1 FROM payments.held_intent_resolution r WHERE r.intent_id = d.intent_id " +
                     "AND (r.action = 'CONFIRMED' OR r.reconciliation_item_id IS NULL))",
-            ).param("intent", intentId.value)
+            ).param("intents", intentIds.map { it.value })
             .param("kinds", ConfirmationDiscrepancyKind.HOLDING_PENDING.map { it.name })
-            .query(Boolean::class.java)
-            .single()
+            .query { rs, _ -> PaymentIntentId(checkNotNull(rs.getObject(1, UUID::class.java))) }
+            .list()
+            .toSet()
+    }
 
     override fun checkOf(intentId: PaymentIntentId): PixChargeCheck? =
         jdbc

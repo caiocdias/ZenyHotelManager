@@ -400,7 +400,11 @@ class RefundRequestService(
         val rows = requests.page(folioId, status, page.decodedCursor()?.uuid(0), page.limit + 1)
         return CursorPage
             .fromRows(rows, page.limit) { PageCursor.of(it.id.toString()) }
-            .map { it.view() }
+            .let { rows ->
+                // Uma chamada ao `payments` pela página inteira, nunca uma por linha (E33 do M7).
+                val refunds = if (rows.items.isEmpty()) emptyMap() else payments.refunds(rows.items.map { it.refundId })
+                rows.map { it.view(refunds[it.refundId]) }
+            }
     }
 
     /**

@@ -46,23 +46,25 @@ class JdbcTerminalOperationStore(
             .update()
     }
 
-    override fun find(intentId: PaymentIntentId): TerminalOperationRecord? =
-        jdbc
+    override fun findAll(intentIds: Collection<PaymentIntentId>): Map<PaymentIntentId, TerminalOperationRecord> {
+        if (intentIds.isEmpty()) return emptyMap()
+        return jdbc
             .sql(
                 """
-                SELECT t.terminal_alias, t.terminal_ref, r.id, r.status, t.requested_at, t.last_state, t.last_final,
+                SELECT t.intent_id, t.terminal_alias, t.terminal_ref, r.id, r.status, t.requested_at, t.last_state,
+                       t.last_final,
                        t.held_reason, t.held_reason IS NOT NULL AND NOT EXISTS (
                            SELECT 1 FROM payments.held_intent_resolution h WHERE h.intent_id = t.intent_id
                               AND (h.action = 'CONFIRMED' OR h.reconciliation_item_id IS NULL)) AS held
                   FROM payments.terminal_operation t
                   JOIN payments.provider_request r
                     ON r.payment_intent_id = t.intent_id AND r.operation = 'START_TERMINAL_OPERATION'
-                 WHERE t.intent_id = :intent
+                 WHERE t.intent_id IN (:intents)
                 """.trimIndent(),
-            ).param("intent", intentId.value)
+            ).param("intents", intentIds.map { it.value })
             .query { rs, _ ->
                 TerminalOperationRecord(
-                    intentId,
+                    PaymentIntentId(checkNotNull(rs.getObject("intent_id", UUID::class.java))),
                     rs.getString("terminal_alias"),
                     rs.getString("terminal_ref"),
                     checkNotNull(rs.getObject("id", UUID::class.java)),
@@ -73,8 +75,9 @@ class JdbcTerminalOperationStore(
                     rs.getString("held_reason")?.let(TerminalHoldReason::valueOf),
                     rs.getBoolean("held"),
                 )
-            }.optional()
-            .orElse(null)
+            }.list()
+            .associateBy { it.intentId }
+    }
 
     override fun dueChecks(
         now: Instant,

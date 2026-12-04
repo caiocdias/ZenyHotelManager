@@ -67,7 +67,10 @@ interface RefundCheckStore {
      * A devolução [refundId] com a cadência e o pedido ao provedor; `null` se ela não existe ou não foi pedida pela
      * `PaymentsApi` (sem cadência ou sem pedido).
      */
-    fun find(refundId: UUID): RefundRecord?
+    fun find(refundId: UUID): RefundRecord? = findAll(listOf(refundId))[refundId]
+
+    /** As devoluções de [refundIds] como em [find], numa consulta só (E33 do M7). */
+    fun findAll(refundIds: Collection<UUID>): Map<UUID, RefundRecord>
 
     /**
      * Até [limit] devoluções pedidas com a verificação devida em [now], as mais atrasadas primeiro (D4 e D5 da E16 do
@@ -153,6 +156,11 @@ class PaymentRefundOrders(
     /** A devolução [refundId]; `null` se ela não existe ou não foi pedida pela `PaymentsApi`. */
     @Transactional(readOnly = true)
     fun refund(refundId: UUID): RefundView? = checks.find(refundId)?.view()
+
+    /** As devoluções de [refundIds] como em [refund], numa consulta (E33 do M7). */
+    @Transactional(readOnly = true)
+    fun refunds(refundIds: Collection<UUID>): Map<UUID, RefundView> =
+        checks.findAll(refundIds).mapValues { it.value.view() }
 
     /**
      * Se o provedor da intenção [intentId] devolve o recebimento (D5 da E03 do M7), sem gravar nada: as mesmas provas

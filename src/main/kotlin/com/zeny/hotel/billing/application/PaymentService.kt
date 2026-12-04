@@ -141,7 +141,11 @@ class PaymentService(
         return CursorPage
             .fromRows(ledger.page(folioId, after, page.limit + 1), page.limit) {
                 PageCursor.of(it.payment.receivedAt.toString(), it.payment.id.toString())
-            }.map { it.withCard() }
+            }.let { rows ->
+                // Uma chamada ao `payments` pela página inteira, nunca uma por linha (E33 do M7).
+                val cards = cardsOf(rows.items.map { it.payment })
+                rows.map { it.view(cards[it.payment.id]) }
+            }
     }
 
     @Transactional(readOnly = true)
@@ -302,16 +306,28 @@ class PaymentService(
         )
 
     /** O pagamento lido, com o cartão da venda TEF gravada (só no recebimento por cartão de uma intenção). */
-    private fun PaymentRow.withCard(): PaymentView = view(cardOf(payment))
+    private fun PaymentRow.withCard(): PaymentView = view(cardsOf(listOf(payment))[payment.id])
 
-    private fun cardOf(payment: Payment): CardInfo? {
-        val intentId = payment.paymentIntentId?.takeIf { payment.method in PaymentReferences.CARD_METHODS }
-        val sale =
-            intentId
-                ?.let { payments.cardTransactions(PaymentIntentId(it)) }
-                ?.firstOrNull { it.outcome == CardReportOutcome.RECORDED }
-        // A venda `RECORDED` confirmou a intenção: a situação dela é `SUCCEEDED`, final.
-        return sale?.cardInfo(ReceiptChargeStatus.SUCCEEDED)
+    /**
+     * O cartão da venda gravada de cada recebimento por cartão de uma intenção em [received], com uma chamada ao
+     * `payments` para todos (E33 do M7); os outros ficam de fora.
+     */
+    private fun cardsOf(received: List<Payment>): Map<PaymentId, CardInfo> {
+        val intents =
+            received.mapNotNull { payment ->
+                payment.paymentIntentId
+                    ?.takeIf { payment.method in PaymentReferences.CARD_METHODS }
+                    ?.let { payment.id to PaymentIntentId(it) }
+            }
+        if (intents.isEmpty()) return emptyMap()
+        val transactions = payments.cardTransactions(intents.map { it.second })
+        return intents
+            .mapNotNull { (id, intent) ->
+                // A venda `RECORDED` confirmou a intenção: a situação dela é `SUCCEEDED`, final.
+                transactions[intent]
+                    ?.firstOrNull { it.outcome == CardReportOutcome.RECORDED }
+                    ?.let { id to it.cardInfo(ReceiptChargeStatus.SUCCEEDED) }
+            }.toMap()
     }
 
     private fun record(payment: Payment) {

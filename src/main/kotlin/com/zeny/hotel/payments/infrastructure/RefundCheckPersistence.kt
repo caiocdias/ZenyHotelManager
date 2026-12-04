@@ -34,8 +34,9 @@ class JdbcRefundCheckStore(
             .update()
     }
 
-    override fun find(refundId: UUID): RefundRecord? =
-        jdbc
+    override fun findAll(refundIds: Collection<UUID>): Map<UUID, RefundRecord> {
+        if (refundIds.isEmpty()) return emptyMap()
+        return jdbc
             .sql(
                 """
                 SELECT f.id, f.intent_id, f.amount, f.status, f.failure_code, f.requested_at,
@@ -45,9 +46,9 @@ class JdbcRefundCheckStore(
                   FROM payments.refund f
                   JOIN payments.refund_check c ON c.refund_id = f.id
                   JOIN payments.provider_request r ON r.refund_id = f.id AND r.operation = 'REFUND'
-                 WHERE f.id = :refund
+                 WHERE f.id IN (:refunds)
                 """.trimIndent(),
-            ).param("refund", refundId)
+            ).param("refunds", refundIds)
             .query { rs, _ ->
                 RefundRecord(
                     refundId = checkNotNull(rs.getObject("id", UUID::class.java)),
@@ -65,8 +66,9 @@ class JdbcRefundCheckStore(
                     requestEnvironment = rs.getString("claimed_environment")?.let(PaymentProviderEnvironment::valueOf),
                     requestRemoteRef = rs.getString("remote_ref"),
                 )
-            }.optional()
-            .orElse(null)
+            }.list()
+            .associateBy { it.refundId }
+    }
 
     override fun due(
         now: Instant,

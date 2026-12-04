@@ -31,13 +31,17 @@ class JdbcTefRefundStore(
             .update()
     }
 
-    override fun expiresAt(refundId: UUID): Instant? =
-        jdbc
-            .sql("SELECT expires_at FROM payments.tef_refund WHERE refund_id = :refund")
-            .param("refund", refundId)
-            .query { rs, _ -> checkNotNull(rs.getObject("expires_at", OffsetDateTime::class.java)).toInstant() }
-            .optional()
-            .orElse(null)
+    override fun expiresAtAll(refundIds: Collection<UUID>): Map<UUID, Instant> {
+        if (refundIds.isEmpty()) return emptyMap()
+        return jdbc
+            .sql("SELECT refund_id, expires_at FROM payments.tef_refund WHERE refund_id IN (:refunds)")
+            .param("refunds", refundIds)
+            .query { rs, _ ->
+                checkNotNull(rs.getObject("refund_id", UUID::class.java)) to
+                    checkNotNull(rs.getObject("expires_at", OffsetDateTime::class.java)).toInstant()
+            }.list()
+            .toMap()
+    }
 
     override fun overdue(
         now: Instant,

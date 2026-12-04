@@ -97,12 +97,15 @@ class JdbcCardTransactionStore(
             .optional()
             .orElse(null)
 
-    override fun ofIntent(intentId: PaymentIntentId): List<CardTransaction> =
-        jdbc
-            .sql("$SELECT WHERE intent_id = :intent ORDER BY reported_at, id")
-            .param("intent", intentId.value)
+    override fun ofIntents(intentIds: Collection<PaymentIntentId>): Map<PaymentIntentId, List<CardTransaction>> {
+        if (intentIds.isEmpty()) return emptyMap()
+        return jdbc
+            .sql("$SELECT WHERE intent_id IN (:intents) ORDER BY reported_at, id")
+            .param("intents", intentIds.map { it.value })
             .query { rs, _ -> rs.transaction() }
             .list()
+            .groupBy { it.intentId }
+    }
 
     private fun ResultSet.transaction() =
         CardTransaction(
