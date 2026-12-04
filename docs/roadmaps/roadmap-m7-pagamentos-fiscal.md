@@ -219,7 +219,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E29 | Resolução das intenções seguras de venda | #concluida | E05 | Intenção segura Pix ou Smart POS confirmada com a prova da conciliação ou encerrada, com aprovação, motivo e trilha, e liberada na conta (H22, H23) |
 | E30 | Pré-autorizações seguras | #concluida | E29 | Pré-autorização Smart POS segura (inclusive com captura ou liberação pendente) confirmada, capturada ou encerrada com a prova da conciliação e a consulta ao adquirente (H23, H24) |
 | E31 | Divergências gravadas ligadas à conciliação | #concluida | E29 | As divergências já gravadas (`confirmation_discrepancy`, `card_authorization_report` e `tef_refund_report` com `DISCREPANCY`) ligadas ao item da conciliação, com resolução por motivo e trilha, sem alterar o registro original (H23, H27) |
-| E32 | Pedidos parados e reembolso manual com prova da recusa | #em-andamento | E29 | Saída para `AWAITING_REFUND` e `AWAITING_PAYMENT` parados e reembolso manual com a prova da recusa do provedor (H23) |
+| E32 | Pedidos parados e reembolso manual com prova da recusa | #concluida | E29 | Saída para `AWAITING_REFUND` e `AWAITING_PAYMENT` parados e reembolso manual com a prova da recusa do provedor (H23) |
 | E33 | Corridas, trava do `hold` e consultas por linha | #pendente | E29 | Par terminal+NSU único entre tabelas, `hold` condicionado, listas sem consulta por linha (H23) |
 | E34 | Intenção confirmada sem pagamento na conta | #pendente | E29 | Intenção `SUCCEEDED` sem pagamento no `billing` achada e registrada uma única vez na conta, com trilha (H24) |
 | E39 | Divergências ainda sem registro | #pendente | E31 | `Failed` sobre `SUCCEEDED`, o aprovado TEF contraditório a uma recusa e a M-3 da E24 gravados como divergência, com a resolução da E31 (H27) |
@@ -2031,7 +2031,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 - Decisões para o usuário (tomadas pela opção recomendada, revisáveis): **H27** (divisão em E31, E39 e E40); **resolução só com item ligado** (`422 RECORDED_DISCREPANCY_NOT_RECONCILED`; alternativa: resolver sem conciliação); **item de qualquer execução, também extrato** (é ciência; a prova de dinheiro segue só `PROVIDER`); **permissão `payments.reconciliation.manage`, sem aprovação nem `Idempotency-Key`** (como a E05, porque não move estado nem dinheiro).
 - Notas para a próxima etapa: **E39** grava as divergências que faltam e elas já aparecem na lista da E31 se usarem `confirmation_discrepancy` (tipo novo: lista do `@Schema` de `kind` e `CHECK`); **E40** move dinheiro: prova `PROVIDER` e aprovação, como a E29. Maior migração da branch: `payments/V2026_12_03_1400__create_recorded_discrepancy_resolutions.sql`. Fluxo da sessão: a worktree da branch estava com o índice da E29 (sem trabalho próprio) e foi sincronizada com `reset --hard` antes de começar.
 
-## E32 — Pedidos parados e reembolso manual com prova da recusa — #em-andamento
+## E32 — Pedidos parados e reembolso manual com prova da recusa — #concluida
 
 **Objetivo:** dar saída aos pedidos do `billing` que ficam parados porque o pedido ao provedor falhou ou a intenção venceu, e abrir o reembolso manual quando o provedor recusa a devolução.
 
@@ -2049,9 +2049,9 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Critérios de aceite:**
 
-- [ ] Os pedidos parados listados no escopo têm caminho de saída, com motivo e trilha (testes).
-- [ ] O reembolso manual com a prova da recusa do provedor é aceito com aprovação e recusado sem ela (testes).
-- [ ] Build, testes e verificação do contrato oficiais passam.
+- [x] Os pedidos parados listados no escopo têm caminho de saída, com motivo e trilha (testes).
+- [x] O reembolso manual com a prova da recusa do provedor é aceito com aprovação e recusado sem ela (testes).
+- [x] Build, testes e verificação do contrato oficiais passam.
 
 **Validação obrigatória:**
 
@@ -2078,11 +2078,12 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
   - **Fatia 2 (`billing`):** `refundRequestId` opcional (aditivo) no corpo de `POST …/payments/{id}/refund`; na H14 c, o recebimento integrado com `SUPPORTED` passa com a prova: pedido desta conta e deste recebimento (senão `400 UNKNOWN_REFUND_REQUEST`), `FAILED` com a recusa provada pelo `payments` e valor até o do pedido recusado (senão `422 REFUND_REFUSAL_NOT_PROVEN`); pedido em andamento continua `422 REFUND_REQUIRES_PROVIDER`; aprovação e limite como hoje. Teste: `ManualRefundAfterRefusalTest` (com aprovação 201, sem ela `403 APPROVAL_REQUIRED`, sem prova 422, prova de outro recebimento 400, vencida ou acima 422, a corrente parada `FAILED` → `dismiss` → job → `FAILED REQUEST_DISMISSED` → manual 201).
   - **Fatia 3 (testes das saídas e docs):** `StuckRequestsExitTest`: o `AWAITING_REFUND` dispensado sai `FAILED` e o acerto deixa de ser segurado; o cartão TEF vencido mostra `EXPIRED` e não segura o acerto. `docs/modules/billing.md`, ARCHITECTURE §12.2 e `api/openapi.yaml`.
   - **Riscos:** devolução em dobro (só recusa definitiva, sem pedido em andamento, a divergência `REFUNDED_AFTER_FAILURE` desfaz a prova); contrato só aditivo; nenhuma migração.
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- Commits: `e99c49f` (plano), `82491a5` (`PaymentsApi.refundRefusalProven`), `32d4e58` (`refundRequestId` no `/refund` manual, testes das saídas, docs e contrato), `1c02e05` (correção da revisão: a prova cobre só o valor recusado, somando os manuais).
+- Revisão final (`dev:revisor`, uma rodada): **aprovado com notas**, 0 Crítico, 1 Importante (a prova sem uso único deixava a soma dos manuais passar do valor recusado) corrigido com teste em `1c02e05`; Menores corrigidos (pedido `RECORDED` como prova testado, relógio do teste, descrição do `refundRequestId` alinhada: conferida sempre que enviada); o "vencida" no `billing` só é provado no `payments` (`RefundRefusalProofTest`), registrado.
+- Critérios verificados: (1) `ManualRefundAfterRefusalTest` (o `AWAITING_REFUND` com o pedido ao provedor `FAILED` por `422` sai pelo `dismiss` e pela verificação: `FAILED REQUEST_DISMISSED`, trilha `payments.request.dismiss`, acerto solto) e `StuckCardReceiptExitTest` (cartão TEF vencido: `EXPIRED`, trilha `payments.payment-intent.expire`, acerto solto, pedido novo aceito); (2) `ManualRefundAfterRefusalTest` (com aprovação `201`, sem ela `403 APPROVAL_REQUIRED`; sem prova `422 REFUND_REQUIRES_PROVIDER`; prova alheia `400 UNKNOWN_REFUND_REQUEST`; acima, devolvida depois ou `RECORDED`: `422 REFUND_REFUSAL_NOT_PROVEN`), `RefundRefusalProofTest`, `IntegratedManualRefundTest` sem edição; (3) gate `./gradlew build` em `1c02e05`: BUILD SUCCESSFUL in 54m 34s, 6554 testes, 0 falhas; `check-api-breaking.sh main`: sem `ERR`; `checa_testes.py --base 6a18cbc`: limpo. Sem migração.
+- Dívida: o `dismiss` não recebe motivo do operador (o motivo é o código `REQUEST_DISMISSED`); o pedido `AWAITING_PAYMENT` vencido não muda de situação (lido por `chargeStatus`, para não gravar enum novo); a dívida da E30 (pedido `CAPTURE_TERMINAL_AUTHORIZATION` marcado depois da resolução) e a devolução confirmada sem linha de reembolso (citada na E34) não foram tratadas aqui.
+- Decisões para o usuário (opção recomendada, revisáveis): **prova explícita** (`refundRequestId` opcional no corpo, aditivo) em vez de procurar sozinho um pedido recusado; **recusas que provam**: `PROVIDER_NOT_DONE`, `TEF_REFUND_DECLINED`, `REQUEST_DISMISSED` (não `TEF_REFUND_EXPIRED` nem `REQUEST_NOT_SENT`); **pedidos parados sem estado novo** no `billing` (as saídas do `payments` bastam; estado `CLOSED` seria enum novo gravado).
+- Notas para a próxima etapa: E33 segue `#pendente`; ARCHITECTURE §12.2 "Pedidos parados e reembolso manual com a prova da recusa (M7 E32)" descreve a regra; maior migração da branch continua `payments/V2026_12_03_1400`.
 
 ---
 
