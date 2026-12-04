@@ -197,6 +197,7 @@ class HeldIntentResolutions(
     private val requests: PaymentProviderRequestStore,
     private val cardTransactions: CardTransactionStore,
     private val cards: CardPayments,
+    private val settlements: HeldIntentSettlementStore,
 ) {
     /** As intenções seguras de venda pendentes e sem resolução, da mais nova à mais antiga, por cursor. */
     fun list(page: PageParams): CursorPage<HeldIntentView> {
@@ -285,28 +286,98 @@ class HeldIntentResolutions(
         val text = validReason(reason)
         val (intent, holdReason) = lockedHeld(intentId)
         val money = closureProof(intent, holdReason, runId)
-        if (holdReason.smartPos) requireOrdersFinal(smartPosTarget(intent), consulted)
+        val returnedOutside =
+            holdReason == HeldReason.MISMATCH && refundedOtherValue(smartPosTarget(intent), intent, consulted)
+        if (holdReason.smartPos && !returnedOutside) requireOrdersFinal(smartPosTarget(intent), consulted)
         val outcome = authorization.requireOrApproval(action, approvalToken)
         val now = clock.instant().truncatedTo(ChronoUnit.MICROS)
         audit.track(PaymentsAudit.PAYMENT_INTENT, intent.id.value) { intent.auditState() }
         intent.markFailed(CLOSED_CODE, now)
         intents.flush()
         events.publishEvent(intent.failed())
-        return record(
-            HeldIntentResolutionView(
+        val resolution =
+            record(
+                HeldIntentResolutionView(
+                    UuidV7.generate(),
+                    intentId.value,
+                    HeldIntentAction.CLOSED,
+                    holdReason,
+                    runId,
+                    money,
+                    text,
+                    actor.current().userId.value,
+                    (outcome as? SensitiveAuthorization.ByApproval)?.approverId?.value,
+                    now,
+                    intent.status,
+                ),
+            )
+        if (returnedOutside) recordReturnedOutside(resolution)
+        return resolution
+    }
+
+    /**
+     * O dinheiro de outro valor que o adquirente mostra devolvido no terminal (E41 do M7): a resolução da intenção
+     * segura já final da E40 (`RETURNED_OUTSIDE`), na mesma transação e com a mesma aprovação do encerramento, tira o
+     * `held` e registra o caminho do dinheiro; o item da conciliação, se a execução o mostrou, é o mesmo.
+     */
+    private fun recordReturnedOutside(resolution: HeldIntentResolutionView) {
+        val settlement =
+            HeldIntentSettlementView(
                 UuidV7.generate(),
-                intentId.value,
-                HeldIntentAction.CLOSED,
-                holdReason,
-                runId,
-                money,
-                text,
-                actor.current().userId.value,
-                (outcome as? SensitiveAuthorization.ByApproval)?.approverId?.value,
-                now,
-                intent.status,
-            ),
-        )
+                resolution.intentId,
+                HeldIntentSettlementOutcome.RETURNED_OUTSIDE,
+                resolution.holdReason,
+                resolution.status,
+                resolution.reconciliationItemId,
+                resolution.reason,
+                resolution.resolvedBy,
+                resolution.approvedBy,
+                resolution.resolvedAt,
+            )
+        try {
+            settlements.add(settlement)
+        } catch (e: DuplicateKeyException) {
+            throw alreadyResolved().also { it.addSuppressed(e) }
+        }
+        audit.created(PaymentsAudit.HELD_INTENT_SETTLEMENT, settlement.id) {
+            mapOf(
+                "intentId" to settlement.intentId.toString(),
+                "outcome" to settlement.outcome.name,
+                "holdReason" to settlement.holdReason.name,
+                "intentStatus" to settlement.intentStatus.name,
+                "reconciliationItemId" to settlement.reconciliationItemId?.toString(),
+                "reason" to settlement.reason,
+            )
+        }
+    }
+
+    /**
+     * A order da `MISMATCH` com pagamento aprovado de **outro valor** já devolvido por inteiro no terminal (E41 do M7):
+     * exatamente uma order (a gravada, ou a única achada pela referência) da nossa referência, do nosso terminal e de
+     * venda automática, `REFUNDED`, com o pagamento de valor diferente do da intenção, que não está noutra venda, e o
+     * reembolso `REFUNDED` do valor inteiro do pagamento. O reembolso parcial ou em processamento não serve: o operador
+     * espera e repete.
+     */
+    private fun refundedOtherValue(
+        target: SmartPosTarget,
+        intent: PaymentIntent,
+        consulted: ConsultedOrders?,
+    ): Boolean {
+        val order = consulted?.orders?.singleOrNull()
+        val payment = order?.payment
+        val refund = order?.refund
+        return order != null &&
+            payment != null &&
+            refund != null &&
+            order.state == TerminalOperationState.REFUNDED &&
+            order.externalReference == target.reference &&
+            order.terminalRef == target.terminalRef &&
+            (target.orderId == null || order.orderId == target.orderId) &&
+            order.capture == TerminalCaptureMode.AUTOMATIC &&
+            payment.amount != intent.amount &&
+            refund.state == ProviderRefundState.REFUNDED &&
+            refund.amount == payment.amount &&
+            cardTransactions.findByProviderPayment(payment.paymentId, CardTransactionKind.SALE) == null
     }
 
     /**
