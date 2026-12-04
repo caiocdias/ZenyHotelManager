@@ -215,7 +215,8 @@ class PaymentRefundOrders(
                 RefundSupport.NOT_SUPPORTED
             }
 
-            intent.status != PaymentIntentStatus.SUCCEEDED || order.held || order.orderId == null -> {
+            intent.status != PaymentIntentStatus.SUCCEEDED || order.held || order.returnedOutside ||
+                order.orderId == null -> {
                 RefundSupport.NOT_SUPPORTED
             }
 
@@ -260,7 +261,10 @@ class PaymentRefundOrders(
         if (intent.status != PaymentIntentStatus.SUCCEEDED) {
             refuse(PaymentsErrorCodes.PAYMENT_REFUND_INTENT_NOT_CONFIRMED)
         }
-        if (order.held || order.orderId == null) refuse(PaymentsErrorCodes.PAYMENT_REFUND_NOT_SUPPORTED)
+        // A venda devolvida fora do servidor (E40 do M7): a order já foi reembolsada no terminal.
+        if (order.held || order.returnedOutside || order.orderId == null) {
+            refuse(PaymentsErrorCodes.PAYMENT_REFUND_NOT_SUPPORTED)
+        }
         if (connections.current(intent.provider) == null) {
             refuse(PaymentsErrorCodes.PAYMENT_REFUND_PROVIDER_NOT_CONFIGURED)
         }

@@ -123,6 +123,8 @@ class JpaPaymentIntentStore(
                               AND (h.action = 'CONFIRMED' OR h.reconciliation_item_id IS NULL))
                        AND NOT EXISTS (
                            SELECT 1 FROM payments.held_intent_settlement s WHERE s.intent_id = o.intent_id) AS held,
+                       EXISTS (SELECT 1 FROM payments.held_intent_settlement s WHERE s.intent_id = o.intent_id
+                                  AND s.outcome = 'RETURNED_OUTSIDE') AS returned_outside,
                        CASE WHEN r.status = 'SENT' THEN r.remote_ref END AS order_id
                   FROM payments.terminal_operation o
                   LEFT JOIN payments.provider_request r
@@ -130,8 +132,9 @@ class JpaPaymentIntentStore(
                  WHERE o.intent_id = :intent
                 """.trimIndent(),
             ).param("intent", id.value)
-            .query { rs, _ -> IntentTerminalOrder(rs.getString("order_id"), rs.getBoolean("held")) }
-            .optional()
+            .query { rs, _ ->
+                IntentTerminalOrder(rs.getString("order_id"), rs.getBoolean("held"), rs.getBoolean("returned_outside"))
+            }.optional()
             .orElse(null)
 
     override fun add(intent: PaymentIntent) {
