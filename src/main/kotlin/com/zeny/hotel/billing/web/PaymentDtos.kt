@@ -122,8 +122,9 @@ data class RefundPaymentRequest(
         description =
             "Prova da recusa do provedor (E32 do M7): o pedido de reembolso integrado (`/refund-requests`) deste " +
                 "recebimento que o provedor recusou de forma definitiva (`FAILED` com `PROVIDER_NOT_DONE`, " +
-                "`TEF_REFUND_DECLINED` ou `REQUEST_DISMISSED`). Só no recebimento que o provedor ainda devolveria; " +
-                "o valor vai até o do pedido recusado.",
+                "`TEF_REFUND_DECLINED` ou `REQUEST_DISMISSED`). Exigida só no recebimento que o provedor ainda " +
+                "devolveria, mas conferida sempre que enviada; a soma dos reembolsos manuais lançados depois da " +
+                "recusa vai até o valor do pedido recusado.",
     )
     val refundRequestId: UUID? = null,
 )

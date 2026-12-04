@@ -15,6 +15,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Component
 import java.math.BigDecimal
 import java.sql.ResultSet
+import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
@@ -80,6 +81,24 @@ class JdbcRefundRequests(
                     """.trimIndent(),
                 ).param("paymentId", paymentId.value)
                 .param("excluding", excluding?.value)
+                .query(BigDecimal::class.java)
+                .single(),
+        )
+
+    override fun manualRefundedSince(
+        paymentId: PaymentId,
+        since: Instant,
+    ): Money =
+        Money.of(
+            jdbc
+                .sql(
+                    """
+                    SELECT COALESCE(SUM(p.amount), 0) FROM billing.payment p
+                    WHERE p.refund_of_id = :paymentId AND p.received_at >= :since
+                      AND NOT EXISTS (SELECT 1 FROM billing.refund_request r WHERE r.refund_payment_id = p.id)
+                    """.trimIndent(),
+                ).param("paymentId", paymentId.value)
+                .param("since", OffsetDateTime.ofInstant(since, ZoneOffset.UTC))
                 .query(BigDecimal::class.java)
                 .single(),
         )

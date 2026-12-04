@@ -48,7 +48,6 @@ import org.springframework.test.context.bean.override.convention.TestBean
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.json.JsonMapper
-import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.Executor
 
@@ -72,7 +71,7 @@ class ManualRefundAfterRefusalTest(
     @Autowired mockMvc: MockMvc,
     @Autowired jsonMapper: JsonMapper,
     @Autowired payments: PaymentsApi,
-    @Autowired clock: MutableClock,
+    @Autowired private val clock: MutableClock,
     @Autowired listener: PaymentSucceededListener,
     @Autowired private val provider: PaymentRefunds,
     @Autowired refundListeners: RefundRequestListeners,
@@ -200,6 +199,36 @@ class ManualRefundAfterRefusalTest(
     }
 
     @Test
+    fun `a proof covers only the refused amount across manual refunds`() {
+        val (folio, payment, request) = refused("20.00")
+        val manager = refunds.manager()
+
+        manual(folio, payment, manager, request, amount = "15.00").status shouldBe 201
+        with(billing) {
+            manual(folio, payment, manager, request, amount = "5.01").problem(422, "REFUND_REFUSAL_NOT_PROVEN")
+        }
+        manual(folio, payment, manager, request, amount = "5.00").status shouldBe 201
+        with(billing) {
+            manual(folio, payment, manager, request, amount = "0.01").problem(422, "REFUND_REFUSAL_NOT_PROVEN")
+        }
+
+        refundLines(payment).sorted() shouldBe listOf("15.00", "5.00").sorted()
+    }
+
+    @Test
+    fun `a request recorded by the provider is not a proof of refusal`() {
+        val (folio, payment) = refunds.paidPix(secret)
+        val manager = refunds.manager()
+        val request = results.ask(folio, payment, "20.00", manager)
+        results.confirmByProvider(request) shouldBe "COMPLETED"
+        results.row(request).status shouldBe "RECORDED"
+
+        with(billing) { manual(folio, payment, manager, request).problem(422, "REFUND_REFUSAL_NOT_PROVEN") }
+
+        refundLines(payment) shouldBe listOf("20.00")
+    }
+
+    @Test
     fun `a proof above its amount, still awaiting, or seen refunded after the refusal is not a proof`() {
         val (folio, payment, request) = refused("20.00")
         val manager = refunds.manager()
@@ -208,7 +237,7 @@ class ManualRefundAfterRefusalTest(
             manual(folio, payment, manager, request, amount = "20.01").problem(422, "REFUND_REFUSAL_NOT_PROVEN")
         }
         // O provedor devolveu depois de recusar: a divergência desfaz a prova.
-        provider.apply(results.refundIdOf(request), RefundObservation.Refunded, Instant.now())
+        provider.apply(results.refundIdOf(request), RefundObservation.Refunded, clock.instant())
         with(billing) { manual(folio, payment, manager, request).problem(422, "REFUND_REFUSAL_NOT_PROVEN") }
 
         val (otherFolio, otherPayment) = refunds.paidPix(secret)

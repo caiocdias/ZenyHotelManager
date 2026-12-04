@@ -271,14 +271,20 @@ class PaymentService(
                 "Pedido de reembolso não encontrado para este recebimento.",
             )
 
-    /** O pedido [refused] prova a recusa do provedor para [amount]; senão `422 REFUND_REFUSAL_NOT_PROVEN`. */
+    /**
+     * O pedido [refused] prova a recusa do provedor para [amount] somado aos reembolsos manuais já registrados desde o
+     * pedido (a prova cobre só o valor recusado, em um ou mais manuais; enquanto o pedido estava em andamento nenhum
+     * manual passava, então "desde o pedido" é "depois da recusa", no relógio do `billing`); senão `422
+     * REFUND_REFUSAL_NOT_PROVEN`.
+     */
     private fun requireRefusalProven(
         refused: RefundRequest,
         amount: Money,
     ) {
+        val used = refundRequests.manualRefundedSince(refused.paymentId, refused.requestedAt)
         val proven =
             refused.status == RefundRequestState.FAILED &&
-                amount <= refused.amount &&
+                amount + used <= refused.amount &&
                 payments.refundRefusalProven(refused.refundId)
         if (!proven) {
             throw BusinessRuleException(

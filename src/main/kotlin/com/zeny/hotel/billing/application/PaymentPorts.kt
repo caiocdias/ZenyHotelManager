@@ -201,6 +201,15 @@ interface RefundRequestStore {
         excluding: RefundRequestId? = null,
     ): Money
 
+    /**
+     * A soma dos reembolsos manuais do recebimento [paymentId] registrados a partir de [since]: as linhas de reembolso
+     * que nenhum pedido de reembolso integrado registrou (E32 do M7, o uso da prova da recusa).
+     */
+    fun manualRefundedSince(
+        paymentId: PaymentId,
+        since: Instant,
+    ): Money
+
     /** Os pedidos da conta em ordem de registro (id UUIDv7), depois de [afterId], só da [status] se informada. */
     fun page(
         folioId: FolioId,
