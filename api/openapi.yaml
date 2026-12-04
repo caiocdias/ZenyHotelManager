@@ -5599,12 +5599,16 @@ paths:
         \ conta: 404 `PAYMENT_NOT_FOUND`; conta encerrada: 409 `FOLIO_CLOSED`; recebimento\
         \ com devolução integrada (Pix; cartão Smart POS desde a E24; cartão TEF desde\
         \ a E25, com o TEF ligado): 422 `REFUND_REQUIRES_PROVIDER`, e a devolução\
-        \ é pedida em `/refund-requests`. Essas regras vêm antes da aprovação. Açã\
-        o **sensível** com o limite `maxAmount` sobre o total reembolsado e em andamento\
-        \ do pagamento (os anteriores mais este): sem `billing.payments.refund`, ou\
-        \ acima do limite, 403 `APPROVAL_REQUIRED` (com `action`, `permission`, `resourceRef`\
-        \ e `limit`); repita com o `X-Approval-Token` de `POST /api/v1/auth/approvals`\
-        \ e **outra** `Idempotency-Key`."
+        \ é pedida em `/refund-requests`; depois que o provedor recusa o pedido de\
+        \ forma definitiva (E32), o reembolso manual passa com a prova em `refundRequestId`\
+        \ (o pedido `FAILED` deste recebimento; de outro ou inexistente: 400 `UNKNOWN_REFUND_REQUEST`;\
+        \ sem a recusa provada pelo provedor, ou acima do valor do pedido recusado:\
+        \ 422 `REFUND_REFUSAL_NOT_PROVEN`), sem pedido em andamento. Essas regras\
+        \ vêm antes da aprovação. Ação **sensível** com o limite `maxAmount` sobre\
+        \ o total reembolsado e em andamento do pagamento (os anteriores mais este):\
+        \ sem `billing.payments.refund`, ou acima do limite, 403 `APPROVAL_REQUIRED`\
+        \ (com `action`, `permission`, `resourceRef` e `limit`); repita com o `X-Approval-Token`\
+        \ de `POST /api/v1/auth/approvals` e **outra** `Idempotency-Key`."
       operationId: refundPayment
       parameters:
       - in: path
@@ -32373,6 +32377,15 @@ components:
           example: Cancelamento dentro da política
           maxLength: 200
           minLength: 0
+          nullable: true
+        refundRequestId:
+          type: string
+          format: uuid
+          description: "Prova da recusa do provedor (E32 do M7): o pedido de reembolso\
+            \ integrado (`/refund-requests`) deste recebimento que o provedor recusou\
+            \ de forma definitiva (`FAILED` com `PROVIDER_NOT_DONE`, `TEF_REFUND_DECLINED`\
+            \ ou `REQUEST_DISMISSED`). Só no recebimento que o provedor ainda devolveria;\
+            \ o valor vai até o do pedido recusado."
           nullable: true
       required:
       - amount

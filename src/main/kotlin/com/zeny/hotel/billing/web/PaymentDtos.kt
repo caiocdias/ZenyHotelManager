@@ -118,6 +118,14 @@ data class RefundPaymentRequest(
     @field:Schema(description = "Autorização da devolução. $REFERENCE_DESCRIPTION", maxLength = 20)
     @field:NoCardNumber
     val authorizationCode: String? = null,
+    @field:Schema(
+        description =
+            "Prova da recusa do provedor (E32 do M7): o pedido de reembolso integrado (`/refund-requests`) deste " +
+                "recebimento que o provedor recusou de forma definitiva (`FAILED` com `PROVIDER_NOT_DONE`, " +
+                "`TEF_REFUND_DECLINED` ou `REQUEST_DISMISSED`). Só no recebimento que o provedor ainda devolveria; " +
+                "o valor vai até o do pedido recusado.",
+    )
+    val refundRequestId: UUID? = null,
 )
 
 @Schema(

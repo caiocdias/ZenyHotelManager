@@ -237,6 +237,18 @@ object BillingErrorCodes {
     val REFUND_REQUIRES_PROVIDER = ErrorCode("REFUND_REQUIRES_PROVIDER")
 
     /**
+     * 400 (campo `refundRequestId`): a prova da recusa do reembolso manual (E32 do M7) não é um pedido de reembolso
+     * integrado desta conta e deste recebimento.
+     */
+    val UNKNOWN_REFUND_REQUEST = ErrorCode("UNKNOWN_REFUND_REQUEST")
+
+    /**
+     * 422: a prova da recusa do reembolso manual (E32 do M7) não prova a recusa: o pedido não foi recusado de forma
+     * definitiva pelo provedor (ou o provedor devolveu depois), ou o valor passa o do pedido recusado.
+     */
+    val REFUND_REFUSAL_NOT_PROVEN = ErrorCode("REFUND_REFUSAL_NOT_PROVEN")
+
+    /**
      * 422: o estorno de cartão integrado (Smart POS) é só total: o valor pedido difere do recebimento, ou o recebimento
      * já tem reembolso registrado ou em andamento (E24 do M7).
      */
