@@ -32,6 +32,7 @@ import org.springframework.http.HttpMethod.GET
 import org.springframework.http.HttpMethod.POST
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.context.TestPropertySource
+import org.springframework.test.web.servlet.MockMvc
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.UUID
@@ -174,6 +175,22 @@ class PixWebhookSecretApiTest(
         }
 
     @Test
+    fun `a provider without webhook refuses the secret with 422, and its webhook path is always 401`(): Unit =
+        with(iam) {
+            val etag = etagOf(ITAU)
+
+            call(POST, webhookSecretPath(ITAU), asAdmin(), ifMatch = etag)
+                .problem(UNPROCESSABLE, "PAYMENT_PROVIDER_WEBHOOK_NOT_SUPPORTED")
+
+            storedWebhook(ITAU).hash.shouldBeNull()
+            etagOf(ITAU) shouldBe etag
+            context
+                .getBean(MockMvc::class.java)
+                .pixWebhook(ITAU, "zpw_" + "A".repeat(SECRET_LENGTH), pixWebhookBody())
+                .status shouldBe UNAUTHORIZED
+        }
+
+    @Test
     fun `the trail records the generation without the secret`(): Unit =
         with(iam) {
             val secret = generateWebhookSecret(TEST_PSP)
@@ -259,6 +276,10 @@ class PixWebhookSecretApiTest(
         const val CREATED = 201
         const val FORBIDDEN = 403
         const val NOT_FOUND = 404
+        const val UNAUTHORIZED = 401
+        const val UNPROCESSABLE = 422
+        const val SECRET_LENGTH = 43
+        val ITAU = PaymentProviderCode("ITAU")
         const val PRECONDITION_FAILED = 412
         const val PRECONDITION_REQUIRED = 428
         const val HASH_LENGTH = 64

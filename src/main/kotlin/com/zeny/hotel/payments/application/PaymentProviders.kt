@@ -627,7 +627,7 @@ data class ProviderTransaction(
  * `zeny.payments.card-provider`; vazia = capacidade desligada) vale só para as **operações novas** ([pix], [card]). A
  * consulta, a devolução e a conciliação de uma intenção vão pelo provedor dela ([refunds], [transactions]), para trocar
  * de provedor não abandonar as intenções pendentes do anterior (RF-PAG-06). O boot recusa uma escolha com código fora
- * do formato, sem adaptador ou sem a capacidade.
+ * do formato, sem adaptador ou sem a capacidade, e um Pix sem webhook (o `ITAU`) com o polling desligado.
  */
 @Component
 class PaymentProviders(
@@ -645,6 +645,14 @@ class PaymentProviders(
 
     private val pix: PixChargeProvider? = selected("pix-provider", properties.pixProvider, pixByCode)
     private val card: TerminalProvider? = selected("card-provider", properties.cardProvider, terminalsByCode)
+
+    init {
+        // Um PSP sem webhook (o ITAU, E09) só confirma pela consulta: sem o polling, a cobrança nunca seria paga.
+        check(pix !is IntegratedPaymentProvider || pix.acceptsWebhook || properties.pix.pollingEnabled) {
+            "zeny.payments.pix-provider=${pix?.code}: o provedor não recebe webhook e exige " +
+                "zeny.payments.pix.polling-enabled=true"
+        }
+    }
 
     /** O provedor do código; desconhecido é erro de programação. */
     fun of(code: PaymentProviderCode): PaymentProvider =

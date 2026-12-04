@@ -353,6 +353,18 @@ O Alertmanager roda **dentro** da VPS: se a VPS inteira cai, ou se o próprio ca
 
 Esse monitor cobre o que o Alertmanager não cobre: a VPS inteira fora do ar e o caminho do alerta quebrado.
 
+## Pix do Itaú (depois da homologação, M7 E36)
+
+O adaptador `ITAU` (M7 E09, ADR 0028) já vai na imagem, desligado: o boot cria a linha dele em `payments.provider_settings`, sem credencial, e ele não chama nada. Para ligá-lo em produção, **só depois da homologação (M7 E36)** e do gate do M7:
+
+1. **Certificado de cliente.** Gere no portal do Itaú o certificado do mTLS da aplicação; guarde o certificado e a chave privada (PEM) no cofre e, na VPS, em `/opt/zeny/secrets/itau_pix_certificate.pem` e `/opt/zeny/secrets/itau_pix_private_key.pem`, dono `root`, modo 600, fora do repositório.
+2. **Docker secrets.** Num override local (não versionado), declare os dois arquivos como `secrets` do Compose e monte-os na `api` (`/run/secrets/itau_pix_certificate` e `/run/secrets/itau_pix_private_key`), com as variáveis `SPRING_SSL_BUNDLE_PEM_ITAU_KEYSTORE_CERTIFICATE=file:/run/secrets/itau_pix_certificate` e `SPRING_SSL_BUNDLE_PEM_ITAU_KEYSTORE_PRIVATEKEY=file:/run/secrets/itau_pix_private_key`.
+3. **Escolha do PSP e cadência.** `ZENY_PAYMENTS_PIXPROVIDER=ITAU`, `ZENY_PAYMENTS_PIX_MINCHECKDELAY=PT10S` e `ZENY_PAYMENTS_PIX_CHECKS_INTERVAL=PT10S`. **Hoje o `docker/prod/preflight.sh` recusa qualquer `ZENY_PAYMENTS_*`** (recorte de inauguração): a liberação dessas três variáveis no `preflight.sh` entra com a etapa que levar o Pix integrado à produção.
+4. **Credencial e ambiente.** Com a `api` recriada, `PUT /api/v1/payment-providers/ITAU/settings` com o `clientId`, o segredo, `environment: PRODUCTION` e `enabled: true` (permissão `payments.settings.manage`). Não gere segredo de webhook: o Itaú não usa o webhook do servidor (`422`).
+5. **Conferência.** `GET /api/v1/payment-providers/ITAU/status` e uma cobrança de valor baixo paga e devolvida. Falha de token aparece como `UNAUTHORIZED` (credencial) e falha de TLS como `UNAVAILABLE` no registro de integração e no status; nenhum dos dois leva texto do Itaú.
+
+Na troca do certificado (vencimento), substitua os dois arquivos e recrie a `api`.
+
 ## Contingência de internet (4G da recepção)
 
 Com o servidor na nuvem, a queda da internet do hotel para a recepção e o PDV (ARCHITECTURE §15.2); os apps operacionais com modo offline (governança, manutenção) seguem e sincronizam na volta. A contingência é um **4G de reserva**: um roteador com chip de dados (ou o celular do responsável em roteador/hotspot) já testado com o endereço do sistema, para a recepção e o PDV continuarem. Teste antes de abrir: troque a recepção para o 4G e abra o sistema. Na falta dos dois, a recepção anota à mão (ficha de papel) e lança depois; o servidor não cai por isso.

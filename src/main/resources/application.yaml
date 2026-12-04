@@ -360,6 +360,19 @@ zeny:
     allow-fake-provider: false
     pix-provider: ""
     card-provider: ""
+    # PSP Pix do Itaú (M7 E09, ADR 0028): API Pix padrão do BCB com token OAuth2 (client_credentials) e mTLS em toda
+    # chamada. O certificado de cliente e a chave vêm do SSL bundle itau.ssl-bundle (spring.ssl.bundle.pem.itau,
+    # de um Docker secret); sem ele, o ITAU responde NOT_CONFIGURED. Sem webhook: confirma só pelo polling (pix.*). As
+    # URLs são as públicas do Itaú, a conferir na homologação (E36).
+    providers:
+      itau:
+        homologation-url: https://devportal.itau.com.br/sandboxapi/pix_recebimentos_ext_v2/v2
+        production-url: https://secure.api.itau/pix_recebimentos/v2
+    itau:
+      ssl-bundle: itau
+      homologation-token-url: https://devportal.itau.com.br/api/jwt
+      production-token-url: https://sts.itau.com.br/api/oauth/token
+      token-refresh-margin: PT60S
     requests:
       interval: PT1M
       initial-delay: PT1M

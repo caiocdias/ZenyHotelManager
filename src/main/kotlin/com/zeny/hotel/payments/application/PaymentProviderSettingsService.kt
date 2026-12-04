@@ -8,6 +8,7 @@ import com.zeny.hotel.payments.domain.PaymentProviderSettings
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
 import com.zeny.hotel.shared.Authorization
+import com.zeny.hotel.shared.BusinessRuleException
 import com.zeny.hotel.shared.NotFoundException
 import com.zeny.hotel.shared.requireCurrentVersion
 import org.slf4j.LoggerFactory
@@ -120,6 +121,7 @@ class PaymentProviderSettingsService(
     /**
      * Gera um segredo novo do webhook do provedor (D5 da E02 do M7), que invalida o anterior; pede a versão da última
      * leitura. Só o hash fica gravado; a trilha registra só que há segredo (e a versão), nunca o segredo nem o hash.
+     * Provedor sem webhook (`IntegratedPaymentProvider.acceptsWebhook` falso): `422`.
      */
     @Audited(PaymentsAudit.GENERATE_WEBHOOK_SECRET)
     @Transactional
@@ -129,6 +131,12 @@ class PaymentProviderSettingsService(
     ): GeneratedWebhookSecret {
         authorization.require(PaymentsPermissions.SETTINGS_MANAGE)
         val settings = settingsOf(code)
+        if (providers.of(code)?.acceptsWebhook == false) {
+            throw BusinessRuleException(
+                PaymentsErrorCodes.PAYMENT_PROVIDER_WEBHOOK_NOT_SUPPORTED,
+                "O provedor não recebe webhook; a confirmação vem só da consulta.",
+            )
+        }
         requireCurrentVersion(expectedVersion, checkNotNull(settings.version))
         audit.track(PaymentsAudit.PROVIDER_SETTINGS, code.value) { settings.auditState() }
         val secret = settings.newWebhookSecret()

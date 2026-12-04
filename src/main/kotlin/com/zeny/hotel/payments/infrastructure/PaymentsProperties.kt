@@ -5,6 +5,7 @@ import com.zeny.hotel.payments.PaymentProviderEnvironment
 import com.zeny.hotel.payments.application.PixWebhooks
 import com.zeny.hotel.payments.application.ProviderTransactionKind
 import com.zeny.hotel.payments.domain.PaymentRetryPolicy
+import com.zeny.hotel.payments.infrastructure.itau.ItauProperties
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
@@ -458,7 +459,7 @@ data class PaymentsProperties(
 }
 
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(PaymentsProperties::class)
+@EnableConfigurationProperties(PaymentsProperties::class, ItauProperties::class)
 class PaymentsConfiguration {
     /** A política de retry dos pedidos ao provedor, de `zeny.payments.requests`. */
     @Bean
