@@ -222,7 +222,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E32 | Pedidos parados e reembolso manual com prova da recusa | #concluida | E29 | Saída para `AWAITING_REFUND` e `AWAITING_PAYMENT` parados e reembolso manual com a prova da recusa do provedor (H23) |
 | E33 | Corridas, trava do `hold` e consultas por linha | #concluida | E29 | Par terminal+NSU único entre tabelas, `hold` condicionado, listas sem consulta por linha (H23) |
 | E34 | Intenção confirmada sem pagamento na conta | #concluida | E29 | Intenção `SUCCEEDED` sem pagamento no `billing` achada e registrada uma única vez na conta, com trilha (H24) |
-| E39 | Divergências ainda sem registro | #pendente | E31 | `Failed` sobre `SUCCEEDED`, o aprovado TEF contraditório a uma recusa e a M-3 da E24 gravados como divergência, com a resolução da E31 (H27) |
+| E39 | Divergências ainda sem registro | #em-andamento | E31 | `Failed` sobre `SUCCEEDED`, o aprovado TEF contraditório a uma recusa e a M-3 da E24 gravados como divergência, com a resolução da E31 (H27) |
 | E40 | Intenções seguras depois de finais | #pendente | E31 | Intenção `SUCCEEDED`, `EXPIRED` ou `FAILED` com `held` resolvida com motivo e trilha, e o dinheiro que ela aponta com caminho (devolução ou registro) com aprovação (H27) |
 
 **Fiscal**
@@ -2198,7 +2198,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E39 — Divergências ainda sem registro — #pendente
+## E39 — Divergências ainda sem registro — #em-andamento
 
 **Objetivo:** gravar como divergência as situações que hoje passam sem rastro além do log ou de uma recusa, para a conciliação e a resolução da E31 as verem.
 
@@ -2240,7 +2240,14 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
+- Plano (sessão `/dev:etapa`, 2026-12-04):
+  - **Migração** `payments/V2026_12_04_1000__record_unrecorded_discrepancies.sql` (só `CHECK` e índice; sem coluna): tipos novos `FAILED_AFTER_SUCCESS` e `CARD_APPROVED_AFTER_DECLINE` no `kind_ck`; `card_ck` com os dois tipos de cartão; `end_to_end_required_ck` sem exigir `endToEndId` nos dois novos; índice único parcial `(intent_id) WHERE kind = 'FAILED_AFTER_SUCCESS'` (uma por intenção, também sem `endToEndId`).
+  - **Fatia 1 — `Failed` sobre `SUCCEEDED`** (`domain/ConfirmationDiscrepancy.kt`, `application/PaymentConfirmations.kt`, `PaymentsPersistence`): a recusa do provedor numa intenção confirmada grava `FAILED_AFTER_SUCCESS` com o valor e o `endToEndId` da intenção (nulo no cartão), devolve `Discrepancy`, a intenção não muda; a segunda vez não grava. `EXPIRED`/`FAILED` seguem `Unchanged`. Teste em `PaymentConfirmationsTest`.
+  - **Fatia 2 — aprovado TEF contraditório a uma recusa** (`application/CardPayments.kt`): o par já gravado `DECLINED` na mesma intenção, reportado aprovado, grava `CARD_APPROVED_AFTER_DECLINE` ligada à transação recusada (valor do reporte) e devolve `200 DISCREPANCY` (desfazer se puder), não mais `409`; repetido, o mesmo `DISCREPANCY` sem outra linha. Aplica a H14 a (aprovado com a intenção já final vira divergência) ao custo c2. Testes em `CardDiscrepancyTest` e `CardReceiptRequestTest` (o `409` do caso c2 passa a `200 DISCREPANCY`).
+  - **Fatia 3 — M-3 da E24** (`application/TerminalOperationChecks.kt`): na intenção `EXPIRED` ou `FAILED`, a order reembolsada com o pagamento aprovado que casa grava a venda `DISCREPANCY` e `CARD_APPROVED_AFTER_FINAL` pelo `recordProviderApproval` (uma vez, pelo id do pagamento), em vez de `UNKNOWN_OUTCOME`; a pendente segue sem confirmar. Teste em `TerminalOperationExpiryTest`/`TerminalRefundStateTest`.
+  - **Lista e resolução da E31**: um teste em `RecordedDiscrepancyTest` lista e resolve os dois tipos novos; `@Schema` de `kind`, `api/openapi.yaml`, `docs/modules/payments.md`, ARCHITECTURE §12.2 (custo c2 e M-3).
+  - **Deduplicação conferida**: cada situação vista duas vezes grava uma linha (testes acima).
+  - **Riscos:** rollback (a `api` anterior lê `kind` como texto na lista da E31 e só faz `valueOf` nos tipos `HOLDING_PENDING`: conferir e registrar); mudança de `409` para `200 DISCREPANCY` num caso do contrato TEF (nenhum cliente integra TEF, D2); o `Failed` de uma captura Smart POS já confirmada (`captureCanceled`) também vira divergência.
 - Commits: —
 - Revisão final: —
 - Critérios verificados: —
