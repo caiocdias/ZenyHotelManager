@@ -15,6 +15,7 @@ import com.zeny.hotel.payments.PaymentsErrorCodes
 import com.zeny.hotel.payments.domain.CardAuthorizationReportKind
 import com.zeny.hotel.payments.domain.CardTransaction
 import com.zeny.hotel.payments.domain.ConfirmationDiscrepancy
+import com.zeny.hotel.payments.domain.ConfirmationDiscrepancyKind
 import com.zeny.hotel.payments.domain.PaymentIntent
 import com.zeny.hotel.payments.domain.ProviderCardSale
 import com.zeny.hotel.payments.infrastructure.PaymentsProperties
@@ -401,15 +402,56 @@ class CardPayments(
     fun transactions(intentIds: Collection<PaymentIntentId>): Map<PaymentIntentId, List<CardTransactionView>> =
         transactions.ofIntents(intentIds).mapValues { (_, list) -> list.map(CardTransaction::view) }
 
-    /** O mesmo reporte de novo devolve o mesmo resultado, sem trilha nem evento; qualquer outro, conflito. */
+    /**
+     * O mesmo reporte de novo devolve o mesmo resultado, sem trilha nem evento. O aprovado sobre a recusa gravada do
+     * mesmo par nesta intenção é a divergência `CARD_APPROVED_AFTER_DECLINE` ([approvedAfterDecline]); qualquer outro,
+     * conflito.
+     */
     private fun repeated(
         intent: PaymentIntent,
         known: CardTransaction,
         report: CardReport,
     ): CardReportOutcome {
-        if (known.intentId != intent.id || !known.repeatedBy(report)) throw conflict()
-        audit.noChanges()
-        return known.outcome
+        if (known.intentId != intent.id) throw conflict()
+        if (known.repeatedBy(report)) {
+            audit.noChanges()
+            return known.outcome
+        }
+        if (known.outcome == CardReportOutcome.DECLINED &&
+            report.approved
+        ) {
+            return approvedAfterDecline(intent, known, report)
+        }
+        throw conflict()
+    }
+
+    /**
+     * O terminal reportou aprovado o par que já está gravado como recusa nesta intenção (E39 do M7; era o custo c2 da
+     * E03): a intenção já é final (a recusa a falhou), então vale a regra da H14 a: a divergência fica gravada, ligada
+     * à transação recusada e com o valor reportado, e a resposta é `DISCREPANCY` (desfazer se ainda puder). Uma por
+     * transação: o mesmo aprovado de novo, ou outro aprovado do mesmo par, devolve `DISCREPANCY` sem gravar. A
+     * transação recusada não muda (o par é único por tipo).
+     */
+    private fun approvedAfterDecline(
+        intent: PaymentIntent,
+        declined: CardTransaction,
+        report: CardReport,
+    ): CardReportOutcome {
+        if (discrepancies.recordedForCardTransaction(declined.id)) {
+            audit.noChanges()
+            return CardReportOutcome.DISCREPANCY
+        }
+        val discrepancy =
+            ConfirmationDiscrepancy.ofCard(
+                intent.id,
+                declined.id,
+                report.amount,
+                now(),
+                ConfirmationDiscrepancyKind.CARD_APPROVED_AFTER_DECLINE,
+            )
+        audit.created(PaymentsAudit.CONFIRMATION_DISCREPANCY, discrepancy.id) { discrepancy.auditState() }
+        discrepancies.add(discrepancy)
+        return CardReportOutcome.DISCREPANCY
     }
 
     private fun approved(

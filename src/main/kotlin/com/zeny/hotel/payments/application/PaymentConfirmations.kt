@@ -91,6 +91,9 @@ interface ConfirmationDiscrepancyStore {
         kind: ConfirmationDiscrepancyKind,
     ): Boolean
 
+    /** Se a transação de cartão [cardTransactionId] já tem divergência (uma por transação, E39 do M7). */
+    fun recordedForCardTransaction(cardTransactionId: UUID): Boolean
+
     /** Se a divergência do [kind] da devolução [refundId] já está gravada (D3 da E16 do M7). */
     fun recordedForRefund(
         refundId: UUID,

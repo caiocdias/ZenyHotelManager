@@ -214,6 +214,15 @@ class JdbcConfirmationDiscrepancyStore(
             .query(Boolean::class.java)
             .single()
 
+    override fun recordedForCardTransaction(cardTransactionId: UUID): Boolean =
+        jdbc
+            .sql(
+                "SELECT EXISTS (SELECT 1 FROM payments.confirmation_discrepancy " +
+                    "WHERE card_transaction_id = :card)",
+            ).param("card", cardTransactionId)
+            .query(Boolean::class.java)
+            .single()
+
     override fun recordedForRefund(
         refundId: UUID,
         kind: ConfirmationDiscrepancyKind,

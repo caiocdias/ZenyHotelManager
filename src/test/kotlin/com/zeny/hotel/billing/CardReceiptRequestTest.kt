@@ -385,7 +385,7 @@ class CardReceiptRequestTest(
         }
 
     @Test
-    fun `an approved report that contradicts a recorded decline of the same NSU is a 409 with nothing written`(): Unit =
+    fun `an approval contradicting a recorded decline of the same NSU is a DISCREPANCY with no payment`(): Unit =
         with(billing) {
             val folio = openFolio()
             val cashier = receipts.cashier()
@@ -408,13 +408,20 @@ class CardReceiptRequestTest(
                     .query(Long::class.java)
                     .single()
 
-            report(folio, request, cashier.auth, approved(nsu = "NSUDECL1")).problem(409, "CARD_REPORT_CONFLICT")
+            // E39 do M7: era o 409 sem rastro (c2 da E03); a intenção já é final, então é a divergência (H14 a).
+            report(folio, request, cashier.auth, approved(nsu = "NSUDECL1")).expect(200)["outcome"].asString() shouldBe
+                "DISCREPANCY"
 
             jdbc
                 .sql(rows)
                 .param("id", receipts.intentOf(request))
                 .query(Long::class.java)
                 .single() shouldBe before
+            jdbc
+                .sql("SELECT kind FROM payments.confirmation_discrepancy WHERE intent_id = :id")
+                .param("id", receipts.intentOf(request))
+                .query(String::class.java)
+                .list() shouldBe listOf("CARD_APPROVED_AFTER_DECLINE")
             statusOfIntent(request) shouldBe "FAILED"
             receipts.paymentsOf(folio) shouldBe emptyList()
         }

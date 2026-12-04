@@ -72,6 +72,43 @@ class CardDiscrepancyTest(
     }
 
     @Test
+    fun `an approval of the pair already recorded as declined is a discrepancy on the declined transaction, once`() {
+        val intent = support.intent()
+        val nsu = support.newNsu()
+        payments.reportCardResult(intent, support.declined(nsu = nsu)) shouldBe CardReportOutcome.DECLINED
+        val declined = payments.cardTransactions(intent).single()
+        val failures = support.publications(PaymentFailed::class.java, intent)
+        val approved = support.approved(nsu = nsu, amount = "149.00")
+
+        payments.reportCardResult(intent, approved) shouldBe CardReportOutcome.DISCREPANCY
+        payments.reportCardResult(intent, approved) shouldBe CardReportOutcome.DISCREPANCY
+        payments.reportCardResult(intent, support.approved(nsu = nsu)) shouldBe CardReportOutcome.DISCREPANCY
+        // A recusa repetida segue a recusa: o par é o mesmo.
+        payments.reportCardResult(intent, support.declined(nsu = nsu)) shouldBe CardReportOutcome.DECLINED
+
+        support.transactionCount(intent) shouldBe 1
+        discrepancies(intent) shouldBe
+            listOf(Row("CARD_APPROVED_AFTER_DECLINE", declined.id, Money.of("149.00"), null, null))
+        payments.intent(intent)?.status shouldBe PaymentIntentStatus.FAILED
+        support.publications(PaymentFailed::class.java, intent) shouldBe failures
+        support.publications(PaymentSucceeded::class.java, intent) shouldBe 0
+    }
+
+    @Test
+    fun `an approval of a pair declined for another intent is still a conflict and records nothing`() {
+        val first = support.intent()
+        val nsu = support.newNsu()
+        payments.reportCardResult(first, support.declined(nsu = nsu)) shouldBe CardReportOutcome.DECLINED
+        val second = support.intent()
+
+        val refused = runCatching { payments.reportCardResult(second, support.approved(nsu = nsu)) }.exceptionOrNull()
+
+        (refused as com.zeny.hotel.shared.ConflictException).code shouldBe PaymentsErrorCodes.CARD_REPORT_CONFLICT
+        discrepancies(first).shouldBeEmpty()
+        discrepancies(second).shouldBeEmpty()
+    }
+
+    @Test
     fun `an approval with another NSU on an intent already recorded is a discrepancy, with no second payment`() {
         val intent = support.intent()
         payments.reportCardResult(intent, support.approved()) shouldBe CardReportOutcome.RECORDED
