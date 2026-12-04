@@ -55,6 +55,12 @@ object PaymentsErrorCodes {
     val PAYMENT_PROVIDER_ENVIRONMENT_NOT_ALLOWED = ErrorCode("PAYMENT_PROVIDER_ENVIRONMENT_NOT_ALLOWED")
 
     /**
+     * 422: o provedor não recebe webhook (o `ITAU`, que chama o callback com mTLS; E09 do M7) e confirma só pela
+     * consulta: não há segredo de webhook a gerar.
+     */
+    val PAYMENT_PROVIDER_WEBHOOK_NOT_SUPPORTED = ErrorCode("PAYMENT_PROVIDER_WEBHOOK_NOT_SUPPORTED")
+
+    /**
      * 409: transição fora do ciclo de vida do pedido ao provedor (`PENDING → SENT | FAILED`, `FAILED → PENDING` pelo
      * reenvio, `FAILED → DISMISSED` pelo encerramento): reenviar ou encerrar um pedido que não falhou, ou mexer num
      * pedido enviado ou encerrado.

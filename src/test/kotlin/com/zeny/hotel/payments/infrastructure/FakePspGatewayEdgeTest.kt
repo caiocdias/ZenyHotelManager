@@ -13,7 +13,7 @@ import com.zeny.hotel.payments.application.PaymentProviderLastFailure
 import com.zeny.hotel.payments.application.ProviderFailure
 import com.zeny.hotel.payments.domain.PaymentIdentifiers
 import com.zeny.hotel.payments.infrastructure.fake.FakePspPaymentProvider
-import com.zeny.hotel.payments.infrastructure.fake.readTree
+import com.zeny.hotel.payments.infrastructure.wire.readTree
 import com.zeny.hotel.shared.Money
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue

@@ -108,6 +108,18 @@ As notificações internas (RF-NOT-01) aparecem no painel do destinatário (`GET
 
 A conta de serviço sai do console do Firebase (Configurações do projeto > Contas de serviço > Gerar nova chave privada). Ela manda push em nome do projeto: guarde-a só no `docker/.env` (ou no cofre de segredos da implantação), nunca no repositório, e apague o arquivo JSON depois de copiá-la.
 
+## Pix do Itaú (mTLS)
+
+O PSP Pix é o Itaú (adaptador `ITAU`, M7 E09): token OAuth2 e mTLS em toda chamada, sem webhook (a confirmação vem da consulta periódica). O certificado de cliente e a chave que o Itaú emite **nunca entram no repositório**: vão como Docker secret, lidos pelo SSL bundle `itau` do Spring.
+
+| Variável | Para quê |
+|---|---|
+| `SPRING_SSL_BUNDLE_PEM_ITAU_KEYSTORE_CERTIFICATE` | `file:/run/secrets/itau_pix_certificate`, o certificado de cliente (PEM) montado como Docker secret |
+| `SPRING_SSL_BUNDLE_PEM_ITAU_KEYSTORE_PRIVATEKEY` | `file:/run/secrets/itau_pix_private_key`, a chave privada dele (PEM) |
+| `ZENY_PAYMENTS_PIXPROVIDER` | `ITAU` para as cobranças Pix novas |
+
+O `clientId` e o segredo entram pela API (`PUT /api/v1/payment-providers/ITAU/settings`), cifrados no banco. Passo a passo e a trava do `preflight.sh` em [`docs/operacao/implantacao.md`](docs/operacao/implantacao.md) ("Pix do Itaú"); variáveis em [`docs/platform/ambiente-e-build.md`](docs/platform/ambiente-e-build.md).
+
 ## Expurgo dos dados sensíveis da FNRH
 
 O job semanal `guests-sensitive-data-purge` apaga a raça/cor, a deficiência e a descrição do gênero 30 dias depois da última estadia (RN-19, Q-07). `ZENY_GUESTS_SENSITIVE_DATA_PURGE_MODE` (`OFF`, `SIMULATE` ou `PURGE`): o profile `local` roda em `PURGE`; o `prod` e o `docker/compose.prod.yaml` nascem em `SIMULATE` (só contam na trilha). A simulação pela API (`GET /api/v1/guests/sensitive-data-purge/simulation`, permissão `guests.purge.simulate`) e o passo a passo para ligar o `PURGE` estão em [`docs/operacao/implantacao.md`](docs/operacao/implantacao.md).

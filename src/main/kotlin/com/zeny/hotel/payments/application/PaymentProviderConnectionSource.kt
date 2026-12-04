@@ -14,11 +14,18 @@ import java.util.UUID
  * Marca de um adaptador de provedor integrado (D6 e D9 da E01 do M7): todo bean que a implementa ganha uma linha de
  * configuração (ambiente e credencial) e a API `/payment-providers/{code}/settings`. O `MANUAL` não a implementa. Um
  * adaptador com [allowsProduction] falso (o provedor falso) recusa o ambiente de produção.
+ *
+ * [acceptsWebhook] falso (o `ITAU`, E09) diz que o webhook do provedor não é recebido: ele chama o callback com mTLS
+ * (padrão do BCB), que a cadeia do webhook não verifica. O segredo do webhook dele é recusado
+ * (`422 PAYMENT_PROVIDER_WEBHOOK_NOT_SUPPORTED`), o caminho dele responde sempre `401`, e a confirmação vem só da
+ * consulta pelo job; o boot recusa escolhê-lo para o Pix com `zeny.payments.pix.polling-enabled=false`.
  */
 interface IntegratedPaymentProvider {
     val code: PaymentProviderCode
 
     val allowsProduction: Boolean
+
+    val acceptsWebhook: Boolean get() = true
 }
 
 /** Os adaptadores integrados registrados, por código; código repetido impede o boot. */

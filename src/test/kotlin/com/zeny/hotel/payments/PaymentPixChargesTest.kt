@@ -11,11 +11,14 @@ import com.zeny.hotel.payments.application.PaymentProviders
 import com.zeny.hotel.payments.application.PaymentRequestSender
 import com.zeny.hotel.payments.application.PaymentRequests
 import com.zeny.hotel.payments.application.PixChargeStore
+import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.BusinessRuleException
 import com.zeny.hotel.shared.CurrentActor
+import com.zeny.hotel.shared.DeviceSessionId
 import com.zeny.hotel.shared.InvalidInputException
 import com.zeny.hotel.shared.Money
+import com.zeny.hotel.shared.UserId
 import com.zeny.hotel.shared.UuidV7
 import com.zeny.hotel.testsupport.IntegrationTest
 import com.zeny.hotel.testsupport.MutableClock
@@ -68,6 +71,7 @@ class PaymentPixChargesTest(
     @Autowired private val connections: PaymentProviderConnectionSource,
     @Autowired private val audit: AuditContext,
     @Autowired private val currentActor: CurrentActor,
+    @Autowired private val providers: PaymentProviders,
 ) : FakePspIntegrationTest() {
     private val trails = PaymentIntentFixtures(intents, transactions, jdbc)
 
@@ -160,6 +164,29 @@ class PaymentPixChargesTest(
 
         shouldThrow<BusinessRuleException> { unselected.start(request()) }.code shouldBe
             PaymentsErrorCodes.PAYMENT_PIX_NOT_CONFIGURED
+    }
+
+    @Test
+    fun `the first check comes after min-check-delay`() {
+        val properties = PaymentsProperties(pix = PaymentsProperties.Pix(minCheckDelay = Duration.ofSeconds(10)))
+        val quick =
+            PaymentPixCharges(
+                intents,
+                charges,
+                requests,
+                sender,
+                providers,
+                connections,
+                NoAudit,
+                currentActor,
+                clock,
+                properties,
+            )
+        val now = now()
+
+        val started = checkNotNull(transactions.execute { quick.start(request()) })
+
+        checkRow(started.intentId).nextCheckAt shouldBe now + Duration.ofSeconds(10)
     }
 
     @Test
@@ -374,5 +401,36 @@ class PaymentPixChargesTest(
             txid: String,
             copy: String,
         ): String = FakePspTestServer.charge(txid, "ATIVA", AMOUNT).replace("00020126-copia-e-cola", copy)
+    }
+
+    /** Fora do aspecto de `@Audited`, a descrição da trilha não tem onde ir: aqui ela é ignorada. */
+    private object NoAudit : AuditContext {
+        override fun track(
+            entityType: String,
+            entityId: Any,
+            snapshot: () -> Any?,
+        ) = Unit
+
+        override fun created(
+            entityType: String,
+            entityId: Any,
+            snapshot: () -> Any?,
+        ) = Unit
+
+        override fun record(
+            entityType: String,
+            entityId: Any,
+            before: Any?,
+            after: Any?,
+        ) = Unit
+
+        override fun attributeTo(
+            userId: UserId,
+            deviceSessionId: DeviceSessionId?,
+        ) = Unit
+
+        override fun approval(approvalId: UUID) = Unit
+
+        override fun noChanges() = Unit
     }
 }

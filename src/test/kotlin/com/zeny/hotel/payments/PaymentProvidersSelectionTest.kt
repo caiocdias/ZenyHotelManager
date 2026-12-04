@@ -8,6 +8,7 @@ import com.zeny.hotel.payments.infrastructure.ManualPaymentProvider
 import com.zeny.hotel.payments.infrastructure.PaymentsConfiguration
 import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import com.zeny.hotel.payments.infrastructure.fake.FakePspPaymentProvider
+import com.zeny.hotel.payments.infrastructure.itau.ItauPixProvider
 import io.kotest.assertions.withClue
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -16,6 +17,8 @@ import io.kotest.matchers.string.shouldContain
 import io.mockk.mockk
 import org.junit.jupiter.api.Test
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources
+import org.springframework.boot.ssl.DefaultSslBundleRegistry
+import org.springframework.boot.ssl.SslBundles
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.core.env.SystemEnvironmentPropertySource
@@ -37,7 +40,9 @@ class PaymentProvidersSelectionTest {
                 IntegratedPaymentProviders::class.java,
                 ManualPaymentProvider::class.java,
                 FakePspPaymentProvider::class.java,
+                ItauPixProvider::class.java,
             ).withBean(PaymentProviderConnectionSource::class.java, { PaymentProviderConnectionSource { null } })
+            .withBean(SslBundles::class.java, { DefaultSslBundleRegistry() })
             .withBean(PaymentIntegrationLog::class.java, { mockk<PaymentIntegrationLog>() })
 
     @Test
@@ -152,5 +157,51 @@ class PaymentProvidersSelectionTest {
                 endpoint.homologationUrl shouldBe URI.create("http://psp-mock:8080/psp/v2")
                 endpoint.readTimeout.seconds shouldBe 3
             }
+    }
+
+    @Test
+    fun `ITAU is always registered, allowed in production, without webhook, and selectable for pix`() {
+        val itau = PaymentProviderCode("ITAU")
+        runner.withPropertyValues("zeny.payments.pix-provider=ITAU").run { context ->
+            context.startupFailure.shouldBeNull()
+            val providers = context.getBean(PaymentProviders::class.java)
+            providers.pix().shouldNotBeNull().code shouldBe itau
+            providers.refunds(itau).shouldNotBeNull().code shouldBe itau
+            providers.transactions(itau).shouldNotBeNull().code shouldBe itau
+            providers.terminals(itau).shouldBeNull()
+            val integrated = context.getBean(IntegratedPaymentProviders::class.java).of(itau).shouldNotBeNull()
+            integrated.allowsProduction shouldBe true
+            integrated.acceptsWebhook shouldBe false
+        }
+    }
+
+    @Test
+    fun `a pix provider without webhook and the polling turned off stops the boot`() {
+        runner
+            .withPropertyValues("zeny.payments.pix-provider=ITAU", "zeny.payments.pix.polling-enabled=false")
+            .run { context ->
+                val failure = context.startupFailure.shouldNotBeNull()
+                val messages =
+                    generateSequence<Throwable>(failure) { it.cause }.joinToString(" | ") { it.message.orEmpty() }
+                messages shouldContain "polling-enabled"
+            }
+        runner
+            .withPropertyValues(
+                "zeny.payments.allow-fake-provider=true",
+                "zeny.payments.pix-provider=FAKE_PSP",
+                "zeny.payments.pix.polling-enabled=false",
+            ).run { context -> context.startupFailure.shouldBeNull() }
+    }
+
+    @Test
+    fun `an http production URL for ITAU stops the boot`() {
+        listOf(
+            "zeny.payments.providers.itau.production-url=http://api.example/pix",
+            "zeny.payments.itau.production-token-url=http://sts.example/token",
+        ).forEach { property ->
+            runner.withPropertyValues(property).run { context ->
+                withClue(property) { context.startupFailure.shouldNotBeNull() }
+            }
+        }
     }
 }

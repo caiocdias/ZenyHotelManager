@@ -360,6 +360,19 @@ zeny:
     allow-fake-provider: false
     pix-provider: ""
     card-provider: ""
+    # PSP Pix do Itaú (M7 E09, ADR 0028): API Pix padrão do BCB com token OAuth2 (client_credentials) e mTLS em toda
+    # chamada. O certificado de cliente e a chave vêm do SSL bundle itau.ssl-bundle (spring.ssl.bundle.pem.itau,
+    # de um Docker secret); sem ele, o ITAU responde NOT_CONFIGURED. Sem webhook: confirma só pelo polling (pix.*). As
+    # URLs são as públicas do Itaú, a conferir na homologação (E36).
+    providers:
+      itau:
+        homologation-url: https://devportal.itau.com.br/sandboxapi/pix_recebimentos_ext_v2/v2
+        production-url: https://secure.api.itau/pix_recebimentos/v2
+    itau:
+      ssl-bundle: itau
+      homologation-token-url: https://devportal.itau.com.br/api/jwt
+      production-token-url: https://sts.itau.com.br/api/oauth/token
+      token-refresh-margin: PT60S
     requests:
       interval: PT1M
       initial-delay: PT1M
@@ -369,12 +382,15 @@ zeny:
       max-backoff: PT1H
       claim-margin: PT10S
     # Verificação das cobranças Pix (M7 E02): o job payments-pix-checks, sob trava do ShedLock, consulta o provedor
-    # pela cadência de cada cobrança (a próxima em max(30 s, min(idade/10, 30 min))), as mais atrasadas primeiro, até
-    # batch-size por rodada. Com polling-enabled false, só as avisadas pelo webhook e as vencidas. Vence a cobrança
-    # que a consulta diz sem pagamento só depois de expiry-grace além da validade; o aviso do webhook de uma cobrança
-    # já vencida dispara a consulta até late-notice-window depois do vencimento.
+    # pela cadência de cada cobrança (a próxima em max(min-check-delay, min(idade/10, 30 min)); a primeira depois de
+    # min-check-delay, de PT5S a PT5M), as mais atrasadas primeiro, até batch-size por rodada. Um PSP sem webhook (o
+    # ITAU, E09) confirma só por aqui: nele, min-check-delay e checks.interval de PT10S. Com polling-enabled false, só
+    # as avisadas pelo webhook e as vencidas. Vence a cobrança que a consulta diz sem pagamento só depois de
+    # expiry-grace além da validade; o aviso do webhook de uma cobrança já vencida dispara a consulta até
+    # late-notice-window depois do vencimento.
     pix:
       polling-enabled: true
+      min-check-delay: PT30S
       expiry-grace: PT2M
       late-notice-window: P1D
       checks:

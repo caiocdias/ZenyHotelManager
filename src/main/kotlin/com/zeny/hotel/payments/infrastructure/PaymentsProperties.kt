@@ -5,6 +5,7 @@ import com.zeny.hotel.payments.PaymentProviderEnvironment
 import com.zeny.hotel.payments.application.PixWebhooks
 import com.zeny.hotel.payments.application.ProviderTransactionKind
 import com.zeny.hotel.payments.domain.PaymentRetryPolicy
+import com.zeny.hotel.payments.infrastructure.itau.ItauProperties
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
@@ -326,17 +327,30 @@ data class PaymentsProperties(
      *   relógio do provedor e o do servidor não batem ao segundo).
      * - [pollingEnabled]: com `true`, o job `payments-pix-checks` verifica todas as cobranças pendentes pela cadência;
      *   com `false`, só as avisadas pelo webhook e as vencidas.
+     * - [minCheckDelay]: o piso da cadência de cada cobrança, da primeira verificação e das seguintes (padrão 30 s, de
+     *   5 s a 5 min). Um PSP confirmado só por polling, sem webhook (o `ITAU`, E09), pede um piso menor, com o
+     *   [checks] `interval` no mesmo valor.
      * - [checks]: o agendamento e o lote do job.
      */
     data class Pix(
         val lateNoticeWindow: Duration = Duration.ofDays(1),
         val expiryGrace: Duration = Duration.ofMinutes(2),
         val pollingEnabled: Boolean = true,
+        val minCheckDelay: Duration = DEFAULT_MIN_CHECK_DELAY,
         val checks: Checks = Checks(),
     ) {
         init {
             require(!lateNoticeWindow.isNegative) { "zeny.payments.pix.late-notice-window não pode ser negativo" }
             require(!expiryGrace.isNegative) { "zeny.payments.pix.expiry-grace não pode ser negativo" }
+            require(minCheckDelay in MIN_CHECK_DELAY_FLOOR..MIN_CHECK_DELAY_CEILING) {
+                "zeny.payments.pix.min-check-delay vai de PT5S a PT5M"
+            }
+        }
+
+        private companion object {
+            val DEFAULT_MIN_CHECK_DELAY: Duration = Duration.ofSeconds(30)
+            val MIN_CHECK_DELAY_FLOOR: Duration = Duration.ofSeconds(5)
+            val MIN_CHECK_DELAY_CEILING: Duration = Duration.ofMinutes(5)
         }
     }
 
@@ -445,7 +459,7 @@ data class PaymentsProperties(
 }
 
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(PaymentsProperties::class)
+@EnableConfigurationProperties(PaymentsProperties::class, ItauProperties::class)
 class PaymentsConfiguration {
     /** A política de retry dos pedidos ao provedor, de `zeny.payments.requests`. */
     @Bean

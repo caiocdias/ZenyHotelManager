@@ -104,7 +104,8 @@ class PaymentProviderSettingsController(
                 "servidor guarda só o hash, e a leitura da configuração mostra só `webhookSecretSet`. O " +
                 "`clear-credentials` " +
                 "também o apaga. Sem `Idempotency-Key`: a resposta guardada traria o segredo em claro; repetir gera " +
-                "outro (e o `If-Match` antigo recebe 412).",
+                "outro (e o `If-Match` antigo recebe 412). Provedor que não recebe webhook (o `ITAU`, que " +
+                "confirma só pela consulta): 422 `PAYMENT_PROVIDER_WEBHOOK_NOT_SUPPORTED`.",
         responses = [
             ApiResponse(
                 responseCode = "201",

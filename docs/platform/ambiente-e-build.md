@@ -7,7 +7,7 @@ Já documentado em outro lugar (não repetir aqui): os três papéis do banco e 
 ## Profiles
 
 - Só `local` e `prod`; **não há profile padrão**: sem `--spring.profiles.active` a aplicação sobe só com a configuração base, que exige todas as variáveis sem padrão (`ZENY_DB_*`, `ZENY_STORAGE_*`, chaves). O compose usa `prod` por padrão (`ZENY_PROFILE`); o override de produção fixa `prod`.
-- Diferenças do `local` que pegam quem testa à mão (`application.yaml:537-574`):
+- Diferenças do `local` que pegam quem testa à mão (`application.yaml:553-590`):
   - migra no boot (`zeny.flyway.mode: migrate`, `:558`) com o dono `zeny`/`zeny`; o `prod` só valida;
   - expurgo dos dados sensíveis em `PURGE` (`:561`): um `bootRun` com o relógio ou dados antigos **apaga** raça/cor, deficiência e descrição de gênero; o `prod` nasce em `SIMULATE` (`:613`);
   - cartão TEF ligado (`:564`); no `prod` fica desligado;
@@ -43,8 +43,9 @@ Já documentado em outro lugar (não repetir aqui): os três papéis do banco e 
 ## Variáveis de ambiente: armadilhas de binding
 
 - **Chave de mapa por variável de ambiente perde a forma original:** o Spring minuscula a chave e tira `_` e `-`.
-  - `zeny.payments.smart-pos.terminals` (apelido → id): o apelido chega minúsculo e o boot falha (o apelido exige `[A-Z0-9_-]`, `application.yaml:399-408`). Configure por arquivo ou `SPRING_APPLICATION_JSON`.
+  - `zeny.payments.smart-pos.terminals` (apelido → id): o apelido chega minúsculo e o boot falha (o apelido exige `[A-Z0-9_-]`, `application.yaml:415-424`). Configure por arquivo ou `SPRING_APPLICATION_JSON`.
   - Provedores de pagamento: `ZENY_PAYMENTS_PROVIDERS_FAKEPSP_HOMOLOGATIONURL` liga a chave `fakepsp` (sem o `_` de `FAKE_PSP`), `ZENY_PAYMENTS_ALLOWFAKEPROVIDER`, `ZENY_PAYMENTS_PIXPROVIDER` (comentário em `application.yaml:349-358`).
+  - PSP Pix do Itaú (M7 E09, ADR 0028): `ZENY_PAYMENTS_PIXPROVIDER=ITAU`; as URLs de API e de token por ambiente já vêm do `application.yaml` (`zeny.payments.providers.itau.*`, `zeny.payments.itau.*-token-url`). O certificado de cliente e a chave do mTLS vêm do SSL bundle `itau` (`zeny.payments.itau.ssl-bundle`), lido de arquivos montados como Docker secret: `SPRING_SSL_BUNDLE_PEM_ITAU_KEYSTORE_CERTIFICATE=file:/run/secrets/itau_pix_certificate` e `SPRING_SSL_BUNDLE_PEM_ITAU_KEYSTORE_PRIVATEKEY=file:/run/secrets/itau_pix_private_key` (o nome do bundle não tem `-` nem `_` justamente para sobreviver à variável). Sem o bundle, o `ITAU` responde `NOT_CONFIGURED` e não chama nada. O `clientId` e o segredo não vão a variável: entram pela API `PUT /api/v1/payment-providers/ITAU/settings`, cifrados no banco. O Itaú não tem webhook aqui: deixe `zeny.payments.pix.polling-enabled=true` (o boot recusa o contrário) e use `ZENY_PAYMENTS_PIX_MINCHECKDELAY=PT10S` com `ZENY_PAYMENTS_PIX_CHECKS_INTERVAL=PT10S`. Nenhum certificado ou chave fica no repositório: os testes geram os deles pelo `keytool` (`src/test/kotlin/com/zeny/hotel/payments/infrastructure/ItauTestServer.kt`).
 - Compose: credenciais com `${VAR:?…}` param o `up`/`config` nomeando a variável; **nunca** rode `docker compose config` sem `-q` (imprime segredos). A senha SMTP vai entre aspas simples no `.env` (o Compose interpreta `$`), e o Alertmanager apara espaços das pontas.
 - `ZENY_STORAGE_PUBLIC_ENDPOINT` entra na assinatura das URLs dos anexos comuns: com o proxy fora da porta 80, inclua a porta, senão a URL assinada dá 403.
 - `docker/prod/preflight.sh docker/.env` recusa no `.env` de produção modo ≠ 600, segredo de desenvolvimento ou curto, CA interna, destino de backup de teste e qualquer `ZENY_PAYMENTS_*`/`ZENY_FNRH_*`; autoteste sem Docker em `docker/prod/test/preflight-selftest.sh`.

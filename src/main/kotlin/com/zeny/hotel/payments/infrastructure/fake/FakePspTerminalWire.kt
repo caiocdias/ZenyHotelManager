@@ -11,6 +11,10 @@ import com.zeny.hotel.payments.application.TerminalOperationState
 import com.zeny.hotel.payments.application.TerminalOperationStatus
 import com.zeny.hotel.payments.application.TerminalPayment
 import com.zeny.hotel.payments.application.TerminalRefund
+import com.zeny.hotel.payments.infrastructure.wire.TransactionPage
+import com.zeny.hotel.payments.infrastructure.wire.count
+import com.zeny.hotel.payments.infrastructure.wire.money
+import com.zeny.hotel.payments.infrastructure.wire.text
 import com.zeny.hotel.shared.CardNumbers
 import tools.jackson.databind.JsonNode
 import java.time.Instant
