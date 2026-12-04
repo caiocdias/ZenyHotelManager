@@ -81,9 +81,9 @@ data class PixCheckRun(
  * - Pendente com divergência que a segura (`AMOUNT_MISMATCH`, `DUPLICATE_END_TO_END_ID`): sai da verificação
  *   automática (nem consulta nem vence; o aviso é limpo), à espera da conciliação (E05).
  *
- * Depois de cada consulta, a cadência anda: `checks + 1`, a próxima em `max(30 s, min(idade / 10, 30 min))` e o aviso
- * pendente limpo só se é de antes do início da verificação e a consulta respondeu. A falha da consulta vai ao log só
- * com a falha estável, sem corpo.
+ * Depois de cada consulta, a cadência anda: `checks + 1`, a próxima em `max(piso, min(idade / 10, 30 min))`, com o
+ * piso em `zeny.payments.pix.min-check-delay` (30 s), e o aviso pendente limpo só se é de antes do início da
+ * verificação e a consulta respondeu. A falha da consulta vai ao log só com a falha estável, sem corpo.
  */
 @Service
 @Suppress("LongParameterList", "TooManyFunctions") // as portas da verificação; um passo por caminho
@@ -425,7 +425,7 @@ class PixChargeChecks(
     ) {
         val now = now()
         val age = Duration.between(state.createdAt, now)
-        val delay = maxOf(MIN_CHECK_DELAY, minOf(age.dividedBy(AGE_DIVISOR), MAX_CHECK_DELAY))
+        val delay = maxOf(properties.pix.minCheckDelay, minOf(age.dividedBy(AGE_DIVISOR), MAX_CHECK_DELAY))
         writes.executeWithoutResult { charges.recordCheck(state.intentId, startedAt, now + delay, served) }
     }
 
@@ -444,8 +444,7 @@ class PixChargeChecks(
         }
 
     private companion object {
-        /** A cadência (D6): a próxima verificação em `max(30 s, min(idade / 10, 30 min))`. */
-        val MIN_CHECK_DELAY: Duration = Duration.ofSeconds(30)
+        /** A cadência (D6): a próxima em `max(piso, min(idade / 10, 30 min))`; o piso é `min-check-delay`. */
         val MAX_CHECK_DELAY: Duration = Duration.ofMinutes(30)
         const val AGE_DIVISOR = 10L
     }

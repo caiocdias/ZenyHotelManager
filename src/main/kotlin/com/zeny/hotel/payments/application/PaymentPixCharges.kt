@@ -11,6 +11,7 @@ import com.zeny.hotel.payments.PixChargeView
 import com.zeny.hotel.payments.domain.PaymentIdentifiers
 import com.zeny.hotel.payments.domain.PaymentIntent
 import com.zeny.hotel.payments.domain.ProviderRequestStatus
+import com.zeny.hotel.payments.infrastructure.PaymentsProperties
 import com.zeny.hotel.shared.AuditContext
 import com.zeny.hotel.shared.Audited
 import com.zeny.hotel.shared.BusinessRuleException
@@ -153,11 +154,13 @@ class PaymentPixCharges(
     private val audit: AuditContext,
     private val currentActor: CurrentActor,
     private val clock: Clock,
+    private val properties: PaymentsProperties = PaymentsProperties(),
 ) {
     /**
      * Inicia a cobrança: confere a validade (1 minuto a 7 dias, senão `400 PAYMENT_INTENT_INVALID`) e o provedor Pix
      * escolhido com conexão (senão `422 PAYMENT_PIX_NOT_CONFIGURED`); grava a intenção pendente com o `txid` gerado
-     * pelo servidor e a validade, a cadência (primeira verificação em 30 s) e o pedido da criação.
+     * pelo servidor e a validade, a cadência (primeira verificação depois de `zeny.payments.pix.min-check-delay`) e o
+     * pedido da criação.
      */
     @Audited(PaymentsAudit.START_PIX_CHARGE)
     @Transactional
@@ -179,7 +182,7 @@ class PaymentPixCharges(
         audit.created(PaymentsAudit.PAYMENT_INTENT, intent.id.value) { intent.auditState() }
         intents.add(intent)
         intents.flush()
-        charges.saveCheck(PixChargeCheck(intent.id, now + FIRST_CHECK_DELAY, 0, null))
+        charges.saveCheck(PixChargeCheck(intent.id, now + properties.pix.minCheckDelay, 0, null))
         val enqueued = requests.enqueueCharge(intent.id)
         // A cobrança acabou de nascer: nenhuma divergência a segura ainda.
         return intent.view(checkNotNull(intent.providerReference), null, enqueued.status, held = false)
@@ -263,8 +266,5 @@ class PaymentPixCharges(
     private companion object {
         val MIN_VALIDITY: Duration = Duration.ofMinutes(1)
         val MAX_VALIDITY: Duration = Duration.ofDays(7)
-
-        /** A primeira verificação da cobrança pela consulta (D6). */
-        val FIRST_CHECK_DELAY: Duration = Duration.ofSeconds(30)
     }
 }

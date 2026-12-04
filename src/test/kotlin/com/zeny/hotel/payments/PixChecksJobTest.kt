@@ -16,6 +16,7 @@ import com.zeny.hotel.payments.infrastructure.PixChecksJob
 import com.zeny.hotel.testsupport.IntegrationTest
 import com.zeny.hotel.testsupport.MutableClock
 import com.zeny.hotel.testsupport.MutableClockConfiguration
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -140,6 +141,23 @@ class PixChecksJobTest(
 
         sent.map { charges.queries(it.txid) } shouldBe listOf(1, 1, 1)
         sent.forEach { withClue(it.intentId) { charges.checkRow(it.intentId).nextCheckAt shouldBe now + THIRTY_S } }
+    }
+
+    @Test
+    fun `the floor of the cadence comes from min-check-delay, for a provider confirmed only by polling`() {
+        val charge = charges.sent()
+        charges.stubActive(charge.txid)
+        val now = charges.now()
+        charges.dueAt(charge.intentId, now)
+        val tenSeconds = Duration.ofSeconds(10)
+
+        checksWith(properties.pix.copy(minCheckDelay = tenSeconds)).checkDue()
+
+        charges.queries(charge.txid) shouldBe 1
+        charges.checkRow(charge.intentId).nextCheckAt shouldBe now + tenSeconds
+        properties.pix.minCheckDelay shouldBe THIRTY_S
+        shouldThrow<IllegalArgumentException> { PaymentsProperties.Pix(minCheckDelay = Duration.ofSeconds(4)) }
+        shouldThrow<IllegalArgumentException> { PaymentsProperties.Pix(minCheckDelay = Duration.ofMinutes(6)) }
     }
 
     @Test
