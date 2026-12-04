@@ -220,7 +220,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E30 | Pré-autorizações seguras | #concluida | E29 | Pré-autorização Smart POS segura (inclusive com captura ou liberação pendente) confirmada, capturada ou encerrada com a prova da conciliação e a consulta ao adquirente (H23, H24) |
 | E31 | Divergências gravadas ligadas à conciliação | #concluida | E29 | As divergências já gravadas (`confirmation_discrepancy`, `card_authorization_report` e `tef_refund_report` com `DISCREPANCY`) ligadas ao item da conciliação, com resolução por motivo e trilha, sem alterar o registro original (H23, H27) |
 | E32 | Pedidos parados e reembolso manual com prova da recusa | #concluida | E29 | Saída para `AWAITING_REFUND` e `AWAITING_PAYMENT` parados e reembolso manual com a prova da recusa do provedor (H23) |
-| E33 | Corridas, trava do `hold` e consultas por linha | #pendente | E29 | Par terminal+NSU único entre tabelas, `hold` condicionado, listas sem consulta por linha (H23) |
+| E33 | Corridas, trava do `hold` e consultas por linha | #em-andamento | E29 | Par terminal+NSU único entre tabelas, `hold` condicionado, listas sem consulta por linha (H23) |
 | E34 | Intenção confirmada sem pagamento na conta | #pendente | E29 | Intenção `SUCCEEDED` sem pagamento no `billing` achada e registrada uma única vez na conta, com trilha (H24) |
 | E39 | Divergências ainda sem registro | #pendente | E31 | `Failed` sobre `SUCCEEDED`, o aprovado TEF contraditório a uma recusa e a M-3 da E24 gravados como divergência, com a resolução da E31 (H27) |
 | E40 | Intenções seguras depois de finais | #pendente | E31 | Intenção `SUCCEEDED`, `EXPIRED` ou `FAILED` com `held` resolvida com motivo e trilha, e o dinheiro que ela aponta com caminho (devolução ou registro) com aprovação (H27) |
@@ -2087,7 +2087,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E33 — Corridas, trava do `hold` e consultas por linha — #pendente
+## E33 — Corridas, trava do `hold` e consultas por linha — #em-andamento
 
 **Objetivo:** fechar as corridas e os custos de desempenho que os handoffs da E03 à E25 deixaram para a conciliação.
 
@@ -2130,7 +2130,11 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Evidências e handoff:**
 
-- Plano: —
+- Plano (sessão `/dev:etapa` não interativa, 3 fatias, commits por fatia):
+  1. **Par terminal+NSU.** Trava consultiva da transação `pg_advisory_xact_lock(hashtext('payments.card-pair'), hashtext(terminal || ':' || nsu))`, método novo `CardTransactionStore.lockPair` (`infrastructure/CardTransactionPersistence.kt`), tomada **antes de qualquer outra trava** nos quatro reportes TEF com NSU (`CardPayments.report`, `CardAuthorizations.report`/`release`, `TefRefundReports.report`): par → intenção → pré-autorização/devolução; folha nova sem ciclo (só reportes a tomam, e sempre primeiro). Teste `CardPairRaceTest`: a venda aberta e não confirmada numa transação do teste, a pré-autorização (e o estorno TEF) do mesmo par em outra thread espera (`pg_blocking_pids`) e, depois do commit, dá `409 CARD_REPORT_CONFLICT` sem gravar; sem a trava, gravaria. Docs: `payments.md` (par e ordem das travas), ARCHITECTURE §12.2 (o custo aceito sai).
+  2. **`hold` condicionado e `held` sem padrão.** `TerminalOperationStore.holdExhausted(intent, request, reason)` (e o par em `TerminalAuthorizationStore`) com `AND EXISTS (provider_request r WHERE r.id = :request AND r.in_flight AND r.status IN ('FAILED','DISMISSED'))`; os caminhos `ORDER_NOT_RECORDED` de `TerminalOperationChecks`/`TerminalAuthorizationChecks` passam a usá-lo e, sem gravar, seguem `StillPending`. Teste no `TerminalOperationExpiryTest` (o `retry` entre a releitura e a escrita: nada seguro) e direto no store. `PixChargeView.held`/`RefundView…` sem valor padrão (construtores ajustados).
+  3. **N+1.** Leituras em lote na `PaymentsApi` (`intents`, `pixCharges`, `terminalOperations`, `cardTransactions(ids)`, `refunds(ids)`), com SQL `= ANY(:ids)` e a leitura de um só delegando ao lote; `PaymentService.list`, `ReceiptRequestService.list` e `RefundRequestService.list` montam a página com uma chamada por tipo. Teste `FolioListsQueryCountTest` com um contador de comandos JDBC por thread (`QueryCountConfiguration`, só de teste, contexto próprio): a lista com 2 e com 6 linhas faz o mesmo número de comandos. Docs: ARCHITECTURE §12.2 (o custo do N+1 sai).
+  - Riscos: deadlock pela trava nova (mitigado pela ordem: o par primeiro); contexto Spring novo do contador (um só, justificado); contrato sem mudança (só `PaymentsApi` interna).
 - Commits: —
 - Revisão final: —
 - Critérios verificados: —
