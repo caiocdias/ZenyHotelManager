@@ -218,7 +218,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E05 | Conciliação de pagamentos | #concluida | E02, E03, E18, E22 | Transações do provedor (porta ou extrato CSV) × pagamentos, com divergências destacadas, TEF conferido e resolução manual (H22) |
 | E29 | Resolução das intenções seguras de venda | #concluida | E05 | Intenção segura Pix ou Smart POS confirmada com a prova da conciliação ou encerrada, com aprovação, motivo e trilha, e liberada na conta (H22, H23) |
 | E30 | Pré-autorizações seguras | #concluida | E29 | Pré-autorização Smart POS segura (inclusive com captura ou liberação pendente) confirmada, capturada ou encerrada com a prova da conciliação e a consulta ao adquirente (H23, H24) |
-| E31 | Divergências gravadas ligadas à conciliação | #em-andamento | E29 | As divergências já gravadas (`confirmation_discrepancy`, `card_authorization_report` e `tef_refund_report` com `DISCREPANCY`) ligadas ao item da conciliação, com resolução por motivo e trilha, sem alterar o registro original (H23, H27) |
+| E31 | Divergências gravadas ligadas à conciliação | #concluida | E29 | As divergências já gravadas (`confirmation_discrepancy`, `card_authorization_report` e `tef_refund_report` com `DISCREPANCY`) ligadas ao item da conciliação, com resolução por motivo e trilha, sem alterar o registro original (H23, H27) |
 | E32 | Pedidos parados e reembolso manual com prova da recusa | #pendente | E29 | Saída para `AWAITING_REFUND` e `AWAITING_PAYMENT` parados e reembolso manual com a prova da recusa do provedor (H23) |
 | E33 | Corridas, trava do `hold` e consultas por linha | #pendente | E29 | Par terminal+NSU único entre tabelas, `hold` condicionado, listas sem consulta por linha (H23) |
 | E34 | Intenção confirmada sem pagamento na conta | #pendente | E29 | Intenção `SUCCEEDED` sem pagamento no `billing` achada e registrada uma única vez na conta, com trilha (H24) |
@@ -1979,7 +1979,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E31 — Divergências gravadas ligadas à conciliação — #em-andamento
+## E31 — Divergências gravadas ligadas à conciliação — #concluida
 
 **Objetivo:** ligar cada divergência já gravada desde a E01 ao item da conciliação da E05 que a cobre e dar a ela uma resolução com motivo e trilha, sem alterar o registro original (RN-03).
 
@@ -1996,8 +1996,8 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Critérios de aceite:**
 
-- [ ] Cada divergência gravada listada no escopo aparece ligada à conciliação e tem resolução com motivo e trilha, sem alterar o registro original (testes).
-- [ ] Build, testes e verificação do contrato oficiais passam.
+- [x] Cada divergência gravada listada no escopo aparece ligada à conciliação e tem resolução com motivo e trilha, sem alterar o registro original (testes).
+- [x] Build, testes e verificação do contrato oficiais passam.
 
 **Validação obrigatória:**
 
@@ -2023,13 +2023,13 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
   - **Fatia 2 — resolução e contrato:** `POST /api/v1/payments/recorded-discrepancies/{source}/{id}/resolution` (ciência com motivo 3..500 sem PAN, item ligado gravado pelo servidor; sem ligação: `422 RECORDED_DISCREPANCY_NOT_RECONCILED`; inexistente: `404 RECORDED_DISCREPANCY_NOT_FOUND`; já resolvida ou corrida: `409 RECORDED_DISCREPANCY_ALREADY_RESOLVED`), trilha `payments.recorded-discrepancy.resolve` com o motivo, `GET /api/v1/payments/recorded-discrepancies`, `api/openapi.yaml`, `docs/modules/payments.md` e ARCHITECTURE §12.2.
   - **Testes:** `RecordedDiscrepancyTest` (cada fonte listada com o item ligado e resolvida; registro original igual antes e depois; trilha; `422`/`404`/`409`/`400`; corrida), `RecordedDiscrepancyMigrationTest` (*append-only*, `REVOKE`).
   - **Riscos:** migração (só aditiva, acima da maior da `main`), concorrência (índice único), PAN no motivo, consulta por linha (a ligação sai na mesma consulta).
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
-
----
+- **Estado em 2026-12-03:** `#concluida` (sessão `/dev:etapa` não interativa, uma etapa); a E31 original foi dividida (H27: E39 e E40 novas).
+- Commits: `08369e8` (plano e H27), `db3ce56` (migração `payments/V2026_12_03_1400`, `RecordedDiscrepancies`, persistência, controller, contrato, docs), `06074b4` (campo `cardAuthorizationId` na lista do teste de PAN), `17cb588` e `903925a` (correções da revisão).
+- Revisão final (`dev:revisor`): aprovado com notas, 0 Crítico, 1 Importante (testes não isolavam os ramos da ligação nem cobriam cartão, devolução e Smart POS) e 1 Menor (preferir a chave da observação à intenção), ambos corrigidos com teste e mutação conferida; sem re-revisão (sem Crítico).
+- Critérios verificados: (1) `RecordedDiscrepancyTest` (7 testes: as três fontes listadas, ligadas e resolvidas com o registro original igual e a trilha `payments.recorded-discrepancy.resolve`; um ramo da ligação por teste: `endToEndId`, nossa referência, intenção da devolução, venda de cartão, id do pagamento e `terminal_ref`, e a preferência pela chave da observação; `422`/`404`/`409`/`400`/`403`, corrida e *append-only*); (2) gate `./gradlew build` no `903925a`: BUILD SUCCESSFUL in 41m 43s, 6541 testes, 0 falhas; `check-api-breaking.sh main` sem `ERR`; `checa_testes.py`: limpo. O primeiro gate (`06074b4` antes da correção) achou só o `PaymentsApiTest` (campo `card*` novo).
+- Dívida: nenhuma aberta da revisão. Custos aceitos em ARCHITECTURE §12.2 "Divergências gravadas (M7 E31)": ligação por NSU sem adquirente, lista calcula a ligação antes de paginar, ligação pela intenção é ciência e não prova.
+- Decisões para o usuário (tomadas pela opção recomendada, revisáveis): **H27** (divisão em E31, E39 e E40); **resolução só com item ligado** (`422 RECORDED_DISCREPANCY_NOT_RECONCILED`; alternativa: resolver sem conciliação); **item de qualquer execução, também extrato** (é ciência; a prova de dinheiro segue só `PROVIDER`); **permissão `payments.reconciliation.manage`, sem aprovação nem `Idempotency-Key`** (como a E05, porque não move estado nem dinheiro).
+- Notas para a próxima etapa: **E39** grava as divergências que faltam e elas já aparecem na lista da E31 se usarem `confirmation_discrepancy` (tipo novo: lista do `@Schema` de `kind` e `CHECK`); **E40** move dinheiro: prova `PROVIDER` e aprovação, como a E29. Maior migração da branch: `payments/V2026_12_03_1400__create_recorded_discrepancy_resolutions.sql`. Fluxo da sessão: a worktree da branch estava com o índice da E29 (sem trabalho próprio) e foi sincronizada com `reset --hard` antes de começar.
 
 ## E32 — Pedidos parados e reembolso manual com prova da recusa — #pendente
 
