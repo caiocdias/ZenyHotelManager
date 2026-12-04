@@ -75,7 +75,9 @@ class JdbcPixChargeStore(
                     // A resolução da E29 (D3): a confirmada e a encerrada sem dinheiro sem dono não seguram mais; a
                     // encerrada com a transação de valor diferente segue `held` (o dinheiro pode ter saído).
                     "AND NOT EXISTS (SELECT 1 FROM payments.held_intent_resolution r WHERE r.intent_id = d.intent_id " +
-                    "AND (r.action = 'CONFIRMED' OR r.reconciliation_item_id IS NULL))",
+                    "AND (r.action = 'CONFIRMED' OR r.reconciliation_item_id IS NULL)) " +
+                    // A resolução da intenção já final (E40) também a libera.
+                    "AND NOT EXISTS (SELECT 1 FROM payments.held_intent_settlement s WHERE s.intent_id = d.intent_id)",
             ).param("intents", intentIds.map { it.value })
             .param("kinds", ConfirmationDiscrepancyKind.HOLDING_PENDING.map { it.name })
             .query { rs, _ -> PaymentIntentId(checkNotNull(rs.getObject(1, UUID::class.java))) }

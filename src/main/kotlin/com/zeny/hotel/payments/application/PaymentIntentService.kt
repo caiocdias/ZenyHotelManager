@@ -108,11 +108,14 @@ interface PaymentIntentStore {
 
 /**
  * A order Smart POS de uma intenção: o id dela no adquirente, se a order foi enviada ([orderId], o id remoto do pedido
- * `START_TERMINAL_OPERATION` `SENT`), e se a intenção está segura pela verificação da order ([held]).
+ * `START_TERMINAL_OPERATION` `SENT`), se a intenção está segura pela verificação da order ([held]) e se a resolução da
+ * intenção segura já final registrou o dinheiro devolvido fora do servidor ([returnedOutside], E40 do M7: a order já
+ * foi reembolsada no terminal, e o estorno integrado não pode sair de novo).
  */
 data class IntentTerminalOrder(
     val orderId: String?,
     val held: Boolean,
+    val returnedOutside: Boolean = false,
 )
 
 /**
