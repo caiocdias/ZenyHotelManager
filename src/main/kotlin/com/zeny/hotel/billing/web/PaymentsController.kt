@@ -2,6 +2,7 @@ package com.zeny.hotel.billing.web
 
 import com.zeny.hotel.billing.FolioId
 import com.zeny.hotel.billing.PaymentId
+import com.zeny.hotel.billing.RefundRequestId
 import com.zeny.hotel.billing.application.PaymentService
 import com.zeny.hotel.billing.application.PaymentView
 import com.zeny.hotel.shared.APPROVAL_TOKEN_HEADER
@@ -96,7 +97,11 @@ class PaymentsController(
                 "`PAYMENT_NOT_FOUND`; conta encerrada: 409 `FOLIO_CLOSED`; recebimento com devolução integrada (Pix; " +
                 "cartão Smart POS desde a E24; cartão TEF desde a E25, com o TEF ligado): 422 " +
                 "`REFUND_REQUIRES_PROVIDER`, " +
-                "e a devolução é pedida em `/refund-requests`. Essas regras vêm antes da aprovação. " +
+                "e a devolução é pedida em `/refund-requests`; depois que o provedor recusa o pedido de forma " +
+                "definitiva (E32), o reembolso manual passa com a prova em `refundRequestId` (o pedido `FAILED` " +
+                "deste recebimento; de outro ou inexistente: 400 `UNKNOWN_REFUND_REQUEST`; sem a recusa provada " +
+                "pelo provedor, ou acima do valor do pedido recusado: 422 `REFUND_REFUSAL_NOT_PROVEN`), sem pedido " +
+                "em andamento. Essas regras vêm antes da aprovação. " +
                 "Ação **sensível** com o limite `maxAmount` sobre o total reembolsado e em andamento do pagamento " +
                 "(os anteriores mais este): sem `billing.payments.refund`, ou acima do limite, 403 " +
                 "`APPROVAL_REQUIRED` (com `action`, `permission`, `resourceRef` e `limit`); repita com o " +
@@ -118,6 +123,7 @@ class PaymentsController(
                 request.nsu,
                 request.authorizationCode,
                 approvalToken,
+                request.refundRequestId?.let(::RefundRequestId),
             ),
         )
 

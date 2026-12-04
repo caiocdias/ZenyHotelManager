@@ -9,11 +9,15 @@ import com.zeny.hotel.billing.PaymentId
 import com.zeny.hotel.billing.PaymentMethod
 import com.zeny.hotel.billing.PaymentType
 import com.zeny.hotel.billing.ReceiptChargeStatus
+import com.zeny.hotel.billing.RefundRequestId
+import com.zeny.hotel.billing.RefundRequestState
+import com.zeny.hotel.billing.domain.BillingRules
 import com.zeny.hotel.billing.domain.Payment
 import com.zeny.hotel.billing.domain.PaymentDraft
 import com.zeny.hotel.billing.domain.PaymentReferences
 import com.zeny.hotel.billing.domain.PaymentRefunds
 import com.zeny.hotel.billing.domain.PostingApproval
+import com.zeny.hotel.billing.domain.RefundRequest
 import com.zeny.hotel.payments.CardReportOutcome
 import com.zeny.hotel.payments.NewPaymentIntent
 import com.zeny.hotel.payments.PaymentIntentId
@@ -192,7 +196,9 @@ class PaymentService(
     /**
      * Reembolsa [amount] do recebimento [id] (RF-CTA-15), na mesma forma, no turno aberto de quem devolve, com o motivo
      * e os dados da devolução feita fora (NSU, autorização). Ação sensível com o limite `maxAmount` sobre o total
-     * reembolsado do pagamento (os reembolsos já feitos, por qualquer usuário, mais este).
+     * reembolsado do pagamento (os reembolsos já feitos, por qualquer usuário, mais este). No recebimento integrado
+     * que o provedor ainda devolveria, só com a prova da recusa [refusalProof] (E32 do M7,
+     * [requireManualRefundAllowed]).
      */
     @Audited(BillingAudit.REFUND_PAYMENT)
     @Transactional
@@ -205,6 +211,7 @@ class PaymentService(
         nsu: String?,
         authorizationCode: String?,
         approvalToken: String?,
+        refusalProof: RefundRequestId? = null,
     ): PaymentView {
         authorization.require(BillingPermissions.FOLIOS_READ)
         PaymentDraft.requireAmount("amount", amount)
@@ -215,7 +222,7 @@ class PaymentService(
         val original = ledger.payment(id)?.takeIf { it.folioId == folioId } ?: throw paymentNotFound()
         val references = PaymentReferences.of(original.method, nsu, authorizationCode)
         val pending = refundRequests.pendingAmountOf(id)
-        requireManualRefundAllowed(original, pending)
+        requireManualRefundAllowed(original, pending, amount, refusalProof)
         val refunds = PaymentRefunds(original, ledger.refundsOf(id), pending)
         val cumulative = refunds.requireRefundable(amount)
         val approval = authorization.authorizeRefund(id, cumulative, approvalToken)
@@ -227,26 +234,72 @@ class PaymentService(
 
     /**
      * O reembolso manual de um recebimento integrado (H14 c, D5 da E03 do M7): se a intenção não é `MANUAL`, só passa
-     * se o `payments` provar que não devolve por ela agora (`NOT_SUPPORTED`, como a intenção não confirmada, ou
-     * `PROVIDER_NOT_CONFIGURED`, o provedor ou o TEF desligado) e sem pedido de reembolso integrado em andamento; senão
-     * `422 REFUND_REQUIRES_PROVIDER`. Vem antes do reembolsável: a forma é recusada antes do limite e da aprovação.
+     * sem pedido de reembolso integrado em andamento e se o `payments` provar que não devolve por ela agora
+     * (`NOT_SUPPORTED`, como a intenção não confirmada, ou `PROVIDER_NOT_CONFIGURED`, o provedor ou o TEF desligado)
+     * ou, desde a E32 do M7, com a prova da recusa [proof]; senão `422 REFUND_REQUIRES_PROVIDER`. A prova, quando
+     * vem, é sempre conferida: um pedido de reembolso integrado desta conta e deste recebimento (senão `400
+     * UNKNOWN_REFUND_REQUEST`, antes das regras), `FAILED` com a recusa que o `payments` prova
+     * (`refundRefusalProven`: definitiva e sem devolução depois dela) e de valor até o dele (senão `422
+     * REFUND_REFUSAL_NOT_PROVEN`). Vem antes do reembolsável: a forma é recusada antes do limite e da aprovação.
      */
     private fun requireManualRefundAllowed(
         original: Payment,
         pending: Money,
+        amount: Money,
+        proof: RefundRequestId?,
     ) {
+        val refused = proof?.let { refusalProofOf(original, it) }
         val intentId = original.paymentIntentId?.let(::PaymentIntentId)
         val integrated = intentId != null && payments.intent(intentId)?.provider != PaymentProviderCode.MANUAL
-        if (integrated &&
-            (payments.refundSupport(checkNotNull(intentId)) == RefundSupport.SUPPORTED || pending.isPositive())
-        ) {
+        if (integrated && pending.isPositive()) throw requiresProvider()
+        if (refused != null) {
+            requireRefusalProven(refused, amount)
+        } else if (integrated && payments.refundSupport(checkNotNull(intentId)) == RefundSupport.SUPPORTED) {
+            throw requiresProvider()
+        }
+    }
+
+    /** O pedido de reembolso [proof] deste recebimento; de outro, ou inexistente, `400 UNKNOWN_REFUND_REQUEST`. */
+    private fun refusalProofOf(
+        original: Payment,
+        proof: RefundRequestId,
+    ): RefundRequest =
+        refundRequests.find(proof)?.takeIf { it.paymentId == original.id }
+            ?: throw BillingRules.invalid(
+                BillingErrorCodes.UNKNOWN_REFUND_REQUEST,
+                "refundRequestId",
+                "Pedido de reembolso não encontrado para este recebimento.",
+            )
+
+    /**
+     * O pedido [refused] prova a recusa do provedor para [amount] somado aos reembolsos manuais já registrados desde o
+     * pedido (a prova cobre só o valor recusado, em um ou mais manuais; enquanto o pedido estava em andamento nenhum
+     * manual passava, então "desde o pedido" é "depois da recusa", no relógio do `billing`); senão `422
+     * REFUND_REFUSAL_NOT_PROVEN`.
+     */
+    private fun requireRefusalProven(
+        refused: RefundRequest,
+        amount: Money,
+    ) {
+        val used = refundRequests.manualRefundedSince(refused.paymentId, refused.requestedAt)
+        val proven =
+            refused.status == RefundRequestState.FAILED &&
+                amount + used <= refused.amount &&
+                payments.refundRefusalProven(refused.refundId)
+        if (!proven) {
             throw BusinessRuleException(
-                BillingErrorCodes.REFUND_REQUIRES_PROVIDER,
-                "O recebimento entrou por um provedor com devolução integrada: peça o reembolso em " +
-                    "`/refund-requests`.",
+                BillingErrorCodes.REFUND_REFUSAL_NOT_PROVEN,
+                "O pedido de reembolso informado não prova a recusa do provedor para este valor.",
             )
         }
     }
+
+    private fun requiresProvider() =
+        BusinessRuleException(
+            BillingErrorCodes.REFUND_REQUIRES_PROVIDER,
+            "O recebimento entrou por um provedor com devolução integrada: peça o reembolso em " +
+                "`/refund-requests` ou informe a recusa do provedor em `refundRequestId`.",
+        )
 
     /** O pagamento lido, com o cartão da venda TEF gravada (só no recebimento por cartão de uma intenção). */
     private fun PaymentRow.withCard(): PaymentView = view(cardOf(payment))

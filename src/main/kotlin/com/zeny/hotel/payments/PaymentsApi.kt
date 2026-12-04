@@ -143,6 +143,16 @@ interface PaymentsApi {
     fun refundSupport(intentId: PaymentIntentId): RefundSupport
 
     /**
+     * Se a recusa da devolução [refundId] pedida por [requestRefund] está provada (E32 do M7), para o `billing` aceitar
+     * o reembolso manual de um recebimento que o provedor não devolveu: a devolução `FAILED` com a recusa definitiva do
+     * provedor (`PROVIDER_NOT_DONE`), a recusa do estorno reportada pelo terminal TEF (`TEF_REFUND_DECLINED`) ou o
+     * pedido ao provedor dispensado com a prova de que nada saiu (`REQUEST_DISMISSED`), e sem a divergência
+     * `REFUNDED_AFTER_FAILURE` (o dinheiro saiu depois da recusa). O estorno TEF vencido sem reporte, a devolução
+     * nunca enviada por falta de conexão, a pedida, a confirmada e a inexistente: `false`. **Não grava nada.**
+     */
+    fun refundRefusalProven(refundId: UUID): Boolean
+
+    /**
      * Inicia uma intenção de cartão, pelo [CardIntentRequest.mode].
      *
      * **TEF** (D3 da E03 do M7): cria a intenção `PENDING` do provedor `TEF`, próprio e não integrado (sem credencial,

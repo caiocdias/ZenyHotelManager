@@ -389,11 +389,11 @@ class RefundChecks(
             else -> copy(checked = checked + 1)
         }
 
-    private companion object {
+    companion object {
         /** A cadência: a próxima verificação em `max(30 s, min(idade / 10, 30 min))`, a mesma da cobrança. */
-        val MIN_CHECK_DELAY: Duration = Duration.ofSeconds(30)
-        val MAX_CHECK_DELAY: Duration = Duration.ofMinutes(30)
-        const val AGE_DIVISOR = 10L
+        private val MIN_CHECK_DELAY: Duration = Duration.ofSeconds(30)
+        private val MAX_CHECK_DELAY: Duration = Duration.ofMinutes(30)
+        private const val AGE_DIVISOR = 10L
 
         /** Os códigos estáveis da recusa da devolução. */
         const val NOT_DONE = "PROVIDER_NOT_DONE"
