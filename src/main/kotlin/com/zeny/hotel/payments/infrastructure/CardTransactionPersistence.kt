@@ -60,6 +60,17 @@ class JdbcCardTransactionStore(
             .update()
     }
 
+    override fun lockPair(
+        terminalId: String,
+        nsu: String,
+    ) {
+        jdbc
+            .sql("SELECT pg_advisory_xact_lock(hashtext('$PAIR_LOCK'), hashtext(:pair))")
+            .param("pair", "$terminalId:$nsu")
+            .query()
+            .singleRow()
+    }
+
     override fun find(
         terminalId: String,
         nsu: String,
@@ -127,3 +138,6 @@ class JdbcCardTransactionStore(
                 "FROM payments.card_transaction"
     }
 }
+
+/** O espaço da trava consultiva do par terminal + NSU (E33 do M7). */
+private const val PAIR_LOCK = "payments.card-pair"
