@@ -1,6 +1,6 @@
 # Roadmap — M7 Pagamentos integrados e fiscal
 
-> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-04 (E40 em andamento; H28: E40 dividida, E41 nova; E39 concluída; E34 concluída; H23: E29 dividida, E30 a E33 novas; E29 concluída; H24: E30 dividida, E34 nova; entrevista de decisões: D1 a D3, H25 e H26, E35 a E38 novas; H27: E31 dividida, E39 e E40 novas)
+> Arquivo: `docs/roadmaps/roadmap-m7-pagamentos-fiscal.md` · branch de execução: `roadmap/m7-pagamentos-fiscal` · criado em 2026-10-13 · última revisão 2026-12-04 (E40 concluída; H28: E40 dividida, E41 nova; E39 concluída; E34 concluída; H23: E29 dividida, E30 a E33 novas; E29 concluída; H24: E30 dividida, E34 nova; entrevista de decisões: D1 a D3, H25 e H26, E35 a E38 novas; H27: E31 dividida, E39 e E40 novas)
 >
 > Marco 7 de 11 · mapa dos marcos em [`docs/roadmaps/README.md`](README.md) · anterior: [M6 — Operação diária e fechamento](roadmap-m6-operacao-fechamento.md) · próximo: [M8 — Restaurante, distribuição e inauguração](roadmap-m8-restaurante-distribuicao.md)
 >
@@ -224,7 +224,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 | E33 | Corridas, trava do `hold` e consultas por linha | #concluida | E29 | Par terminal+NSU único entre tabelas, `hold` condicionado, listas sem consulta por linha (H23) |
 | E34 | Intenção confirmada sem pagamento na conta | #concluida | E29 | Intenção `SUCCEEDED` sem pagamento no `billing` achada e registrada uma única vez na conta, com trilha (H24) |
 | E39 | Divergências ainda sem registro | #concluida | E31 | `Failed` sobre `SUCCEEDED`, o aprovado TEF contraditório a uma recusa e a M-3 da E24 gravados como divergência, com a resolução da E31 (H27) |
-| E40 | Intenções seguras depois de finais | #em-andamento | E31 | Intenção `SUCCEEDED`, `EXPIRED` ou `FAILED` com `held` resolvida com motivo e trilha, e o dinheiro que ela aponta com caminho (devolução ou registro) com aprovação (H27) |
+| E40 | Intenções seguras depois de finais | #concluida | E31 | Intenção `SUCCEEDED`, `EXPIRED` ou `FAILED` com `held` resolvida com motivo e trilha, e o dinheiro que ela aponta com caminho (devolução ou registro) com aprovação (H27) |
 | E41 | Intenção Smart POS pendente com pagamento de outro valor | #pendente | E29, E40 | A `MISMATCH` Smart POS `PENDING` com pagamento aprovado de outro valor encerrada ou adotada, com o dinheiro devolvido ou registrado, com aprovação (H28) |
 
 **Fiscal**
@@ -2260,7 +2260,7 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 ---
 
-## E40 — Intenções seguras depois de finais — #em-andamento
+## E40 — Intenções seguras depois de finais — #concluida
 
 **Objetivo:** dar resolução com motivo e trilha à intenção que segue segura depois de final e dar caminho, com aprovação, ao dinheiro que ela aponta.
 
@@ -2277,8 +2277,8 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
 
 **Critérios de aceite:**
 
-- [ ] A intenção segura depois de final tem resolução com motivo e trilha, e o dinheiro que ela aponta tem caminho (devolução ou registro) com aprovação (testes).
-- [ ] Build, testes e verificação do contrato oficiais passam.
+- [x] A intenção segura depois de final tem resolução com motivo e trilha, e o dinheiro que ela aponta tem caminho (devolução ou registro) com aprovação (testes).
+- [x] Build, testes e verificação do contrato oficiais passam.
 
 **Validação obrigatória:**
 
@@ -2307,11 +2307,13 @@ Ao parar, responda com: etapas concluídas e o resultado da revisão final de ca
   - **Testes:** `HeldIntentSettlementTest` (Pix: lista, `RETURNED_OUTSIDE` com aprovação, `held` cai, trilha, `403 APPROVAL_REQUIRED`, `409`, `422` na não segura/pendente, *append-only*); `HeldIntentSettlementSmartPosTest` (cada caso acima, `refundSupport`, `502`, nada gravado nas recusas).
   - **Docs:** ARCHITECTURE §12.2 "Intenção segura depois de final (M7 E40)", `docs/modules/payments.md`, `api/openapi.yaml`.
   - **Riscos:** migração (aditiva, acima da maior da `main`, `V2026_12_04_1000`; a `api` anterior ignora a tabela e volta a mostrar `held`); dinheiro sem prova (Pix: a prova da E29 mais a aprovação; Smart POS: a consulta ao adquirente); consulta fora de transação; corrida (índice único → `409`).
-- Commits: —
-- Revisão final: —
-- Critérios verificados: —
-- Decisões para o usuário: —
-- Notas para a próxima etapa: —
+- **Estado em 2026-12-04:** `#concluida` (sessão `/dev:etapa` não interativa, uma etapa); a E40 original foi dividida (H28: E41 nova).
+- Commits: `e5bac72` (plano e H28), `b2380d7` (migração `payments/V2026_12_04_1100`, `held_intent_settlement`, lista e resolução, Pix), `faac688` (Smart POS pela consulta, `IntentTerminalOrder.returnedOutside`, docs), `f15cc3b` (correções da revisão).
+- Revisão final (`dev:revisor`): aprovado com notas, 0 Crítico, 2 Importantes corrigidos com teste em `f15cc3b` (a Smart POS encerrada pela E29 com o item do dinheiro sem dono virava `CLEARED` pela order cancelada; o Pix seguro sem a resolução da E29 com item gravava `RETURNED_OUTSIDE` sem prova) e 3 Menores corrigidos (estorno em processamento → `HELD_INTENT_ORDER_NOT_FINAL`; busca sem order gravada com várias orders finais sem pagamento → `CLEARED`; teste do estorno recusado confere o código); sem re-revisão (sem Crítico).
+- Critérios verificados: (1) `HeldIntentSettlementTest` (5: lista, `RETURNED_OUTSIDE` com o item da E29, `held` cai, intenção e divergências intactas, trilha `payments.held-intent.settle`, `409`/`422`/`404`, aprovação por token com `approved_by`, `403 APPROVAL_REQUIRED`/`PERMISSION_DENIED`, *append-only*) e `HeldIntentSettlementSmartPosTest` (9: confirmada reembolsada fora → `RETURNED_OUTSIDE` com estorno integrado recusado `PAYMENT_REFUND_NOT_SUPPORTED`; aprovada pelo nosso pagamento → `CLEARED` e `SUPPORTED`; outro pagamento/aberta/em processamento → `422`; vencida cancelada → `CLEARED`, tardia reembolsada → `RETURNED_OUTSIDE`, tardia não devolvida → `422`; encerrada pela E29 com item → `RETURNED_OUTSIDE` sem consulta; nunca gravada com orders finais → `CLEARED`; `502` sem gravar e nenhuma consulta antes da aprovação); mutações do `held` derivado e do `returnedOutside` conferidas; (2) gate `./gradlew build` numa cópia limpa do `f15cc3b` (worktree temporário): BUILD SUCCESSFUL in 29m 56s, 6585 testes, 0 falhas; `check-api-breaking.sh main` sem `ERR`; `checa_testes.py`: limpo. O primeiro gate (`faac688`) caiu sem falha de teste (`in-progress-results-generic.bin` apagado por outro `test` no mesmo `build/`, como na E39).
+- Dívida: a Pix segura por outro caminho que não a E29 (a `AMOUNT_MISMATCH` confirmada depois pelo valor certo, a `DUPLICATE_END_TO_END_ID` recusada) segue `held` sem caminho (sem prova de dinheiro sem dono); a Smart POS de prova incompleta (order que não casa) espera a E41 ou a conciliação manual; as dívidas M1 a M3 da E39 não foram tratadas.
+- Decisões para o usuário (tomadas pela opção recomendada, revisáveis): **H28** (E41 com a `MISMATCH` Smart POS `PENDING`); **o desfecho é do servidor**, não do operador (Smart POS pela consulta; com o item da E29, sempre `RETURNED_OUTSIDE`); **devolução do Pix só por fora**, registrada com aprovação (alternativa: devolução integrada pelo `endToEndId` sem intenção confirmada, que exige mudar o gatilho das devoluções); **Smart POS provado pela consulta ao adquirente, sem execução da conciliação** (o adquirente mostra o presente; a conciliação só cobre até a véspera); **a venda devolvida fora fica sem estorno integrado** para o reembolso manual da conta registrá-la (H14 c); sem permissão nem código de erro novo.
+- Notas para a próxima etapa: **E41** usa `held_intent_settlement` ou a resolução da E29; maior migração da branch: `payments/V2026_12_04_1100__create_held_intent_settlements.sql`. Gate em cópia limpa (`git worktree add --detach /tmp/<nome> HEAD`) evita a colisão com o `test` do hook no mesmo `build/`.
 
 ---
 
